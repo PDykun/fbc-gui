@@ -81,6 +81,7 @@ class ReaderController:
         self._reader_scan_worker = None
         self._reader_scan_cancel = None
         self._reader_op_worker = None
+        self._reader_op_cancel = None
 
         monitor = getattr(self, "_reader_monitor", None)
         if monitor is None:
@@ -272,9 +273,21 @@ class ReaderController:
     # --- Фоновая загрузка списка книг с ридера ---
 
     def cancel_reader_scan(self):
-        ev = getattr(self, "_reader_scan_cancel", None)
-        if ev is not None:
-            ev.set()
+        for attr in ("_reader_scan_cancel", "_reader_op_cancel"):
+            ev = getattr(self, attr, None)
+            if ev is not None:
+                ev.set()
+
+    def _is_reader_op_running(self) -> bool:
+        for attr in ("_reader_scan_worker", "_reader_op_worker"):
+            w = getattr(self, attr, None)
+            if w is not None:
+                try:
+                    if w.isRunning():
+                        return True
+                except RuntimeError:
+                    pass
+        return False
 
     def _set_reader_busy(self, busy: bool):
         if hasattr(self, "btn_reader_refresh"):
@@ -504,6 +517,8 @@ class ReaderController:
     # --- Удаление и выгрузка книг с ридера ---
 
     def delete_selected_reader_books(self):
+        if self._is_reader_op_running():
+            return
         reader = self._get_active_reader()
         books = self._get_selected_reader_books()
         if reader is None or not books:
@@ -517,6 +532,8 @@ class ReaderController:
         if not show_themed_confirm(self, tr("common.warning"), msg):
             return
 
+        cancel_ev = threading.Event()
+        self._reader_op_cancel = cancel_ev
         self._set_reader_busy(True)
         if hasattr(self, "lbl_reader_status"):
             self.lbl_reader_status.setText(tr("reader.status_deleting", count=len(books)))
@@ -525,12 +542,16 @@ class ReaderController:
             deleted_ids: set[str] = set()
             if reader.kind == "folder":
                 for bk in books:
+                    if cancel_ev.is_set():
+                        raise MtpCancelledError("Операция удаления отменена.")
                     delete_mounted_folder_book(bk, include_sidecars=include_sidecars)
                     deleted_ids.add(bk.entry.object_id)
-                dev_info, _ = inspect_mounted_folder_reader(reader)
+                dev_info, _ = inspect_mounted_folder_reader(reader, cancel_event=cancel_ev)
                 return deleted_ids, dev_info
             with MtpSession() as mtp:
                 for bk in books:
+                    if cancel_ev.is_set():
+                        raise MtpCancelledError("Операция удаления отменена.")
                     mtp.delete_book(bk, include_sidecars=include_sidecars)
                     deleted_ids.add(bk.entry.object_id)
                 dev_info = mtp.get_device_info(refresh=True)
@@ -542,10 +563,16 @@ class ReaderController:
         def _on_done(res, err, w=worker):
             if getattr(self, "_reader_op_worker", None) is w:
                 self._reader_op_worker = None
+            if getattr(self, "_reader_op_cancel", None) is cancel_ev:
+                self._reader_op_cancel = None
             if getattr(self, "_closing", False):
                 return
             self._set_reader_busy(False)
             if err is not None:
+                if isinstance(err, MtpCancelledError):
+                    if hasattr(self, "lbl_reader_status"):
+                        self.lbl_reader_status.setText(tr("reader.status_cancelled"))
+                    return
                 show_themed_message(self, tr("common.error"), tr("reader.err_delete", e=err), "error")
                 return
             deleted_ids, dev_info = res
@@ -560,6 +587,8 @@ class ReaderController:
         worker.start()
 
     def download_selected_reader_books(self):
+        if self._is_reader_op_running():
+            return
         reader = self._get_active_reader()
         books = self._get_selected_reader_books()
         if reader is None or not books:
@@ -578,6 +607,8 @@ class ReaderController:
                 return
             targets = [(bk, os.path.join(dest_dir, bk.entry.name)) for bk in books]
 
+        cancel_ev = threading.Event()
+        self._reader_op_cancel = cancel_ev
         self._set_reader_busy(True)
         if hasattr(self, "lbl_reader_status"):
             self.lbl_reader_status.setText(tr("reader.status_downloading", count=len(targets)))
@@ -586,13 +617,21 @@ class ReaderController:
             saved = []
             if reader.kind == "folder":
                 for bk, dst in targets:
+                    if cancel_ev.is_set():
+                        raise MtpCancelledError("Операция скачивания отменена.")
                     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
                     shutil.copy2(bk.entry.object_id, dst)
                     saved.append(dst)
                 return saved
             with MtpSession() as mtp:
                 for bk, dst in targets:
-                    mtp.download_file(bk.entry.object_id, dst)
+                    if cancel_ev.is_set():
+                        raise MtpCancelledError("Операция скачивания отменена.")
+                    mtp.download_file(
+                        bk.entry.object_id,
+                        dst,
+                        progress_cb=lambda _sent, _tot: not cancel_ev.is_set(),
+                    )
                     saved.append(dst)
                 return saved
 
@@ -602,11 +641,17 @@ class ReaderController:
         def _on_done(res, err, w=worker):
             if getattr(self, "_reader_op_worker", None) is w:
                 self._reader_op_worker = None
+            if getattr(self, "_reader_op_cancel", None) is cancel_ev:
+                self._reader_op_cancel = None
             if getattr(self, "_closing", False):
                 return
             self._set_reader_busy(False)
             self.apply_reader_filter()
             if err is not None:
+                if isinstance(err, MtpCancelledError):
+                    if hasattr(self, "lbl_reader_status"):
+                        self.lbl_reader_status.setText(tr("reader.status_cancelled"))
+                    return
                 show_themed_message(self, tr("common.error"), tr("reader.err_download", e=err), "error")
                 return
             show_themed_message(

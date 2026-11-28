@@ -332,6 +332,53 @@ class TestInpxLibrary(unittest.TestCase):
                 win.close()
                 app.processEvents()
 
+    def test_inpx_index_readonly_connections_are_thread_safe_and_closable_cross_thread(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "lib.inpx")
+            db_path = os.path.join(td, "cache.sqlite")
+            row = _make_default_inp_row("Толстой,Лев,:", "prose:", "Война и мир", "", "", "42")
+            _build_inpx(inpx_path, {"fb2-01.inp": [row]})
+
+            with InpxLibraryIndex(db_path) as idx:
+                idx.build_index(inpx_path)
+                self.assertEqual(idx.get_meta().get("total_books"), "1")
+
+                errors = []
+
+                def _reader():
+                    try:
+                        m = idx.get_meta()
+                        if m.get("total_books") != "1":
+                            errors.append(f"unexpected meta: {m}")
+                        res = idx.search("Война")
+                        if res.get("total") != 1:
+                            errors.append(f"unexpected search: {res}")
+                    except Exception as exc:
+                        errors.append(repr(exc))
+
+                threads = [threading.Thread(target=_reader) for _ in range(3)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=5)
+                self.assertEqual(errors, [])
+
+                # Закрытие из другого потока не должно бросать sqlite3.ProgrammingError
+                close_err = []
+
+                def _closer():
+                    try:
+                        idx.close()
+                    except Exception as exc:
+                        close_err.append(repr(exc))
+
+                tc = threading.Thread(target=_closer)
+                tc.start()
+                tc.join(timeout=5)
+                self.assertEqual(close_err, [])
+
 
 if __name__ == "__main__":
     unittest.main()

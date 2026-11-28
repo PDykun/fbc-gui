@@ -687,7 +687,7 @@ class _LibMtpBackend(_BaseMtpBackend):
     @staticmethod
     def _clear_force_reset_on_close(dev_ptr, vid: int, pid: int, bus: int, devnum: int) -> bool:
         """Снимает бит DEVICE_FLAG_FORCE_RESET_ON_CLOSE в PTP_USB.rawdevice, чтобы закрытие не делало USB reset."""
-        if not dev_ptr:
+        if not dev_ptr or ctypes.sizeof(ctypes.c_void_p) != 8:
             return False
         try:
             usbinfo_addr = dev_ptr.contents.usbinfo
@@ -695,32 +695,30 @@ class _LibMtpBackend(_BaseMtpBackend):
             return False
         if not usbinfo_addr:
             return False
-        # На 64-bit libmtp 1.1.x поле rawdevice находится в PTP_USB по смещению 0x58;
-        # проверяем 0x58 первым и диапазон 0x40..0x98 с верификацией всех 4 полей устройства.
-        offsets = [0x58] + [off for off in range(0x40, 0xA0, 8) if off != 0x58]
-        for off in offsets:
-            try:
-                cand = _LibMtpRawDevice.from_address(int(usbinfo_addr) + off)
-                if (
-                    int(cand.device_entry.vendor_id) == vid
-                    and int(cand.device_entry.product_id) == pid
-                    and int(cand.bus_location) == bus
-                    and int(cand.devnum) == devnum
-                ):
-                    old_flags = int(cand.device_entry.device_flags)
-                    if old_flags & _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE:
-                        new_flags = old_flags & ~_LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE
-                        cand.device_entry.device_flags = new_flags
-                        logger.debug(
-                            "Снят флаг DEVICE_FLAG_FORCE_RESET_ON_CLOSE в PTP_USB (offset=0x%x, flags 0x%08x -> 0x%08x)",
-                            off,
-                            old_flags,
-                            new_flags,
-                        )
-                        return True
-                    return False
-            except Exception:
-                continue
+        # На 64-bit libmtp 1.1.x поле rawdevice находится в PTP_USB строго по смещению 0x58.
+        # Не сканируем произвольные смещения, чтобы исключить чтение за пределами структуры.
+        off = 0x58
+        try:
+            cand = _LibMtpRawDevice.from_address(int(usbinfo_addr) + off)
+            if (
+                int(cand.device_entry.vendor_id) == vid
+                and int(cand.device_entry.product_id) == pid
+                and int(cand.bus_location) == bus
+                and int(cand.devnum) == devnum
+            ):
+                old_flags = int(cand.device_entry.device_flags)
+                if old_flags & _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE:
+                    new_flags = old_flags & ~_LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE
+                    cand.device_entry.device_flags = new_flags
+                    logger.debug(
+                        "Снят флаг DEVICE_FLAG_FORCE_RESET_ON_CLOSE в PTP_USB (offset=0x%x, flags 0x%08x -> 0x%08x)",
+                        off,
+                        old_flags,
+                        new_flags,
+                    )
+                    return True
+        except Exception:
+            return False
         return False
 
     def close(self) -> None:
@@ -1114,13 +1112,13 @@ class _WpdBackend(_BaseMtpBackend):
 
     def _build_client_info(self) -> ctypes.c_void_p:
         vals = self._co_create(_CLSID_PORTABLE_DEVICE_VALUES, _IID_IPORTABLE_DEVICE_VALUES)
-        # IPortableDeviceValues::SetStringValue (slot 12), SetUnsignedIntegerValue (slot 10)
-        set_str = _com_vtable_fn(vals, 12, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_wchar_p)
-        set_u32 = _com_vtable_fn(vals, 10, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_uint32)
+        # PortableDeviceTypes.h: IPortableDeviceValues::SetStringValue (slot 7), SetUnsignedIntegerValue (slot 9)
+        set_str = _com_vtable_fn(vals, 7, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_wchar_p)
+        set_u32 = _com_vtable_fn(vals, 9, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_uint32)
         set_str(vals, ctypes.byref(_WPD_CLIENT_NAME), "FBC GUI")
         set_u32(vals, ctypes.byref(_WPD_CLIENT_MAJOR_VERSION), 2)
-        set_u32(vals, ctypes.byref(_WPD_CLIENT_MINOR_VERSION), 13)
-        set_u32(vals, ctypes.byref(_WPD_CLIENT_REVISION), 1)
+        set_u32(vals, ctypes.byref(_WPD_CLIENT_MINOR_VERSION), 14)
+        set_u32(vals, ctypes.byref(_WPD_CLIENT_REVISION), 0)
         return vals
 
     def _get_values(self, obj_id: str, keys: list[_PROPERTYKEY]) -> dict[int, object]:
@@ -1290,8 +1288,8 @@ class _WpdBackend(_BaseMtpBackend):
     def close(self) -> None:
         if self._device and self._device.value:
             try:
-                # IPortableDevice::Close (slot 9)
-                _com_vtable_fn(self._device, 9, ctypes.c_long)(self._device)
+                # PortableDeviceApi.h: IPortableDevice::Close (slot 8; slot 9 is Advise)
+                _com_vtable_fn(self._device, 8, ctypes.c_long)(self._device)
             except Exception:
                 pass
         _com_release(self._properties)
@@ -1428,11 +1426,11 @@ class _WpdBackend(_BaseMtpBackend):
             )
             if hr < 0 or not res_ptr.value:
                 raise MtpOperationError("Не удалось получить IPortableDeviceResources.")
-            # IPortableDeviceResources::GetStream (slot 4)
+            # PortableDeviceApi.h: IPortableDeviceResources::GetStream (slot 5; slot 4 is GetResourceAttributes)
             buf_size = ctypes.c_uint32(0)
             hr = _com_vtable_fn(
                 res_ptr,
-                4,
+                5,
                 ctypes.c_long,
                 ctypes.c_wchar_p,
                 ctypes.POINTER(_PROPERTYKEY),
@@ -1482,14 +1480,17 @@ class _WpdBackend(_BaseMtpBackend):
         vals = self._co_create(_CLSID_PORTABLE_DEVICE_VALUES, _IID_IPORTABLE_DEVICE_VALUES)
         created_id = ctypes.c_void_p()
         try:
-            # SetStringValue (slot 12), SetGuidValue (slot 20)
-            set_str = _com_vtable_fn(vals, 12, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_wchar_p)
-            set_guid = _com_vtable_fn(vals, 20, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.POINTER(_GUID))
+            # PortableDeviceTypes.h: SetValue (slot 5), SetStringValue (slot 7)
+            set_val = _com_vtable_fn(vals, 5, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.POINTER(_PROPVARIANT))
+            set_str = _com_vtable_fn(vals, 7, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_wchar_p)
             folder_guid = _GUID.from_str(_WPD_CONTENT_TYPE_FOLDER)
             set_str(vals, ctypes.byref(_WPD_OBJECT_PARENT_ID), parent_id or storage_id)
             set_str(vals, ctypes.byref(_WPD_OBJECT_NAME), name)
             set_str(vals, ctypes.byref(_WPD_OBJECT_ORIGINAL_FILE_NAME), name)
-            set_guid(vals, ctypes.byref(_WPD_OBJECT_CONTENT_TYPE), ctypes.byref(folder_guid))
+            pv_guid = _PROPVARIANT()
+            pv_guid.vt = _VT_CLSID
+            pv_guid.val.puuid = ctypes.pointer(folder_guid)
+            set_val(vals, ctypes.byref(_WPD_OBJECT_CONTENT_TYPE), ctypes.byref(pv_guid))
             # IPortableDeviceContent::CreateObjectWithPropertiesOnly (slot 6)
             hr = _com_vtable_fn(
                 self._content, 6, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)

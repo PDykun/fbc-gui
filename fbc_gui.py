@@ -582,6 +582,8 @@ class MainWindow(
 
             cur_page = self.pages.currentIndex() if hasattr(self, "pages") else 0
             search_query = self.search_edit.text() if hasattr(self, "search_edit") else ""
+            reader_scope = self.reader_scope_combo.currentData() if hasattr(self, "reader_scope_combo") else None
+            reader_search = self.reader_search_edit.text() if hasattr(self, "reader_search_edit") else ""
             selected_id = None
             if hasattr(self, "table"):
                 sel_rows = self.table.selectionModel().selectedRows()
@@ -598,6 +600,19 @@ class MainWindow(
                 self.search_edit.blockSignals(True)
                 self.search_edit.setText(search_query)
                 self.search_edit.blockSignals(False)
+            if reader_scope is not None and hasattr(self, "reader_scope_combo"):
+                self.reader_scope_combo.blockSignals(True)
+                r_idx = self.reader_scope_combo.findData(reader_scope)
+                if r_idx >= 0:
+                    self.reader_scope_combo.setCurrentIndex(r_idx)
+                self.reader_scope_combo.blockSignals(False)
+            if reader_search and hasattr(self, "reader_search_edit"):
+                self.reader_search_edit.blockSignals(True)
+                self.reader_search_edit.setText(reader_search)
+                self.reader_search_edit.blockSignals(False)
+            if getattr(self, "_reader_books", None) and hasattr(self, "_populate_reader_table"):
+                self._sync_reader_device_selector()
+                self._populate_reader_table(self._reader_books)
             self._repopulate_table_from_files_data(selected_id)
             self.load_and_parse_css_to_gui()
             self.apply_theme(self.app_settings.get("theme", "Modern"), save=False)

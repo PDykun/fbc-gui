@@ -345,6 +345,38 @@ class TestMtpBrowser(unittest.TestCase):
         # Повторный вызов возвращает False (бит уже снят)
         self.assertFalse(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1949, 0x9981, 2, 7))
 
+    def test_wpd_com_vtable_slots_match_windows_sdk_headers(self):
+        import ctypes
+        from unittest.mock import patch
+        import core.mtp_browser as mb
+
+        calls = []
+
+        def _fake_vtable_fn(com_ptr, slot, restype, *argtypes):
+            calls.append((int(com_ptr.value or 0), slot))
+
+            def _stub(*_args):
+                return 0
+
+            return _stub
+
+        be = mb._WpdBackend()
+        be._ole32 = type("_FakeOle", (), {"CoUninitialize": lambda self: None, "CoTaskMemFree": lambda self, _p: None})()
+        be._co_create = lambda _clsid, _iid: ctypes.c_void_p(100)
+
+        with patch.object(mb, "_com_vtable_fn", side_effect=_fake_vtable_fn):
+            be._build_client_info()
+            self.assertIn((100, 7), calls)   # IPortableDeviceValues::SetStringValue
+            self.assertIn((100, 9), calls)   # IPortableDeviceValues::SetUnsignedIntegerValue
+            self.assertNotIn((100, 10), calls)
+            self.assertNotIn((100, 12), calls)
+
+            calls.clear()
+            be._device = ctypes.c_void_p(200)
+            be.close()
+            self.assertIn((200, 8), calls)   # IPortableDevice::Close (slot 8, not Advise slot 9)
+            self.assertNotIn((200, 9), calls)
+
 
 if __name__ == "__main__":
     unittest.main()

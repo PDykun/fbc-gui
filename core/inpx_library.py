@@ -3,6 +3,7 @@
 import os
 import re
 import sqlite3
+import threading
 import zipfile
 
 from core.fb2_processor import extract_cover_from_fb2, load_book_xml, parse_metadata
@@ -318,8 +319,8 @@ class InpxLibraryIndex:
 
     def __init__(self, db_path):
         self.db_path = os.path.abspath(db_path)
-        self._ro_conn = None
-        self._ro_stat = None
+        self._ro_lock = threading.Lock()
+        self._ro_conns = {}  # thread_ident -> (sqlite3.Connection, (mtime_ns, size) | None)
 
     def __enter__(self):
         return self
@@ -332,15 +333,16 @@ class InpxLibraryIndex:
         self.close()
 
     def close(self):
-        """Закрывает кэшированное read-only соединение SQLite (необходимо перед заменой файла или выходом)."""
-        conn = self._ro_conn
-        self._ro_conn = None
-        self._ro_stat = None
-        if conn is not None:
-            try:
-                conn.close()
-            except sqlite3.Error:
-                pass
+        """Закрывает все кэшированные read-only соединения SQLite во всех потоках (важно перед заменой файла на Windows)."""
+        with self._ro_lock:
+            conns = [entry[0] for entry in self._ro_conns.values()]
+            self._ro_conns.clear()
+        for conn in conns:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
 
     def _connect(self, readonly=False):
         if readonly and os.path.isfile(self.db_path):
@@ -349,10 +351,22 @@ class InpxLibraryIndex:
                 sig = (st.st_mtime_ns, st.st_size)
             except OSError:
                 sig = None
-            if self._ro_conn is not None and self._ro_stat == sig:
-                return self._ro_conn
-            self.close()
-            conn = sqlite3.connect(self.db_path, timeout=10)
+            tid = threading.get_ident()
+            stale_conn = None
+            with self._ro_lock:
+                entry = self._ro_conns.get(tid)
+                if entry is not None and entry[1] == sig:
+                    return entry[0]
+                if entry is not None:
+                    stale_conn = self._ro_conns.pop(tid)[0]
+            if stale_conn is not None:
+                try:
+                    stale_conn.close()
+                except sqlite3.Error:
+                    pass
+            # check_same_thread=False используется исключительно для безопасного close() из другого потока,
+            # тогда как каждое соединение закреплено за своим thread_ident.
+            conn = sqlite3.connect(self.db_path, timeout=10, check_same_thread=False)
             conn.row_factory = sqlite3.Row
             # Прогрев read-only соединения: memory-mapped I/O (128 МБ) и кэш страниц в ОЗУ (16 МБ)
             for pragma in (
@@ -365,8 +379,14 @@ class InpxLibraryIndex:
                     conn.execute(pragma)
                 except sqlite3.Error:
                     pass
-            self._ro_conn = conn
-            self._ro_stat = sig
+            with self._ro_lock:
+                prev = self._ro_conns.get(tid)
+                self._ro_conns[tid] = (conn, sig)
+            if prev is not None and prev[0] is not conn:
+                try:
+                    prev[0].close()
+                except sqlite3.Error:
+                    pass
             return conn
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=10)
