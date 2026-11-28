@@ -295,7 +295,6 @@ document:
 
   annotation:
     enable: true
-    title: = = =
     in_toc: false
 
   toc_page:

@@ -48,7 +48,7 @@ DEFAULT_CSS_UI_STATE = {
     "drop_size": "4em",
     "anno_size": "70%",
     "anno_color": "blue",
-    "anno_align": "center",
+    "anno_align": "justify",
     "anno_style": "normal",
     "epi_size": "100%",
     "epi_color": "dimgray",

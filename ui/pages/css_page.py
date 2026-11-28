@@ -328,7 +328,7 @@ def _build_extra_elements_section(win, colors_list, sizes_list, align_options, s
     g_extra.setSpacing(10)
 
     block_rows = (
-        ("anno", "styles.lbl_anno", "80%", "blue", align_options, "center", "normal"),
+        ("anno", "styles.lbl_anno", "80%", "blue", align_options, "justify", "normal"),
         ("epi", "styles.lbl_epi", "100%", "dimgray", get_align_options(("right", "center", "left")), "right", "italic"),
         ("poem", "styles.lbl_poem", "100%", "purple", get_align_options(("left", "center", "justify")), "left", "italic"),
     )

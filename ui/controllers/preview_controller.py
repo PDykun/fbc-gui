@@ -275,7 +275,7 @@ class PreviewController:
             "drop_size": self.drop_size_cb.currentText(),
             "anno_size": self.anno_size_cb.currentText(),
             "anno_color": self.anno_color_cb.get(),
-            "anno_align": self._get_combo_data(self.anno_align_cb, "center"),
+            "anno_align": self._get_combo_data(self.anno_align_cb, "justify"),
             "anno_style": self._get_combo_data(self.anno_style_cb, "normal"),
             "epi_size": self.epi_size_cb.currentText(),
             "epi_color": self.epi_color_cb.get(),
