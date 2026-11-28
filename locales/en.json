@@ -12,6 +12,7 @@
   },
   "nav": {
     "library": "◫ Library",
+    "reader": "▯ Reader",
     "converter": "▢ Converter",
     "styles": "∿ Styles",
     "preview": "☷ Preview",
@@ -1145,5 +1146,45 @@
     "msg_added_to_converter": "Added to converter: {count}",
     "msg_missing_suffix": "not found on disk: {missing}",
     "warn_partial_missing": "Added to converter: {added} book(s).\nNot found on disk next to INPX: {missing}."
+  },
+  "reader": {
+    "title_empty": "No reader connected",
+    "storage_unknown": "Storage: —",
+    "storage_info": "{free} free of {total}",
+    "lbl_scope": "Folder:",
+    "scope_target": "Sync target folder",
+    "scope_all_documents": "All books (documents)",
+    "btn_refresh": "Refresh",
+    "search_placeholder": "Search books on reader by title or folder...",
+    "chk_highlight_existing": "Highlight in Converter & Library",
+    "chk_delete_sidecars": "Also delete companion files",
+    "btn_download": "Save Copy...",
+    "btn_delete_empty": "Delete from Reader",
+    "btn_delete": "Delete from Reader ({count})",
+    "columns": [
+      "Book / File",
+      "Folder",
+      "Format",
+      "Size",
+      "Modified"
+    ],
+    "tooltip_sidecars": "Companion files on reader: {files}",
+    "status_idle": "Open this tab or click Refresh to list books on the reader.",
+    "status_loading": "Reading book list from '{name}'...",
+    "status_ready": "Books on reader: {count}  •  Total size: {size}",
+    "status_filtered": "Showing {shown} of {total}  •  Total size: {size}",
+    "status_cancelled": "Reader scan cancelled.",
+    "status_disconnected": "Reader disconnected.",
+    "status_deleting": "Deleting selected books from reader ({count})...",
+    "status_downloading": "Saving copy from reader ({count})...",
+    "status_error": "Failed to read device: {e}",
+    "confirm_delete": "Delete {count} selected book(s) from the reader? This cannot be undone.",
+    "err_delete": "Failed to delete books from reader:\n{e}",
+    "dlg_save_book": "Save Copy of Book from Reader",
+    "dlg_save_folder": "Select folder to save book copies",
+    "err_download": "Failed to save books from reader:\n{e}",
+    "msg_download_ok": "Saved {count} book(s) from reader.",
+    "badge_on_reader": "✓ On reader",
+    "tooltip_on_reader": "This book is already on the connected e-reader"
   }
 }

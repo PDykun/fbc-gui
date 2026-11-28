@@ -1,0 +1,621 @@
+"""Контроллер динамической вкладки «Ридер» (MTP/USB) и подсветки книг «На ридере»."""
+
+from datetime import datetime
+import os
+import shutil
+import threading
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import QFileDialog, QMenu, QTableWidgetItem
+
+from core.fb2_processor import simulate_fbc_target
+from core.i18n import tr
+from core.logger import get_logger
+from core.mtp_browser import (
+    MtpBookItem,
+    MtpCancelledError,
+    MtpPathNotFoundError,
+    MtpSession,
+    normalize_book_match_key,
+)
+from core.reader_monitor import (
+    ReaderConnectionInfo,
+    ReaderDeviceMonitor,
+    delete_mounted_folder_book,
+    inspect_mounted_folder_reader,
+)
+from core.workers import BackgroundTaskWorker
+from ui.dialogs import show_themed_confirm, show_themed_message
+
+logger = get_logger("app")
+
+PAGE_READER_INDEX = 6
+
+_ROLE_READER_BOOK = Qt.ItemDataRole.UserRole + 10
+
+
+def _format_bytes_human(num_bytes: int) -> str:
+    try:
+        b = max(0, int(num_bytes or 0))
+    except (TypeError, ValueError):
+        b = 0
+    if b < 1024:
+        return f"{b} B"
+    if b < 1024 * 1024:
+        return f"{b / 1024:.0f} KB"
+    if b < 1024 ** 3:
+        return f"{b / (1024 * 1024):.1f} MB"
+    return f"{b / (1024 ** 3):.2f} GB"
+
+
+def _format_ts(ts: int | None) -> str:
+    if not ts:
+        return "—"
+    try:
+        return datetime.fromtimestamp(int(ts)).strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return "—"
+
+
+class _NumericTableItem(QTableWidgetItem):
+    """Ячейка таблицы с числовой сортировкой по UserRole."""
+
+    def __lt__(self, other):
+        a = self.data(Qt.ItemDataRole.UserRole)
+        b = other.data(Qt.ItemDataRole.UserRole) if other is not None else None
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            return a < b
+        return super().__lt__(other)
+
+
+class ReaderController:
+    """Контроллер вкладки «Ридер», событийного монитора подключения и подсветки книг «На ридере»."""
+
+    def init_reader_monitor(self, start_watcher: bool = True):
+        """Запускает пассивный событийный монитор подключения ридеров (0% CPU в простое)."""
+        self._connected_readers: list[ReaderConnectionInfo] = []
+        self._reader_books: list[MtpBookItem] = []
+        self._reader_book_match_keys: set[str] = set()
+        self._reader_loaded_signature: tuple | None = None
+        self._reader_scan_worker = None
+        self._reader_scan_cancel = None
+        self._reader_op_worker = None
+
+        monitor = getattr(self, "_reader_monitor", None)
+        if monitor is None:
+            monitor = ReaderDeviceMonitor(parent=self)
+            monitor.readers_changed.connect(self._on_connected_readers_changed)
+            self._reader_monitor = monitor
+        if start_watcher:
+            monitor.start(initial_scan=True)
+        self._update_reader_nav_visibility()
+
+    def stop_reader_monitor(self):
+        self.cancel_reader_scan()
+        monitor = getattr(self, "_reader_monitor", None)
+        if monitor is not None:
+            monitor.stop()
+
+    def is_reader_highlight_enabled(self) -> bool:
+        return str(self.app_settings.get("reader_highlight_existing", "true")).strip().lower() == "true"
+
+    def on_reader_highlight_toggled(self, checked: bool):
+        self.app_settings["reader_highlight_existing"] = "true" if checked else "false"
+        self.save_app_settings()
+        self._refresh_reader_highlights_everywhere()
+
+    def get_reader_book_match_keys(self) -> set[str]:
+        if not self.is_reader_highlight_enabled():
+            return set()
+        return set(getattr(self, "_reader_book_match_keys", set()) or ())
+
+    def is_converter_book_on_reader(self, data: dict) -> bool:
+        """Возвращает True, если книга из очереди Конвертера уже присутствует на ридере."""
+        keys = getattr(self, "_reader_book_match_keys", None)
+        if not keys or not self.is_reader_highlight_enabled() or not isinstance(data, dict):
+            return False
+        meta = data.get("meta")
+        if isinstance(meta, dict):
+            target_name = self.simulate_fbc_target(meta)
+            if target_name and normalize_book_match_key(target_name) in keys:
+                return True
+        disp = data.get("display_name") or os.path.basename(str(data.get("path") or ""))
+        if disp and normalize_book_match_key(disp) in keys:
+            return True
+        return False
+
+    def is_library_book_on_reader(self, book_row: dict) -> bool:
+        """Возвращает True, если книга из Библиотеки INPX совпадает с книгой на ридере."""
+        keys = getattr(self, "_reader_book_match_keys", None)
+        if not keys or not self.is_reader_highlight_enabled() or not isinstance(book_row, dict):
+            return False
+        author_raw = str(book_row.get("author") or "").split(",")[0].strip()
+        parts = author_raw.split()
+        meta = {
+            "last": parts[0] if len(parts) >= 1 else "",
+            "first": parts[1] if len(parts) >= 2 else "",
+            "mid": parts[2] if len(parts) >= 3 else "",
+            "series": str(book_row.get("series") or "").strip(),
+            "num": str(book_row.get("serno") or "").strip(),
+            "title": str(book_row.get("title") or "").strip(),
+        }
+        target_name = simulate_fbc_target(
+            meta,
+            self.app_settings.get("output_format", "kfx"),
+            self.app_settings.get("filename_mode", "default"),
+            self.app_settings.get("filename_tokens"),
+        )
+        if target_name and normalize_book_match_key(target_name) in keys:
+            return True
+        title = meta["title"]
+        if title and normalize_book_match_key(title) in keys:
+            return True
+        return False
+
+    def _get_reader_highlight_color(self) -> QColor:
+        mode = getattr(self, "_current_eff_mode", "dark")
+        return QColor("#34d399") if mode == "dark" else QColor("#047857")
+
+    def _refresh_reader_highlights_everywhere(self):
+        if hasattr(self, "_refresh_converter_reader_highlights"):
+            self._refresh_converter_reader_highlights()
+        if hasattr(self, "_refresh_library_reader_highlights"):
+            self._refresh_library_reader_highlights()
+
+    # --- Видимость вкладки и реакция на подключение / отключение ---
+
+    def _update_reader_nav_visibility(self):
+        readers = getattr(self, "_connected_readers", None) or []
+        visible = len(readers) > 0
+        btn = getattr(self, "nav_buttons", {}).get(PAGE_READER_INDEX)
+        if btn is not None:
+            btn.setVisible(visible)
+            if visible:
+                btn.setToolTip(", ".join(r.name for r in readers))
+            else:
+                btn.setToolTip("")
+        if not visible and hasattr(self, "pages") and self.pages.currentIndex() == PAGE_READER_INDEX:
+            self.switch_page(0)
+
+    def _on_connected_readers_changed(self, readers: list):
+        self._connected_readers = list(readers or [])
+        self._update_reader_nav_visibility()
+        self._sync_reader_device_selector()
+
+        if not self._connected_readers:
+            self.cancel_reader_scan()
+            self._reader_books = []
+            self._reader_book_match_keys = set()
+            self._reader_loaded_signature = None
+            self._populate_reader_table([])
+            if hasattr(self, "lbl_reader_title"):
+                self.lbl_reader_title.setText(tr("reader.title_empty"))
+            if hasattr(self, "lbl_reader_storage"):
+                self.lbl_reader_storage.setText(tr("reader.storage_unknown"))
+            if hasattr(self, "reader_storage_bar"):
+                self.reader_storage_bar.setVisible(False)
+            if hasattr(self, "lbl_reader_status"):
+                self.lbl_reader_status.setText(tr("reader.status_disconnected"))
+            self._refresh_reader_highlights_everywhere()
+            return
+
+        # Если вкладка «Ридер» уже открыта пользователем — подгружаем новое устройство автоматически
+        if hasattr(self, "pages") and self.pages.currentIndex() == PAGE_READER_INDEX:
+            self.refresh_reader_books(force=False)
+
+    def _sync_reader_device_selector(self):
+        readers = getattr(self, "_connected_readers", None) or []
+        if not hasattr(self, "reader_device_combo"):
+            return
+        cur_id = self.reader_device_combo.currentData()
+        self.reader_device_combo.blockSignals(True)
+        try:
+            self.reader_device_combo.clear()
+            for r in readers:
+                proto = "MTP" if r.kind == "mtp" else "USB"
+                self.reader_device_combo.addItem(f"{r.name} ({proto})", r.identity_key)
+            if cur_id is not None:
+                idx = self.reader_device_combo.findData(cur_id)
+                if idx >= 0:
+                    self.reader_device_combo.setCurrentIndex(idx)
+            self.reader_device_combo.setVisible(len(readers) > 1)
+        finally:
+            self.reader_device_combo.blockSignals(False)
+
+        active = self._get_active_reader()
+        if active is not None:
+            proto = "MTP" if active.kind == "mtp" else "USB"
+            if hasattr(self, "lbl_reader_title"):
+                self.lbl_reader_title.setText(f"{active.name} ({proto})")
+            is_mtp = active.kind == "mtp"
+            if hasattr(self, "lbl_reader_scope"):
+                self.lbl_reader_scope.setVisible(is_mtp)
+            if hasattr(self, "reader_scope_combo"):
+                self.reader_scope_combo.setVisible(is_mtp)
+
+    def _get_active_reader(self) -> ReaderConnectionInfo | None:
+        readers = getattr(self, "_connected_readers", None) or []
+        if not readers:
+            return None
+        if hasattr(self, "reader_device_combo") and self.reader_device_combo.count() > 0:
+            key = self.reader_device_combo.currentData()
+            for r in readers:
+                if r.identity_key == key:
+                    return r
+        return readers[0]
+
+    def _get_reader_scan_root(self) -> str:
+        scope = self.reader_scope_combo.currentData() if hasattr(self, "reader_scope_combo") else "target"
+        if scope == "documents":
+            return "documents"
+        target = str(self.app_settings.get("device_sync_target", "documents/books") or "").strip().strip("/\\")
+        return target or "documents/books"
+
+    def on_reader_page_opened(self):
+        self._sync_reader_device_selector()
+        if hasattr(self, "chk_reader_highlight"):
+            self.chk_reader_highlight.blockSignals(True)
+            self.chk_reader_highlight.setChecked(self.is_reader_highlight_enabled())
+            self.chk_reader_highlight.blockSignals(False)
+        if self._get_active_reader() is not None:
+            self.refresh_reader_books(force=False)
+
+    def on_reader_device_selected(self, _index: int):
+        self._sync_reader_device_selector()
+        self.refresh_reader_books(force=True)
+
+    def on_reader_scope_changed(self, _index: int):
+        if hasattr(self, "pages") and self.pages.currentIndex() == PAGE_READER_INDEX:
+            self.refresh_reader_books(force=True)
+
+    # --- Фоновая загрузка списка книг с ридера ---
+
+    def cancel_reader_scan(self):
+        ev = getattr(self, "_reader_scan_cancel", None)
+        if ev is not None:
+            ev.set()
+
+    def _set_reader_busy(self, busy: bool):
+        if hasattr(self, "btn_reader_refresh"):
+            self.btn_reader_refresh.setEnabled(not busy)
+        if hasattr(self, "btn_reader_cancel"):
+            self.btn_reader_cancel.setVisible(busy)
+        if hasattr(self, "reader_scope_combo"):
+            self.reader_scope_combo.setEnabled(not busy)
+        if hasattr(self, "reader_device_combo"):
+            self.reader_device_combo.setEnabled(not busy)
+        if busy:
+            if hasattr(self, "btn_reader_delete"):
+                self.btn_reader_delete.setEnabled(False)
+            if hasattr(self, "btn_reader_download"):
+                self.btn_reader_download.setEnabled(False)
+        else:
+            self.on_reader_selection_changed()
+
+    def refresh_reader_books(self, force: bool = True):
+        reader = self._get_active_reader()
+        if reader is None:
+            return
+        scan_root = self._get_reader_scan_root() if reader.kind == "mtp" else reader.path
+        sig = (reader.identity_key, scan_root)
+        if not force and getattr(self, "_reader_loaded_signature", None) == sig and self._reader_books is not None:
+            return
+
+        existing = getattr(self, "_reader_scan_worker", None)
+        if existing is not None:
+            try:
+                if existing.isRunning():
+                    return
+            except RuntimeError:
+                pass
+
+        cancel_ev = threading.Event()
+        self._reader_scan_cancel = cancel_ev
+        self._set_reader_busy(True)
+        if hasattr(self, "lbl_reader_status"):
+            self.lbl_reader_status.setText(tr("reader.status_loading", name=reader.name))
+
+        def _work():
+            if reader.kind == "folder":
+                dev_info, books = inspect_mounted_folder_reader(reader, cancel_event=cancel_ev)
+                return {"dev_info": dev_info, "books": books, "sig": sig}
+            with MtpSession() as mtp:
+                dev_info = mtp.get_device_info()
+                try:
+                    books = mtp.list_books(scan_root, recursive=True, cancel_event=cancel_ev)
+                except MtpPathNotFoundError:
+                    # Если целевая подпапка (например documents/books) ещё не создана — пробуем documents
+                    if scan_root != "documents":
+                        books = mtp.list_books("documents", recursive=True, cancel_event=cancel_ev)
+                    else:
+                        books = []
+                return {"dev_info": dev_info, "books": books, "sig": sig}
+
+        worker = BackgroundTaskWorker(_work, parent=self)
+        self._reader_scan_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if getattr(self, "_reader_scan_worker", None) is w:
+                self._reader_scan_worker = None
+            if getattr(self, "_closing", False):
+                return
+            self._set_reader_busy(False)
+            if err is not None:
+                if isinstance(err, MtpCancelledError):
+                    if hasattr(self, "lbl_reader_status"):
+                        self.lbl_reader_status.setText(tr("reader.status_cancelled"))
+                    return
+                logger.warning("Ошибка чтения книг с ридера (%s): %s", reader.name, err)
+                if hasattr(self, "lbl_reader_status"):
+                    self.lbl_reader_status.setText(tr("reader.status_error", e=err))
+                return
+
+            dev_info = res["dev_info"]
+            books = res["books"]
+            logger.info(
+                "Ридер '%s': загружено книг=%d (корень='%s')",
+                dev_info.display_name if dev_info else reader.name,
+                len(books),
+                scan_root,
+            )
+            self._reader_loaded_signature = res["sig"]
+            self._reader_books = list(books)
+            self._reader_book_match_keys = {b.match_key for b in books if b.match_key}
+            self._update_reader_storage_ui(dev_info)
+            self._populate_reader_table(books)
+            self._refresh_reader_highlights_everywhere()
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _update_reader_storage_ui(self, dev_info):
+        if dev_info is None:
+            return
+        if hasattr(self, "lbl_reader_title") and dev_info.display_name:
+            active = self._get_active_reader()
+            proto = "MTP" if (active and active.kind == "mtp") else "USB"
+            self.lbl_reader_title.setText(f"{dev_info.display_name} ({proto})")
+        total = dev_info.total_capacity
+        free = dev_info.total_free_space
+        if total > 0:
+            used = max(0, total - free)
+            pct = int(round((used / total) * 100))
+            if hasattr(self, "lbl_reader_storage"):
+                self.lbl_reader_storage.setText(
+                    tr("reader.storage_info", free=_format_bytes_human(free), total=_format_bytes_human(total))
+                )
+            if hasattr(self, "reader_storage_bar"):
+                self.reader_storage_bar.setValue(max(0, min(100, pct)))
+                self.reader_storage_bar.setVisible(True)
+        else:
+            if hasattr(self, "lbl_reader_storage"):
+                self.lbl_reader_storage.setText(tr("reader.storage_unknown"))
+            if hasattr(self, "reader_storage_bar"):
+                self.reader_storage_bar.setVisible(False)
+
+    def _populate_reader_table(self, books: list[MtpBookItem]):
+        if not hasattr(self, "reader_table"):
+            return
+        was_sorting = self.reader_table.isSortingEnabled()
+        self.reader_table.setSortingEnabled(False)
+        try:
+            self.reader_table.setRowCount(0)
+            for book in books:
+                row = self.reader_table.rowCount()
+                self.reader_table.insertRow(row)
+                e = book.entry
+                folder_rel = os.path.dirname(e.path) or "/"
+                fmt_label = e.extension.lstrip(".").upper() if e.extension else "—"
+                if book.sidecars:
+                    fmt_label += " +"
+
+                it_name = QTableWidgetItem(e.name)
+                it_name.setData(_ROLE_READER_BOOK, book)
+                if book.sidecars:
+                    sc_names = ", ".join(s.name for s in book.sidecars)
+                    it_name.setToolTip(tr("reader.tooltip_sidecars", files=sc_names))
+                self.reader_table.setItem(row, 0, it_name)
+                self.reader_table.setItem(row, 1, QTableWidgetItem(folder_rel))
+                self.reader_table.setItem(row, 2, QTableWidgetItem(fmt_label))
+
+                it_size = _NumericTableItem(_format_bytes_human(e.size))
+                it_size.setData(Qt.ItemDataRole.UserRole, int(e.size or 0))
+                self.reader_table.setItem(row, 3, it_size)
+
+                it_date = _NumericTableItem(_format_ts(e.modified_ts))
+                it_date.setData(Qt.ItemDataRole.UserRole, int(e.modified_ts or 0))
+                self.reader_table.setItem(row, 4, it_date)
+        finally:
+            self.reader_table.setSortingEnabled(was_sorting)
+        self.apply_reader_filter()
+        self.on_reader_selection_changed()
+
+    def apply_reader_filter(self, _text=None):
+        if not hasattr(self, "reader_table"):
+            return
+        query = (self.reader_search_edit.text() if hasattr(self, "reader_search_edit") else "").strip().lower()
+        tokens = [t for t in query.split() if t]
+        total = self.reader_table.rowCount()
+        shown = 0
+        for r in range(total):
+            it_name = self.reader_table.item(r, 0)
+            it_dir = self.reader_table.item(r, 1)
+            hay = f"{it_name.text() if it_name else ''} {it_dir.text() if it_dir else ''}".lower()
+            visible = all(tok in hay for tok in tokens)
+            self.reader_table.setRowHidden(r, not visible)
+            if visible:
+                shown += 1
+        if hasattr(self, "lbl_reader_status"):
+            total_bytes = sum(b.entry.size for b in (getattr(self, "_reader_books", None) or []))
+            if tokens:
+                self.lbl_reader_status.setText(
+                    tr("reader.status_filtered", shown=shown, total=total, size=_format_bytes_human(total_bytes))
+                )
+            else:
+                self.lbl_reader_status.setText(
+                    tr("reader.status_ready", count=total, size=_format_bytes_human(total_bytes))
+                )
+
+    def _get_selected_reader_books(self) -> list[MtpBookItem]:
+        if not hasattr(self, "reader_table"):
+            return []
+        books: list[MtpBookItem] = []
+        for idx in self.reader_table.selectionModel().selectedRows():
+            r = idx.row()
+            if self.reader_table.isRowHidden(r):
+                continue
+            it = self.reader_table.item(r, 0)
+            bk = it.data(_ROLE_READER_BOOK) if it is not None else None
+            if isinstance(bk, MtpBookItem):
+                books.append(bk)
+        return books
+
+    def on_reader_selection_changed(self):
+        cnt = len(self._get_selected_reader_books())
+        if hasattr(self, "btn_reader_download"):
+            self.btn_reader_download.setEnabled(cnt > 0)
+        if hasattr(self, "btn_reader_delete"):
+            self.btn_reader_delete.setEnabled(cnt > 0)
+            if cnt > 0:
+                self.btn_reader_delete.setText(tr("reader.btn_delete", count=cnt))
+            else:
+                self.btn_reader_delete.setText(tr("reader.btn_delete_empty"))
+
+    def on_reader_context_menu(self, pos):
+        if not hasattr(self, "reader_table"):
+            return
+        idx = self.reader_table.indexAt(pos)
+        if not idx.isValid():
+            return
+        books = self._get_selected_reader_books()
+        if not books:
+            return
+        menu = QMenu(self)
+        act_dl = menu.addAction(tr("reader.btn_download"))
+        act_del = menu.addAction(tr("reader.btn_delete", count=len(books)))
+        chosen = menu.exec(self.reader_table.viewport().mapToGlobal(pos))
+        if chosen == act_dl:
+            self.download_selected_reader_books()
+        elif chosen == act_del:
+            self.delete_selected_reader_books()
+
+    # --- Удаление и выгрузка книг с ридера ---
+
+    def delete_selected_reader_books(self):
+        reader = self._get_active_reader()
+        books = self._get_selected_reader_books()
+        if reader is None or not books:
+            return
+        include_sidecars = (
+            self.chk_reader_delete_sidecars.isChecked()
+            if hasattr(self, "chk_reader_delete_sidecars")
+            else True
+        )
+        msg = tr("reader.confirm_delete", count=len(books))
+        if not show_themed_confirm(self, tr("common.warning"), msg):
+            return
+
+        self._set_reader_busy(True)
+        if hasattr(self, "lbl_reader_status"):
+            self.lbl_reader_status.setText(tr("reader.status_deleting", count=len(books)))
+
+        def _work():
+            deleted_ids: set[str] = set()
+            if reader.kind == "folder":
+                for bk in books:
+                    delete_mounted_folder_book(bk, include_sidecars=include_sidecars)
+                    deleted_ids.add(bk.entry.object_id)
+                dev_info, _ = inspect_mounted_folder_reader(reader)
+                return deleted_ids, dev_info
+            with MtpSession() as mtp:
+                for bk in books:
+                    mtp.delete_book(bk, include_sidecars=include_sidecars)
+                    deleted_ids.add(bk.entry.object_id)
+                dev_info = mtp.get_device_info(refresh=True)
+                return deleted_ids, dev_info
+
+        worker = BackgroundTaskWorker(_work, parent=self)
+        self._reader_op_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if getattr(self, "_reader_op_worker", None) is w:
+                self._reader_op_worker = None
+            if getattr(self, "_closing", False):
+                return
+            self._set_reader_busy(False)
+            if err is not None:
+                show_themed_message(self, tr("common.error"), tr("reader.err_delete", e=err), "error")
+                return
+            deleted_ids, dev_info = res
+            self._reader_books = [b for b in self._reader_books if b.entry.object_id not in deleted_ids]
+            self._reader_book_match_keys = {b.match_key for b in self._reader_books if b.match_key}
+            self._update_reader_storage_ui(dev_info)
+            self._populate_reader_table(self._reader_books)
+            self._refresh_reader_highlights_everywhere()
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def download_selected_reader_books(self):
+        reader = self._get_active_reader()
+        books = self._get_selected_reader_books()
+        if reader is None or not books:
+            return
+
+        start_dir = self.app_settings.get("custom_output_dir") or os.path.expanduser("~")
+        if len(books) == 1:
+            default_fp = os.path.join(start_dir, books[0].entry.name)
+            dest_path, _ = QFileDialog.getSaveFileName(self, tr("reader.dlg_save_book"), default_fp)
+            if not dest_path:
+                return
+            targets = [(books[0], dest_path)]
+        else:
+            dest_dir = QFileDialog.getExistingDirectory(self, tr("reader.dlg_save_folder"), start_dir)
+            if not dest_dir:
+                return
+            targets = [(bk, os.path.join(dest_dir, bk.entry.name)) for bk in books]
+
+        self._set_reader_busy(True)
+        if hasattr(self, "lbl_reader_status"):
+            self.lbl_reader_status.setText(tr("reader.status_downloading", count=len(targets)))
+
+        def _work():
+            saved = []
+            if reader.kind == "folder":
+                for bk, dst in targets:
+                    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+                    shutil.copy2(bk.entry.object_id, dst)
+                    saved.append(dst)
+                return saved
+            with MtpSession() as mtp:
+                for bk, dst in targets:
+                    mtp.download_file(bk.entry.object_id, dst)
+                    saved.append(dst)
+                return saved
+
+        worker = BackgroundTaskWorker(_work, parent=self)
+        self._reader_op_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if getattr(self, "_reader_op_worker", None) is w:
+                self._reader_op_worker = None
+            if getattr(self, "_closing", False):
+                return
+            self._set_reader_busy(False)
+            self.apply_reader_filter()
+            if err is not None:
+                show_themed_message(self, tr("common.error"), tr("reader.err_download", e=err), "error")
+                return
+            show_themed_message(
+                self,
+                tr("common.success"),
+                tr("reader.msg_download_ok", count=len(res)),
+                "info",
+            )
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()

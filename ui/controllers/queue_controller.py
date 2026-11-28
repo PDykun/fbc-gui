@@ -169,7 +169,7 @@ class QueueController:
         }
         return mapping.get(status_code or "", "")
 
-    def _make_status_item(self, status_code="", error_msg="", warnings=None, is_duplicate=False):
+    def _make_status_item(self, status_code="", error_msg="", warnings=None, is_duplicate=False, on_reader=False):
         txt = self._format_status_text(status_code)
         tooltip_parts = [str(error_msg)] if error_msg else []
         if not status_code:
@@ -178,13 +178,50 @@ class QueueController:
                 tooltip_parts.extend(f"⚠ {tr(f'inspector.warn_{code}', count=1)}" for code in warnings)
             elif is_duplicate:
                 txt = tr("converter.status_duplicate")
+            elif on_reader:
+                txt = tr("reader.badge_on_reader")
             if is_duplicate:
                 tooltip_parts.append(f"≈ {tr('converter.tooltip_duplicate')}")
+        if on_reader:
+            tooltip_parts.append(tr("reader.tooltip_on_reader"))
         it = QTableWidgetItem(txt)
         it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        if on_reader and not status_code and not warnings and not is_duplicate and hasattr(self, "_get_reader_highlight_color"):
+            it.setForeground(self._get_reader_highlight_color())
         if tooltip_parts:
             it.setToolTip("\n".join(tooltip_parts))
         return it
+
+    def _refresh_converter_reader_highlights(self):
+        if not hasattr(self, "table"):
+            return
+        self._updating_table_items = True
+        try:
+            for r in range(self.table.rowCount()):
+                it0 = self.table.item(r, 0)
+                if not it0:
+                    continue
+                iid = it0.data(Qt.ItemDataRole.UserRole)
+                data = self.files_data.get(iid)
+                if not data:
+                    continue
+                on_reader = hasattr(self, "is_converter_book_on_reader") and self.is_converter_book_on_reader(data)
+                it_target = self.table.item(r, 7)
+                if it_target is not None:
+                    if on_reader and hasattr(self, "_get_reader_highlight_color"):
+                        it_target.setForeground(self._get_reader_highlight_color())
+                        it_target.setToolTip(tr("reader.tooltip_on_reader"))
+                    else:
+                        it_target.setData(Qt.ItemDataRole.ForegroundRole, None)
+                        it_target.setToolTip("")
+                if not data.get("status"):
+                    self.table.setItem(
+                        r,
+                        8,
+                        self._make_status_item("", "", data.get("warnings"), data.get("is_duplicate", False), on_reader=on_reader),
+                    )
+        finally:
+            self._updating_table_items = False
 
     def _refresh_duplicates_state(self):
         dup_ids = find_duplicate_item_ids(self.files_data)
@@ -204,9 +241,11 @@ class QueueController:
                     iid = it0.data(Qt.ItemDataRole.UserRole)
                     data = self.files_data.get(iid)
                     if data and not data.get("status"):
-                        self.table.setItem(r, 8, self._make_status_item("", "", data.get("warnings"), data.get("is_duplicate", False)))
+                        on_r = hasattr(self, "is_converter_book_on_reader") and self.is_converter_book_on_reader(data)
+                        self.table.setItem(r, 8, self._make_status_item("", "", data.get("warnings"), data.get("is_duplicate", False), on_reader=on_r))
             finally:
                 self._updating_table_items = False
+        self._refresh_converter_reader_highlights()
         return dup_ids
 
     def remove_duplicate_books(self):

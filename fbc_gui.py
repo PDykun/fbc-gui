@@ -55,17 +55,20 @@ from ui.controllers import (
     PresetsController,
     PreviewController,
     QueueController,
+    ReaderController,
     SettingsController,
     TrayWatchController,
     UpdatesController,
 )
 from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
+from ui.controllers.reader_controller import PAGE_READER_INDEX
 from ui.dialogs import show_themed_message
 from ui.pages.about_page import build_about_page
 from ui.pages.converter_page import build_converter_page
 from ui.pages.css_page import build_visual_css_page
 from ui.pages.library_page import build_library_page
 from ui.pages.preview_page import build_preview_page
+from ui.pages.reader_page import build_reader_page
 from ui.pages.settings_page import build_settings_page
 from ui.theme import (
     LEGACY_THEME_MAP,
@@ -211,6 +214,7 @@ class MainWindow(
     PreviewController,
     QueueController,
     LibraryController,
+    ReaderController,
     ConversionController,
     TrayWatchController,
     UpdatesController,
@@ -304,6 +308,7 @@ class MainWindow(
         self._setup_shortcuts()
         self.refresh_preview()
         self.init_tray_and_watch()
+        self.init_reader_monitor()
         QTimer.singleShot(150, self._ensure_fbc_on_startup)
         QTimer.singleShot(2500, self._schedule_startup_update_check)
 
@@ -328,6 +333,8 @@ class MainWindow(
             "_update_dl_worker",
             "_test_email_worker",
             "_device_sync_worker",
+            "_reader_scan_worker",
+            "_reader_op_worker",
             "_bg_task_worker",
         )
         active = []
@@ -424,6 +431,8 @@ class MainWindow(
                 tray.hide()
             except RuntimeError:
                 pass
+        if hasattr(self, "stop_reader_monitor"):
+            self.stop_reader_monitor()
         self._stop_background_workers()
         if hasattr(self, "_close_library_index"):
             self._close_library_index()
@@ -435,6 +444,12 @@ class MainWindow(
         if getattr(self, "_applying_theme", False):
             return
         self.apply_theme(self.app_settings.get("theme", "Modern"), save=False)
+
+    def nativeEvent(self, eventType, message):
+        monitor = getattr(self, "_reader_monitor", None)
+        if monitor is not None:
+            monitor.handle_windows_native_event(eventType, message)
+        return super().nativeEvent(eventType, message)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -507,6 +522,8 @@ class MainWindow(
             self._current_qss = qss
             self._current_eff_mode = eff_mode
             refresh_widget_halos(self, qss, eff_mode)
+            if hasattr(self, "_refresh_reader_highlights_everywhere"):
+                self._refresh_reader_highlights_everywhere()
         finally:
             self._applying_theme = False
 
@@ -652,6 +669,7 @@ class MainWindow(
 
         nav_items = [
             (tr("nav.library"), PAGE_LIBRARY_INDEX),
+            (tr("nav.reader"), PAGE_READER_INDEX),
             (tr("nav.converter"), 0),
             (tr("nav.styles"), 1),
             (tr("nav.preview"), 2),
@@ -699,7 +717,12 @@ class MainWindow(
         self.create_library_page(self.page_library)
         self.pages.addWidget(self.page_library)
 
+        self.page_reader = QWidget()
+        self.create_reader_page(self.page_reader)
+        self.pages.addWidget(self.page_reader)
+
         self._update_library_nav_visibility()
+        self._update_reader_nav_visibility()
         self.update_convert_button_text()
 
     def _get_status_text(self):
@@ -726,9 +749,14 @@ class MainWindow(
             self.refresh_preview()
         elif idx == PAGE_LIBRARY_INDEX:
             self.on_library_page_opened()
+        elif idx == PAGE_READER_INDEX:
+            self.on_reader_page_opened()
 
     def create_library_page(self, parent):
         build_library_page(self, parent)
+
+    def create_reader_page(self, parent):
+        build_reader_page(self, parent)
 
     def create_converter_page(self, parent):
         build_converter_page(self, parent)

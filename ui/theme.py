@@ -376,6 +376,7 @@ def refresh_widget_halos(window, qss_text="", mode="dark"):
     for delegate_attr, table_attr in (
         ("table_row_delegate", "table"),
         ("watch_table_row_delegate", "watch_table"),
+        ("reader_table_row_delegate", "reader_table"),
     ):
         delegate = getattr(window, delegate_attr, None)
         if delegate is not None:

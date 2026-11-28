@@ -139,7 +139,7 @@ class TestControllers(unittest.TestCase):
             win = fbc_gui.MainWindow()
             try:
                 from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
-                self.assertEqual(win.pages.count(), 6)
+                self.assertEqual(win.pages.count(), 7)
                 self.assertTrue(win.nav_buttons[PAGE_LIBRARY_INDEX].isHidden())
                 for idx in range(5):
                     win.switch_page(idx)

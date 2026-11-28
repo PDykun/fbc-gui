@@ -12,6 +12,7 @@
   },
   "nav": {
     "library": "◫ Библиотека",
+    "reader": "▯ Ридер",
     "converter": "▢ Конвертер",
     "styles": "∿ Стили",
     "preview": "☷ Превью",
@@ -1145,5 +1146,45 @@
     "msg_added_to_converter": "Добавлено в конвертер: {count}",
     "msg_missing_suffix": "не найдено на диске: {missing}",
     "warn_partial_missing": "В конвертер добавлено книг: {added}.\nНе найдено на диске рядом с INPX: {missing}."
+  },
+  "reader": {
+    "title_empty": "Ридер не подключён",
+    "storage_unknown": "Память: —",
+    "storage_info": "Свободно {free} из {total}",
+    "lbl_scope": "Папка:",
+    "scope_target": "Папка синхронизации",
+    "scope_all_documents": "Все книги (documents)",
+    "btn_refresh": "Обновить",
+    "search_placeholder": "Поиск книг на ридере по названию или папке...",
+    "chk_highlight_existing": "Подсвечивать в Конвертере и Библиотеке",
+    "chk_delete_sidecars": "Удалять вместе со служебными файлами",
+    "btn_download": "Сохранить копию...",
+    "btn_delete_empty": "Удалить с ридера",
+    "btn_delete": "Удалить с ридера ({count})",
+    "columns": [
+      "Книга / Файл",
+      "Папка",
+      "Формат",
+      "Размер",
+      "Изменён"
+    ],
+    "tooltip_sidecars": "Связанные файлы на ридере: {files}",
+    "status_idle": "Откройте вкладку или нажмите «Обновить», чтобы прочитать книги с ридера.",
+    "status_loading": "Чтение списка книг с «{name}»...",
+    "status_ready": "Книг на ридере: {count}  •  Общий размер: {size}",
+    "status_filtered": "Показано {shown} из {total}  •  Общий размер: {size}",
+    "status_cancelled": "Чтение списка книг отменено.",
+    "status_disconnected": "Ридер отключён.",
+    "status_deleting": "Удаление выбранных книг с ридера ({count})...",
+    "status_downloading": "Сохранение копии с ридера ({count})...",
+    "status_error": "Не удалось прочитать ридер: {e}",
+    "confirm_delete": "Удалить выбранные книги с ридера ({count} шт.)? Это действие нельзя отменить.",
+    "err_delete": "Не удалось удалить книги с ридера:\n{e}",
+    "dlg_save_book": "Сохранить копию книги с ридера",
+    "dlg_save_folder": "Выберите папку для сохранения копий книг",
+    "err_download": "Не удалось сохранить книги с ридера:\n{e}",
+    "msg_download_ok": "Сохранено книг с ридера: {count}.",
+    "badge_on_reader": "✓ На ридере",
+    "tooltip_on_reader": "Эта книга уже есть на подключённом ридере"
   }
 }

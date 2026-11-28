@@ -23,6 +23,7 @@ PAGE_LIBRARY_INDEX = 5
 _ROLE_KIND = Qt.ItemDataRole.UserRole + 1
 _ROLE_BOOK = Qt.ItemDataRole.UserRole + 2
 _ROLE_ENTITY = Qt.ItemDataRole.UserRole + 3
+_ROLE_RAW_TITLE = Qt.ItemDataRole.UserRole + 4
 
 
 def _format_book_size(size_bytes):
@@ -488,7 +489,9 @@ class LibraryController:
 
                     for book in s_books:
                         b_item = QTreeWidgetItem(parent_node)
-                        b_item.setText(0, book.get("title") or book.get("file") or "")
+                        raw_title = book.get("title") or book.get("file") or ""
+                        b_item.setData(0, _ROLE_RAW_TITLE, raw_title)
+                        b_item.setText(0, raw_title)
                         b_item.setText(1, book.get("serno") or "")
                         b_item.setText(2, _format_book_size(book.get("size")))
                         b_item.setText(3, _format_rating_stars(book.get("librate")))
@@ -504,6 +507,7 @@ class LibraryController:
             self.lib_book_tree.expandAll()
         finally:
             self._lib_updating_tree = False
+        self._refresh_library_reader_highlights()
 
         if hasattr(self, "lbl_lib_results_info"):
             tot_val = len(books) if total is None else int(total)
@@ -519,6 +523,40 @@ class LibraryController:
         else:
             self._clear_library_details()
         self.on_library_selection_changed()
+
+    def _refresh_library_reader_highlights(self):
+        if not hasattr(self, "lib_book_tree"):
+            return
+        self._lib_updating_tree = True
+        try:
+            color = self._get_reader_highlight_color() if hasattr(self, "_get_reader_highlight_color") else None
+            tooltip = tr("reader.tooltip_on_reader")
+
+            def _walk(node):
+                if node.data(0, _ROLE_KIND) == "book":
+                    bk = node.data(0, _ROLE_BOOK)
+                    raw_title = node.data(0, _ROLE_RAW_TITLE)
+                    if raw_title is None:
+                        raw_title = node.text(0)
+                        node.setData(0, _ROLE_RAW_TITLE, raw_title)
+                    on_r = bool(bk) and hasattr(self, "is_library_book_on_reader") and self.is_library_book_on_reader(bk)
+                    if on_r:
+                        node.setText(0, f"✓ {raw_title}")
+                        if color is not None:
+                            node.setForeground(0, color)
+                        node.setToolTip(0, tooltip)
+                    else:
+                        node.setText(0, raw_title)
+                        node.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+                        node.setToolTip(0, "")
+                for i in range(node.childCount()):
+                    _walk(node.child(i))
+
+            root = self.lib_book_tree.invisibleRootItem()
+            for i in range(root.childCount()):
+                _walk(root.child(i))
+        finally:
+            self._lib_updating_tree = False
 
     def _set_subtree_check_state(self, item, state):
         for i in range(item.childCount()):

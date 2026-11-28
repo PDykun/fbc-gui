@@ -1,0 +1,350 @@
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import unicodedata
+
+from core.mtp_browser import (
+    MtpBookItem,
+    MtpCancelledError,
+    MtpDeviceBusyError,
+    MtpDeviceInfo,
+    MtpEntry,
+    MtpPathNotFoundError,
+    MtpSession,
+    MtpStorageInfo,
+    _BaseMtpBackend,
+    _entry_extension,
+    _ole_date_to_unix_ts,
+    is_mtp_backend_available,
+    list_mtp_devices,
+    normalize_book_match_key,
+    normalize_mtp_path,
+)
+from core.s2k_manager import DEVICE_SYNC_EXEC_LOCK
+
+
+class _FakeMtpBackend(_BaseMtpBackend):
+    """Автономный in-memory MTP-бэкенд для тестирования MtpSession без физического ридера."""
+
+    backend_name = "fake"
+
+    def __init__(self, tree=None, payloads=None):
+        self.opened = False
+        self.closed = False
+        self.deleted_calls = []
+        self.created_folders = []
+        self._next_id = 9000
+        self._storage = MtpStorageInfo(
+            storage_id="st-1",
+            description="Internal Storage",
+            max_capacity=16 * 1024**3,
+            free_space=10 * 1024**3,
+        )
+        self._device_info = MtpDeviceInfo(
+            device_id="fake:kindle-pw12",
+            manufacturer="Amazon",
+            model="Kindle Paperwhite",
+            serial="G000TEST1234",
+            friendly_name="Kindle Paperwhite 12",
+            storages=(self._storage,),
+        )
+        # parent_id (None для корня) -> list[MtpEntry]
+        self.tree = tree if tree is not None else self._default_tree()
+        self.payloads = dict(payloads or {})
+
+    def _default_tree(self):
+        return {
+            None: [
+                MtpEntry("10", "", "st-1", "documents", "documents", True),
+                MtpEntry("20", "", "st-1", "system", "system", True),
+            ],
+            "10": [
+                MtpEntry("100", "10", "st-1", "books", "books", True),
+                MtpEntry("101", "10", "st-1", "Manual.pdf", "Manual.pdf", False, 500_000, 1700000000, ".pdf"),
+            ],
+            "100": [
+                MtpEntry("1001", "100", "st-1", "Сухов - (Т-01) - Тьма.kfx", "Сухов - (Т-01) - Тьма.kfx", False, 1_200_000, 1700000100, ".kfx"),
+                MtpEntry("1002", "100", "st-1", "Сухов - (Т-01) - Тьма.apnx", "Сухов - (Т-01) - Тьма.apnx", False, 4_096, 1700000101, ".apnx"),
+                MtpEntry("1003", "100", "st-1", "Сухов - (Т-01) - Тьма.sdr", "Сухов - (Т-01) - Тьма.sdr", True, 0, 1700000102, ".sdr"),
+                MtpEntry("1004", "100", "st-1", "Dune.azw3", "Dune.azw3", False, 900_000, 1700000200, ".azw3"),
+                MtpEntry("1005", "100", "st-1", "notes.txt", "notes.txt", False, 128, 1700000300, ".txt"),
+            ],
+            "1003": [
+                MtpEntry("10031", "1003", "st-1", "progress.yjr", "progress.yjr", False, 2048, 1700000105, ".yjr"),
+            ],
+            "20": [
+                MtpEntry("200", "20", "st-1", "thumbnails", "thumbnails", True),
+            ],
+        }
+
+    def is_available(self):
+        return True, "fake-mtp"
+
+    def list_devices(self):
+        return [self._device_info]
+
+    def open(self, device_id=None):
+        self.opened = True
+        self.closed = False
+        return self._device_info
+
+    def close(self):
+        self.opened = False
+        self.closed = True
+
+    def get_device_info(self):
+        return self._device_info
+
+    def iter_children(self, storage_id, parent_id):
+        return list(self.tree.get(parent_id, []))
+
+    def delete_object(self, object_id, recursive=False, storage_id=None):
+        self.deleted_calls.append((object_id, recursive, storage_id))
+        for pid, items in list(self.tree.items()):
+            self.tree[pid] = [e for e in items if e.object_id != object_id]
+        if recursive:
+            self.tree.pop(object_id, None)
+
+    def download_file(self, object_id, dest_path, progress_cb=None):
+        data = self.payloads.get(object_id, b"FAKE-BOOK-DATA")
+        os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+        with open(dest_path, "wb") as fh:
+            fh.write(data)
+        if progress_cb is not None:
+            progress_cb(len(data), len(data))
+        return os.path.abspath(dest_path)
+
+    def create_folder(self, name, parent_id, storage_id):
+        self._next_id += 1
+        oid = str(self._next_id)
+        entry = MtpEntry(oid, parent_id or "", storage_id, name, name, True)
+        self.tree.setdefault(parent_id, []).append(entry)
+        self.created_folders.append((name, parent_id, storage_id, oid))
+        return oid
+
+
+class TestMtpBrowser(unittest.TestCase):
+    def test_normalization_helpers_handle_nfd_and_double_extensions(self):
+        self.assertEqual(normalize_mtp_path("/documents\\books/"), "documents/books")
+        nfd = unicodedata.normalize("NFD", "Йошкар-Ола — Книга.kepub.epub")
+        nfc = unicodedata.normalize("NFC", "Йошкар-Ола — Книга.kfx")
+        self.assertEqual(normalize_book_match_key(nfd), normalize_book_match_key(nfc))
+        self.assertEqual(_entry_extension("Book.kepub.epub", False), ".kepub.epub")
+        self.assertEqual(_entry_extension("Book.sdr", True), ".sdr")
+        self.assertEqual(_ole_date_to_unix_ts(25569.0), 0)
+
+    def test_list_entries_and_books_groups_sidecars_and_skips_sdr_traversal(self):
+        be = _FakeMtpBackend()
+        with MtpSession(backend=be) as mtp:
+            info = mtp.get_device_info()
+            self.assertEqual(info.display_name, "Kindle Paperwhite 12")
+            self.assertEqual(info.total_free_space, 10 * 1024**3)
+
+            entries = mtp.list_entries("documents", recursive=True)
+            paths = [e.path for e in entries]
+            self.assertIn("documents/books/Сухов - (Т-01) - Тьма.kfx", paths)
+            # Не должны заходить внутрь служебной папки .sdr
+            self.assertNotIn("documents/books/Сухов - (Т-01) - Тьма.sdr/progress.yjr", paths)
+
+            books = mtp.list_books("documents", recursive=True)
+            self.assertEqual(len(books), 3)
+            by_name = {b.entry.name: b for b in books}
+            tma = by_name["Сухов - (Т-01) - Тьма.kfx"]
+            self.assertEqual(len(tma.sidecars), 2)
+            self.assertEqual({s.extension for s in tma.sidecars}, {".apnx", ".sdr"})
+            self.assertEqual(tma.total_size, 1_200_000 + 4_096)
+            self.assertEqual(tma.match_key, normalize_book_match_key("Сухов - (Т-01) - Тьма.fb2.zip"))
+
+        self.assertTrue(be.closed)
+
+    def test_delete_book_removes_main_file_and_sidecars_recursively(self):
+        be = _FakeMtpBackend()
+        with MtpSession(backend=be) as mtp:
+            books = mtp.list_books("documents/books", recursive=False)
+            tma = next(b for b in books if b.entry.name.endswith(".kfx"))
+            deleted = mtp.delete_book(tma, include_sidecars=True)
+            self.assertEqual(set(deleted), {"1001", "1002", "1003"})
+            # Проверяем, что для .sdr-папки передан recursive=True
+            sdr_call = next(c for c in be.deleted_calls if c[0] == "1003")
+            self.assertTrue(sdr_call[1])
+
+    def test_download_file_and_create_folder(self):
+        be = _FakeMtpBackend(payloads={"1004": b"AZW3-BINARY-PAYLOAD"})
+        progress = []
+        with tempfile.TemporaryDirectory() as td:
+            dest = os.path.join(td, "sub", "Dune.azw3")
+            with MtpSession(backend=be) as mtp:
+                saved = mtp.download_file("1004", dest, progress_cb=lambda s, t: progress.append((s, t)))
+                self.assertTrue(os.path.isfile(saved))
+                with open(saved, "rb") as fh:
+                    self.assertEqual(fh.read(), b"AZW3-BINARY-PAYLOAD")
+                new_id = mtp.create_folder("SciFi", parent_path="documents/books")
+                found = mtp.find_entry_by_path("documents/books/SciFi")
+                self.assertIsNotNone(found)
+                self.assertEqual(found.object_id, new_id)
+        self.assertEqual(progress, [(19, 19)])
+
+    def test_missing_path_and_cancellation(self):
+        be = _FakeMtpBackend()
+        cancel = threading.Event()
+        cancel.set()
+        with MtpSession(backend=be) as mtp:
+            with self.assertRaises(MtpPathNotFoundError):
+                mtp.list_entries("nonexistent/folder")
+            with self.assertRaises(MtpCancelledError):
+                mtp.list_entries("documents", cancel_event=cancel)
+
+    def test_session_respects_shared_device_sync_lock_and_releases_on_error(self):
+        be = _FakeMtpBackend()
+        self.assertTrue(DEVICE_SYNC_EXEC_LOCK.acquire(blocking=False))
+        try:
+            with self.assertRaises(MtpDeviceBusyError):
+                with MtpSession(backend=be, lock_timeout=0.02):
+                    pass
+            with self.assertRaises(MtpDeviceBusyError):
+                list_mtp_devices(backend=be, lock_timeout=0.02)
+        finally:
+            DEVICE_SYNC_EXEC_LOCK.release()
+
+        # После исключения внутри контекста блокировка и сессия должны быть освобождены
+        with self.assertRaises(RuntimeError):
+            with MtpSession(backend=be):
+                raise RuntimeError("boom")
+        self.assertTrue(be.closed)
+        self.assertTrue(DEVICE_SYNC_EXEC_LOCK.acquire(blocking=False))
+        DEVICE_SYNC_EXEC_LOCK.release()
+
+    def test_backend_availability_probe_runs_safely_on_host_os(self):
+        ok, desc = is_mtp_backend_available()
+        self.assertIsInstance(ok, bool)
+        self.assertIsInstance(desc, str)
+        self.assertTrue(len(desc) > 0)
+        if sys.platform == "darwin" and os.path.isfile("/opt/homebrew/lib/libmtp.dylib"):
+            self.assertTrue(ok)
+            self.assertIn("libmtp", desc)
+
+    def test_mounted_folder_reader_inspect_and_delete_with_sidecars(self):
+        from core.reader_monitor import (
+            ReaderConnectionInfo,
+            delete_mounted_folder_book,
+            inspect_mounted_folder_reader,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            books_dir = os.path.join(td, "books")
+            os.makedirs(books_dir, exist_ok=True)
+            kfx = os.path.join(books_dir, "Сухов - (Т-01) - Тьма.kfx")
+            apnx = os.path.join(books_dir, "Сухов - (Т-01) - Тьма.apnx")
+            sdr_dir = os.path.join(books_dir, "Сухов - (Т-01) - Тьма.sdr")
+            os.makedirs(sdr_dir, exist_ok=True)
+            with open(kfx, "wb") as fh:
+                fh.write(b"KFXDATA")
+            with open(apnx, "wb") as fh:
+                fh.write(b"APNX")
+            with open(os.path.join(sdr_dir, "meta.yjr"), "wb") as fh:
+                fh.write(b"YJR")
+
+            reader = ReaderConnectionInfo(kind="folder", name="Kindle USB", device_id=td, path=td)
+            dev_info, books = inspect_mounted_folder_reader(reader)
+            self.assertGreater(dev_info.total_capacity, 0)
+            self.assertEqual(len(books), 1)
+            self.assertEqual({s.extension for s in books[0].sidecars}, {".apnx", ".sdr"})
+
+            deleted = delete_mounted_folder_book(books[0], include_sidecars=True)
+            self.assertEqual(len(deleted), 3)
+            self.assertFalse(os.path.exists(kfx))
+            self.assertFalse(os.path.exists(apnx))
+            self.assertFalse(os.path.exists(sdr_dir))
+
+    def test_reader_tab_visibility_and_converter_library_highlights(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+        import fbc_gui
+        from core.reader_monitor import ReaderConnectionInfo
+        from ui.controllers.reader_controller import PAGE_READER_INDEX
+
+        app = QApplication.instance() or QApplication([])
+        win = fbc_gui.MainWindow()
+        try:
+            # По умолчанию без подключённого ридера вкладка «Ридер» скрыта
+            win._on_connected_readers_changed([])
+            btn_reader = win.nav_buttons[PAGE_READER_INDEX]
+            self.assertTrue(btn_reader.isHidden())
+
+            # При подключении ридера вкладка появляется между Библиотекой и Конвертером
+            kindle = ReaderConnectionInfo(kind="mtp", name="Kindle Scribe", device_id="usb:1949:9981:TEST")
+            win._on_connected_readers_changed([kindle])
+            self.assertFalse(btn_reader.isHidden())
+            self.assertIn("Kindle Scribe", btn_reader.toolTip())
+
+            # Имитируем загруженные книги с ридера и проверяем подсветку в Конвертере и Библиотеке
+            win._reader_book_match_keys = {normalize_book_match_key("Сухов - (Т-01) - Тьма.kfx")}
+            win.app_settings["reader_highlight_existing"] = "true"
+            win.app_settings["output_format"] = "kfx"
+
+            conv_item = {
+                "path": "/tmp/tma.fb2",
+                "display_name": "tma.fb2",
+                "meta": {"last": "Сухов", "first": "Алексей", "mid": "", "series": "Тьма", "num": "1", "title": "Тьма"},
+            }
+            self.assertTrue(win.is_converter_book_on_reader(conv_item))
+
+            lib_book = {"author": "Сухов Алексей", "series": "Тьма", "serno": "1", "title": "Тьма"}
+            self.assertTrue(win.is_library_book_on_reader(lib_book))
+
+            # Выключение опции подсветки убирает совпадение
+            win.on_reader_highlight_toggled(False)
+            self.assertFalse(win.is_converter_book_on_reader(conv_item))
+            self.assertFalse(win.is_library_book_on_reader(lib_book))
+
+            # При открытой вкладке «Ридер» отключение кабеля возвращает пользователя в Конвертер и скрывает вкладку
+            win.refresh_reader_books = lambda force=False: None
+            win.switch_page(PAGE_READER_INDEX)
+            self.assertEqual(win.pages.currentIndex(), PAGE_READER_INDEX)
+            win._on_connected_readers_changed([])
+            self.assertTrue(btn_reader.isHidden())
+            self.assertEqual(win.pages.currentIndex(), 0)
+            self.assertEqual(win._reader_book_match_keys, set())
+        finally:
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
+    def test_libmtp_clear_force_reset_on_close_clears_only_matching_device(self):
+        import ctypes
+        from core.mtp_browser import (
+            _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE,
+            _LibMtpBackend,
+            _LibMtpDevice,
+            _LibMtpRawDevice,
+        )
+
+        # Имитируем буфер PTP_USB с полем rawdevice по смещению 0x58 (Kindle Scribe: 0x1949:0x9981)
+        buf = (ctypes.c_ubyte * 0x100)()
+        base_addr = ctypes.addressof(buf)
+        raw = _LibMtpRawDevice.from_address(base_addr + 0x58)
+        raw.device_entry.vendor_id = 0x1949
+        raw.device_entry.product_id = 0x9981
+        raw.device_entry.device_flags = 0x18008106  # DEVICE_FLAGS_ANDROID_BUGS (бит 28 установлен)
+        raw.bus_location = 2
+        raw.devnum = 7
+
+        dev = _LibMtpDevice()
+        dev.usbinfo = base_addr
+        dev_ptr = ctypes.pointer(dev)
+
+        # Чужой VID/PID не должен менять память
+        self.assertFalse(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1111, 0x2222, 2, 7))
+        self.assertEqual(raw.device_entry.device_flags, 0x18008106)
+
+        # Точное совпадение снимает только бит DEVICE_FLAG_FORCE_RESET_ON_CLOSE
+        self.assertTrue(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1949, 0x9981, 2, 7))
+        self.assertEqual(raw.device_entry.device_flags, 0x18008106 & ~_LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE)
+        # Повторный вызов возвращает False (бит уже снят)
+        self.assertFalse(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1949, 0x9981, 2, 7))
+
+
+if __name__ == "__main__":
+    unittest.main()
