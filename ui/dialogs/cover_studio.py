@@ -46,11 +46,6 @@ _PRIMARY_PALETTE_IDS = (
 )
 
 
-def _tr_fallback(key: str, ru_default: str, en_default: str, **kwargs) -> str:
-    """Возвращает перевод из locales/*.json или человекочитаемый фолбэк по текущему языку."""
-    default = ru_default if LOCALE.lang_code == "ru" else en_default
-    val = LOCALE.get(key, default=default, **kwargs)
-    return str(val)
 
 
 def _pil_to_qpixmap(img) -> QPixmap:
@@ -114,9 +109,7 @@ class CoverStudioDialog(QDialog):
         if self._selected_palette_id not in _PRIMARY_PALETTE_IDS:
             self._selected_palette_id = "eink_paper"
 
-        self.setWindowTitle(
-            _tr_fallback("cover_studio.title", "Cover Studio — Создание обложки", "Cover Studio — Create Cover")
-        )
+        self.setWindowTitle(tr("cover_studio.title"))
         self.setObjectName("MainContainer")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setAutoFillBackground(True)
@@ -162,9 +155,7 @@ class CoverStudioDialog(QDialog):
         p_lay.setSpacing(12)
         p_lay.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
 
-        p_hdr = QLabel(
-            _tr_fallback("cover_studio.preview_header", "ПРЕВЬЮ ОБЛОЖКИ", "COVER PREVIEW")
-        )
+        p_hdr = QLabel(tr("cover_studio.preview_header"))
         p_hdr.setObjectName("SectionHeader")
         p_lay.addWidget(p_hdr, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -174,15 +165,13 @@ class CoverStudioDialog(QDialog):
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         p_lay.addWidget(self.preview_label, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        eink_lbl = QLabel(
-            _tr_fallback("cover_studio.eink_sim_label", "Симуляция экрана E Ink", "E Ink Display Simulation")
-        )
+        eink_lbl = QLabel(tr("cover_studio.eink_sim_label"))
         eink_lbl.setObjectName("RowDesc")
         p_lay.addWidget(eink_lbl, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.eink_sim_selector = PillSelector(
             [
-                (_tr_fallback("cover_studio.eink_color", "Цвет", "Color"), "none"),
+                (tr("cover_studio.eink_color"), "none"),
                 ("Carta", "eink_bw"),
                 ("Kaleido 3", "eink_kaleido3"),
                 ("Gallery 3", "eink_gallery3"),
@@ -223,9 +212,7 @@ class CoverStudioDialog(QDialog):
         return scroll
 
     def _build_templates_card(self) -> QFrame:
-        tpl_card, tpl_box = create_section_card(
-            _tr_fallback("cover_studio.section_templates", "Шаблон обложки", "Cover Template")
-        )
+        tpl_card, tpl_box = create_section_card(tr("cover_studio.section_templates"))
         tpl_wrap = QWidget()
         tpl_flow = FlowLayout(tpl_wrap, margin=0, h_spacing=8, v_spacing=8)
         for tpl_id, tpl_info in TEMPLATES.items():
@@ -255,16 +242,8 @@ class CoverStudioDialog(QDialog):
         return tpl_card
 
     def _build_palette_card(self) -> QFrame:
-        pal_card, pal_box = create_section_card(
-            _tr_fallback("cover_studio.section_palette", "Цветовая палитра", "Color Palette")
-        )
-        self.chk_auto_series = QCheckBox(
-            _tr_fallback(
-                "cover_studio.auto_series_color",
-                "Единый цвет для всех книг одной серии",
-                "Consistent color for all books in the same series",
-            )
-        )
+        pal_card, pal_box = create_section_card(tr("cover_studio.section_palette"))
+        self.chk_auto_series = QCheckBox(tr("cover_studio.auto_series_color"))
         self.chk_auto_series.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_auto_series.setChecked(self._spec.palette_id == "auto_series")
         self.chk_auto_series.toggled.connect(self._on_auto_series_toggled)
@@ -288,7 +267,7 @@ class CoverStudioDialog(QDialog):
 
         custom_row = QHBoxLayout()
         custom_row.setSpacing(8)
-        lbl_bg = QLabel(_tr_fallback("cover_studio.custom_bg", "Фон:", "Background:"))
+        lbl_bg = QLabel(tr("cover_studio.custom_bg"))
         lbl_bg.setObjectName("RowDesc")
         self.picker_bg = ColorPickerWidget(
             self,
@@ -298,7 +277,7 @@ class CoverStudioDialog(QDialog):
         )
         self.picker_bg.bind("<<ComboboxSelected>>", self._on_custom_color_changed)
 
-        lbl_acc = QLabel(_tr_fallback("cover_studio.custom_accent", "Акцент:", "Accent:"))
+        lbl_acc = QLabel(tr("cover_studio.custom_accent"))
         lbl_acc.setObjectName("RowDesc")
         self.picker_accent = ColorPickerWidget(
             self,
@@ -308,9 +287,7 @@ class CoverStudioDialog(QDialog):
         )
         self.picker_accent.bind("<<ComboboxSelected>>", self._on_custom_color_changed)
 
-        self.btn_reset_colors = QPushButton(
-            _tr_fallback("cover_studio.btn_reset_colors", "Сброс", "Reset")
-        )
+        self.btn_reset_colors = QPushButton(tr("cover_studio.btn_reset_colors"))
         self.btn_reset_colors.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset_colors.clicked.connect(self._reset_custom_colors)
 
@@ -326,12 +303,10 @@ class CoverStudioDialog(QDialog):
         return pal_card
 
     def _build_typography_card(self) -> QFrame:
-        typo_card, typo_box = create_section_card(
-            _tr_fallback("cover_studio.section_typography", "Типографика и поля", "Typography & Fields")
-        )
+        typo_card, typo_box = create_section_card(tr("cover_studio.section_typography"))
         font_row = QHBoxLayout()
         font_row.setSpacing(10)
-        lbl_font = QLabel(_tr_fallback("cover_studio.font_label", "Шрифт:", "Font:"))
+        lbl_font = QLabel(tr("cover_studio.font_label"))
         lbl_font.setObjectName("RowTitle")
         self.combo_font = FormatComboBox()
         self.combo_font.setMinimumWidth(240)
@@ -346,19 +321,19 @@ class CoverStudioDialog(QDialog):
 
         fields_row = QHBoxLayout()
         fields_row.setSpacing(16)
-        self.chk_author = QCheckBox(_tr_fallback("cover_studio.field_author", "Автор", "Author"))
+        self.chk_author = QCheckBox(tr("cover_studio.field_author"))
         self.chk_author.setChecked(self._spec.show_author)
         self.chk_author.toggled.connect(self._schedule_preview)
 
-        self.chk_series = QCheckBox(_tr_fallback("cover_studio.field_series", "Серия", "Series"))
+        self.chk_series = QCheckBox(tr("cover_studio.field_series"))
         self.chk_series.setChecked(self._spec.show_series)
         self.chk_series.toggled.connect(self._schedule_preview)
 
-        self.chk_num = QCheckBox(_tr_fallback("cover_studio.field_number", "Номер тома", "Volume #"))
+        self.chk_num = QCheckBox(tr("cover_studio.field_number"))
         self.chk_num.setChecked(self._spec.show_series_number)
         self.chk_num.toggled.connect(self._schedule_preview)
 
-        self.chk_genre = QCheckBox(_tr_fallback("cover_studio.field_genre", "Жанр", "Genre"))
+        self.chk_genre = QCheckBox(tr("cover_studio.field_genre"))
         self.chk_genre.setChecked(self._spec.show_genre_badge)
         self.chk_genre.toggled.connect(self._schedule_preview)
 
@@ -369,14 +344,7 @@ class CoverStudioDialog(QDialog):
         typo_box.addLayout(fields_row)
 
         if self._is_batch:
-            batch_hint = QLabel(
-                _tr_fallback(
-                    "cover_studio.batch_hint",
-                    "Пакетный режим ({count} кн.): автор, название, серия и жанр берутся из метаданных каждой книги.",
-                    "Batch mode ({count} books): author, title, series, and genre are taken from each book's metadata.",
-                    count=self._books_count,
-                )
-            )
+            batch_hint = QLabel(tr("cover_studio.batch_hint", count=self._books_count))
             batch_hint.setObjectName("RowDesc")
             batch_hint.setWordWrap(True)
             typo_box.addWidget(batch_hint)
@@ -384,12 +352,10 @@ class CoverStudioDialog(QDialog):
         else:
             sub_row = QHBoxLayout()
             sub_row.setSpacing(10)
-            lbl_sub = QLabel(_tr_fallback("cover_studio.subtitle_label", "Подзаголовок:", "Subtitle:"))
+            lbl_sub = QLabel(tr("cover_studio.subtitle_label"))
             lbl_sub.setObjectName("RowDesc")
             self.edit_subtitle = QLineEdit(self._spec.custom_subtitle or self._meta.subtitle)
-            self.edit_subtitle.setPlaceholderText(
-                _tr_fallback("cover_studio.subtitle_placeholder", "Необязательно (например, год издания)", "Optional (e.g., edition year)")
-            )
+            self.edit_subtitle.setPlaceholderText(tr("cover_studio.subtitle_placeholder"))
             self.edit_subtitle.textChanged.connect(self._schedule_preview)
             sub_row.addWidget(lbl_sub)
             sub_row.addWidget(self.edit_subtitle, 1)
@@ -407,13 +373,7 @@ class CoverStudioDialog(QDialog):
         footer.addWidget(btn_cancel)
 
         if self._is_batch:
-            self.btn_apply_missing = QPushButton(
-                _tr_fallback(
-                    "cover_studio.btn_apply_missing",
-                    "Только для книг без обложки",
-                    "Missing Covers Only",
-                )
-            )
+            self.btn_apply_missing = QPushButton(tr("cover_studio.btn_apply_missing"))
             self.btn_apply_missing.setObjectName("SecondaryButton")
             self.btn_apply_missing.setProperty("variant", "secondary")
             self.btn_apply_missing.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -421,14 +381,9 @@ class CoverStudioDialog(QDialog):
             footer.addWidget(self.btn_apply_missing)
 
         self.btn_apply = QPushButton(
-            _tr_fallback(
-                "cover_studio.btn_apply_batch",
-                "Применить ко всем ({count})",
-                "Apply to All ({count})",
-                count=self._books_count,
-            )
+            tr("cover_studio.btn_apply_batch", count=self._books_count)
             if self._is_batch
-            else _tr_fallback("cover_studio.btn_apply", "Применить обложку", "Apply Cover")
+            else tr("cover_studio.btn_apply")
         )
         self.btn_apply.setObjectName("AccentButton")
         self.btn_apply.setProperty("variant", "primary")
@@ -658,11 +613,6 @@ def apply_cover_studio_to_books(
     if not changes:
         return 0
 
-    label = undo_text or _tr_fallback(
-        "converter.undo_cover_studio",
-        "Создать обложки ({count})",
-        "Generate covers ({count})",
-        count=len(changes),
-    )
+    label = undo_text or tr("converter.undo_cover_studio", count=len(changes))
     target.undo_stack.push(UpdateBooksCommand(target, changes, label))
     return len(changes)

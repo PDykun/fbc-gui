@@ -30,9 +30,7 @@ from ui.dialogs.common import create_segmented_tabs, show_themed_message
 from ui.theme import FormatComboBox, PillSelector
 
 
-def _tr_fb(key, ru_default, en_default):
-    default = ru_default if LOCALE.lang_code == "ru" else en_default
-    return str(LOCALE.get(key, default=default))
+
 
 
 class WatchFolderRuleDialog(QDialog):
@@ -69,8 +67,8 @@ class WatchFolderRuleDialog(QDialog):
         root.setSpacing(14)
 
         self.tabs = create_segmented_tabs(self)
-        self.tabs.addTab(self._build_general_tab(), _tr_fb("watch.tab_general", "Основные", "General"))
-        self.tabs.addTab(self._build_prep_tab(), _tr_fb("watch.tab_preparation", "Подготовка книг", "Book Preparation"))
+        self.tabs.addTab(self._build_general_tab(), tr("watch.tab_general"))
+        self.tabs.addTab(self._build_prep_tab(), tr("watch.tab_preparation"))
 
         root.addWidget(self.tabs, 1)
         root.addLayout(self._build_footer_row())
@@ -200,9 +198,7 @@ class WatchFolderRuleDialog(QDialog):
         pc_lay.setContentsMargins(18, 16, 18, 16)
         pc_lay.setSpacing(12)
 
-        prep_hdr = QLabel(
-            _tr_fb("watch.sec_book_prep", "ПОДГОТОВКА КНИГ ПЕРЕД КОНВЕРТАЦИЕЙ", "BOOK PREPARATION BEFORE CONVERSION")
-        )
+        prep_hdr = QLabel(tr("watch.sec_book_prep"))
         prep_hdr.setObjectName("SectionHeader")
         pc_lay.addWidget(prep_hdr)
 
@@ -210,36 +206,27 @@ class WatchFolderRuleDialog(QDialog):
         prep_form.setSpacing(10)
         prep_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        self.auto_repair_chk = QCheckBox(
-            _tr_fb(
-                "watch.chk_auto_repair",
-                "Исправлять повреждённые FB2 и битые иллюстрации перед конвертацией",
-                "Repair malformed FB2 XML and broken images before conversion",
-            )
-        )
+        self.auto_repair_chk = QCheckBox(tr("watch.chk_auto_repair"))
         self.auto_repair_chk.setCursor(Qt.CursorShape.PointingHandCursor)
         prep_form.addRow("", self.auto_repair_chk)
 
         self.enrich_mode_combo = FormatComboBox()
-        self.enrich_mode_combo.addItem(_tr_fb("watch.enrich_off", "Выключено", "Off"), "off")
-        self.enrich_mode_combo.addItem(_tr_fb("watch.enrich_cover_only", "Только недостающая обложка", "Missing cover only"), "cover_only")
-        self.enrich_mode_combo.addItem(_tr_fb("watch.enrich_empty_only", "Пустые поля и обложка", "Empty fields & cover"), "empty_only")
+        self.enrich_mode_combo.addItem(tr("watch.enrich_off"), "off")
+        self.enrich_mode_combo.addItem(tr("watch.enrich_cover_only"), "cover_only")
+        self.enrich_mode_combo.addItem(tr("watch.enrich_empty_only"), "empty_only")
         self.enrich_mode_combo.currentIndexChanged.connect(self._update_prep_fields)
-        prep_form.addRow(
-            _tr_fb("watch.lbl_auto_enrich", "Автопоиск в сети:", "Online auto-lookup:"),
-            self.enrich_mode_combo,
-        )
+        prep_form.addRow(tr("watch.lbl_auto_enrich"), self.enrich_mode_combo)
 
         self.conf_selector = PillSelector(
             [
-                (_tr_fb("watch.conf_strict", "Строгая", "Strict"), "strict"),
-                (_tr_fb("watch.conf_balanced", "Сбалансированная", "Balanced"), "balanced"),
-                (_tr_fb("watch.conf_relaxed", "Мягкая", "Relaxed"), "relaxed"),
+                (tr("watch.conf_strict"), "strict"),
+                (tr("watch.conf_balanced"), "balanced"),
+                (tr("watch.conf_relaxed"), "relaxed"),
             ],
             default="balanced",
             segmented=True,
         )
-        self.lbl_conf = QLabel(_tr_fb("watch.lbl_confidence", "Точность совпадения:", "Match accuracy:"))
+        self.lbl_conf = QLabel(tr("watch.lbl_confidence"))
         prep_form.addRow(self.lbl_conf, self.conf_selector)
 
         prov_row = QWidget()
@@ -252,17 +239,11 @@ class WatchFolderRuleDialog(QDialog):
             self._provider_checks[pid] = chk
             prov_lay.addWidget(chk)
         prov_lay.addStretch(1)
-        self.lbl_providers = QLabel(_tr_fb("watch.lbl_providers", "Источники:", "Sources:"))
+        self.lbl_providers = QLabel(tr("watch.lbl_providers"))
         self.prov_row = prov_row
         prep_form.addRow(self.lbl_providers, prov_row)
 
-        self.fallback_cover_chk = QCheckBox(
-            _tr_fb(
-                "watch.chk_fallback_cover",
-                "Создавать обложку в Cover Studio, если она не найдена",
-                "Generate a cover in Cover Studio if still missing",
-            )
-        )
+        self.fallback_cover_chk = QCheckBox(tr("watch.chk_fallback_cover"))
         self.fallback_cover_chk.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fallback_cover_chk.toggled.connect(self._update_prep_fields)
         prep_form.addRow("", self.fallback_cover_chk)
@@ -272,38 +253,20 @@ class WatchFolderRuleDialog(QDialog):
         for tid, info in COVER_TEMPLATES.items():
             self.fallback_tpl_combo.addItem(info["name_ru"] if is_ru else info["name_en"], tid)
         self.fallback_tpl_combo.activated.connect(self._on_fallback_template_activated)
-        self.lbl_fallback_tpl = QLabel(_tr_fb("watch.lbl_fallback_template", "Стиль обложки:", "Cover style:"))
+        self.lbl_fallback_tpl = QLabel(tr("watch.lbl_fallback_template"))
         prep_form.addRow(self.lbl_fallback_tpl, self.fallback_tpl_combo)
 
-        self.fallback_series_color_chk = QCheckBox(
-            _tr_fb(
-                "watch.chk_fallback_series_color",
-                "Единый цвет обложки для всех книг одной серии",
-                "Consistent cover color for all books in the same series",
-            )
-        )
+        self.fallback_series_color_chk = QCheckBox(tr("watch.chk_fallback_series_color"))
         self.fallback_series_color_chk.setCursor(Qt.CursorShape.PointingHandCursor)
         prep_form.addRow("", self.fallback_series_color_chk)
 
-        self.write_back_chk = QCheckBox(
-            _tr_fb(
-                "watch.chk_write_back",
-                "Сохранять исправления и обложку обратно в исходный файл",
-                "Write repairs and cover back to the source file",
-            )
-        )
+        self.write_back_chk = QCheckBox(tr("watch.chk_write_back"))
         self.write_back_chk.setCursor(Qt.CursorShape.PointingHandCursor)
         prep_form.addRow("", self.write_back_chk)
 
         pc_lay.addLayout(prep_form)
 
-        prep_hint = QLabel(
-            _tr_fb(
-                "watch.hint_prep",
-                "По умолчанию исходный файл не изменяется — исправления, найденные метаданные и обложка применяются только к временной копии перед конвертацией.",
-                "By default, source files are never modified — repairs, fetched metadata, and generated covers are applied only to a temporary copy before conversion.",
-            )
-        )
+        prep_hint = QLabel(tr("watch.hint_prep"))
         prep_hint.setObjectName("RowDesc")
         prep_hint.setWordWrap(True)
         pc_lay.addWidget(prep_hint)

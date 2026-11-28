@@ -70,6 +70,7 @@ from core.s2k_manager import DEVICE_SYNC_EXEC_LOCK
 WATCH_STATE_FILENAME = "watch_state.json"
 WATCH_RETRY_BASE_SEC = 30.0
 WATCH_RETRY_MAX_SEC = 600.0
+WATCH_DEVICE_SYNC_TIMEOUT_SEC = 600.0
 
 
 def normalize_watch_rule(raw):
@@ -539,7 +540,12 @@ class WatchJobWorker(QThread):
                     ignore_device_removals=ignore_rem,
                     config_path=tmp_cfg_path,
                 )
-                _run_cancellable_process(cmd, cwd=work_dir, cancel_event=self._cancel_event)
+                _run_cancellable_process(
+                    cmd,
+                    cwd=work_dir,
+                    cancel_event=self._cancel_event,
+                    timeout_sec=WATCH_DEVICE_SYNC_TIMEOUT_SEC,
+                )
             finally:
                 if tmp_cfg_path and os.path.exists(tmp_cfg_path):
                     try:

@@ -1,4 +1,4 @@
-# FBC GUI v2.14 (build 155)
+# FBC GUI v2.14 (build 156)
 
 ## Русская версия
 
@@ -11,8 +11,8 @@
 
 *_Исправления ошибок и техническое обслуживание_*
 - *Реализован кроссплатформенный модуль `core/mtp_browser.py` без новых внешних зависимостей: прямой `ctypes`-биндинг к `libmtp` на macOS (`LIBMTP_Get_Children` + `LIBMTP_Get_Filemetadata`, совместимый с Kindle Scribe без сброса MTP) и чистый `ctypes` COM поверх Windows Portable Devices (WPD) для Windows x64 и ARM64, синхронизированный с `sync2kindle` через общую блокировку.*
-- *Устранены критические и высокоприоритетные замечания аудита: исправлены индексы COM vtable в Windows WPD (`IPortableDeviceValues`, `IPortableDevice::Close`, `IPortableDeviceResources::GetStream`), ограничено чтение структуры `PTP_USB` в `libmtp` точным смещением `0x58`, кэш read-only SQLite-соединений Библиотеки INPX переведён на потокобезопасную модель, добавлена отмена операций удаления/скачивания на вкладке «Ридер» и сохранение её фильтра при смене языка интерфейса.*
-- *Набор юнит-тестов расширен до 283 тестов (добавлены регрессионные тесты WPD COM vtable, `libmtp` и потокобезопасности SQLite INPX).*
+- *Устранены замечания комплексного аудита кода: исправлены индексы COM vtable в Windows WPD и смещение `PTP_USB` в `libmtp`; кэш read-only SQLite-соединений Библиотеки INPX сделан потокобезопасным, исправлена фильтрация по буквам «Е/Ё» и «#», а тяжёлые запросы Библиотеки вынесены в фоновый поток; добавлены отмена операций и учёт транслитерации имён файлов на вкладке «Ридер»; вывод `faulthandler` вынесен в отдельный файл `fbc_gui_crash.log` для исключения конфликта ротации логов на Windows; добавлен таймаут для `sync2kindle` в Watch Folder, атомарная запись временного CSS и очистка 10 неиспользуемых ключей локализации с удалением устаревших фолбэков перевода.*
+- *Набор юнит-тестов расширен до 288 тестов (добавлены регрессионные тесты WPD COM vtable, `libmtp`, `WM_DEVICECHANGE`, потокобезопасности и фильтрации «Е/Ё»/`#` в INPX, транслитерации подсветки ридера, `fbc_gui_crash.log` и таймаута внешних процессов).*
 
 ---
 
@@ -27,5 +27,5 @@
 
 *_Bug Fixes & Maintenance_*
 - *Added cross-platform `core/mtp_browser.py` with zero new Python dependencies: direct `ctypes` binding to `libmtp` on macOS (`LIBMTP_Get_Children` + `LIBMTP_Get_Filemetadata`, compatible with Kindle Scribe without dropping MTP) and pure `ctypes` COM over Windows Portable Devices (WPD) for Windows x64 & ARM64, coordinated with `sync2kindle` via a shared execution lock.*
-- *Resolved all Critical and High audit findings: fixed Windows WPD COM vtable indices (`IPortableDeviceValues`, `IPortableDevice::Close`, `IPortableDeviceResources::GetStream`), restricted `libmtp` `PTP_USB` flag clearing to the verified `0x58` offset, made INPX SQLite read-only connection caching thread-safe, added cancellation and re-entrancy guards for Reader delete/download operations, and preserved Reader tab scope/search state across language switches.*
-- *Expanded the unit test suite to 283 passing tests (adding regression tests for WPD COM vtable slots, `libmtp` reset-flag clearing, and cross-thread INPX SQLite access).*
+- *Resolved all audit findings: fixed Windows WPD COM vtable indices and `libmtp` `PTP_USB` offset handling; made INPX SQLite read-only connection caching thread-safe, fixed Cyrillic `Е/Ё` and `#` prefix filtering, and offloaded heavy INPX Library queries to background workers; added cancellation, re-entrancy guards, and transliterated filename matching on the Reader tab; moved `faulthandler` crash dumps to a dedicated `fbc_gui_crash.log` file to avoid Windows log-rotation lock conflicts; added a process timeout for Watch Folder device sync, atomic temp CSS writes, and cleaned up 10 unused locale keys plus legacy translation fallback helpers.*
+- *Expanded the unit test suite to 288 passing tests (adding regression tests for WPD COM vtable slots, `libmtp` reset-flag clearing, Windows `WM_DEVICECHANGE`, INPX thread safety and `Е/Ё`/`#` filtering, transliterated on-reader matching, `fbc_gui_crash.log`, and subprocess timeouts).*

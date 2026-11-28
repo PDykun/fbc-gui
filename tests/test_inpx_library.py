@@ -380,5 +380,34 @@ class TestInpxLibrary(unittest.TestCase):
                 self.assertEqual(close_err, [])
 
 
+    def test_prefix_range_clause_handles_cyrillic_yo_and_hash_boundaries(self):
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "yo.inpx")
+            db_path = os.path.join(td, "yo.sqlite")
+            rows = [
+                _make_default_inp_row("Есенин,Сергей,:", "poetry:", "Стихи", "", "", "1"),
+                _make_default_inp_row("Ёлкин,Иван,:", "prose:", "Рассказы", "", "", "2"),
+                _make_default_inp_row("Zebra,Author,:", "prose:", "ZBook", "", "", "3"),
+                _make_default_inp_row("42,Author,:", "prose:", "NumBook", "", "", "4"),
+                _make_default_inp_row("—Аноним,:", "prose:", "DashBook", "", "", "5"),
+            ]
+            _build_inpx(inpx_path, {"fb2-01.inp": rows})
+
+            with InpxLibraryIndex(db_path) as idx:
+                idx.build_index(inpx_path)
+
+                # Буква «Е» должна включать и «Е», и «Ё»
+                authors_e = [a["name"] for a in idx.list_authors(prefix="Е")]
+                self.assertIn("Есенин Сергей", authors_e)
+                self.assertIn("Ёлкин Иван", authors_e)
+
+                # Фильтр «#» должен включать цифры и спецсимволы, но исключать «Ё» и слова на «Z»
+                authors_hash = [a["name"] for a in idx.list_authors(prefix="#")]
+                self.assertIn("42 Author", authors_hash)
+                self.assertIn("—Аноним", authors_hash)
+                self.assertNotIn("Ёлкин Иван", authors_hash)
+                self.assertNotIn("Zebra Author", authors_hash)
+
+
 if __name__ == "__main__":
     unittest.main()

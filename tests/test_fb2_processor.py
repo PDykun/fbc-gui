@@ -1496,5 +1496,18 @@ class TestFb2Processor(unittest.TestCase):
         self.assertTrue(stub.stderr.closed)
 
 
+    def test_cancellable_process_enforces_timeout_sec(self):
+        import subprocess
+
+        t0 = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            _run_cancellable_process(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                cwd=tempfile.gettempdir(),
+                timeout_sec=0.25,
+            )
+        self.assertLess(time.monotonic() - t0, 3.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -378,5 +378,50 @@ class TestMtpBrowser(unittest.TestCase):
             self.assertNotIn((200, 9), calls)
 
 
+    def test_windows_native_event_triggers_debounced_scan_on_device_change(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import ctypes
+        from unittest.mock import patch
+        from PyQt6.QtWidgets import QApplication
+        import core.reader_monitor as rm
+
+        app = QApplication.instance() or QApplication([])
+        monitor = rm.ReaderDeviceMonitor(detector=lambda: [])
+        triggered = []
+        monitor._schedule_debounced_scan = lambda: triggered.append(True)
+
+        class _MSG(ctypes.Structure):
+            _fields_ = [
+                ("hwnd", ctypes.c_void_p),
+                ("message", ctypes.c_uint),
+                ("wParam", ctypes.c_size_t),
+                ("lParam", ctypes.c_ssize_t),
+            ]
+
+        with patch.object(rm.sys, "platform", "win32"):
+            for wp in (rm.DBT_DEVICEARRIVAL, rm.DBT_DEVICEREMOVECOMPLETE, rm.DBT_DEVNODES_CHANGED):
+                msg = _MSG(None, rm.WM_DEVICECHANGE, wp, 0)
+                self.assertFalse(monitor.handle_windows_native_event(b"windows_generic_MSG", ctypes.addressof(msg)))
+            self.assertEqual(len(triggered), 3)
+
+            # Посторонние сообщения, wParam и event_type должны игнорироваться
+            msg_other_wp = _MSG(None, rm.WM_DEVICECHANGE, 0x0018, 0)
+            monitor.handle_windows_native_event(b"windows_generic_MSG", ctypes.addressof(msg_other_wp))
+            msg_other_id = _MSG(None, 0x0001, rm.DBT_DEVICEARRIVAL, 0)
+            monitor.handle_windows_native_event(b"windows_generic_MSG", ctypes.addressof(msg_other_id))
+            monitor.handle_windows_native_event(b"xcb_generic_event_t", ctypes.addressof(msg))
+            self.assertEqual(len(triggered), 3)
+        monitor.stop()
+        app.processEvents()
+
+    def test_reader_highlight_matches_transliterated_filenames_when_enabled(self):
+        from ui.controllers.reader_controller import _matches_reader_keys
+
+        keys = {normalize_book_match_key("Sukhov - (T-01) - Tma.kfx")}
+        cyrillic_target = "Сухов - (Т-01) - Тьма.kfx"
+        self.assertFalse(_matches_reader_keys(cyrillic_target, keys, transliterate=False))
+        self.assertTrue(_matches_reader_keys(cyrillic_target, keys, transliterate=True))
+
+
 if __name__ == "__main__":
     unittest.main()

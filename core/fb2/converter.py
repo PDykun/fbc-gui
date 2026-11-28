@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 
 from core.fb2.common import (
@@ -126,12 +127,18 @@ def patch_epub_title_classes(epub_path, style_params, meta=None):
         return False
 
 
-def _run_cancellable_process(cmd, cwd, cancel_event=None, on_output_line=None):
-    """Запускает внешний процесс через Popen и немедленно завершает его при срабатывании cancel_event."""
+def _run_cancellable_process(cmd, cwd, cancel_event=None, on_output_line=None, timeout_sec=None):
+    """Запускает внешний процесс через Popen и немедленно завершает его при отмене или превышении timeout_sec."""
     import threading
 
     if cancel_event is not None and cancel_event.is_set():
         raise ConversionCancelledError("Conversion cancelled")
+
+    deadline = None
+    if timeout_sec is not None:
+        timeout_val = float(timeout_sec)
+        if timeout_val > 0:
+            deadline = time.monotonic() + timeout_val
 
     popen_kwargs = {
         "cwd": cwd,
@@ -180,11 +187,22 @@ def _run_cancellable_process(cmd, cwd, cancel_event=None, on_output_line=None):
                         except subprocess.TimeoutExpired:
                             logger.warning("Процесс %s не завершился после kill() за 2.0 с", cmd[0] if cmd else "subprocess")
                     raise ConversionCancelledError("Conversion cancelled")
+                if deadline is not None and time.monotonic() >= deadline:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        try:
+                            proc.wait(timeout=2.0)
+                        except subprocess.TimeoutExpired:
+                            logger.warning("Процесс %s не завершился после kill() за 2.0 с", cmd[0] if cmd else "subprocess")
+                    raise subprocess.TimeoutExpired(cmd, timeout_sec, output="".join(out_lines), stderr="".join(err_lines))
                 try:
                     proc.wait(timeout=0.1)
                 except subprocess.TimeoutExpired:
                     continue
-        except ConversionCancelledError:
+        except (ConversionCancelledError, subprocess.TimeoutExpired):
             raise
         except Exception:
             if proc.poll() is None:
@@ -219,12 +237,24 @@ def _run_cancellable_process(cmd, cwd, cancel_event=None, on_output_line=None):
                         except subprocess.TimeoutExpired:
                             logger.warning("Процесс %s не завершился после kill() за 2.0 с", cmd[0] if cmd else "subprocess")
                     raise ConversionCancelledError("Conversion cancelled")
+                if deadline is not None and time.monotonic() >= deadline:
+                    proc.terminate()
+                    out_t = err_t = ""
+                    try:
+                        out_t, err_t = proc.communicate(timeout=1.5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        try:
+                            out_t, err_t = proc.communicate(timeout=2.0)
+                        except subprocess.TimeoutExpired:
+                            logger.warning("Процесс %s не завершился после kill() за 2.0 с", cmd[0] if cmd else "subprocess")
+                    raise subprocess.TimeoutExpired(cmd, timeout_sec, output=out_t, stderr=err_t)
                 try:
                     stdout, stderr = proc.communicate(timeout=0.1)
                     break
                 except subprocess.TimeoutExpired:
                     continue
-        except ConversionCancelledError:
+        except (ConversionCancelledError, subprocess.TimeoutExpired):
             raise
         except Exception:
             if proc.poll() is None:
@@ -306,13 +336,13 @@ def _attach_stylesheet_file(base_dir, fbc_config, tmp_work_dir):
 
     dst_css = os.path.join(tmp_work_dir, "ebook_styles.css")
     try:
+        from core.config import atomic_write_text
         from core.css_preview import ensure_kfx_dropcap_css
 
         with open(src_css, "r", encoding="utf-8") as fh:
             raw_css = fh.read()
         patched_css = ensure_kfx_dropcap_css(raw_css)
-        with open(dst_css, "w", encoding="utf-8") as fh:
-            fh.write(patched_css)
+        atomic_write_text(dst_css, patched_css)
     except Exception:
         shutil.copy2(src_css, dst_css)
     return dst_css

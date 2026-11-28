@@ -246,14 +246,25 @@ def _uninstall_debug_hooks():
         _QT_HANDLER_INSTALLED = False
 
 
+_CRASH_LOG_FILENAME = "fbc_gui_crash.log"
+
+
+def get_crash_log_file_path():
+    """Возвращает путь к отдельному файлу аварийного дампа faulthandler (без конфликта ротации с fbc_gui.log)."""
+    if not _LOG_FILE_PATH:
+        return ""
+    return os.path.join(os.path.dirname(os.path.abspath(_LOG_FILE_PATH)), _CRASH_LOG_FILENAME)
+
+
 def _enable_faulthandler():
     global _FAULTHANDLER_FILE
-    if _is_file_log_disabled() or not _LOG_FILE_PATH:
+    crash_log_path = get_crash_log_file_path()
+    if _is_file_log_disabled() or not crash_log_path:
         return
     if _FAULTHANDLER_FILE is not None:
         return
     try:
-        fh = open(_LOG_FILE_PATH, "a", encoding="utf-8", buffering=1)
+        fh = open(crash_log_path, "a", encoding="utf-8", buffering=1)
         faulthandler.enable(file=fh, all_threads=True)
         _FAULTHANDLER_FILE = fh
     except Exception as e:

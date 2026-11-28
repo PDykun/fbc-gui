@@ -88,6 +88,25 @@ class TestDebugLogging(unittest.TestCase):
                 json.dump({"debug_logging": "false"}, f)
             self.assertFalse(fbc_gui._read_startup_debug_flag(sp))
 
+    def test_faulthandler_uses_dedicated_crash_log_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            main_log = os.path.join(tmp, "fbc_gui.log")
+            expected_crash = os.path.join(tmp, "fbc_gui_crash.log")
+            orig_log_path = log_mod._LOG_FILE_PATH
+            try:
+                log_mod._LOG_FILE_PATH = main_log
+                self.assertEqual(log_mod.get_crash_log_file_path(), expected_crash)
+                with patch.dict(os.environ, {"FBC_GUI_DISABLE_FILE_LOG": "0"}):
+                    log_mod._enable_faulthandler()
+                    self.assertIsNotNone(log_mod._FAULTHANDLER_FILE)
+                    self.assertEqual(os.path.abspath(log_mod._FAULTHANDLER_FILE.name), os.path.abspath(expected_crash))
+                    self.assertTrue(os.path.isfile(expected_crash))
+                    log_mod._disable_faulthandler()
+                    self.assertIsNone(log_mod._FAULTHANDLER_FILE)
+            finally:
+                log_mod._disable_faulthandler()
+                log_mod._LOG_FILE_PATH = orig_log_path
+
 
 if __name__ == "__main__":
     unittest.main()

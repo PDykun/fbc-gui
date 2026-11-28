@@ -58,6 +58,38 @@ def _format_ts(ts: int | None) -> str:
         return "—"
 
 
+_CYR_TRANSLIT_PRIMARY = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+    "ж": "zh", "з": "z", "и": "i", "й": "i", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "iu", "я": "ia",
+    "є": "ye", "і": "i", "ї": "yi", "ґ": "g",
+})
+_CYR_TRANSLIT_ALT = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    "є": "ye", "і": "i", "ї": "yi", "ґ": "g",
+})
+
+
+def _matches_reader_keys(name: str, keys: set[str], transliterate: bool = False) -> bool:
+    if not name or not keys:
+        return False
+    if normalize_book_match_key(name) in keys:
+        return True
+    if transliterate:
+        low = str(name).lower()
+        for table in (_CYR_TRANSLIT_PRIMARY, _CYR_TRANSLIT_ALT):
+            tr_name = low.translate(table)
+            if tr_name != low and normalize_book_match_key(tr_name) in keys:
+                return True
+    return False
+
+
 class _NumericTableItem(QTableWidgetItem):
     """Ячейка таблицы с числовой сортировкой по UserRole."""
 
@@ -111,18 +143,22 @@ class ReaderController:
             return set()
         return set(getattr(self, "_reader_book_match_keys", set()) or ())
 
+    def _is_transliterate_enabled(self) -> bool:
+        return str(self.app_settings.get("file_name_transliterate", "false")).strip().lower() == "true"
+
     def is_converter_book_on_reader(self, data: dict) -> bool:
         """Возвращает True, если книга из очереди Конвертера уже присутствует на ридере."""
         keys = getattr(self, "_reader_book_match_keys", None)
         if not keys or not self.is_reader_highlight_enabled() or not isinstance(data, dict):
             return False
+        translit = self._is_transliterate_enabled()
         meta = data.get("meta")
         if isinstance(meta, dict):
             target_name = self.simulate_fbc_target(meta)
-            if target_name and normalize_book_match_key(target_name) in keys:
+            if _matches_reader_keys(target_name, keys, transliterate=translit):
                 return True
         disp = data.get("display_name") or os.path.basename(str(data.get("path") or ""))
-        if disp and normalize_book_match_key(disp) in keys:
+        if _matches_reader_keys(disp, keys, transliterate=translit):
             return True
         return False
 
@@ -131,6 +167,7 @@ class ReaderController:
         keys = getattr(self, "_reader_book_match_keys", None)
         if not keys or not self.is_reader_highlight_enabled() or not isinstance(book_row, dict):
             return False
+        translit = self._is_transliterate_enabled()
         author_raw = str(book_row.get("author") or "").split(",")[0].strip()
         parts = author_raw.split()
         meta = {
@@ -147,10 +184,10 @@ class ReaderController:
             self.app_settings.get("filename_mode", "default"),
             self.app_settings.get("filename_tokens"),
         )
-        if target_name and normalize_book_match_key(target_name) in keys:
+        if _matches_reader_keys(target_name, keys, transliterate=translit):
             return True
         title = meta["title"]
-        if title and normalize_book_match_key(title) in keys:
+        if _matches_reader_keys(title, keys, transliterate=translit):
             return True
         return False
 

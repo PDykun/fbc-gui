@@ -328,45 +328,55 @@ class LibraryController:
             self.lib_book_cover.setPixmap(QPixmap())
             self.lib_book_cover.setText(tr("library.cover_placeholder"))
 
-    def _reload_library_left_list(self):
+    def _run_library_bg_query(self, req_attr, task_fn, on_done):
+        """Выполняет потенциально тяжёлый SQLite-запрос в BackgroundTaskWorker с защитой от устаревших ответов."""
+        req_id = getattr(self, req_attr, 0) + 1
+        setattr(self, req_attr, req_id)
+        workers = getattr(self, "_lib_query_workers", None)
+        if workers is None:
+            workers = set()
+            self._lib_query_workers = workers
+
+        parent = self if isinstance(self, QObject) else None
+        worker = BackgroundTaskWorker(task_fn, parent=parent)
+        workers.add(worker)
+
+        def _handle(res, err, rid=req_id):
+            if getattr(self, "_closing", False) or rid != getattr(self, req_attr, 0):
+                return
+            on_done(res, err)
+
+        def _cleanup(w=worker):
+            try:
+                self._lib_query_workers.discard(w)
+            except Exception:
+                pass
+            try:
+                w.deleteLater()
+            except RuntimeError:
+                pass
+
+        worker.finished_task.connect(_handle)
+        worker.finished.connect(_cleanup)
+        worker.start()
+
+    def _apply_library_left_rows(self, mode, rows, filter_txt):
         if not hasattr(self, "lib_entity_list"):
             return
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
-        if not inpx_path or not os.path.isfile(self._get_library_db_path()):
-            self._clear_library_views()
-            return
-
-        mode = self._get_library_mode()
-        if mode == "search":
-            return
-
-        lang, hide_del = self._get_library_lang_and_del()
-        filter_txt = self.lib_left_filter_edit.text().strip() if hasattr(self, "lib_left_filter_edit") else ""
-        prefix = getattr(self, "_lib_alpha_prefix", "*")
-        if filter_txt:
-            # Когда пользователь явно ввёл текст в «Фильтр», ищем по всей базе независимо от выбранной буквы
-            prefix_eff = "*"
-        else:
-            prefix_eff = prefix
-
-        index = self._get_library_index()
         self.lib_entity_list.blockSignals(True)
         try:
             self.lib_entity_list.clear()
             if mode == "authors":
-                rows = index.list_authors(prefix=prefix_eff, filter_text=filter_txt, lang=lang, hide_deleted=hide_del)
                 for row in rows:
                     it = QListWidgetItem(f"{row['name']} ({row['count']})")
                     it.setData(_ROLE_ENTITY, ("author", row["id"], row["name"]))
                     self.lib_entity_list.addItem(it)
             elif mode == "series":
-                rows = index.list_series(prefix=prefix_eff, filter_text=filter_txt, lang=lang, hide_deleted=hide_del)
                 for row in rows:
                     it = QListWidgetItem(f"{row['name']} ({row['count']})")
                     it.setData(_ROLE_ENTITY, ("series", row["name"], row["name"]))
                     self.lib_entity_list.addItem(it)
             elif mode == "genres":
-                rows = index.list_genres(lang=lang, hide_deleted=hide_del)
                 flt_low = filter_txt.lower()
                 items_named = []
                 for row in rows:
@@ -390,6 +400,51 @@ class LibraryController:
             if hasattr(self, "lbl_lib_results_info"):
                 self.lbl_lib_results_info.setText(tr("library.results_count", total=0))
 
+    def _reload_library_left_list(self):
+        if not hasattr(self, "lib_entity_list"):
+            return
+        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        if not inpx_path or not os.path.isfile(self._get_library_db_path()):
+            self._clear_library_views()
+            return
+
+        mode = self._get_library_mode()
+        if mode == "search":
+            return
+
+        lang, hide_del = self._get_library_lang_and_del()
+        filter_txt = self.lib_left_filter_edit.text().strip() if hasattr(self, "lib_left_filter_edit") else ""
+        prefix = getattr(self, "_lib_alpha_prefix", "*")
+        prefix_eff = "*" if filter_txt else prefix
+        index = self._get_library_index()
+
+        def _fetch():
+            if mode == "authors":
+                return index.list_authors(prefix=prefix_eff, filter_text=filter_txt, lang=lang, hide_deleted=hide_del)
+            if mode == "series":
+                return index.list_series(prefix=prefix_eff, filter_text=filter_txt, lang=lang, hide_deleted=hide_del)
+            if mode == "genres":
+                return index.list_genres(lang=lang, hide_deleted=hide_del)
+            return []
+
+        # Быстрый путь (lang == "all"): чтение предвычисленных сводных таблиц (< 2 мс)
+        if not lang or lang == "all":
+            self._lib_left_req_id = getattr(self, "_lib_left_req_id", 0) + 1
+            self._apply_library_left_rows(mode, _fetch(), filter_txt)
+            return
+
+        # Путь с фильтром по языку: выполняем JOIN в фоне, чтобы не блокировать UI
+        if hasattr(self, "lbl_lib_results_info"):
+            self.lbl_lib_results_info.setText(tr("library.details_loading"))
+
+        def _on_done(rows, err):
+            if err is not None:
+                logger.error("Ошибка загрузки списка библиотеки: %s", err)
+                return
+            self._apply_library_left_rows(mode, rows or [], filter_txt)
+
+        self._run_library_bg_query("_lib_left_req_id", _fetch, _on_done)
+
     def on_library_entity_selected(self, current, _previous=None):
         if current is None:
             self._clear_library_book_tree()
@@ -409,8 +464,21 @@ class LibraryController:
             books = index.get_books_by_series(key, lang=lang, hide_deleted=hide_del)
             self._populate_library_book_tree(books, total=len(books), truncated=False)
         elif kind == "genre":
-            res = index.get_books_by_genre(key, lang=lang, hide_deleted=hide_del)
-            self._populate_library_book_tree(res["items"], total=res["total"], truncated=res["truncated"])
+            if hasattr(self, "lbl_lib_results_info"):
+                self.lbl_lib_results_info.setText(tr("library.details_loading"))
+
+            def _on_done(res, err):
+                if err is not None:
+                    logger.error("Ошибка загрузки книг жанра: %s", err)
+                    return
+                res = res or {"items": [], "total": 0, "truncated": False}
+                self._populate_library_book_tree(res["items"], total=res["total"], truncated=res["truncated"])
+
+            self._run_library_bg_query(
+                "_lib_books_req_id",
+                lambda: index.get_books_by_genre(key, lang=lang, hide_deleted=hide_del),
+                _on_done,
+            )
 
     def run_library_advanced_search(self):
         if not os.path.isfile(self._get_library_db_path()):
@@ -421,6 +489,7 @@ class LibraryController:
         series = self.lib_adv_series_edit.text().strip() if hasattr(self, "lib_adv_series_edit") else ""
         genre = self.lib_adv_genre_edit.text().strip() if hasattr(self, "lib_adv_genre_edit") else ""
         if not (title or author or series or genre):
+            self._lib_adv_req_id = getattr(self, "_lib_adv_req_id", 0) + 1
             self._clear_library_book_tree()
             self._clear_library_details()
             if hasattr(self, "lbl_lib_results_info"):
@@ -428,15 +497,29 @@ class LibraryController:
             return
 
         lang, hide_del = self._get_library_lang_and_del()
-        res = self._get_library_index().search_advanced(
-            title=title,
-            author=author,
-            series=series,
-            genre=genre,
-            lang=lang,
-            hide_deleted=hide_del,
+        index = self._get_library_index()
+        if hasattr(self, "lbl_lib_results_info"):
+            self.lbl_lib_results_info.setText(tr("library.details_loading"))
+
+        def _on_done(res, err):
+            if err is not None:
+                logger.error("Ошибка расширенного поиска библиотеки: %s", err)
+                return
+            res = res or {"items": [], "total": 0, "truncated": False}
+            self._populate_library_book_tree(res["items"], total=res["total"], truncated=res["truncated"])
+
+        self._run_library_bg_query(
+            "_lib_adv_req_id",
+            lambda: index.search_advanced(
+                title=title,
+                author=author,
+                series=series,
+                genre=genre,
+                lang=lang,
+                hide_deleted=hide_del,
+            ),
+            _on_done,
         )
-        self._populate_library_book_tree(res["items"], total=res["total"], truncated=res["truncated"])
 
     def clear_library_advanced_search(self):
         for attr in ("lib_adv_title_edit", "lib_adv_author_edit", "lib_adv_series_edit", "lib_adv_genre_edit"):

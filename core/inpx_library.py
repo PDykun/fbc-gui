@@ -307,9 +307,22 @@ def _prefix_range_clause(col_name, prefix_low, where_list, params_list):
     if not p or p == "*":
         return
     if p == "#":
-        where_list.append(f"({col_name} < 'a' OR ({col_name} > 'z' AND {col_name} < 'а'))")
+        after_z = chr(ord("z") + 1)
+        after_ya = chr(ord("я") + 1)
+        after_yo = chr(ord("ё") + 1)
+        where_list.append(
+            f"({col_name} < 'a' "
+            f"OR ({col_name} >= ? AND {col_name} < 'а') "
+            f"OR ({col_name} >= ? AND NOT ({col_name} >= 'ё' AND {col_name} < ?)))"
+        )
+        params_list.extend([after_z, after_ya, after_yo])
         return
     hi = p[:-1] + chr(ord(p[-1]) + 1)
+    if p == "е":
+        after_yo = chr(ord("ё") + 1)
+        where_list.append(f"(({col_name} >= ? AND {col_name} < ?) OR ({col_name} >= 'ё' AND {col_name} < ?))")
+        params_list.extend([p, hi, after_yo])
+        return
     where_list.append(f"({col_name} >= ? AND {col_name} < ?)")
     params_list.extend([p, hi])
 
