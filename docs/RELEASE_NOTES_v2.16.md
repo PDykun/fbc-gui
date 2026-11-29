@@ -1,4 +1,4 @@
-# FBC GUI v2.16 (build 170)
+# FBC GUI v2.16 (build 171)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -17,7 +17,8 @@
 - *Безопасность импорта: защита от zip-бомб, decompression-бомб, path-traversal и XXE/`<!ENTITY>`; проверка DRM в EPUB (`META-INF/rights.xml`, `META-INF/encryption.xml` с разрешением обфускации шрифтов) и в MOBI/AZW (`encryption_type != 0`); автоисправление FB2 (`repair_book_in_source`) безопасно ограничено форматами `.fb2` и `.zip`, а кнопка ремонта в Инспекторе книги скрывается для не-FB2 форматов.*
 - *Открытие `.epub`, `.docx`, `.txt`, `.md`, `.mobi`, `.prc`, `.azw` и `.azw3` остаётся строго внутри FBC GUI без системного перехвата ОС (macOS `Info.plist` и Windows Inno Setup не изменены).*
 - *Компактная вёрстка главного окна: удалена дублирующая строка статуса под `FBC GUI` в шапке, переключатель темы динамически центрируется в свободном пространстве между названием программы и панелью навигации (учитывая видимость вкладок «Библиотека» и «Ридер»); подсказка о перетаскивании перенесена по центру пустой таблицы; в центре панели действий выведены активный пресет и выбранное устройство; упрощена панель действий (убрана подпись «Формат:», объединены кнопки конвертации в единую контекстную кнопку «Конвертировать» / «Конвертировать (N)», сокращены подписи и отступы); фильтр статусов переведён в компактное выпадающее меню («Все» по умолчанию, «Ошибки»).*
-- *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширен `tests/test_watch_folder.py`. Пройдены `ruff check --select F,E9` (0 ошибок) и **311 unit-тестов**.*
+- *Рефакторинг техдолга: `core/mtp_browser.py` декомпозирован в пакет `core/mtp/` (`models.py`, `macos_libmtp.py`, `windows_wpd.py`, `session.py`) с сохранением обратно совместимого фасада; добавлен `pyproject.toml` с единым набором правил `ruff` (`E9, F, I, B, UP`) в `test.sh` и CI (исправлены 2 f-строки для совместимости с Python 3.11 и 5 баг-паттернов); устранены Qt-предупреждения `SegmentedTabBar` (`ensurePolished()` и корректное освобождение диалогов в тестах).*
+- *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширены `tests/test_watch_folder.py` и `tests/test_controllers.py`. Пройдены `ruff check` (0 ошибок) и **312 unit-тестов**.*
 
 ---
 
@@ -38,4 +39,5 @@
 - *Import hardening: zip-bomb, decompression-bomb, path-traversal, and XXE/`<!ENTITY>` guards; DRM detection in EPUB (`META-INF/rights.xml`, `META-INF/encryption.xml` allowing font obfuscation) and MOBI/AZW (`encryption_type != 0`); FB2 auto-repair (`repair_book_in_source`) restricted to `.fb2`/`.zip` with the repair button hidden for non-FB2 books in Book Inspector.*
 - *Opening `.epub`, `.docx`, `.txt`, `.md`, `.mobi`, `.prc`, `.azw`, and `.azw3` stays strictly in-app without registering OS-level file associations.*
 - *Compact main window layout: removed the redundant status subtitle under `FBC GUI` and dynamically centered the theme toggle in the free space between the app title and navigation bar (adapting to Library/Reader tab visibility); moved the drag-and-drop hint to a centered empty-state overlay inside the queue table; added active preset and device profile readout to the center of the converter toolbar; streamlined the action toolbar (removed the 'Format:' label, merged conversion buttons into a single context-aware 'Convert' / 'Convert (N)' button, tightened labels and spacing); converted the status filter bar into a compact dropdown menu defaulting to 'All'.*
-- *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py`. Verified with `ruff check --select F,E9` (0 errors) and **311 unit tests**.*
+- *Tech-debt refactoring: decomposed `core/mtp_browser.py` into the `core/mtp/` package (`models.py`, `macos_libmtp.py`, `windows_wpd.py`, `session.py`) with a backward-compatible facade; added `pyproject.toml` enforcing `ruff` rules (`E9, F, I, B, UP`) across `test.sh` and CI (fixing 2 Python 3.11 f-string incompatibilities and 5 bug-prone patterns); eliminated `SegmentedTabBar` Qt property warnings (`ensurePolished()` and proper dialog teardown in tests).*
+- *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py` and `tests/test_controllers.py`. Verified with `ruff check` (0 errors) and **312 unit tests**.*

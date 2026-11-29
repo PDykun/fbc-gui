@@ -1,19 +1,34 @@
 import os
 import sys
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QLabel, QComboBox, QScrollArea, QLineEdit, QCheckBox,
-    QTableWidget, QAbstractItemView
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from core.autostart import is_autostart_supported
-
-from core.i18n import LOCALE, tr, get_theme_choices
 from core.config import DEFAULT_OUTPUT_FORMAT, get_default_library_output_dir, is_secure_password_storage_available
 from core.fb2_processor import FORMAT_EXT_MAP
+from core.i18n import LOCALE, get_theme_choices, tr
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER, PROVIDER_LABELS
-from ui.theme import PillSelector, FormatComboBox, FilenameTemplateBuilder, RoundedRowDelegate, create_section_card, add_setting_row
+from ui.theme import (
+    FilenameTemplateBuilder,
+    FormatComboBox,
+    PillSelector,
+    RoundedRowDelegate,
+    add_setting_row,
+    create_section_card,
+)
 
 
 def _build_presets_section(win, s_layout):

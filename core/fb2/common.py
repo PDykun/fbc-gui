@@ -140,6 +140,7 @@ XLINK_NS = "http://www.w3.org/1999/xlink"
 NS = {'fb': FB2_NS, 'l': XLINK_NS}
 
 import xml.etree.ElementTree as _ET
+
 _ET.register_namespace('', FB2_NS)
 _ET.register_namespace('l', XLINK_NS)
 

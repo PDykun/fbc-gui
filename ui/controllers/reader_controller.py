@@ -1,9 +1,9 @@
 """Контроллер динамической вкладки «Ридер» (MTP/USB) и подсветки книг «На ридере»."""
 
-from datetime import datetime
 import os
 import shutil
 import threading
+from datetime import datetime
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor

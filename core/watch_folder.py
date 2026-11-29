@@ -19,7 +19,8 @@ from core.config import (
     update_fbc_config_file,
 )
 from core.cover_studio import TEMPLATES as COVER_TEMPLATES
-from core.css_preview import generate_css_content as build_css_content, get_default_css_ui_state
+from core.css_preview import generate_css_content as build_css_content
+from core.css_preview import get_default_css_ui_state
 from core.email_sender import send_converted_files_via_email
 from core.fb2_processor import (
     ConversionCancelledError,
@@ -38,13 +39,27 @@ from core.metadata_lookup import (
 )
 from core.presets import apply_preset_to_settings, list_presets, load_preset_file
 from core.watch_enrich import (
-    WATCH_ENRICH_CONFIDENCE_PRESETS as WATCH_ENRICH_CONFIDENCE_PRESETS,
-    WATCH_ENRICH_MODES as WATCH_ENRICH_MODES,
     _TITLE_NOISE_RE as _TITLE_NOISE_RE,
+)
+from core.watch_enrich import (
+    WATCH_ENRICH_CONFIDENCE_PRESETS as WATCH_ENRICH_CONFIDENCE_PRESETS,
+)
+from core.watch_enrich import (
+    WATCH_ENRICH_MODES as WATCH_ENRICH_MODES,
+)
+from core.watch_enrich import (
     _merge_empty_meta_fields as _merge_empty_meta_fields,
+)
+from core.watch_enrich import (
     _needs_enrichment as _needs_enrichment,
+)
+from core.watch_enrich import (
     _norm_match_text as _norm_match_text,
+)
+from core.watch_enrich import (
     match_best_enrich_candidate as match_best_enrich_candidate,
+)
+from core.watch_enrich import (
     prepare_watch_book_item as _prepare_watch_book_item,
 )
 
@@ -328,7 +343,7 @@ class WatchStateStore:
             if not self.state_path or not os.path.isfile(self.state_path):
                 return
             try:
-                with open(self.state_path, "r", encoding="utf-8") as fh:
+                with open(self.state_path, encoding="utf-8") as fh:
                     raw = json.load(fh)
                 if isinstance(raw, dict) and isinstance(raw.get("rules"), dict):
                     self._data = raw

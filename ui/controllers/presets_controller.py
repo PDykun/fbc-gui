@@ -3,21 +3,28 @@ import os
 from PyQt6.QtWidgets import QFileDialog, QInputDialog, QWidget
 
 from core.config import DEFAULT_OUTPUT_FORMAT, atomic_write_text, get_default_app_settings
-from core.css_preview import generate_css_content as build_css_content, get_default_css_ui_state
+from core.css_preview import generate_css_content as build_css_content
+from core.css_preview import get_default_css_ui_state
 from core.i18n import tr
 from core.logger import get_logger
 from core.presets import (
     PRESET_FILE_EXT,
     apply_preset_to_settings,
-    delete_preset as delete_user_preset_file,
     export_preset_to_file,
     find_builtin_preset_path,
     import_preset_from_file,
-    list_presets as list_user_presets,
     load_preset_file,
     restore_builtin_preset,
-    save_preset as save_user_preset_file,
     slugify_preset_name,
+)
+from core.presets import (
+    delete_preset as delete_user_preset_file,
+)
+from core.presets import (
+    list_presets as list_user_presets,
+)
+from core.presets import (
+    save_preset as save_user_preset_file,
 )
 from ui.dialogs import show_themed_message
 
@@ -112,7 +119,7 @@ class PresetsController:
         if hasattr(self, "generate_css_content"):
             css_content = self.generate_css_content()
         elif os.path.isfile(self.css_path):
-            with open(self.css_path, "r", encoding="utf-8") as f:
+            with open(self.css_path, encoding="utf-8") as f:
                 css_content = f.read()
         return self.app_settings, css_content
 

@@ -86,8 +86,8 @@ class TestControllers(unittest.TestCase):
 
     def test_main_window_inherits_all_controllers_and_facades(self):
         import fbc_gui
-        from core import fb2_processor
         import ui.dialogs as dialogs
+        from core import fb2_processor
 
         for ctrl in (
             SettingsController,
@@ -128,6 +128,7 @@ class TestControllers(unittest.TestCase):
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication
+
         import fbc_gui
 
         app = QApplication.instance() or QApplication([])
@@ -151,6 +152,7 @@ class TestControllers(unittest.TestCase):
     def test_xml_io_rejects_doctype_and_oversized_plain_fb2(self):
         import os
         import tempfile
+
         from core.fb2.xml_io import _parse_fb2_root, _read_plain_file_limited
 
         xxe = b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><FictionBook/>'
@@ -168,6 +170,7 @@ class TestControllers(unittest.TestCase):
         import subprocess
         import tempfile
         from unittest.mock import patch
+
         from core.fb2.converter import convert_book_file
 
         sample_fb2 = (
@@ -204,7 +207,9 @@ class TestControllers(unittest.TestCase):
         import os
         import tempfile
         from unittest.mock import patch
+
         from PyQt6.QtWidgets import QApplication, QComboBox, QPushButton
+
         from core.config import get_default_app_settings
         from core.css_preview import get_default_css_ui_state
         from core.presets import save_preset
@@ -306,7 +311,9 @@ class TestControllers(unittest.TestCase):
     def test_single_source_version_and_targeted_preset_ui_refresh(self):
         import os
         from unittest.mock import patch
+
         from PyQt6.QtWidgets import QApplication
+
         import core.fbc_manager as fbc_manager
         import core.metadata_lookup as metadata_lookup
         import core.version as version_mod
@@ -387,7 +394,9 @@ class TestControllers(unittest.TestCase):
     def test_segmented_tab_bar_qss_scoping_avoids_bare_qtabbar_properties(self):
         import os
         import re
+
         from PyQt6.QtWidgets import QApplication
+
         from ui.dialogs.common import SegmentedTabBar
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -411,6 +420,7 @@ class TestControllers(unittest.TestCase):
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication
+
         from ui.dialogs.book_edit import BookEditDialog
 
         app = QApplication.instance() or QApplication([])
@@ -449,6 +459,7 @@ class TestControllers(unittest.TestCase):
     def test_preview_controller_caches_book_preview_and_debounces_style_change(self):
         import os
         from unittest.mock import patch
+
         from PyQt6.QtWidgets import QApplication
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -519,7 +530,9 @@ class TestControllers(unittest.TestCase):
     def test_tray_controller_quit_application_closes_modals_and_schedules_quit(self):
         import os
         from unittest.mock import patch
+
         from PyQt6.QtWidgets import QApplication, QDialog
+
         from ui.controllers import TrayWatchController
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -550,7 +563,9 @@ class TestControllers(unittest.TestCase):
 
     def test_segmented_tabs_retain_python_bar_and_keyring_copy(self):
         import os
+
         from PyQt6.QtWidgets import QApplication
+
         from core.i18n import tr
         from ui.dialogs.common import SegmentedTabBar, create_segmented_tabs
 
@@ -580,11 +595,13 @@ class TestControllers(unittest.TestCase):
 
     def test_dark_theme_modal_dialogs_render_opaque_dark_background(self):
         import os
+
         from PyQt6.QtWidgets import QApplication
-        from ui.theme import init_themes, build_theme_qss, build_qpalette_from_qss
+
+        from ui.dialogs.book_edit import BatchEditDialog, BookEditDialog
         from ui.dialogs.inspector import BookInspectorDialog
-        from ui.dialogs.book_edit import BookEditDialog, BatchEditDialog
         from ui.dialogs.watch_folder import WatchFolderRuleDialog
+        from ui.theme import build_qpalette_from_qss, build_theme_qss, init_themes
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         app = QApplication.instance() or QApplication([])
@@ -643,7 +660,9 @@ class TestControllers(unittest.TestCase):
 
     def test_modal_dialogs_cancel_and_late_signals_are_crash_safe(self):
         import os
+
         from PyQt6.QtWidgets import QApplication
+
         from ui.dialogs import (
             ConversionProgressDialog,
             CoverStudioDialog,
@@ -787,8 +806,9 @@ class TestControllers(unittest.TestCase):
         import os
         import tempfile
         from unittest.mock import patch
-        from core.fb2.xml_io import _has_disallowed_xml_declarations
+
         from core.fb2.converter import convert_book_file
+        from core.fb2.xml_io import _has_disallowed_xml_declarations
 
         # 1. Защита от DOCTYPE при смещении >64 КБ и в UTF-16 сохранена
         padded_doctype = (b"<!--" + b"a" * 70000 + b"-->\n<!DOCTYPE foo><FictionBook/>")
@@ -831,6 +851,7 @@ class TestControllers(unittest.TestCase):
     def test_library_books_never_output_into_library_folder(self):
         import os
         import tempfile
+
         from core.config import is_library_book_item, resolve_book_output_dir
 
         with tempfile.TemporaryDirectory() as td:
@@ -894,7 +915,9 @@ class TestControllers(unittest.TestCase):
         import os
         import time
         from unittest.mock import patch
+
         from PyQt6.QtWidgets import QApplication
+
         import fbc_gui
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -932,6 +955,57 @@ class TestControllers(unittest.TestCase):
             del win
             gc.collect()
             app.processEvents()
+
+    def test_mtp_browser_facade_and_segmented_tab_bar_zero_warnings(self):
+        import gc
+        import os
+
+        from PyQt6.QtCore import qInstallMessageHandler
+        from PyQt6.QtWidgets import QApplication
+
+        from core import mtp_browser
+        from ui.dialogs.watch_folder import WatchFolderRuleDialog
+        from ui.theme import build_theme_qss, init_themes
+
+        for sym in (
+            "MtpSession",
+            "MtpDeviceInfo",
+            "MtpBookItem",
+            "MtpError",
+            "MtpCancelledError",
+            "list_mtp_devices",
+            "is_mtp_backend_available",
+            "normalize_mtp_path",
+            "find_libmtp_library",
+            "_LibMtpBackend",
+            "_WpdBackend",
+        ):
+            self.assertTrue(hasattr(mtp_browser, sym), f"Missing mtp_browser.{sym}")
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QApplication.instance() or QApplication([])
+        themes_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "themes")
+        init_themes(themes_dir, themes_dir)
+        app.setStyleSheet(build_theme_qss("Modern", "Modern", "dark"))
+
+        qt_warns = []
+        prev_handler = qInstallMessageHandler(
+            lambda _mode, _ctx, msg: qt_warns.append(msg)
+            if ("trackColor" in msg or "trackBorderColor" in msg)
+            else None
+        )
+        try:
+            dlg = WatchFolderRuleDialog(None, rule={"folder": "/tmp"})
+            dlg.close()
+            dlg.deleteLater()
+            app.processEvents()
+            del dlg
+            gc.collect()
+            app.processEvents()
+        finally:
+            qInstallMessageHandler(prev_handler)
+
+        self.assertEqual(qt_warns, [])
 
 
 if __name__ == "__main__":

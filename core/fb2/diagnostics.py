@@ -4,8 +4,8 @@ import io
 import os
 import stat
 import tempfile
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 
 from core.fb2.common import (
     HAS_PIL,
@@ -13,6 +13,7 @@ from core.fb2.common import (
     get_facade_attr,
     logger,
 )
+from core.fb2.metadata import _empty_meta, parse_metadata
 from core.fb2.xml_io import (
     _XML_ENCODING_RE,
     _find_title_info,
@@ -26,7 +27,6 @@ from core.fb2.xml_io import (
     get_book_xml,
 )
 from core.image_optimizer import open_raster_image_safely
-from core.fb2.metadata import _empty_meta, parse_metadata
 
 OVERSIZED_IMAGE_BYTES = 2 * 1024 * 1024
 _NOTES_BODY_NAMES = frozenset({"notes", "comments", "примечания", "комментарии"})

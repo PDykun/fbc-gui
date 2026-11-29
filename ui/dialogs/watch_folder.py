@@ -30,9 +30,6 @@ from ui.dialogs.common import create_segmented_tabs, show_themed_message
 from ui.theme import FormatComboBox, PillSelector
 
 
-
-
-
 class WatchFolderRuleDialog(QDialog):
     """Диалог настройки одного правила Watch Folder (основные параметры и подготовка книг)."""
 

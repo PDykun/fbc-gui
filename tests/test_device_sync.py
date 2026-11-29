@@ -21,7 +21,6 @@ from core.mtp_browser import MtpCancelledError, MtpSession, MtpUnavailableError
 from core.workers import DeviceSyncWorker
 from tests.test_mtp_browser import _FakeMtpBackend
 
-
 _APP = QApplication.instance() or QApplication([])
 
 

@@ -1,10 +1,18 @@
 import os
 
-from PyQt6.QtCore import Qt, QUrl, QRectF, pyqtProperty
-from PyQt6.QtGui import QGuiApplication, QDesktopServices, QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QRectF, Qt, QUrl, pyqtProperty
+from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFrame,
-    QInputDialog, QDialog, QPlainTextEdit, QTabWidget, QTabBar,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTabBar,
+    QTabWidget,
+    QVBoxLayout,
 )
 
 from core.i18n import tr
@@ -334,5 +342,8 @@ def create_segmented_tabs(parent=None):
     bar = SegmentedTabBar(tabs)
     tabs._segmented_tab_bar = bar
     tabs.setTabBar(bar)
+    # Принудительно применяем QSS-свойства, пока Python-обёртка SegmentedTabBar активна,
+    # чтобы отложенный PolishRequest не пришёл к базовому C++ QTabBar при сборке мусора.
+    bar.ensurePolished()
     return tabs
 

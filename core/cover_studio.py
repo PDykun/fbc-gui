@@ -11,9 +11,10 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
@@ -223,7 +224,7 @@ class CoverMetadata:
     subtitle: str = ""
 
     @classmethod
-    def from_book_data(cls, book: Any, *, lang: str = "ru") -> "CoverMetadata":
+    def from_book_data(cls, book: Any, *, lang: str = "ru") -> CoverMetadata:
         """Build CoverMetadata from an FBC GUI queue entry ``data``, ``meta`` dict, or object."""
         if isinstance(book, Mapping) and isinstance(book.get("meta"), Mapping):
             src: Any = book["meta"]
@@ -303,7 +304,7 @@ class CoverSpec:
         return data
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any] | None) -> "CoverSpec":
+    def from_dict(cls, data: Mapping[str, Any] | None) -> CoverSpec:
         """Deserialize safely with defaults for unknown or missing fields."""
         if not isinstance(data, Mapping):
             return cls()
@@ -369,11 +370,7 @@ def _hex_to_rgb(color: str) -> tuple[int, int, int]:
 
 
 def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
-    return "#{:02X}{:02X}{:02X}".format(
-        max(0, min(255, rgb[0])),
-        max(0, min(255, rgb[1])),
-        max(0, min(255, rgb[2])),
-    )
+    return f"#{max(0, min(255, rgb[0])):02X}{max(0, min(255, rgb[1])):02X}{max(0, min(255, rgb[2])):02X}"
 
 
 def _blend_hex(c1: str, c2: str, ratio: float) -> str:

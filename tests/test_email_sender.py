@@ -100,6 +100,7 @@ class TestEmailSender(unittest.TestCase):
 
     def test_smtp_security_validation_and_batch_cancel(self):
         import threading
+
         from core.email_sender import EmailCancelledError
 
         with self.assertRaises(ValueError):

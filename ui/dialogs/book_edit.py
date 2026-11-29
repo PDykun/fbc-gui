@@ -3,25 +3,38 @@ import os
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
-    QPushButton, QLabel, QFrame, QCheckBox, QSizePolicy,
-    QDialog, QLineEdit, QFileDialog, QPlainTextEdit,
-    QComboBox, QTreeWidget, QTreeWidgetItem, QScrollArea,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from core.cover_studio import CoverSpec
-from core.i18n import tr
 from core.fb2_genres import (
-    FB2_GENRE_GROUPS, KNOWN_GENRE_CODES, COMMON_LANG_CODES,
-    normalize_genre_code, normalize_genre_list,
-    get_genre_label, get_genre_group_label,
+    COMMON_LANG_CODES,
+    FB2_GENRE_GROUPS,
+    KNOWN_GENRE_CODES,
+    get_genre_group_label,
+    get_genre_label,
+    normalize_genre_code,
+    normalize_genre_list,
 )
-from core.fb2_processor import (
-    COVER_PREVIEW_SIZE, fit_image_to_cover_size, simulate_fbc_target
-)
-
-
-from ui.dialogs.common import show_themed_message, create_segmented_tabs
+from core.fb2_processor import COVER_PREVIEW_SIZE, fit_image_to_cover_size, simulate_fbc_target
+from core.i18n import tr
+from ui.dialogs.common import create_segmented_tabs, show_themed_message
 from ui.dialogs.cover_studio import CoverStudioDialog
 from ui.dialogs.metadata_lookup import MetadataLookupDialog
 

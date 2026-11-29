@@ -425,7 +425,7 @@ def _load_verified_cache(user_data_dir):
     if not os.path.isfile(cache_path):
         return {}
     try:
-        with open(cache_path, "r", encoding="utf-8") as fh:
+        with open(cache_path, encoding="utf-8") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
     except Exception:

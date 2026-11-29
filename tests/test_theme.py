@@ -45,6 +45,7 @@ class TestThemeRegistry(unittest.TestCase):
 
     def test_book_edit_dialog_updates_target_preview_on_metadata_changes(self):
         from PyQt6.QtWidgets import QApplication
+
         from core.fb2_processor import DEFAULT_FILENAME_TOKENS
         from ui.dialogs import BookEditDialog
 
@@ -82,6 +83,7 @@ class TestThemeRegistry(unittest.TestCase):
 
     def test_book_inspector_dialog_renders_tabs_and_debug_action(self):
         from PyQt6.QtWidgets import QApplication
+
         from ui.dialogs import BookInspectorDialog
 
         app = QApplication.instance() or QApplication([])
@@ -115,6 +117,7 @@ class TestThemeRegistry(unittest.TestCase):
     def test_template_builder_separator_chips_are_non_selectable_draggable_labels(self):
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit
+
         from ui.theme import FilenameTemplateBuilder, _SeparatorChip
 
         app = QApplication.instance() or QApplication([])

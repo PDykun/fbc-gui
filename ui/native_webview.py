@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtWidgets import QApplication, QWidget, QVBoxLayout, QTextEdit
+from PyQt6.QtWidgets import QApplication, QTextEdit, QVBoxLayout, QWidget
 
 from core.config import atomic_write_text
 from core.css_preview import VALID_FONT_EXTENSIONS
@@ -92,9 +92,9 @@ class MacOSWKWebViewWidget(QWidget):
             )
 
         import objc
-        from AppKit import NSViewWidthSizable, NSViewHeightSizable
+        from AppKit import NSViewHeightSizable, NSViewWidthSizable
         from Foundation import NSURL, NSMakeRect
-        from WebKit import WKWebView, WKWebViewConfiguration, WKWebsiteDataStore
+        from WebKit import WKWebsiteDataStore, WKWebView, WKWebViewConfiguration
 
         self._objc = objc
         self._NSURL = NSURL
@@ -300,8 +300,8 @@ class QtWebEnginePreviewWidget(QWidget):
     """Опциональная обёртка для QWebEngineView, если пакет PyQt6-WebEngine установлен."""
 
     def __init__(self, parent=None):
-        from PyQt6.QtWebEngineWidgets import QWebEngineView
         from PyQt6.QtWebEngineCore import QWebEngineSettings
+        from PyQt6.QtWebEngineWidgets import QWebEngineView
 
         super().__init__(parent)
         self._render_path = None

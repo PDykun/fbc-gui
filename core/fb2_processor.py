@@ -1,9 +1,13 @@
 """Фасад совместимости для доменных модулей обработки FB2 (core/fb2/*)."""
 
 from core.fb2.common import (
+    _AUTHOR_XSD_ORDER,
+    _DESCRIPTION_XSD_ORDER,
+    _DEST_MOVE_LOCK,
+    _PUBLISH_INFO_XSD_ORDER,
+    _TITLE_INFO_XSD_ORDER,
     COVER_PREVIEW_SIZE,
     COVER_TARGET_SIZE,
-    ConversionCancelledError,
     DEFAULT_FILENAME_TOKENS,
     DEFAULT_OUTPUT_FORMAT,
     DEFAULT_TITLE_TOKENS,
@@ -13,22 +17,74 @@ from core.fb2.common import (
     FORMAT_EXT_MAP,
     HAS_LXML,
     HAS_PIL,
-    Image,
     LEGACY_DEFAULT_FILENAME_TOKENS,
     LXML_ET,
     MAX_FB2_XML_BYTES,
     NS,
     TITLE_TAG_IDS,
     XLINK_NS,
-    _AUTHOR_XSD_ORDER,
-    _DESCRIPTION_XSD_ORDER,
-    _DEST_MOVE_LOCK,
-    _PUBLISH_INFO_XSD_ORDER,
-    _TITLE_INFO_XSD_ORDER,
+    ConversionCancelledError,
+    Image,
     copy_meta_dict,
     is_valid_isbn,
     logger,
     normalize_isbn,
+)
+from core.fb2.converter import (
+    _attach_fonts_dir,
+    _attach_stylesheet_file,
+    _run_cancellable_process,
+    _save_debug_report_if_present,
+    _split_output_name,
+    compute_book_dedup_key,
+    convert_book_file,
+    find_duplicate_item_ids,
+    patch_epub_title_classes,
+    patch_html_title_elements,
+    should_skip_existing_conversion,
+)
+from core.fb2.diagnostics import (
+    _NOTES_BODY_NAMES,
+    _UNSET,
+    OVERSIZED_IMAGE_BYTES,
+    _detect_declared_encoding,
+    _extract_section_toc,
+    _fb2_inline_to_html,
+    _is_strict_xml_valid,
+    extract_book_preview_data,
+    inspect_fb2,
+    quick_check_fb2,
+    refresh_book_warnings,
+    repair_and_optimize_fb2,
+    repair_book_in_source,
+)
+from core.fb2.metadata import (
+    _build_annotation_element,
+    _empty_meta,
+    _extract_annotation_text_and_rich_flag,
+    _find_description_and_publish_info,
+    _insert_in_xsd_order,
+    _parse_metadata_fallback,
+    parse_metadata,
+    save_book_changes_to_source,
+    update_fb2_xml,
+)
+from core.fb2.omnibus import merge_fb2_books_to_omnibus
+from core.fb2.organizer import (
+    _INVALID_PATH_CHARS_RE,
+    _sanitize_fs_component,
+    execute_organize_fb2_plan,
+    plan_organize_fb2_files,
+)
+from core.fb2.templates import (
+    _get_tag_values,
+    _go_quote,
+    _join_items_smart,
+    _parse_token_segments,
+    build_fbc_output_name_template,
+    render_filename_from_tokens,
+    render_title_metadata_preview,
+    simulate_fbc_target,
 )
 from core.fb2.xml_io import (
     _BARE_AMP_RE,
@@ -45,8 +101,8 @@ from core.fb2.xml_io import (
     _sanitize_fb2_xml_text,
     book_matches_filter,
     collect_book_paths,
-    detect_source_format,
     collect_startup_paths,
+    detect_source_format,
     extract_all_fb2_from_file,
     extract_cover_from_fb2,
     extract_fb2_xml,
@@ -54,62 +110,6 @@ from core.fb2.xml_io import (
     get_book_xml,
     iter_fb2_from_file,
     load_book_xml,
-)
-from core.fb2.templates import (
-    _get_tag_values,
-    _go_quote,
-    _join_items_smart,
-    _parse_token_segments,
-    build_fbc_output_name_template,
-    render_filename_from_tokens,
-    render_title_metadata_preview,
-    simulate_fbc_target,
-)
-from core.fb2.metadata import (
-    _build_annotation_element,
-    _empty_meta,
-    _extract_annotation_text_and_rich_flag,
-    _find_description_and_publish_info,
-    _insert_in_xsd_order,
-    _parse_metadata_fallback,
-    parse_metadata,
-    save_book_changes_to_source,
-    update_fb2_xml,
-)
-from core.fb2.diagnostics import (
-    OVERSIZED_IMAGE_BYTES,
-    _NOTES_BODY_NAMES,
-    _UNSET,
-    _detect_declared_encoding,
-    _extract_section_toc,
-    _fb2_inline_to_html,
-    _is_strict_xml_valid,
-    extract_book_preview_data,
-    inspect_fb2,
-    quick_check_fb2,
-    refresh_book_warnings,
-    repair_and_optimize_fb2,
-    repair_book_in_source,
-)
-from core.fb2.converter import (
-    _attach_fonts_dir,
-    _attach_stylesheet_file,
-    _run_cancellable_process,
-    _save_debug_report_if_present,
-    _split_output_name,
-    compute_book_dedup_key,
-    convert_book_file,
-    find_duplicate_item_ids,
-    patch_epub_title_classes,
-    patch_html_title_elements,
-    should_skip_existing_conversion,
-)
-from core.fb2.omnibus import merge_fb2_books_to_omnibus
-from core.fb2.organizer import (
-    _INVALID_PATH_CHARS_RE,
-    _sanitize_fs_component,
-    execute_organize_fb2_plan,
-    plan_organize_fb2_files,
 )
 
 __all__ = [

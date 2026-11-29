@@ -21,6 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
     from PyQt6.QtWidgets import QApplication
+
     from ui.dialogs.watch_folder import WatchFolderRuleDialog
 
     HAS_QT = True
@@ -267,6 +268,8 @@ class TestWatchFolderRuleDialogPrepTab(unittest.TestCase):
             self.assertTrue(out["write_back_source"])
         finally:
             dlg.close()
+            dlg.deleteLater()
+            self._app.processEvents()
 
     def test_fallback_template_combo_exposes_all_styles_and_enables_on_pick(self) -> None:
         from core.cover_studio import TEMPLATES as COVER_TEMPLATES
@@ -290,6 +293,8 @@ class TestWatchFolderRuleDialogPrepTab(unittest.TestCase):
             self.assertEqual(out["fallback_cover_template"], "modern_band")
         finally:
             dlg.close()
+            dlg.deleteLater()
+            self._app.processEvents()
 
     def test_tray_notification_includes_prep_counters_when_nonzero(self) -> None:
         from ui.controllers.tray_controller import TrayWatchController

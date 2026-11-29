@@ -1,13 +1,21 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QSizePolicy,
-    QTableWidget, QHeaderView, QFrame, QLineEdit, QCheckBox
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSizePolicy,
+    QTableWidget,
+    QVBoxLayout,
 )
 
-from core.i18n import tr
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import COVER_PREVIEW_SIZE, FORMAT_EXT_MAP
-from ui.theme import RoundedRowDelegate, FormatComboBox
+from core.i18n import tr
+from ui.theme import FormatComboBox, RoundedRowDelegate
 
 
 def _build_converter_banner(win):

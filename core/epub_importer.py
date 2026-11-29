@@ -12,10 +12,10 @@ import re
 import stat
 import tempfile
 import urllib.parse
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 
-from core.fb2.common import FB2_NS, HAS_PIL, Image, XLINK_NS, logger, normalize_isbn
+from core.fb2.common import FB2_NS, HAS_PIL, XLINK_NS, Image, logger, normalize_isbn
 from core.fb2_genres import normalize_genre_list
 
 # Ограничения безопасности при распаковке EPUB (защита от zip-бомб)
@@ -172,8 +172,8 @@ def _check_epub_drm(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo]) -> N
         return
     try:
         root = _safe_parse_xml(enc_bytes)
-    except Exception:
-        raise EpubDrmError("EPUB contains unreadable encryption metadata")
+    except Exception as exc:
+        raise EpubDrmError("EPUB contains unreadable encryption metadata") from exc
     for elem in root.iter():
         if _local_name(elem.tag) != "encrypteddata":
             continue

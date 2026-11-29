@@ -2,15 +2,20 @@ import os
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QLabel, QComboBox, QScrollArea, QGridLayout, QTextEdit, QFrame
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
 
 from core.css_preview import BASE_FONT_SIZE_OPTIONS, VALID_FONT_EXTENSIONS
-from core.i18n import (
-    tr, get_align_options, get_style_options,
-    get_note_bg_options, get_note_border_options
-)
+from core.i18n import get_align_options, get_note_bg_options, get_note_border_options, get_style_options, tr
 from ui.theme import ColorPickerWidget, create_section_card
 
 

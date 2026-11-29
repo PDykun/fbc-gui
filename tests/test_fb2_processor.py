@@ -5,14 +5,14 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import MagicMock, patch
 import zipfile
+from unittest.mock import MagicMock, patch
 
 from core.fb2_processor import (
-    ConversionCancelledError,
-    _parse_fb2_root,
     DEFAULT_FILENAME_TOKENS,
     DEFAULT_TITLE_TOKENS,
+    ConversionCancelledError,
+    _parse_fb2_root,
     _run_cancellable_process,
     book_matches_filter,
     build_fbc_output_name_template,
@@ -33,7 +33,6 @@ from core.fb2_processor import (
     update_fb2_xml,
 )
 
-
 FAKE_JPG = b"\xff\xd8\xff\xe0FAKEJPEGDATA"
 FAKE_JPG_B64 = base64.b64encode(FAKE_JPG).decode("ascii")
 
@@ -50,7 +49,7 @@ VALID_FB2 = (
     "<body><title><p>Лев Толстой</p><p>Война и мир</p></title><section><p>Текст.</p></section></body>"
     f'<binary id="cover.jpg" content-type="image/jpeg">{FAKE_JPG_B64}</binary>'
     "</FictionBook>"
-).encode("utf-8")
+).encode()
 
 
 class TestFb2Processor(unittest.TestCase):
@@ -139,7 +138,7 @@ class TestFb2Processor(unittest.TestCase):
         self.assertEqual(meta["last"], "Иванов")
 
         updated = update_fb2_xml(cp1251, {**meta, "title": "Новое название"})
-        self.assertIn("Новое название".encode("utf-8"), updated)
+        self.assertIn("Новое название".encode(), updated)
 
     def test_broken_fb2_unclosed_body_fallback_does_not_crash(self):
         broken_body = (
@@ -234,7 +233,7 @@ class TestFb2Processor(unittest.TestCase):
             self.assertEqual(get_book_xml({"path": fb2_path, "archive_entry": None}), VALID_FB2)
 
             zp = os.path.join(td, "multi.zip")
-            alt_fb2 = VALID_FB2.replace("Война и мир".encode("utf-8"), "Анна Каренина".encode("utf-8"))
+            alt_fb2 = VALID_FB2.replace("Война и мир".encode(), "Анна Каренина".encode())
             with zipfile.ZipFile(zp, "w") as z:
                 z.writestr("first.fb2", VALID_FB2)
                 z.writestr("sub/second.fb2", alt_fb2)
@@ -330,7 +329,7 @@ class TestFb2Processor(unittest.TestCase):
 
             # 2. Multi-book .zip (only targeted entry updated, sibling preserved)
             zp = os.path.join(td, "bundle.zip")
-            sibling_fb2 = VALID_FB2.replace("Война и мир".encode("utf-8"), "Соседняя книга".encode("utf-8"))
+            sibling_fb2 = VALID_FB2.replace("Война и мир".encode(), "Соседняя книга".encode())
             with zipfile.ZipFile(zp, "w") as z:
                 z.writestr("book_a.fb2", VALID_FB2)
                 z.writestr("book_b.fb2", sibling_fb2)
@@ -501,7 +500,7 @@ class TestFb2Processor(unittest.TestCase):
 
             # Проверка книги без серии: двойной разделитель «-» не должен дублироваться
             fb2_no_ser = os.path.join(td, "no_series.fb2")
-            xml_no_ser = VALID_FB2.replace('<sequence name="Русская классика" number="2"/>'.encode("utf-8"), b"")
+            xml_no_ser = VALID_FB2.replace('<sequence name="Русская классика" number="2"/>'.encode(), b"")
             with open(fb2_no_ser, "wb") as fh:
                 fh.write(xml_no_ser)
             out_dir_ns = os.path.join(td, "out_ns")
@@ -547,7 +546,7 @@ class TestFb2Processor(unittest.TestCase):
             "<section><p>Текст.</p></section></body>"
             f'<binary id="cover.jpg" content-type="image/jpeg">{FAKE_JPG_B64}</binary>'
             "</FictionBook>"
-        ).encode("utf-8")
+        ).encode()
         fake_png = b"\x89PNG\r\n\x1a\nFAKEPNG"
         updated = update_fb2_xml(
             src_fb2,
@@ -616,7 +615,7 @@ class TestFb2Processor(unittest.TestCase):
                 self.assertEqual(raw_bytes, FAKE_JPG)
                 self.assertEqual(mime, expected_mime)
 
-        bare_amp = VALID_FB2.replace("Война и мир".encode("utf-8"), "Война & мир".encode("utf-8"))
+        bare_amp = VALID_FB2.replace("Война и мир".encode(), "Война & мир".encode())
         with patch("core.fb2_processor.HAS_LXML", False):
             root = _parse_fb2_root(bare_amp)
         self.assertIsNotNone(root)
@@ -644,7 +643,7 @@ class TestFb2Processor(unittest.TestCase):
             "<body><section><p>Текст.</p></section></body>"
             f'<binary id="cover.jpg" content-type="image/jpeg">{FAKE_JPG_B64}</binary>'
             "</FictionBook>"
-        ).encode("utf-8")
+        ).encode()
 
         meta = parse_metadata(rich_fb2)
         self.assertEqual(meta["genres"], ["sf_fantasy", "litrpg"])
@@ -765,7 +764,7 @@ class TestFb2Processor(unittest.TestCase):
             "</body>"
             f'<binary id="cover.jpg" content-type="image/jpeg">{FAKE_JPG_B64}</binary>'
             "</FictionBook>"
-        ).encode("utf-8")
+        ).encode()
 
         meta_ok = parse_metadata(structured_fb2)
         self.assertEqual(quick_check_fb2(structured_fb2, meta=meta_ok, cover_bytes=FAKE_JPG), [])
@@ -883,6 +882,7 @@ class TestFb2Processor(unittest.TestCase):
 
         if HAS_PIL:
             import io as _io
+
             from PIL import Image as _Image
             buf = _io.BytesIO()
             _Image.new("RGB", (2000, 1400), color=(40, 120, 200)).save(buf, format="PNG")
@@ -1015,7 +1015,7 @@ class TestFb2Processor(unittest.TestCase):
             "</publish-info></description>"
             "<body><section><p>Текст.</p></section></body>"
             "</FictionBook>"
-        ).encode("utf-8")
+        ).encode()
         meta = parse_metadata(fb2_with_isbn)
         self.assertEqual(meta["isbn"], "978-5-17-090641-3")
         self.assertTrue(book_matches_filter({"path": "/tmp/a.fb2", "meta": meta}, "9785170906413", "all"))
@@ -1190,7 +1190,7 @@ class TestFb2Processor(unittest.TestCase):
             '<body name="notes"><section id="n1"><p>Сноска книги 1</p></section></body>'
             f'<binary id="cover.jpg" content-type="image/jpeg">{FAKE_JPG_B64}</binary>'
             '</FictionBook>'
-        ).encode("utf-8")
+        ).encode()
         book2_xml = (
             '<?xml version="1.0" encoding="utf-8"?>'
             '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">'
@@ -1205,7 +1205,7 @@ class TestFb2Processor(unittest.TestCase):
             '<body name="notes"><section id="n1"><p>Сноска книги 2</p></section></body>'
             f'<binary id="cover.jpg" content-type="image/jpeg">{FAKE_JPG_B64}</binary>'
             '</FictionBook>'
-        ).encode("utf-8")
+        ).encode()
 
         with tempfile.TemporaryDirectory() as td:
             p1 = os.path.join(td, "b1.fb2")
@@ -1382,7 +1382,7 @@ class TestFb2Processor(unittest.TestCase):
             merged_bytes = load_book_xml(out_fb2)
             cov, _ = extract_cover_from_fb2(merged_bytes)
             self.assertEqual(cov, new_cov)
-            self.assertIn("Отредактированная книга 1".encode("utf-8"), merged_bytes)
+            self.assertIn("Отредактированная книга 1".encode(), merged_bytes)
 
     def test_update_fb2_xml_preserves_body_title_markup_when_title_unchanged(self):
         rich_title_fb2 = (
@@ -1395,13 +1395,14 @@ class TestFb2Processor(unittest.TestCase):
             "<body><title><p>Лев Толстой</p><p>Война и <emphasis>мир</emphasis></p></title>"
             "<section><p>Текст.</p></section></body>"
             "</FictionBook>"
-        ).encode("utf-8")
+        ).encode()
         orig = parse_metadata(rich_title_fb2)
         updated = update_fb2_xml(rich_title_fb2, {**orig, "series": "Новая серия"}, orig_meta=orig)
         self.assertIn(b"<emphasis>", updated)
 
     def test_logger_masks_home_directory_path(self):
         import logging
+
         from core.logger import _HomePathMaskFilter
 
         home = os.path.expanduser("~")

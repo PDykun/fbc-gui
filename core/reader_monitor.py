@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import ctypes
 import os
 import re
@@ -16,10 +15,12 @@ import shutil
 import subprocess
 import sys
 import threading
-from typing import Callable, Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
 
+from core.device_sync import detect_mounted_readers
 from core.logger import get_logger
 from core.mtp_browser import (
     MTP_DEFAULT_BOOK_EXTENSIONS,
@@ -34,7 +35,6 @@ from core.mtp_browser import (
     list_mtp_devices,
     normalize_book_match_key,
 )
-from core.device_sync import detect_mounted_readers
 
 logger = get_logger("reader_monitor")
 

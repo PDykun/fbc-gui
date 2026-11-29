@@ -4,17 +4,16 @@ import os
 import re
 import stat
 import tempfile
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 
-from core.fb2_genres import normalize_genre_list
 from core.fb2.common import (
-    XLINK_NS,
     _AUTHOR_XSD_ORDER,
     _DESCRIPTION_XSD_ORDER,
     _HTML_TAG_RE,
     _PUBLISH_INFO_XSD_ORDER,
     _TITLE_INFO_XSD_ORDER,
+    XLINK_NS,
     copy_meta_dict,
     logger,
 )
@@ -30,6 +29,7 @@ from core.fb2.xml_io import (
     _sanitize_fb2_xml_text,
     get_book_xml,
 )
+from core.fb2_genres import normalize_genre_list
 
 _TITLE_INFO_RE = re.compile(r'<title-info\b[^>]*>.*?</title-info>', re.IGNORECASE | re.DOTALL)
 _PUBLISH_INFO_RE = re.compile(r'<publish-info\b[^>]*>.*?</publish-info>', re.IGNORECASE | re.DOTALL)
@@ -425,7 +425,7 @@ def _apply_title_info_metadata(root, title_info, ns_uri, root_ns, meta, current_
                 tr0 = translators[0] if translators else _insert_in_xsd_order(
                     title_info, ET.Element(_qtag(ns_uri, 'translator')), _TITLE_INFO_XSD_ORDER
                 )
-                for tag, val in zip(('first-name', 'middle-name', 'last-name'), new_tr):
+                for tag, val in zip(('first-name', 'middle-name', 'last-name'), new_tr, strict=False):
                     el = tr0.find(_qtag(ns_uri, tag))
                     if val:
                         if el is None:

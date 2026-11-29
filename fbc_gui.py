@@ -1,15 +1,22 @@
 import json
 import os
-import sys
 import shutil
+import sys
 import webbrowser
 
-from PyQt6.QtCore import Qt, QEvent, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QUndoStack
 from PyQt6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QLabel, QFrame, QStackedWidget,
     QAbstractItemView,
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 # --- Метаинформация и версия программы ---
@@ -157,7 +164,7 @@ def _read_startup_debug_flag(settings_path):
     if not settings_path or not os.path.isfile(settings_path):
         return False
     try:
-        with open(settings_path, "r", encoding="utf-8") as f:
+        with open(settings_path, encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict):
             return str(data.get("debug_logging", "false")).strip().lower() == "true"

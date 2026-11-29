@@ -4,8 +4,8 @@ import base64
 import os
 import tempfile
 import unittest
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 
 from core.epub_importer import EpubDrmError, EpubError, epub_to_fb2_bytes
 from core.fb2_processor import (
@@ -334,6 +334,7 @@ class TestEpubImporter(unittest.TestCase):
 
     def test_book_inspector_hides_repair_button_for_epub(self):
         from PyQt6.QtWidgets import QApplication
+
         from ui.dialogs.inspector import BookInspectorDialog
 
         _app = QApplication.instance() or QApplication([])

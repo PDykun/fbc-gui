@@ -18,15 +18,19 @@ except ImportError:
 
 from core.email_sender import (
     EmailCancelledError,
+)
+from core.email_sender import (
     send_converted_files_via_email as send_email_attachments,
+)
+from core.email_sender import (
     send_test_email as dispatch_test_email,
 )
 from core.fb2_processor import (
     ConversionCancelledError,
     collect_book_paths,
     convert_book_file,
-    detect_source_format,
     copy_meta_dict,
+    detect_source_format,
     extract_cover_from_fb2,
     iter_fb2_from_file,
     load_book_xml,
@@ -138,6 +142,7 @@ class FileImportWorker(QThread):
 
         if self.explicit_entries:
             import zipfile
+
             from core.fb2.xml_io import _read_zip_entry_limited
 
             total = len(self.explicit_entries)
@@ -755,6 +760,7 @@ class DeviceSyncWorker(QThread):
 
     def run(self):
         import sys
+
         from core.device_sync import (
             DEVICE_SYNC_EXEC_LOCK,
             DevicePermissionError,

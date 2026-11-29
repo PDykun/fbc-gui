@@ -27,6 +27,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
         finally:
             dlg.close()
             dlg.deleteLater()
+            self._app.processEvents()
 
     def test_book_inspector_dialog_instantiates_with_report(self):
         report = {
@@ -47,6 +48,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
         finally:
             dlg.close()
             dlg.deleteLater()
+            self._app.processEvents()
 
     def test_organize_books_dialog_builds_plan(self):
         with tempfile.TemporaryDirectory() as td:
@@ -67,6 +69,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
             finally:
                 dlg.close()
                 dlg.deleteLater()
+            self._app.processEvents()
 
     def test_watch_folder_rule_dialog_roundtrip(self):
         dlg = WatchFolderRuleDialog(None)
@@ -77,9 +80,11 @@ class TestUiDialogsSmoke(unittest.TestCase):
         finally:
             dlg.close()
             dlg.deleteLater()
+            self._app.processEvents()
 
     def test_opds_http_warning_and_plaintext_secret_tracking(self):
         from unittest.mock import patch
+
         from core.config import get_default_app_settings, get_last_plaintext_secret_fields, save_app_settings
         from core.metadata_lookup import OpdsProvider
 
@@ -96,7 +101,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
             with patch("core.config._save_secret_secure", return_value=False):
                 save_app_settings(sp, st)
             self.assertIn("smtp_password", get_last_plaintext_secret_fields())
-            with open(sp, "r", encoding="utf-8") as fh:
+            with open(sp, encoding="utf-8") as fh:
                 self.assertNotIn("plain_fallback_test", fh.read())
             if os.name != "nt":
                 self.assertEqual(os.stat(sp).st_mode & 0o777, 0o600)
@@ -114,6 +119,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
         finally:
             dlg.finish_and_close()
             dlg.deleteLater()
+            self._app.processEvents()
 
         imp = ImportProgressDialog(None)
         try:
@@ -124,6 +130,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
         finally:
             imp.finish_and_close()
             imp.deleteLater()
+            self._app.processEvents()
 
 
 if __name__ == "__main__":

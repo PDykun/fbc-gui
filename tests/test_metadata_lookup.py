@@ -1,7 +1,7 @@
 import io
 import unittest
-from unittest.mock import patch
 import urllib.parse
+from unittest.mock import patch
 
 from core.fb2_processor import HAS_PIL
 from core.metadata_lookup import (
@@ -293,6 +293,7 @@ class TestMetadataLookup(unittest.TestCase):
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication
+
         from core.metadata_lookup import LookupResult
         from ui.dialogs import MetadataLookupDialog
 
@@ -388,13 +389,13 @@ class TestMetadataLookup(unittest.TestCase):
             '<feed>'
             f'<link rel="search" type="application/opensearchdescription+xml" href="{os_url}"/>'
             '</feed>'
-        ).encode("utf-8")
+        ).encode()
         opensearch_xml = (
             '<?xml version="1.0" encoding="utf-8"?>'
             '<OpenSearchDescription>'
             f'<Url type="application/atom+xml" template="{search_tpl.replace("&", "&amp;")}"/>'
             '</OpenSearchDescription>'
-        ).encode("utf-8")
+        ).encode()
         search_feed = (
             '<?xml version="1.0" encoding="utf-8"?>'
             '<feed>'
@@ -413,7 +414,7 @@ class TestMetadataLookup(unittest.TestCase):
             f'<link rel="{rel_acq}" type="application/fb2+zip" href="/b/42/fb2"/>'
             '</entry>'
             '</feed>'
-        ).encode("utf-8")
+        ).encode()
 
         seen_headers = {}
 
@@ -475,6 +476,7 @@ class TestMetadataLookup(unittest.TestCase):
         import os
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication, QWidget
+
         from core.config import get_default_app_settings
         from core.i18n import LOCALE, init_locale
         from ui.pages.converter_page import build_converter_page
@@ -522,6 +524,7 @@ class TestMetadataLookup(unittest.TestCase):
         if not HAS_PIL:
             self.skipTest("Pillow not installed")
         import io
+
         from PIL import Image
 
         buf = io.BytesIO()
@@ -575,6 +578,7 @@ class TestMetadataLookup(unittest.TestCase):
         import threading
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication
+
         from core.metadata_lookup import LookupResult
         from core.workers import CoverFetchWorker
         from ui.dialogs import MetadataLookupDialog

@@ -4,8 +4,8 @@ import base64
 import os
 import tempfile
 import unittest
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 
 from core.doc_importer import (
     DocImportError,

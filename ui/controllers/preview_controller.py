@@ -8,12 +8,16 @@ from PyQt6.QtWidgets import QFileDialog
 from core.config import atomic_write_text
 from core.css_preview import (
     VALID_FONT_EXTENSIONS,
-    build_full_preview_html as render_preview_html,
-    generate_css_content as build_css_content,
     get_default_css_ui_state,
     install_user_fonts,
     parse_css_file_to_state,
     parse_ttf_names,
+)
+from core.css_preview import (
+    build_full_preview_html as render_preview_html,
+)
+from core.css_preview import (
+    generate_css_content as build_css_content,
 )
 from core.fb2_processor import extract_book_preview_data, get_book_xml
 from core.i18n import (
@@ -415,7 +419,7 @@ class PreviewController:
                 and os.path.abspath(self.bundled_css_path) != os.path.abspath(self.css_path)
                 and os.path.isfile(self.bundled_css_path)
             ):
-                with open(self.bundled_css_path, 'r', encoding='utf-8') as src:
+                with open(self.bundled_css_path, encoding='utf-8') as src:
                     default_css = src.read()
             else:
                 default_css = build_css_content(get_default_css_ui_state(), self.fonts_dir)

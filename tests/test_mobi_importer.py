@@ -272,8 +272,8 @@ class MobiImporterTests(unittest.TestCase):
                 include_mobi_header=False,
             )
             xml_bytes = mobi_to_fb2_bytes(prc_path)
-            self.assertIn("Первый абзац текста.".encode("utf-8"), xml_bytes)
-            self.assertIn("Второй абзац текста.".encode("utf-8"), xml_bytes)
+            self.assertIn("Первый абзац текста.".encode(), xml_bytes)
+            self.assertIn("Второй абзац текста.".encode(), xml_bytes)
 
     def test_drm_protected_mobi_raises_mobi_drm_error(self):
         with tempfile.TemporaryDirectory() as tmp:

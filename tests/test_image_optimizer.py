@@ -5,8 +5,8 @@ import io
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
+from unittest.mock import patch
 
 from core.css_preview import build_full_preview_html, get_default_css_ui_state
 from core.fb2_processor import convert_book_file, extract_cover_from_fb2, parse_metadata
@@ -130,7 +130,7 @@ class TestImageOptimizer(unittest.TestCase):
             '<body><section><p>Текст</p></section></body>'
             f'<binary id="cover.png" content-type="image/png">{b64}</binary>'
             '</FictionBook>'
-        ).encode("utf-8")
+        ).encode()
 
         opt_xml = optimize_fb2_binaries_for_profile(fb2_xml, "eink_bw")
         cov_bytes, cov_mime = extract_cover_from_fb2(opt_xml)
@@ -267,6 +267,7 @@ class TestImageOptimizer(unittest.TestCase):
 
     def test_reader_palette_dialog_and_color_picker_sync_with_note_bg(self):
         from PyQt6.QtWidgets import QApplication
+
         from core.i18n import get_note_bg_options
         from core.image_optimizer import EINK_BW_16_LEVELS, get_display_color_palette
         from ui.widgets import ColorPickerWidget, ReaderPaletteDialog

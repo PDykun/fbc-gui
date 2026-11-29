@@ -3,9 +3,6 @@
 Работает без дополнительных сторонних зависимостей (stdlib urllib + certifi + Pillow).
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from difflib import SequenceMatcher
 import base64
 import hashlib
 import html
@@ -16,6 +13,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from xml.parsers import expat as _xml_expat
 
 from core.fb2_genres import KNOWN_GENRE_CODES, normalize_genre_list
@@ -368,7 +368,7 @@ def _basic_auth_header(username, password):
     pwd = str(password or "")
     if not user and not pwd:
         return {}
-    token = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+    token = base64.b64encode(f"{user}:{pwd}".encode()).decode("ascii")
     return {"Authorization": f"Basic {token}"}
 
 

@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PyQt6.QtGui import QUndoStack
     from PyQt6.QtWidgets import QApplication
+
     from ui.dialogs.cover_studio import CoverStudioDialog, apply_cover_studio_to_books
 
     HAS_QT = True

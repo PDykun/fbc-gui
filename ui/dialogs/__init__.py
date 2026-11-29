@@ -1,5 +1,9 @@
 """Диалоговые окна FBC GUI, разбитые по функциональным модулям."""
 
+from ui.dialogs.book_edit import (
+    BatchEditDialog,
+    BookEditDialog,
+)
 from ui.dialogs.common import (
     _format_bytes_human,
     ask_themed_text,
@@ -8,6 +12,13 @@ from ui.dialogs.common import (
     show_themed_message,
     show_update_dialog,
 )
+from ui.dialogs.cover_studio import (
+    CoverStudioDialog,
+    apply_cover_studio_to_books,
+)
+from ui.dialogs.inspector import BookInspectorDialog
+from ui.dialogs.metadata_lookup import MetadataLookupDialog
+from ui.dialogs.organizer import OrganizeBooksDialog
 from ui.dialogs.progress import (
     ConversionProgressDialog,
     ImportProgressDialog,
@@ -16,18 +27,7 @@ from ui.dialogs.setup_update import (
     FbcSetupDialog,
     UpdateDownloadDialog,
 )
-from ui.dialogs.inspector import BookInspectorDialog
-from ui.dialogs.organizer import OrganizeBooksDialog
-from ui.dialogs.metadata_lookup import MetadataLookupDialog
-from ui.dialogs.book_edit import (
-    BatchEditDialog,
-    BookEditDialog,
-)
 from ui.dialogs.watch_folder import WatchFolderRuleDialog
-from ui.dialogs.cover_studio import (
-    CoverStudioDialog,
-    apply_cover_studio_to_books,
-)
 
 __all__ = [
     "_format_bytes_human",

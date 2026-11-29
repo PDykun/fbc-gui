@@ -1,6 +1,8 @@
-import os
 import json
+import os
+
 from PyQt6.QtCore import QLocale
+
 from core.logger import get_logger
 
 
@@ -26,7 +28,7 @@ class LocaleManager:
     def _read_json(self, path):
         if path and os.path.exists(path):
             try:
-                with open(path, "r", encoding="utf-8") as f:
+                with open(path, encoding="utf-8") as f:
                     data = json.load(f)
                 return data if isinstance(data, dict) else {}
             except Exception as e:

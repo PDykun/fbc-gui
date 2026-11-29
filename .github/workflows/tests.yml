@@ -26,7 +26,7 @@ jobs:
           pip install -r requirements.txt
           pip install ruff
       - name: Lint (ruff)
-        run: ruff check --select F,E9 fbc_gui.py core ui tests
+        run: ruff check fbc_gui.py core ui tests
       - name: Run unittest
         env:
           QT_QPA_PLATFORM: offscreen

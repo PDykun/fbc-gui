@@ -1,13 +1,13 @@
 """Расширяемая оптимизация иллюстраций и обложек под типы экранов ридеров (E Ink) и имитация в превью."""
 
 import base64
-from collections import OrderedDict
 import copy
 import hashlib
 import io
 import json
 import threading
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 
 from core.logger import get_logger
 

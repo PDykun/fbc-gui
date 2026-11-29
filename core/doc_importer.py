@@ -8,8 +8,8 @@ import posixpath
 import re
 import stat
 import tempfile
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 
 from core.epub_importer import (
     _IMAGE_MIMES,

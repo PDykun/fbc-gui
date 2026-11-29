@@ -612,8 +612,7 @@ def _mount_and_open_macos_dmg(dmg_path):
     try:
         proc = subprocess.run(
             ["hdiutil", "attach", "-plist", dmg_path],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=30,
         )
         if proc.returncode == 0 and proc.stdout:

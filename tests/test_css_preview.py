@@ -8,7 +8,6 @@ from core.css_preview import (
     parse_css_file_to_state,
 )
 
-
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS_DIR = os.path.join(PROJECT_ROOT, "fonts")
 
@@ -296,6 +295,7 @@ class TestCssPreview(unittest.TestCase):
 
     def test_native_webview_isolated_preview_staging_excludes_non_fonts(self):
         from pathlib import Path
+
         from ui.native_webview import _stage_isolated_preview
 
         with tempfile.TemporaryDirectory() as base_dir, tempfile.TemporaryDirectory() as temp_dir:
@@ -318,7 +318,7 @@ class TestCssPreview(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(temp_dir, "settings.json")))
             self.assertTrue(os.path.isfile(os.path.join(temp_dir, "fonts", "TestFont.ttf")))
             self.assertFalse(os.path.exists(os.path.join(temp_dir, "fonts", "readme.txt")))
-            with open(render_path, "r", encoding="utf-8") as fh:
+            with open(render_path, encoding="utf-8") as fh:
                 staged = fh.read()
             self.assertNotIn(src_uri, staged)
             self.assertIn(Path(os.path.join(temp_dir, "fonts")).resolve().as_uri().rstrip("/"), staged)
@@ -364,13 +364,14 @@ class TestCssPreview(unittest.TestCase):
                 fh.write(legacy_css)
             staged_css = _attach_stylesheet_file(src_dir, None, work_dir)
             self.assertTrue(os.path.isfile(staged_css))
-            with open(staged_css, "r", encoding="utf-8") as fh:
+            with open(staged_css, encoding="utf-8") as fh:
                 staged_text = fh.read()
             self.assertIn("p.has-dropcap .dropcap, .dropcap, span.dropcaps, span.dropcap {", staged_text)
             self.assertIn("p.has-dropcap, .has-dropcap { margin: 0; text-indent: 0; text-align: justify; }", staged_text)
 
     def test_parse_ttf_names_truncated_and_install_user_fonts_size_limit(self):
         from unittest.mock import patch
+
         from core.css_preview import install_user_fonts, parse_ttf_names
 
         with tempfile.TemporaryDirectory() as td:

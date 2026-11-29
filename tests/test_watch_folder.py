@@ -202,7 +202,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
             self.assertEqual(merged["output_format"], "kfx")
             self.assertTrue(os.path.isfile(tmp_cfg))
             self.assertTrue(os.path.isfile(tmp_css))
-            with open(tmp_css, "r", encoding="utf-8") as fh:
+            with open(tmp_css, encoding="utf-8") as fh:
                 self.assertIn("body { color: black; }", fh.read())
             self.assertIn("h1_sz", style_params)
 
@@ -292,9 +292,9 @@ class TestWatchFolderAndTray(unittest.TestCase):
             mgr.stop()
 
     def test_watch_locale_keys_parity_and_no_cli_flags(self):
-        with open(os.path.join(REPO_ROOT, "locales", "ru.json"), "r", encoding="utf-8") as fh:
+        with open(os.path.join(REPO_ROOT, "locales", "ru.json"), encoding="utf-8") as fh:
             ru = json.load(fh)["watch"]
-        with open(os.path.join(REPO_ROOT, "locales", "en.json"), "r", encoding="utf-8") as fh:
+        with open(os.path.join(REPO_ROOT, "locales", "en.json"), encoding="utf-8") as fh:
             en = json.load(fh)["watch"]
         self.assertEqual(set(ru.keys()), set(en.keys()))
         for lang_map in (ru, en):
@@ -411,6 +411,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
 
     def test_delete_watch_folder_clicked_passes_confirm_label_and_removes_rule(self):
         from PyQt6.QtWidgets import QDialog, QTableWidget, QWidget
+
         from ui.controllers.tray_controller import TrayWatchController
 
         class _DummyHost(QWidget, TrayWatchController):
@@ -444,6 +445,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
     def test_watch_table_uses_rounded_delegate_and_context_menu_actions(self):
         from PyQt6.QtCore import QPoint, Qt
         from PyQt6.QtWidgets import QMenu, QTableWidget, QWidget
+
         from ui.controllers.tray_controller import TrayWatchController
         from ui.theme import RoundedRowDelegate, refresh_widget_halos
 

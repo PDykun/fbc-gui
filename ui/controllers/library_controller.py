@@ -1,8 +1,8 @@
 """Контроллер вкладки локальной библиотеки INPX в стиле freeLib."""
 
-from collections import OrderedDict
 import html
 import os
+from collections import OrderedDict
 from urllib.parse import unquote
 
 from PyQt6.QtCore import QObject, Qt, QTimer

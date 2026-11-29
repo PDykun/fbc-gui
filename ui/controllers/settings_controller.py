@@ -10,20 +10,30 @@ from core.config import (
     DEVICE_PROFILES,
     get_default_library_output_dir,
     is_library_book_item,
+)
+from core.config import (
     load_app_settings as load_settings_file,
+)
+from core.config import (
     save_app_settings as save_settings_file,
+)
+from core.config import (
     sync_settings_from_fbc_config as sync_fbc_config,
+)
+from core.config import (
     update_fbc_config_file as write_fbc_config,
 )
+from core.device_sync import check_directory_access, check_sync_format_compatibility, detect_mounted_readers
 from core.email_sender import (
     is_email_auto_send_ready as check_email_auto_ready,
+)
+from core.email_sender import (
     is_smtp_configured,
 )
 from core.fb2_processor import should_skip_existing_conversion, simulate_fbc_target
 from core.i18n import tr
 from core.logger import get_log_file_path, get_logger, set_debug_logging
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER
-from core.device_sync import check_directory_access, check_sync_format_compatibility, detect_mounted_readers
 from core.workers import DeviceSyncWorker, TestEmailWorker
 from ui.dialogs import ConversionProgressDialog, show_themed_confirm, show_themed_message
 

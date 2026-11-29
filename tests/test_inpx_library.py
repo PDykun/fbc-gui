@@ -26,7 +26,7 @@ def _make_sample_fb2(title="Тестовая книга", author_last="Иван�
         "</title-info></description>"
         "<body><section><p>Текст книги.</p></section></body>"
         "</FictionBook>"
-    ).encode("utf-8")
+    ).encode()
 
 
 def _make_default_inp_row(
@@ -258,8 +258,9 @@ class TestInpxLibrary(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import QApplication
-        from core.workers import FileImportWorker
+
         import fbc_gui
+        from core.workers import FileImportWorker
         from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
 
         app = QApplication.instance() or QApplication([])
@@ -440,6 +441,7 @@ class TestInpxLibrary(unittest.TestCase):
 
     def test_resolve_book_sources_reuses_zip_lookup_and_streaming_cancel(self):
         import threading
+
         from core.inpx_library import resolve_book_sources
 
         with tempfile.TemporaryDirectory() as td:

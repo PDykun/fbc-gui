@@ -279,7 +279,7 @@ class TestPresets(unittest.TestCase):
 
         # 1. Встроенные пресеты с режимом по умолчанию не дублируют filename_tokens / title_template_tokens
         for it in list_presets(bundled_dir):
-            with open(it["path"], "r", encoding="utf-8") as fh:
+            with open(it["path"], encoding="utf-8") as fh:
                 raw = json.load(fh)
             st = raw.get("settings") or {}
             self.assertEqual(st.get("filename_mode"), "default")

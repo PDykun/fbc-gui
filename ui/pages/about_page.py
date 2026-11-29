@@ -1,9 +1,10 @@
 import webbrowser
+
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QCheckBox
+from PyQt6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from core.i18n import tr
-from ui.theme import create_section_card, add_setting_row
+from ui.theme import add_setting_row, create_section_card
 
 
 def build_about_page(

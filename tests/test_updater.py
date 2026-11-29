@@ -269,7 +269,7 @@ class TestUpdater(unittest.TestCase):
                 self.assertTrue(res_port["should_quit"])
                 bat_path = res_port["path"]
                 self.assertTrue(os.path.isfile(bat_path))
-                with open(bat_path, "r", encoding="utf-8") as fh:
+                with open(bat_path, encoding="utf-8") as fh:
                     content = fh.read()
                 self.assertIn("TARGET_PID=4321", content)
                 self.assertIn("move /Y", content)
@@ -310,7 +310,7 @@ class TestUpdater(unittest.TestCase):
                 script_dir=tmpdir,
             )
             self.assertTrue(os.path.isfile(bat))
-            with open(bat, "r", encoding="utf-8") as fh:
+            with open(bat, encoding="utf-8") as fh:
                 text = fh.read()
             self.assertIn("chcp 65001 >NUL", text)
             self.assertIn("WAIT_TRIES", text)
@@ -393,6 +393,7 @@ class TestUpdater(unittest.TestCase):
         import urllib.error
         import urllib.parse
         import urllib.request
+
         from core.updater import _SafeRedirectHandler
 
         def _u(scheme, host, path):
@@ -431,6 +432,7 @@ class TestUpdater(unittest.TestCase):
 
     def test_build_only_update_detection_and_manifest_reset(self):
         import contextlib
+
         from core.updater import parse_build_number
 
         self.assertEqual(parse_build_number(115), 115)
@@ -506,6 +508,7 @@ class TestUpdater(unittest.TestCase):
 
     def test_safe_redirect_handler_blocks_untrusted_host(self):
         import urllib.request
+
         from core.updater import _SafeRedirectHandler
 
         handler = _SafeRedirectHandler(require_https=True, allowed_hosts=("allowed.example",))

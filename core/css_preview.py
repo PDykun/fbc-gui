@@ -6,7 +6,6 @@ from pathlib import Path
 from core.i18n import tr
 from core.logger import get_logger
 
-
 BASE_FONT_SIZE_OPTIONS = (
     "default",
     "8pt", "9pt", "10pt", "10.5pt", "11pt", "12pt",
@@ -218,7 +217,7 @@ def parse_css_file_to_state(css_path):
     if not os.path.exists(css_path):
         return st
 
-    with open(css_path, 'r', encoding='utf-8') as f:
+    with open(css_path, encoding='utf-8') as f:
         content = f.read()
 
     def parse_prop(block_text, prop_name):
@@ -719,6 +718,7 @@ def _render_preview_cover_placeholder(author_text, title_text, ctx, series_text=
 def _process_preview_data_uri(data_uri, image_color_profile="none", simulate_eink=False, custom_profile=None):
     """Обрабатывает data:image/... URI обложки через единый пайплайн Pillow (оптимизация + имитация E Ink)."""
     import base64 as _b64
+
     from core.image_optimizer import optimize_and_preview_image_bytes
 
     if not data_uri or not str(data_uri).startswith("data:image/"):

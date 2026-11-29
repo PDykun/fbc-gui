@@ -274,6 +274,7 @@ class TestWorkers(unittest.TestCase):
 
     def test_stop_qthread_safely_detaches_stuck_thread_and_cleans_orphan(self):
         import threading
+
         from PyQt6.QtCore import QThread
         from PyQt6.QtWidgets import QApplication
 
@@ -305,6 +306,7 @@ class TestWorkers(unittest.TestCase):
 
     def test_background_task_worker_runs_off_main_thread_and_emits_result_or_error(self):
         import threading
+
         from PyQt6.QtWidgets import QApplication
 
         app = QApplication.instance() or QApplication([])

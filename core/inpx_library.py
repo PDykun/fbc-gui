@@ -1,11 +1,11 @@
 """Локальная библиотека книг в формате INPX с быстрым SQLite FTS5 кэш-индексом."""
 
-from contextlib import contextmanager
 import os
 import re
 import sqlite3
 import threading
 import zipfile
+from contextlib import contextmanager
 
 from core.fb2_processor import extract_cover_from_fb2, load_book_xml, parse_metadata
 from core.logger import get_logger
@@ -246,10 +246,11 @@ def resolve_book_source(inpx_path, book_row, zip_cache=None):
             if os.path.isfile(cand) and _is_within_dir(root_real, cand):
                 entry = _find_zip_entry_name(cand, file_stem, ext, zip_cache=zip_cache)
                 if entry:
+                    entry_name = os.path.basename(entry.replace("\\", "/"))
                     return {
                         "path": cand,
                         "archive_entry": entry,
-                        "display_name": f"{os.path.basename(cand)} / {os.path.basename(entry.replace('\\', '/'))}",
+                        "display_name": f"{os.path.basename(cand)} / {entry_name}",
                         "from_library": True,
                     }
 

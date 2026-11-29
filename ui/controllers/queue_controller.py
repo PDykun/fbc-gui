@@ -13,11 +13,11 @@ from core.fb2_processor import (
     copy_meta_dict,
     detect_source_format,
     execute_organize_fb2_plan,
-    merge_fb2_books_to_omnibus,
     find_duplicate_item_ids,
     fit_image_to_cover_size,
     get_book_xml,
     inspect_fb2,
+    merge_fb2_books_to_omnibus,
     refresh_book_warnings,
     repair_book_in_source,
     save_book_changes_to_source,
@@ -922,7 +922,7 @@ class QueueController:
         if not copy_mode and path_map:
             self._updating_table_items = True
             try:
-                for item_id, data in self.files_data.items():
+                for _item_id, data in self.files_data.items():
                     old_abs = os.path.abspath(data.get("path", ""))
                     if old_abs in path_map:
                         new_path = path_map[old_abs]
@@ -932,7 +932,8 @@ class QueueController:
                         if entry:
                             data["source_key"] = f"{new_path}::{entry}"
                             if " / " in (data.get("display_name") or ""):
-                                data["display_name"] = f"{base} / {os.path.basename(entry.replace('\\', '/'))}"
+                                entry_name = os.path.basename(entry.replace("\\", "/"))
+                                data["display_name"] = f"{base} / {entry_name}"
                             else:
                                 data["display_name"] = base
                         else:

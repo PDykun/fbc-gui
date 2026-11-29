@@ -17,7 +17,6 @@ from PyQt6.QtWidgets import (
 
 from core.logger import get_logger
 
-
 COLOR_HEX_MAP = {
     "red": "#ff3b30", "blue": "#007aff", "purple": "#af52de", "green": "#28cd41",
     "magenta": "#ff2d55", "fuchsia": "#ff2d55", "black": "#000000", "navy": "#000080",
@@ -182,7 +181,7 @@ class ExternalThemeRegistry:
         path = self.resolve_qss_path(family, mode)
         if path and os.path.isfile(path):
             try:
-                with open(path, "r", encoding="utf-8") as f:
+                with open(path, encoding="utf-8") as f:
                     return f.read()
             except Exception as e:
                 get_logger("theme").warning("Ошибка чтения файла темы %s: %s", path, e)
@@ -429,14 +428,14 @@ from ui.widgets import (  # noqa: E402, F401
     ThemeToggleWidget,
     _ActiveTagChip,
     _DragGripDots,
+    _make_closed_hand_cursor_pixmap,
+    _make_rounded_drag_pixmap,
     _PaletteTagButton,
     _PreviewBookFileIcon,
     _ResetIconButton,
     _SeparatorChip,
-    _TokenDropArea,
-    _make_closed_hand_cursor_pixmap,
-    _make_rounded_drag_pixmap,
     _start_chip_drag,
+    _TokenDropArea,
     add_setting_row,
     create_section_card,
 )

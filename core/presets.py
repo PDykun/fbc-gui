@@ -151,7 +151,7 @@ def load_preset_file(filepath):
     """Загружает и валидирует файл пресета .fbcpreset.json."""
     if os.path.getsize(filepath) > MAX_PRESET_FILE_BYTES:
         raise ValueError(f"Preset file exceeds maximum allowed size ({MAX_PRESET_FILE_BYTES} bytes)")
-    with open(filepath, "r", encoding="utf-8") as f:
+    with open(filepath, encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError("Preset file must contain a JSON object")
@@ -272,15 +272,15 @@ def sync_bundled_presets(bundled_dir, presets_dir):
         if not os.path.isfile(src_fp):
             continue
         if not os.path.exists(dst_fp):
-            with open(src_fp, "r", encoding="utf-8") as sf:
+            with open(src_fp, encoding="utf-8") as sf:
                 atomic_write_text(dst_fp, sf.read())
             copied.append(dst_fp)
             continue
         # Мягкая миграция: добавляем только отсутствующие новые ключи из эталона, не трогая существующие значения
         try:
-            with open(src_fp, "r", encoding="utf-8") as sf:
+            with open(src_fp, encoding="utf-8") as sf:
                 src_data = json.load(sf)
-            with open(dst_fp, "r", encoding="utf-8") as df:
+            with open(dst_fp, encoding="utf-8") as df:
                 dst_data = json.load(df)
             src_settings = src_data.get("settings") if isinstance(src_data, dict) else None
             dst_settings = dst_data.get("settings") if isinstance(dst_data, dict) else None
@@ -358,6 +358,6 @@ def restore_builtin_preset(presets_dir, bundled_dir, name=None, filename=None):
     os.makedirs(presets_dir, exist_ok=True)
     target_name = os.path.basename(filename) if filename else os.path.basename(builtin_fp)
     target_path = os.path.join(presets_dir, target_name)
-    with open(builtin_fp, "r", encoding="utf-8") as sf:
+    with open(builtin_fp, encoding="utf-8") as sf:
         atomic_write_text(target_path, sf.read())
     return payload["name"], target_path, payload

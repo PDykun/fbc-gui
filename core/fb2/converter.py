@@ -8,16 +8,16 @@ import time
 import zipfile
 
 from core.fb2.common import (
-    ConversionCancelledError,
-    EPUB_BASED_FORMATS,
     _DEST_MOVE_LOCK,
     _WHITESPACE_RE,
+    EPUB_BASED_FORMATS,
+    ConversionCancelledError,
     get_facade_attr,
     logger,
 )
+from core.fb2.metadata import apply_updates_to_fb2_root, update_fb2_xml
 from core.fb2.organizer import _sanitize_fs_component
 from core.fb2.xml_io import _parse_fb2_root, _read_zip_entry_limited, get_book_xml
-from core.fb2.metadata import apply_updates_to_fb2_root, update_fb2_xml
 
 
 def patch_html_title_elements(html_text, author_css, title_css, meta=None):
@@ -339,7 +339,7 @@ def _attach_stylesheet_file(base_dir, fbc_config, tmp_work_dir):
         from core.config import atomic_write_text
         from core.css_preview import ensure_kfx_dropcap_css
 
-        with open(src_css, "r", encoding="utf-8") as fh:
+        with open(src_css, encoding="utf-8") as fh:
             raw_css = fh.read()
         patched_css = ensure_kfx_dropcap_css(raw_css)
         atomic_write_text(dst_css, patched_css)
@@ -426,6 +426,7 @@ def convert_book_file(
             )
         else:
             import xml.etree.ElementTree as ET
+
             from core.image_optimizer import optimize_fb2_root_binaries
 
             root = _parse_fb2_root(xml_bytes)
@@ -492,7 +493,7 @@ def convert_book_file(
                         fbc_log_path = os.path.join(tmp_work_dir, "fbc.log")
                         if os.path.isfile(fbc_log_path):
                             try:
-                                with open(fbc_log_path, "r", encoding="utf-8", errors="replace") as lf:
+                                with open(fbc_log_path, encoding="utf-8", errors="replace") as lf:
                                     err_out = lf.read().strip()
                             except Exception as log_err:
                                 logger.debug("Не удалось прочитать лог fbc %s: %s", fbc_log_path, log_err)

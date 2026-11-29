@@ -1,13 +1,13 @@
 import io
+import json
 import os
 import re
-import stat
-import sys
-import json
 import shutil
+import stat
+import subprocess
+import sys
 import tempfile
 import textwrap
-import subprocess
 
 try:
     from ruamel.yaml import YAML
@@ -20,7 +20,7 @@ except ModuleNotFoundError:
                 sys.path.append(_sp)
     from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
-from ruamel.yaml.scalarstring import LiteralScalarString, DoubleQuotedScalarString
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarString
 
 try:
     import keyring
@@ -35,11 +35,13 @@ KEYRING_GOOGLE_BOOKS_ACCOUNT = "google_books_api_key"
 KEYRING_OPDS_ACCOUNT = "opds_password"
 _KEYCHAIN_ACCOUNT_RE = re.compile(r"^[a-z0-9_]+$")
 
-from core.i18n import LOCALE, get_theme_choices
 from core.fb2_processor import (
-    DEFAULT_FILENAME_TOKENS, DEFAULT_TITLE_TOKENS, LEGACY_DEFAULT_FILENAME_TOKENS,
-    build_fbc_output_name_template
+    DEFAULT_FILENAME_TOKENS,
+    DEFAULT_TITLE_TOKENS,
+    LEGACY_DEFAULT_FILENAME_TOKENS,
+    build_fbc_output_name_template,
 )
+from core.i18n import LOCALE, get_theme_choices
 from core.logger import get_logger
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
 
@@ -451,7 +453,7 @@ def migrate_fbc_config_211(cfg_path, css_path):
         return
     try:
         yaml = _create_yaml()
-        with open(cfg_path, "r", encoding="utf-8") as f:
+        with open(cfg_path, encoding="utf-8") as f:
             orig_text = f.read()
         data = yaml.load(io.StringIO(orig_text))
         if not isinstance(data, CommentedMap):
@@ -672,7 +674,7 @@ def save_app_settings(settings_path, app_settings):
 def load_app_settings(settings_path, app_settings):
     if os.path.exists(settings_path):
         try:
-            with open(settings_path, "r", encoding="utf-8") as f:
+            with open(settings_path, encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
                 app_settings.update(data)
@@ -780,7 +782,7 @@ def sync_settings_from_fbc_config(fbc_config_path, app_settings):
         return
     try:
         yaml = _create_yaml()
-        with open(fbc_config_path, "r", encoding="utf-8") as f:
+        with open(fbc_config_path, encoding="utf-8") as f:
             data = yaml.load(f)
         if not isinstance(data, dict):
             return
@@ -870,7 +872,7 @@ def update_fbc_config_file(fbc_config_path, css_path, app_settings):
         return
     try:
         yaml = _create_yaml()
-        with open(fbc_config_path, "r", encoding="utf-8") as f:
+        with open(fbc_config_path, encoding="utf-8") as f:
             data = yaml.load(f)
         if not isinstance(data, CommentedMap):
             return

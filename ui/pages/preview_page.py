@@ -1,9 +1,9 @@
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QPushButton, QLabel
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from core.i18n import tr
-from ui.theme import PillSelector, create_section_card
 from ui.native_webview import create_preview_widget
+from ui.theme import PillSelector, create_section_card
 
 
 def build_preview_page(win, parent):

@@ -21,7 +21,6 @@ from core.config import (
 )
 from core.fb2_processor import DEFAULT_FILENAME_TOKENS
 
-
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE_CONFIG_YAML = os.path.join(PROJECT_ROOT, "config.yaml")
 BASE_CSS_PATH = os.path.join(PROJECT_ROOT, "ebook_styles.css")
@@ -471,8 +470,9 @@ class TestConfig(unittest.TestCase):
 
 
     def test_title_template_filename_mode_mirrors_filename_template(self):
-        from core.fb2_processor import build_fbc_output_name_template
         from ruamel.yaml import YAML
+
+        from core.fb2_processor import build_fbc_output_name_template
 
         with tempfile.TemporaryDirectory() as td:
             cfg = os.path.join(td, "config.yaml")
@@ -485,7 +485,7 @@ class TestConfig(unittest.TestCase):
             st["filename_mode"] = "default"
             update_fbc_config_file(cfg, BASE_CSS_PATH, st)
             yaml = YAML()
-            with open(cfg, "r", encoding="utf-8") as fh:
+            with open(cfg, encoding="utf-8") as fh:
                 doc = yaml.load(fh)["document"]
             expected_default_title = build_fbc_output_name_template(DEFAULT_FILENAME_TOKENS, for_metadata_title=True).strip()
             self.assertEqual(doc["metainformation"]["title_template"].strip(), expected_default_title)
@@ -499,7 +499,7 @@ class TestConfig(unittest.TestCase):
             st["filename_mode"] = "custom"
             st["filename_tokens"] = custom_fn_tokens
             update_fbc_config_file(cfg, BASE_CSS_PATH, st)
-            with open(cfg, "r", encoding="utf-8") as fh:
+            with open(cfg, encoding="utf-8") as fh:
                 doc2 = yaml.load(fh)["document"]
             expected_custom_title = build_fbc_output_name_template(custom_fn_tokens, for_metadata_title=True).strip()
             self.assertEqual(doc2["metainformation"]["title_template"].strip(), expected_custom_title)
@@ -517,6 +517,7 @@ class TestConfig(unittest.TestCase):
 
     def test_cleanup_stale_temp_dirs_removes_old_and_keeps_fresh(self):
         import time
+
         from core.config import cleanup_stale_temp_dirs
 
         with tempfile.TemporaryDirectory() as td:

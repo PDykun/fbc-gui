@@ -173,9 +173,9 @@ class TestFbcManager(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bin_name = "fbc"
             fake_bin_content = (
-                "#!/bin/sh\n"
-                "echo 'fbc version 2.2.0 (go1.27.4) : deadbeef1234567890'\n"
-            ).encode("utf-8")
+                b"#!/bin/sh\n"
+                b"echo 'fbc version 2.2.0 (go1.27.4) : deadbeef1234567890'\n"
+            )
 
             zip_buf = io.BytesIO()
             with zipfile.ZipFile(zip_buf, "w") as zf:

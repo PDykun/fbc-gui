@@ -1,7 +1,7 @@
 """Предконвертационная подготовка книг для Watch Folder: Auto-Repair, Auto-Enrich и фолбэк Cover Studio."""
 
-from difflib import SequenceMatcher
 import re
+from difflib import SequenceMatcher
 
 from core.cover_studio import CoverMetadata, CoverSpec, render_cover_bytes
 from core.fb2_processor import (

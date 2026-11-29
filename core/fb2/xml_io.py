@@ -3,19 +3,19 @@ import html
 import io
 import os
 import re
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from xml.parsers import expat as _xml_expat
 
 from core.fb2.common import (
     COVER_TARGET_SIZE,
     HAS_LXML,
     HAS_PIL,
-    Image,
-    ImageOps,
     LXML_ET,
     MAX_FB2_XML_BYTES,
     XLINK_NS,
+    Image,
+    ImageOps,
     get_facade_attr,
     logger,
     normalize_isbn,
@@ -135,7 +135,7 @@ def collect_startup_paths(argv):
             continue
         candidate = arg
         if candidate.startswith("file://"):
-            from urllib.parse import urlparse, unquote
+            from urllib.parse import unquote, urlparse
             parsed = urlparse(candidate)
             candidate = unquote(parsed.path)
             if os.name == "nt" and len(candidate) >= 3 and candidate[0] == "/" and candidate[2] == ":":

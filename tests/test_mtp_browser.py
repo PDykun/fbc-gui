@@ -2,9 +2,10 @@ import os
 import sys
 import tempfile
 import threading
-import unittest
 import unicodedata
+import unittest
 
+from core.device_sync import DEVICE_SYNC_EXEC_LOCK
 from core.mtp_browser import (
     MtpCancelledError,
     MtpDeviceBusyError,
@@ -21,7 +22,6 @@ from core.mtp_browser import (
     normalize_book_match_key,
     normalize_mtp_path,
 )
-from core.device_sync import DEVICE_SYNC_EXEC_LOCK
 
 
 class _FakeMtpBackend(_BaseMtpBackend):
@@ -273,6 +273,7 @@ class TestMtpBrowser(unittest.TestCase):
     def test_reader_tab_visibility_and_converter_library_highlights(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication
+
         import fbc_gui
         from core.reader_monitor import ReaderConnectionInfo
         from ui.controllers.reader_controller import PAGE_READER_INDEX
@@ -326,6 +327,7 @@ class TestMtpBrowser(unittest.TestCase):
 
     def test_libmtp_clear_force_reset_on_close_clears_only_matching_device(self):
         import ctypes
+
         from core.mtp_browser import (
             _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE,
             _LibMtpBackend,
@@ -360,6 +362,8 @@ class TestMtpBrowser(unittest.TestCase):
     def test_wpd_com_vtable_slots_match_windows_sdk_headers(self):
         import ctypes
         from unittest.mock import patch
+
+        import core.mtp.windows_wpd as wpd_mod
         import core.mtp_browser as mb
 
         calls = []
@@ -376,7 +380,7 @@ class TestMtpBrowser(unittest.TestCase):
         be._ole32 = type("_FakeOle", (), {"CoUninitialize": lambda self: None, "CoTaskMemFree": lambda self, _p: None})()
         be._co_create = lambda _clsid, _iid: ctypes.c_void_p(100)
 
-        with patch.object(mb, "_com_vtable_fn", side_effect=_fake_vtable_fn):
+        with patch.object(wpd_mod, "_com_vtable_fn", side_effect=_fake_vtable_fn):
             be._build_client_info()
             self.assertIn((100, 7), calls)   # IPortableDeviceValues::SetStringValue
             self.assertIn((100, 9), calls)   # IPortableDeviceValues::SetUnsignedIntegerValue
@@ -394,7 +398,9 @@ class TestMtpBrowser(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         import ctypes
         from unittest.mock import patch
+
         from PyQt6.QtWidgets import QApplication
+
         import core.reader_monitor as rm
 
         app = QApplication.instance() or QApplication([])
@@ -436,6 +442,7 @@ class TestMtpBrowser(unittest.TestCase):
 
     def test_propvariant_struct_size_matches_platform_abi(self):
         import ctypes
+
         from core.mtp_browser import _PROPVARIANT
 
         expected = 24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 16
