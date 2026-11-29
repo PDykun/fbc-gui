@@ -13,9 +13,9 @@ from ui.dialogs.common import _format_bytes_human, create_segmented_tabs
 
 
 class BookInspectorDialog(QDialog):
-    """Тематический диалог диагностики структуры FB2 (сводка, оглавление, иллюстрации и сноски)."""
+    """Тематический диалог диагностики структуры книги (сводка, оглавление, иллюстрации и сноски)."""
 
-    def __init__(self, parent, display_name, report):
+    def __init__(self, parent, display_name, report, *, source_format=""):
         super().__init__(parent)
         self.setWindowTitle(tr("inspector.title"))
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -72,7 +72,8 @@ class BookInspectorDialog(QDialog):
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             return lbl
 
-        form.addRow(QLabel(tr("inspector.lbl_file")), _val_lbl(display_name or "—"))
+        file_label = f"{display_name}  [{source_format}]" if (display_name and source_format) else (display_name or "—")
+        form.addRow(QLabel(tr("inspector.lbl_file")), _val_lbl(file_label))
         form.addRow(QLabel(tr("inspector.lbl_size")), _val_lbl(_format_bytes_human(report.get("file_size_bytes", 0))))
         form.addRow(QLabel(tr("inspector.lbl_encoding")), _val_lbl((report.get("encoding") or "utf-8").upper()))
         form.addRow(QLabel(tr("inspector.lbl_xml_status")), _val_lbl(xml_status_txt))
@@ -176,8 +177,9 @@ class BookInspectorDialog(QDialog):
         c_layout.addWidget(self.tabs, 1)
         root.addWidget(card, 1)
 
+        is_epub_source = str(source_format or "").upper().startswith("EPUB")
         repairable_codes = {"broken_xml", "invalid_binary", "oversized_image"}
-        can_repair = any(w.get("code") in repairable_codes for w in warnings)
+        can_repair = (not is_epub_source) and any(w.get("code") in repairable_codes for w in warnings)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
@@ -186,6 +188,8 @@ class BookInspectorDialog(QDialog):
         self.btn_repair.setProperty("variant", "secondary")
         self.btn_repair.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_repair.setEnabled(can_repair)
+        if is_epub_source:
+            self.btn_repair.setVisible(False)
         self.btn_repair.clicked.connect(self._on_repair_clicked)
         btn_row.addWidget(self.btn_repair)
 

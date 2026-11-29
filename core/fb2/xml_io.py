@@ -70,6 +70,30 @@ def extract_fb2_xml(filepath):
 SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub')
 
 
+def detect_source_format(filepath, archive_entry=None):
+    """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'EPUB', 'EPUB3', ...)."""
+    low = str(filepath or "").lower()
+    if low.endswith(".epub"):
+        from core.epub_importer import detect_epub_format_badge
+        return detect_epub_format_badge(filepath)
+    if archive_entry or low.endswith(".zip"):
+        return "FB2.ZIP"
+    if low.endswith(".fb2"):
+        return "FB2"
+    for ext, label in (
+        (".pdf", "PDF"),
+        (".azw3", "AZW3"),
+        (".kfx", "KFX"),
+        (".azw8", "KFX"),
+        (".mobi", "MOBI"),
+        (".txt", "TXT"),
+        (".md", "MD"),
+    ):
+        if low.endswith(ext):
+            return label
+    return ""
+
+
 def collect_book_paths(paths):
     """Рекурсивно собирает пути к .fb2, .zip и .epub файлам из списка файлов и папок."""
     collected = []

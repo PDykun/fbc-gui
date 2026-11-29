@@ -47,6 +47,22 @@ from core.fb2_processor import (
 from core.i18n import tr
 from ui.theme import COLOR_HEX_MAP, DEFAULT_THEME_TOKENS, parse_qcolor
 
+BOOK_FORMAT_BADGE_ROLE = Qt.ItemDataRole.UserRole + 21
+
+# Цвета мини-бейджей формата в правом верхнем углу столбца «Исходный файл»: (bg_hex, fg_hex)
+FORMAT_BADGE_STYLES = {
+    "EPUB": ("#86B918", "#0F172A"),
+    "EPUB3": ("#65A30D", "#FFFFFF"),
+    "FB2": ("#2196F3", "#FFFFFF"),
+    "FB2.ZIP": ("#1D6FD1", "#FFFFFF"),
+    "PDF": ("#DC2626", "#FFFFFF"),
+    "AZW3": ("#D97706", "#FFFFFF"),
+    "KFX": ("#D97706", "#FFFFFF"),
+    "MOBI": ("#D97706", "#FFFFFF"),
+    "TXT": ("#64748B", "#FFFFFF"),
+    "MD": ("#64748B", "#FFFFFF"),
+}
+
 
 class RoundedRowDelegate(QStyledItemDelegate):
     """Отрисовывает строки таблицы книг в виде единой скруглённой капсулы с градиентом и мягким гало."""
@@ -168,6 +184,8 @@ class RoundedRowDelegate(QStyledItemDelegate):
             x_sep = cell_rect.right()
             painter.drawLine(int(x_sep), int(row_top + 2), int(x_sep), int(row_bottom - 2))
 
+        badge_txt = str(index.data(BOOK_FORMAT_BADGE_ROLE) or "").strip().upper() if col == 0 else ""
+
         # Отрисовка текста ячейки
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         if text:
@@ -176,10 +194,32 @@ class RoundedRowDelegate(QStyledItemDelegate):
             painter.setFont(font)
             left_pad = 14 if col == 0 else 10
             right_pad = 14 if col == col_count - 1 else 10
-            text_rect = cell_rect.adjusted(left_pad, 0, -right_pad, 0)
+            top_shift = 5 if (badge_txt and cell_rect.height() >= 30) else 0
+            text_rect = cell_rect.adjusted(left_pad, top_shift, -right_pad, 0)
             fm = QFontMetrics(font)
             elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(10, text_rect.width()))
             painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), elided)
+
+        # Мини-бейдж формата файла в правом верхнем углу ячейки «Исходный файл»
+        if badge_txt:
+            bg_hex, fg_hex = FORMAT_BADGE_STYLES.get(badge_txt, ("#64748B", "#FFFFFF"))
+            badge_font = option.font
+            pt = badge_font.pointSizeF()
+            badge_font.setPointSizeF(max(6.5, min(7.5, pt * 0.58 if pt > 0 else 7.0)))
+            badge_font.setBold(True)
+            bfm = QFontMetrics(badge_font)
+            bw = bfm.horizontalAdvance(badge_txt) + 8
+            bh = max(12, bfm.height() + 1)
+            bx = float(cell_rect.right() - bw - 5)
+            by = float(row_top + 2)
+            if bx >= cell_rect.left() + 8:
+                badge_rect = QRectF(bx, by, float(bw), float(bh))
+                badge_path = QPainterPath()
+                badge_path.addRoundedRect(badge_rect, 3.0, 3.0)
+                painter.fillPath(badge_path, QColor(bg_hex))
+                painter.setFont(badge_font)
+                painter.setPen(QColor(fg_hex))
+                painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_txt)
 
         painter.restore()
 

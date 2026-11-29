@@ -315,6 +315,46 @@ class TestEpubImporter(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             repair_book_in_source({"path": epub_path, "display_name": "norepair.epub"})
 
+    def test_detect_source_format_and_badge_palette(self):
+        from core.fb2_processor import detect_source_format
+        from ui.widgets import FORMAT_BADGE_STYLES
+
+        epub3_path = self._make_epub3("v3.epub")
+        epub2_path = self._make_epub2("v2.epub")
+        self.assertEqual(detect_source_format(epub3_path), "EPUB3")
+        self.assertEqual(detect_source_format(epub2_path), "EPUB")
+        self.assertEqual(detect_source_format("/tmp/novel.fb2"), "FB2")
+        self.assertEqual(detect_source_format("/tmp/novel.fb2.zip"), "FB2.ZIP")
+        self.assertEqual(detect_source_format("/tmp/archive.zip", "book.fb2"), "FB2.ZIP")
+
+        for key in ("EPUB", "EPUB3", "FB2", "FB2.ZIP"):
+            self.assertIn(key, FORMAT_BADGE_STYLES)
+            bg, fg = FORMAT_BADGE_STYLES[key]
+            self.assertTrue(bg.startswith("#") and fg.startswith("#"))
+
+    def test_book_inspector_hides_repair_button_for_epub(self):
+        from PyQt6.QtWidgets import QApplication
+        from ui.dialogs.inspector import BookInspectorDialog
+
+        _app = QApplication.instance() or QApplication([])
+        dlg_epub = BookInspectorDialog(
+            None,
+            "sample.epub",
+            {"warnings": [{"code": "oversized_image", "severity": "warning", "count": 1}]},
+            source_format="EPUB3",
+        )
+        self.assertTrue(dlg_epub.btn_repair.isHidden())
+        self.assertFalse(dlg_epub.btn_repair.isEnabled())
+
+        dlg_fb2 = BookInspectorDialog(
+            None,
+            "sample.fb2",
+            {"warnings": [{"code": "oversized_image", "severity": "warning", "count": 1}]},
+            source_format="FB2",
+        )
+        self.assertFalse(dlg_fb2.btn_repair.isHidden())
+        self.assertTrue(dlg_fb2.btn_repair.isEnabled())
+
 
 if __name__ == "__main__":
     unittest.main()

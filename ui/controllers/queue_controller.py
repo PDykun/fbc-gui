@@ -11,6 +11,7 @@ from core.fb2_processor import (
     COVER_PREVIEW_SIZE,
     book_matches_filter,
     copy_meta_dict,
+    detect_source_format,
     execute_organize_fb2_plan,
     merge_fb2_books_to_omnibus,
     find_duplicate_item_ids,
@@ -42,12 +43,27 @@ from ui.dialogs import (
     apply_cover_studio_to_books,
     show_themed_message,
 )
+from ui.widgets import BOOK_FORMAT_BADGE_ROLE
 
 logger = get_logger("app")
 
 
 class QueueController:
     """Контроллер таблицы книг, импорта, фильтрации, Undo/Redo, обложек и метаданных."""
+
+    @staticmethod
+    def _make_file_cell_item(item_id, data):
+        display_name = data.get("display_name") or os.path.basename(data.get("path", ""))
+        fmt_badge = data.get("source_format")
+        if not fmt_badge and data.get("path"):
+            fmt_badge = detect_source_format(data.get("path", ""), data.get("archive_entry"))
+            data["source_format"] = fmt_badge
+        it_file = QTableWidgetItem(display_name)
+        it_file.setData(Qt.ItemDataRole.UserRole, item_id)
+        if fmt_badge:
+            it_file.setData(BOOK_FORMAT_BADGE_ROLE, fmt_badge)
+        it_file.setFlags(it_file.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        return it_file
 
     def _repopulate_table_from_files_data(self, selected_id=None):
         if not hasattr(self, "table"):
@@ -63,9 +79,7 @@ class QueueController:
                 row = self.table.rowCount()
                 self.table.insertRow(row)
                 meta = data["meta"]
-                it_file = QTableWidgetItem(data.get("display_name") or os.path.basename(data["path"]))
-                it_file.setData(Qt.ItemDataRole.UserRole, item_id)
-                it_file.setFlags(it_file.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                it_file = self._make_file_cell_item(item_id, data)
                 self.table.setItem(row, 0, it_file)
                 self.table.setItem(row, 1, QTableWidgetItem(meta["last"]))
                 self.table.setItem(row, 2, QTableWidgetItem(meta["first"]))
@@ -359,9 +373,7 @@ class QueueController:
 
     def _populate_table_row(self, row, item_id, data):
         meta = data["meta"]
-        it_file = QTableWidgetItem(data.get("display_name") or os.path.basename(data["path"]))
-        it_file.setData(Qt.ItemDataRole.UserRole, item_id)
-        it_file.setFlags(it_file.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        it_file = self._make_file_cell_item(item_id, data)
         self.table.setItem(row, 0, it_file)
         self.table.setItem(row, 1, QTableWidgetItem(meta.get("last", "")))
         self.table.setItem(row, 2, QTableWidgetItem(meta.get("first", "")))
@@ -992,7 +1004,13 @@ class QueueController:
             return
         xml_bytes = get_book_xml(data)
         report = inspect_fb2(xml_bytes, meta=data.get("meta"), cover_bytes=data.get("cover_bytes"))
-        dlg = BookInspectorDialog(self, data.get("display_name") or os.path.basename(data.get("path", "")), report)
+        src_fmt = data.get("source_format") or detect_source_format(data.get("path", ""), data.get("archive_entry"))
+        dlg = BookInspectorDialog(
+            self,
+            data.get("display_name") or os.path.basename(data.get("path", "")),
+            report,
+            source_format=src_fmt,
+        )
         dlg.exec()
         if dlg.debug_requested:
             self.convert_selected(debug=True)
@@ -1430,9 +1448,7 @@ class QueueController:
                     row = self.table.rowCount()
                     self.table.insertRow(row)
 
-                    it_file = QTableWidgetItem(entry['display_name'])
-                    it_file.setData(Qt.ItemDataRole.UserRole, item_id)
-                    it_file.setFlags(it_file.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    it_file = self._make_file_cell_item(item_id, entry)
                     self.table.setItem(row, 0, it_file)
                     self.table.setItem(row, 1, QTableWidgetItem(meta['last']))
                     self.table.setItem(row, 2, QTableWidgetItem(meta['first']))

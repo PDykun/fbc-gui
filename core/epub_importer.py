@@ -1010,6 +1010,26 @@ class _EpubToFb2Builder:
         return ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
 
 
+def detect_epub_format_badge(filepath: str) -> str:
+    """Возвращает короткий бейдж версии EPUB ('EPUB3' или 'EPUB') по атрибуту version в OPF."""
+    if not filepath or not os.path.isfile(filepath):
+        return "EPUB"
+    try:
+        with zipfile.ZipFile(filepath, "r") as zf:
+            index = _build_zip_index(zf)
+            opf_path = _find_opf_path(zf, index)
+            opf_bytes = _read_zip_member(zf, index, opf_path)
+            if not opf_bytes:
+                return "EPUB"
+            root = _safe_parse_xml(opf_bytes)
+            ver = str(root.attrib.get("version", "")).strip()
+            if ver.startswith("3"):
+                return "EPUB3"
+    except Exception:
+        pass
+    return "EPUB"
+
+
 def epub_to_fb2_bytes(filepath: str) -> bytes:
     """Конвертирует файл .epub (EPUB 2 / EPUB 3) в байты FB2 2.1 XML."""
     if not filepath or not os.path.isfile(filepath):
