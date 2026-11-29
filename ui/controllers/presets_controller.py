@@ -218,6 +218,8 @@ class PresetsController:
             self.app_settings["active_user_preset"] = name
             self.save_app_settings()
             self.refresh_user_presets_combo(selected_name=name)
+            if hasattr(self, "update_header_status"):
+                self.update_header_status()
             logger.info("Сохранён пользовательский пресет: %s", name)
             show_themed_message(self, tr("common.success"), tr("settings.msg_preset_saved", name=name), "info")
         except Exception as e:
@@ -255,6 +257,8 @@ class PresetsController:
                 self.app_settings["active_user_preset"] = ""
                 self.save_app_settings()
             self.refresh_user_presets_combo(selected_name=self.app_settings.get("active_user_preset", ""))
+            if hasattr(self, "update_header_status"):
+                self.update_header_status()
             logger.info("Удалён пользовательский пресет: %s", name)
             show_themed_message(self, tr("common.info"), tr("settings.msg_preset_deleted", name=name), "info")
         except Exception as e:

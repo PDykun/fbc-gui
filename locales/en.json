@@ -39,6 +39,7 @@
   "converter": {
     "banner_title": "Book List and Metadata Management",
     "banner_desc": "Drag and drop FB2, ZIP, EPUB, MOBI,\nPRC, AZW3, DOCX, TXT, or Markdown files",
+    "banner_profile_info": "Preset: {preset}  •  Device: {device}",
     "btn_add": "Add",
     "btn_clear": "Clear",
     "lbl_format": "Format:",

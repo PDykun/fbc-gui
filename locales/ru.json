@@ -39,6 +39,7 @@
   "converter": {
     "banner_title": "Управление списком книг и метаданными",
     "banner_desc": "Перетащите файлы FB2, ZIP, EPUB, MOBI,\nPRC, AZW3, DOCX, TXT или Markdown в таблицу",
+    "banner_profile_info": "Пресет: {preset}  •  Устройство: {device}",
     "btn_add": "Добавить",
     "btn_clear": "Очистить",
     "lbl_format": "Формат:",

@@ -1,6 +1,6 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
+    QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QSizePolicy,
     QTableWidget, QHeaderView, QFrame, QLineEdit, QCheckBox
 )
 
@@ -29,7 +29,11 @@ def _build_converter_banner(win):
     btn_clear.clicked.connect(win.clear_list)
     b_layout.addWidget(btn_clear)
 
-    b_layout.addStretch(1)
+    win.lbl_banner_profile_info = QLabel()
+    win.lbl_banner_profile_info.setObjectName("RowDesc")
+    win.lbl_banner_profile_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.lbl_banner_profile_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    b_layout.addWidget(win.lbl_banner_profile_info, 1)
 
     win.format_combo = FormatComboBox()
     win.format_combo.setToolTip(tr("converter.format_tooltip"))

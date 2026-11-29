@@ -8,7 +8,7 @@ from PyQt6.QtCore import Qt, QEvent, QTimer, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QUndoStack
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QLabel, QFrame, QGridLayout, QStackedWidget,
+    QPushButton, QLabel, QFrame, QStackedWidget,
     QAbstractItemView,
 )
 
@@ -669,18 +669,18 @@ class MainWindow(
         root_layout.setContentsMargins(28, 22, 28, 22)
         root_layout.setSpacing(18)
 
-        header_layout = QGridLayout()
+        header_layout = QHBoxLayout()
         header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setColumnStretch(0, 1)
-        header_layout.setColumnStretch(1, 0)
-        header_layout.setColumnStretch(2, 1)
+        header_layout.setSpacing(14)
 
         self.lbl_app_title = QLabel(APP_NAME)
         self.lbl_app_title.setObjectName("AppTitle")
-        header_layout.addWidget(self.lbl_app_title, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header_layout.addWidget(self.lbl_app_title, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self.theme_toggle = ThemeToggleWidget(callback=self.on_header_day_night_toggled)
-        header_layout.addWidget(self.theme_toggle, 0, 1, Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
+        header_layout.addWidget(self.theme_toggle, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        header_layout.addStretch(1)
 
         nav_frame = QFrame()
         nav_frame.setObjectName("NavContainer")
@@ -708,7 +708,7 @@ class MainWindow(
             self.nav_buttons[idx] = btn
             btn.clicked.connect(lambda checked=False, i=idx: self.switch_page(i))
 
-        header_layout.addWidget(nav_frame, 0, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        header_layout.addWidget(nav_frame, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         root_layout.addLayout(header_layout)
 
         self.pages = QStackedWidget()
@@ -745,9 +745,21 @@ class MainWindow(
         self._update_library_nav_visibility()
         self._update_reader_nav_visibility()
         self.update_convert_button_text()
+        self.update_header_status()
 
     def update_header_status(self):
-        pass
+        lbl = getattr(self, "lbl_banner_profile_info", None)
+        if lbl is None:
+            return
+        preset_name = (self.app_settings.get("active_user_preset") or "").strip() or tr("settings.preset_option_none")
+        prof_key = str(self.app_settings.get("device_profile", "custom") or "custom").strip().lower()
+        prof_i18n_key = f"settings.opt_profile_{prof_key}"
+        device_label = tr(prof_i18n_key)
+        if device_label == prof_i18n_key:
+            device_label = tr("settings.opt_profile_custom")
+        info_txt = tr("converter.banner_profile_info", preset=preset_name, device=device_label)
+        lbl.setText(info_txt)
+        lbl.setToolTip(info_txt)
 
     def switch_page(self, idx):
         for i, btn in self.nav_buttons.items():
