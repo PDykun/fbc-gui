@@ -6,7 +6,6 @@ import unittest
 import unicodedata
 
 from core.mtp_browser import (
-    MtpBookItem,
     MtpCancelledError,
     MtpDeviceBusyError,
     MtpDeviceInfo,

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QFileDialog, QListWidgetItem, QMenu, QTreeWidgetItem
 
 from core.fb2_genres import get_genre_label
 from core.i18n import tr
-from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_source, resolve_book_sources
+from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_sources
 from core.logger import get_logger
 from core.workers import BackgroundTaskWorker, FileImportWorker, InpxIndexWorker
 from ui.dialogs import ImportProgressDialog, show_themed_message

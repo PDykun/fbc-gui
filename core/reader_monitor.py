@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import unicodedata
 from typing import Callable, Iterable
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
