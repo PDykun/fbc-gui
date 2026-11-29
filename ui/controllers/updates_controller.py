@@ -31,6 +31,8 @@ class UpdatesController:
     """Контроллер проверки/установки fb2cng и автообновлений FBC GUI."""
 
     def _ensure_fbc_on_startup(self, interactive=False, on_ready=None):
+        if getattr(self, "_closing", False):
+            return
         if self._fbc_worker is not None and self._fbc_worker.isRunning():
             if on_ready is not None:
                 self._fbc_ready_callback = on_ready
@@ -162,11 +164,15 @@ class UpdatesController:
             QTimer.singleShot(0, lambda c=cb: self._ensure_fbc_on_startup(interactive=True, on_ready=c))
 
     def _schedule_startup_update_check(self):
+        if getattr(self, "_closing", False):
+            return
         last_check = float(self.app_settings.get("last_update_check", 0) or 0)
         if time.time() - last_check >= UPDATE_CHECK_INTERVAL_SEC:
             self.check_for_updates(manual=False)
 
     def check_for_updates(self, manual=False):
+        if getattr(self, "_closing", False):
+            return
         if self._update_worker is not None and self._update_worker.isRunning():
             return
         if self._update_dl_worker is not None and self._update_dl_worker.isRunning():
@@ -251,6 +257,8 @@ class UpdatesController:
             )
 
     def _start_update_download(self, update_info):
+        if getattr(self, "_closing", False):
+            return
         if self._update_dl_worker is not None and self._update_dl_worker.isRunning():
             return
         ver = update_info.get("version") or ""

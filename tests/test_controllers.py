@@ -892,5 +892,50 @@ class TestControllers(unittest.TestCase):
             )
 
 
+    def test_main_window_close_stops_startup_timers_and_blocks_late_workers(self):
+        import gc
+        import os
+        import time
+        from unittest.mock import patch
+        from PyQt6.QtWidgets import QApplication
+        import fbc_gui
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QApplication.instance() or QApplication([])
+
+        with patch.object(fbc_gui.MainWindow, "load_app_settings", lambda self: None):
+            win = fbc_gui.MainWindow()
+            win.app_settings["last_update_check"] = 0
+            self.assertTrue(win._startup_fbc_timer.isActive())
+            self.assertTrue(win._startup_update_timer.isActive())
+
+            win._force_quit = True
+            win.close()
+            app.processEvents()
+
+            self.assertTrue(win._closing)
+            self.assertFalse(win._startup_fbc_timer.isActive())
+            self.assertFalse(win._startup_update_timer.isActive())
+
+            # Повторный или запоздалый вызов стартовых проверок после close() не должен запускать QThread
+            win._ensure_fbc_on_startup()
+            win._schedule_startup_update_check()
+            win.check_for_updates(manual=False)
+            self.assertIsNone(win._fbc_worker)
+            self.assertIsNone(win._update_worker)
+
+            # Ждём дольше интервала _startup_fbc_timer (150 мс), прогоняем события и GC
+            time.sleep(0.2)
+            app.processEvents()
+            self.assertIsNone(win._fbc_worker)
+            self.assertIsNone(win._update_worker)
+
+            win.deleteLater()
+            app.processEvents()
+            del win
+            gc.collect()
+            app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -309,8 +309,17 @@ class MainWindow(
         self.refresh_preview()
         self.init_tray_and_watch()
         self.init_reader_monitor()
-        QTimer.singleShot(150, self._ensure_fbc_on_startup)
-        QTimer.singleShot(2500, self._schedule_startup_update_check)
+        self._startup_fbc_timer = QTimer(self)
+        self._startup_fbc_timer.setSingleShot(True)
+        self._startup_fbc_timer.setInterval(150)
+        self._startup_fbc_timer.timeout.connect(self._ensure_fbc_on_startup)
+        self._startup_fbc_timer.start()
+
+        self._startup_update_timer = QTimer(self)
+        self._startup_update_timer.setSingleShot(True)
+        self._startup_update_timer.setInterval(2500)
+        self._startup_update_timer.timeout.connect(self._schedule_startup_update_check)
+        self._startup_update_timer.start()
 
     def _setup_shortcuts(self):
         self._sc_open = QShortcut(QKeySequence.StandardKey.Open, self)
@@ -367,7 +376,15 @@ class MainWindow(
                 logger.debug("Ошибка отключения нативного предпросмотра: %s", e)
 
     def _stop_background_workers(self, timeout_ms=3000):
-        for timer_attr in ("_import_dlg_timer", "_inpx_dlg_timer", "_lib_search_timer", "_lib_preview_timer"):
+        for timer_attr in (
+            "_startup_fbc_timer",
+            "_startup_update_timer",
+            "_settings_save_timer",
+            "_import_dlg_timer",
+            "_inpx_dlg_timer",
+            "_lib_search_timer",
+            "_lib_preview_timer",
+        ):
             timer = getattr(self, timer_attr, None)
             if timer is not None:
                 try:

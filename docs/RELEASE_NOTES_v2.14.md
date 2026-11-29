@@ -1,4 +1,4 @@
-# FBC GUI v2.14 (build 160)
+# FBC GUI v2.14 (build 161)
 
 ## Русская версия
 
@@ -16,7 +16,8 @@
 - *Устранены критические и высокоприоритетные замечания повторного аудита: исправлен размер структуры `_PROPVARIANT` (24 байта на 64-битной Windows) и очистка USB/COM-ресурсов при частичном сбое `MtpSession.open()`; `_HomePathMaskFilter` перенесён на обработчики логов для маскирования домашних путей во всех дочерних логгерах; добавлена передача `device_id` выбранного ридера в `MtpSession` (включая сопоставление `usb:<vid>:<pid>` на macOS), защита общих `.sdr`/`.apnx` при наличии нескольких форматов одной книги, остановка фоновых потоков `_lib_query_workers` при закрытии окна и защита read-only SQLite-соединений INPX от утечек и гонок при `close()`.*
 - *Устранены замечания уровней Medium и Low: в `_MacOsUsbWatcher` цикл `CFRunLoopRun` заменён на `CFRunLoopRunInMode` для исключения гонки остановки; в Windows WPD добавлены явные `argtypes`/`restype` для `ole32` и потоковая проверка `CoUninitialize()`; в `_LibMtpBackend.delete_object` добавлена защита от циклов и глубины рекурсии; таблица «Ридер» синхронизируется при частичном удалении книг с ошибкой или отменой; индексация INPX переведена на потоковое чтение `.inp` с частой проверкой `cancel_event`, а пакетный резолв ZIP-архивов Библиотеки вынесен в фон с кэшированием оглавления архивов; добавлена мягкая миграция новых ключей встроенных пресетов в `sync_bundled_presets()` и локализована подпись `Adobe DE:` в настройках.*
 - *Удалены неиспользуемые импорты в `core/mtp_browser.py`, `core/reader_monitor.py`, `ui/controllers/library_controller.py` и `tests/test_mtp_browser.py` (замечания `ruff` F401).*
-- *Набор юнит-тестов расширен до 297 тестов (добавлены тесты защиты от циклов `delete_object`, потоковой проверки `CoUninitialize`, кэширующего `resolve_book_sources` и потоковой отмены индексации INPX).*
+- *Исправлено падение `QThread: Destroyed while thread is still running` (SIGABRT) при закрытии `MainWindow`: стартовые таймеры проверки `fb2cng` и обновлений переведены с `QTimer.singleShot` на управляемые таймеры, останавливаемые в `closeEvent`, а в `UpdatesController` добавлена защита `_closing` от запуска фоновых потоков после закрытия окна.*
+- *Набор юнит-тестов расширен до 298 тестов (добавлен регрессионный тест остановки стартовых таймеров и блокировки фоновых потоков после закрытия `MainWindow`).*
 
 ---
 
@@ -36,4 +37,5 @@
 - *Resolved Critical and High findings from the follow-up code audit: fixed Windows 64-bit `_PROPVARIANT` struct size (24 bytes) and guaranteed USB/COM cleanup on partial `MtpSession.open()` failures; attached `_HomePathMaskFilter` to log handlers so all child loggers mask home paths; passed the selected reader's `device_id` to `MtpSession` (with macOS `usb:<vid>:<pid>` matching), prevented deleting shared `.sdr`/`.apnx` sidecars when multiple formats share a stem, stopped `_lib_query_workers` on window close, and eliminated ephemeral-thread SQLite connection leaks and cross-thread `close()` races in INPX Library.*
 - *Resolved Medium and Low audit findings: switched `_MacOsUsbWatcher` from `CFRunLoopRun` to `CFRunLoopRunInMode` to eliminate shutdown races; configured explicit `ole32` `argtypes`/`restype` and per-thread `CoUninitialize()` checks in Windows WPD; added recursion cycle/depth guards to `_LibMtpBackend.delete_object`; synced Reader table state on partial batch-delete failures/cancellations; switched INPX `.inp` indexing to streaming line reads with frequent `cancel_event` checks and offloaded multi-book ZIP resolution to background workers with archive-index caching; added non-destructive new-key backfill in `sync_bundled_presets()` and localized the `Adobe DE:` settings label.*
 - *Removed unused imports in `core/mtp_browser.py`, `core/reader_monitor.py`, `ui/controllers/library_controller.py`, and `tests/test_mtp_browser.py` (`ruff` F401).*
-- *Expanded the unit test suite to 297 passing tests (adding regression tests for `delete_object` cycle/depth guards, cross-thread `CoUninitialize` safety, cached `resolve_book_sources`, and streaming INPX cancellation).*
+- *Fixed `QThread: Destroyed while thread is still running` (SIGABRT) after closing `MainWindow`: replaced untracked startup `QTimer.singleShot` calls with owned timers stopped on `closeEvent`, and added `_closing` guards in `UpdatesController` to block late worker launches.*
+- *Expanded the unit test suite to 298 passing tests (adding a regression test verifying startup timer cleanup and late worker blocking on `MainWindow.close()`).*
