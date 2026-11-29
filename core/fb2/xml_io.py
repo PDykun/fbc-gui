@@ -67,15 +67,18 @@ def extract_fb2_xml(filepath):
     return None
 
 
-SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub', '.docx', '.txt', '.md')
+SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub', '.docx', '.txt', '.md', '.mobi', '.prc', '.azw', '.azw3')
 
 
 def detect_source_format(filepath, archive_entry=None):
-    """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'EPUB', 'EPUB3', 'DOCX', 'TXT', 'MD', ...)."""
+    """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'EPUB', 'EPUB3', 'DOCX', 'MOBI', 'AZW3', 'TXT', 'MD', ...)."""
     low = str(filepath or "").lower()
     if low.endswith(".epub"):
         from core.epub_importer import detect_epub_format_badge
         return detect_epub_format_badge(filepath)
+    if low.endswith((".mobi", ".prc", ".azw", ".azw3")):
+        from core.mobi_importer import detect_mobi_format_badge
+        return detect_mobi_format_badge(filepath)
     if archive_entry or low.endswith(".zip"):
         return "FB2.ZIP"
     if low.endswith(".fb2"):
@@ -83,10 +86,8 @@ def detect_source_format(filepath, archive_entry=None):
     for ext, label in (
         (".docx", "DOCX"),
         (".pdf", "PDF"),
-        (".azw3", "AZW3"),
         (".kfx", "KFX"),
         (".azw8", "KFX"),
-        (".mobi", "MOBI"),
         (".txt", "TXT"),
         (".md", "MD"),
     ):
@@ -210,6 +211,19 @@ def iter_fb2_from_file(filepath):
             logger.warning("Не удалось импортировать EPUB %s: %s", filepath, e)
         return
 
+    if low.endswith(('.mobi', '.prc', '.azw', '.azw3')):
+        from core.mobi_importer import MobiDrmError, mobi_to_fb2_bytes
+
+        try:
+            xml_bytes = mobi_to_fb2_bytes(filepath)
+            if xml_bytes:
+                yield (abs_path, None, base_name, xml_bytes)
+        except MobiDrmError:
+            raise
+        except Exception as e:
+            logger.warning("Не удалось импортировать MOBI/PRC/AZW %s: %s", filepath, e)
+        return
+
     if low.endswith(('.docx', '.txt', '.md')):
         from core.doc_importer import docx_to_fb2_bytes, md_to_fb2_bytes, txt_to_fb2_bytes
 
@@ -281,6 +295,9 @@ def load_book_xml(filepath, archive_entry=None):
         if low.endswith('.epub'):
             from core.epub_importer import epub_to_fb2_bytes
             return epub_to_fb2_bytes(filepath)
+        if low.endswith(('.mobi', '.prc', '.azw', '.azw3')):
+            from core.mobi_importer import mobi_to_fb2_bytes
+            return mobi_to_fb2_bytes(filepath)
         if low.endswith('.docx'):
             from core.doc_importer import docx_to_fb2_bytes
             return docx_to_fb2_bytes(filepath)

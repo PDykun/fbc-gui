@@ -2,7 +2,7 @@
 
 **Русская версия:** [Руководство пользователя (RU)](USER_GUIDE_RU.md) • **Release History:** [docs/README.md](README.md)
 
-**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **DOCX**, **TXT**, and **Markdown** e-books using the `fb2cng` engine.
+**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, and **Markdown** e-books using the `fb2cng` engine.
 
 ## Table of Contents
 
@@ -35,9 +35,9 @@ Application settings and user assets are stored in the `FBC_GUI` folder inside y
 ## 2. Converter Tab: Queue, Metadata & Covers
 
 ### Adding Books
-- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3) books, `.docx`, `.txt`, `.md` documents, or entire folders onto the window.
+- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, or entire folders onto the window.
 - Click **Add Files** (`Cmd+O` / `Ctrl+O`).
-- Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (`.epub`, `.docx`, `.txt`, and `.md` files are opened inside FBC GUI without registering OS-level file associations).
+- Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (other input formats are opened inside FBC GUI without registering OS-level file associations).
 
 Importing runs in a background thread with lazy on-demand XML loading so large libraries keep RAM usage low.
 
@@ -151,7 +151,7 @@ In **Settings → Auto-Conversion (Watch Folders) & Tray**:
   - **Online Auto-Lookup (Auto-Enrich)** — *Off*, *Missing cover only*, or *Empty fields & cover*, with selectable match accuracy (**Strict** `0.92`, **Balanced** `0.88`, **Relaxed** `0.80`), provider selection, and per-batch session caching.
   - **Cover Studio Fallback** — automatically generates a typographic cover with the selected template (and optional series color consistency) if no cover was found.
   - **Write repairs and cover back to the source file** — disabled by default so source files remain untouched (all changes apply to a temporary copy).
-- Incoming `.fb2`, `.zip`, `.epub`, `.docx`, `.txt`, and `.md` files are converted in an isolated background environment (without modifying the main window's active settings or queue), with partial-download protection (`.crdownload`, `.part`, `.tmp`) and multi-layer `EPUB → EPUB` / `MD → MD` / `TXT → TXT` loop protection (ignoring nested custom output directories, tracking generated outputs in `watch_state.json`, and guarding in-place overwrites). Coalesced OS notifications include non-zero preparation counters (e.g., `To Kindle: 3 book(s) ready (Folder) • repaired: 1, enriched: 2, covers created: 1`).
+- Incoming `.fb2`, `.zip`, `.epub`, `.mobi`, `.prc`, `.azw`, `.azw3`, `.docx`, `.txt`, and `.md` files are converted in an isolated background environment (without modifying the main window's active settings or queue), with partial-download protection (`.crdownload`, `.part`, `.tmp`) and multi-layer `EPUB → EPUB` / `MD → MD` / `TXT → TXT` loop protection (ignoring nested custom output directories, tracking generated outputs in `watch_state.json`, and guarding in-place overwrites). Coalesced OS notifications include non-zero preparation counters (e.g., `To Kindle: 3 book(s) ready (Folder) • repaired: 1, enriched: 2, covers created: 1`).
 - Enable **System tray / Menu Bar icon** for background status, pause/resume, folder shortcuts, and recent history; macOS includes an optional **Hide Dock icon when minimized** toggle, and both macOS and Windows support opt-in **Launch at system login** (disabled by default).
 
 #### Watch Folder JSON Schema (`watch_folders` in `settings.json`)

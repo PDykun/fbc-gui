@@ -190,6 +190,7 @@ class FileImportWorker(QThread):
             return
 
         from core.epub_importer import EpubDrmError
+        from core.mobi_importer import MobiDrmError
 
         resolved_paths = collect_book_paths(self.filepaths)
         total = len(resolved_paths)
@@ -207,8 +208,8 @@ class FileImportWorker(QThread):
                         continue
                     seen_keys.add(source_key)
                     imported.append(self._build_book_entry(path, archive_entry, source_key, display_name, xml_bytes))
-            except EpubDrmError as e:
-                logger.warning("Пропущен DRM-защищённый EPUB %s: %s", os.path.basename(path), e)
+            except (EpubDrmError, MobiDrmError) as e:
+                logger.warning("Пропущена DRM-защищённая книга %s: %s", os.path.basename(path), e)
             if cancelled:
                 break
 
@@ -552,7 +553,7 @@ class SingleInstanceManager(QObject):
     """Обеспечивает единый экземпляр приложения на Windows/macOS через QLocalServer/QLocalSocket."""
 
     MAX_IPC_PAYLOAD_BYTES = 1024 * 1024
-    _ALLOWED_IPC_EXTENSIONS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md", ".ttf", ".otf", ".woff", ".woff2")
+    _ALLOWED_IPC_EXTENSIONS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md", ".mobi", ".prc", ".azw", ".azw3", ".ttf", ".otf", ".woff", ".woff2")
     activation_requested = pyqtSignal(list)
 
     @classmethod

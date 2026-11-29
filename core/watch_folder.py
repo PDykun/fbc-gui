@@ -53,7 +53,7 @@ logger = get_logger("watch_folder")
 PRESET_CURRENT_TOKEN = "__current__"
 WATCH_DELIVERY_MODES = ("folder", "email", "device_sync")
 WATCH_POST_ACTIONS = ("move_processed", "keep", "trash")
-WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md")
+WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md", ".mobi", ".prc", ".azw", ".azw3")
 WATCH_IGNORED_TEMP_EXTS = (
     ".crdownload",
     ".part",
@@ -242,20 +242,24 @@ def is_supported_watch_book(filepath):
 
 
 def is_file_readable_and_ready(filepath):
-    """Проверяет, что файл не пуст, доступен для чтения и валиден как ZIP при расширении .zip/.epub."""
+    """Проверяет, что файл не пуст, доступен для чтения и валиден как ZIP/PalmDB для контейнерных форматов."""
     try:
         st = os.stat(filepath)
         if st.st_size <= 0:
             return False
         with open(filepath, "rb") as fh:
-            head = fh.read(64)
+            head = fh.read(80)
             if not head:
                 return False
-        if filepath.lower().endswith((".zip", ".epub", ".docx")):
+        low = filepath.lower()
+        if low.endswith((".zip", ".epub", ".docx")):
             if not zipfile.is_zipfile(filepath):
                 return False
             with zipfile.ZipFile(filepath, "r") as zf:
                 zf.infolist()
+        elif low.endswith((".mobi", ".prc", ".azw", ".azw3")):
+            if st.st_size < 78 or len(head) < 68 or head[60:68] not in (b"BOOKMOBI", b"TEXtREAd"):
+                return False
         return True
     except (OSError, zipfile.BadZipFile):
         return False

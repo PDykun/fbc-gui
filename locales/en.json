@@ -188,7 +188,7 @@
     "filter_images": "Images (*.jpg *.jpeg *.png *.webp *.bmp)",
     "err_update_cover": "Failed to update cover:\n{e}",
     "dlg_select_books": "Select books (FB2, ZIP, EPUB, DOCX, TXT, MD)",
-    "filter_books": "Books (*.fb2 *.zip *.epub *.docx *.txt *.md)",
+    "filter_books": "Books (*.fb2 *.zip *.epub *.docx *.txt *.md *.mobi *.prc *.azw *.azw3)",
     "warn_empty_list": "File list is empty.",
     "err_convert_title": "Conversion Error",
     "err_summary_header": "Conversion errors ({count}):",

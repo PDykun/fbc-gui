@@ -575,6 +575,9 @@ def save_book_changes_to_source(data):
     if low_src.endswith(".txt"):
         raise RuntimeError("Формат TXT не поддерживает встроенное сохранение метаданных и обложки.")
 
+    if low_src.endswith((".mobi", ".prc", ".azw", ".azw3")):
+        raise RuntimeError("Форматы MOBI / PRC / AZW / AZW3 не поддерживают встроенное сохранение метаданных и обложки.")
+
     xml_bytes = get_book_xml(data)
     if not xml_bytes:
         raise RuntimeError(f"Не удалось прочитать исходный FB2: {src_path}")

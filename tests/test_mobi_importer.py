@@ -1,0 +1,302 @@
+import os
+import struct
+import tempfile
+import unittest
+
+from core.fb2_processor import (
+    collect_book_paths,
+    detect_source_format,
+    extract_cover_from_fb2,
+    inspect_fb2,
+    iter_fb2_from_file,
+    load_book_xml,
+    parse_metadata,
+    save_book_changes_to_source,
+)
+from core.mobi_importer import (
+    MobiDrmError,
+    MobiError,
+    _decompress_palmdoc,
+    _strip_trailing_entries,
+    mobi_to_fb2_bytes,
+)
+from core.watch_folder import is_file_readable_and_ready, is_supported_watch_book
+from core.workers import SingleInstanceManager
+
+# Минимальный валидный 1x1 PNG
+_TINY_PNG = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+    b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def _palmdoc_compress_simple(raw: bytes) -> bytes:
+    """Простой PalmDOC-кодировщик (литералы + пробел+ASCII) для детерминированных тестов."""
+    out = bytearray()
+    i = 0
+    n = len(raw)
+    while i < n:
+        if raw[i] == 0x20 and i + 1 < n and 0x40 <= raw[i + 1] <= 0x7F:
+            out.append(raw[i + 1] ^ 0x80)
+            i += 2
+        elif raw[i] == 0 or (0x09 <= raw[i] <= 0x7F):
+            out.append(raw[i])
+            i += 1
+        else:
+            chunk = raw[i : min(n, i + 8)]
+            out.append(len(chunk))
+            out.extend(chunk)
+            i += len(chunk)
+    return bytes(out)
+
+
+def _build_synthetic_mobi(
+    filepath: str,
+    *,
+    html_text: str,
+    title: str = "Тестовая книга MOBI",
+    author: str = "Братья Гримм",
+    publisher: str = "Издательство Сказка",
+    isbn: str = "978-5-17-123456-7",
+    description: str = "<b>Краткая</b> аннотация книги.",
+    subjects: list[str] | None = None,
+    lang: str = "ru",
+    compression: int = 2,
+    encryption_type: int = 0,
+    file_version: int = 6,
+    encoding_id: int = 65001,
+    images: list[bytes] | None = None,
+    cover_offset: int | None = None,
+    extra_data_flags: int = 0,
+    pdb_type: bytes = b"BOOK",
+    pdb_creator: bytes = b"MOBI",
+    include_mobi_header: bool = True,
+) -> str:
+    enc = "utf-8" if encoding_id == 65001 else ("cp1251" if encoding_id == 1251 else "cp1252")
+    raw_bytes = html_text.encode(enc)
+    chunk_size = 4096
+    raw_chunks = [raw_bytes[i : i + chunk_size] for i in range(0, len(raw_bytes), chunk_size)] or [b""]
+
+    text_records: list[bytes] = []
+    for ch in raw_chunks:
+        rec = _palmdoc_compress_simple(ch) if compression == 2 else ch
+        if extra_data_flags & 1:
+            # Внутренний хвост: 2 байта multibyte overlap (0x01 => (1 & 3) + 1 = 2 байта)
+            rec = rec + b"\xcc\x01"
+        if extra_data_flags & 2:
+            # Внешний хвост: 3-байтная служебная запись (2 байта данных + 1 байт varint=3|0x80)
+            rec = rec + b"\xaa\xbb" + bytes([3 | 0x80])
+        text_records.append(rec)
+
+    img_list = list(images or [])
+    first_image_index = 1 + len(text_records) if img_list else 0xFFFFFFFF
+
+    # Собираем EXTH
+    exth_entries: list[tuple[int, bytes]] = []
+    if author:
+        exth_entries.append((100, author.encode(enc)))
+    if publisher:
+        exth_entries.append((101, publisher.encode(enc)))
+    if description:
+        exth_entries.append((103, description.encode(enc)))
+    if isbn:
+        exth_entries.append((104, isbn.encode(enc)))
+    for s in (subjects or ["sf"]):
+        exth_entries.append((105, s.encode(enc)))
+    if cover_offset is not None:
+        exth_entries.append((201, struct.pack(">I", cover_offset)))
+        exth_entries.append((202, struct.pack(">I", 0)))
+    if title:
+        exth_entries.append((503, title.encode(enc)))
+    if lang:
+        exth_entries.append((524, lang.encode(enc)))
+
+    exth_body = b"".join(struct.pack(">II", t, 8 + len(v)) + v for t, v in exth_entries)
+    exth_total = 12 + len(exth_body)
+    exth_pad = (4 - (exth_total % 4)) % 4
+    exth_bytes = b"EXTH" + struct.pack(">II", exth_total + exth_pad, len(exth_entries)) + exth_body + (b"\x00" * exth_pad)
+
+    # Собираем Record 0
+    palmdoc_hdr = struct.pack(">HHIHHHH", compression, 0, len(raw_bytes), len(text_records), 4096, encryption_type, 0)
+    if include_mobi_header:
+        mobi_len = 232
+        mobi_hdr = bytearray(mobi_len)
+        mobi_hdr[0:4] = b"MOBI"
+        struct.pack_into(">I", mobi_hdr, 4, mobi_len)
+        struct.pack_into(">I", mobi_hdr, 8, 2)  # Mobipocket book
+        struct.pack_into(">I", mobi_hdr, 12, encoding_id)
+        struct.pack_into(">I", mobi_hdr, 20, file_version)
+        struct.pack_into(">I", mobi_hdr, 76, 0x19)  # ru locale
+        struct.pack_into(">I", mobi_hdr, 92, first_image_index)
+        struct.pack_into(">I", mobi_hdr, 112, 0x40)  # EXTH flag
+        struct.pack_into(">H", mobi_hdr, 226, extra_data_flags)
+
+        full_name_bytes = title.encode(enc)
+        full_name_off = 16 + mobi_len + len(exth_bytes)
+        struct.pack_into(">II", mobi_hdr, 68, full_name_off, len(full_name_bytes))
+        rec0 = palmdoc_hdr + bytes(mobi_hdr) + exth_bytes + full_name_bytes + b"\x00\x00"
+    else:
+        rec0 = palmdoc_hdr
+
+    records = [rec0] + text_records + img_list
+
+    # PalmDB header (78 bytes) + record info table (8 * N) + 2-byte gap
+    num_records = len(records)
+    pdb_name = title.encode("ascii", errors="ignore")[:31].ljust(32, b"\x00")
+    pdb_hdr = bytearray(78)
+    pdb_hdr[0:32] = pdb_name
+    pdb_hdr[60:64] = pdb_type
+    pdb_hdr[64:68] = pdb_creator
+    struct.pack_into(">H", pdb_hdr, 76, num_records)
+
+    data_offset = 78 + num_records * 8 + 2
+    rec_table = bytearray()
+    cur_off = data_offset
+    for idx, rec in enumerate(records):
+        rec_table.extend(struct.pack(">IBBBB", cur_off, 0, (idx >> 16) & 0xFF, (idx >> 8) & 0xFF, idx & 0xFF))
+        cur_off += len(rec)
+
+    with open(filepath, "wb") as fh:
+        fh.write(pdb_hdr)
+        fh.write(rec_table)
+        fh.write(b"\x00\x00")
+        for rec in records:
+            fh.write(rec)
+
+    return filepath
+
+
+class MobiImporterTests(unittest.TestCase):
+    def test_palmdoc_lz77_backreference_and_space_encoding(self):
+        # "abc" + backreference(dist=3, len=3 => "abc") + space+'X'
+        pair = ((3 << 3) | 0) | 0x8000
+        encoded = b"abc" + struct.pack(">H", pair) + bytes([ord("X") ^ 0x80])
+        self.assertEqual(_decompress_palmdoc(encoded), b"abcabc X")
+
+    def test_strip_trailing_entries(self):
+        payload = b"hello" + b"\xcc\x01" + b"\xaa\xbb" + bytes([3 | 0x80])
+        self.assertEqual(_strip_trailing_entries(payload, 0b11), b"hello")
+
+    def test_mobi_prc_double_extension_import_metadata_cover_and_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prc_path = os.path.join(tmp, "Grimm_Skazki.mobi.prc")
+            html = (
+                "<html><head><title>HTML Title</title></head><body>"
+                "<h1>Сказка первая</h1>"
+                "<p>Жили-были <b>король</b> и <i>королева</i>.</p>"
+                '<p><img recindex="00002"/></p>'
+                "<mbp:pagebreak/>"
+                "<h2>Сказка вторая</h2>"
+                "<blockquote><p>Мудрая цитата</p></blockquote>"
+                "<ul><li>Пункт А</li><li>Пункт Б</li></ul>"
+                "</body></html>"
+            )
+            _build_synthetic_mobi(
+                prc_path,
+                html_text=html,
+                title="Настоящие сказки братьев Гримм",
+                author="Якоб Гримм",
+                publisher="Подарочное издание",
+                isbn="978-5-17-123456-7",
+                description="<p>Сборник <b>сказок</b>.</p>",
+                subjects=["child_tale"],
+                lang="ru",
+                compression=2,
+                images=[_TINY_PNG, _TINY_PNG],
+                cover_offset=0,
+                extra_data_flags=0b11,
+            )
+
+            self.assertEqual(detect_source_format(prc_path), "MOBI")
+            self.assertEqual(collect_book_paths([tmp]), [prc_path])
+            self.assertTrue(is_supported_watch_book(prc_path))
+            self.assertTrue(is_file_readable_and_ready(prc_path))
+            self.assertTrue(SingleInstanceManager._is_allowed_ipc_path(prc_path))
+
+            entries = list(iter_fb2_from_file(prc_path))
+            self.assertEqual(len(entries), 1)
+            xml_bytes = entries[0][3]
+            self.assertEqual(load_book_xml(prc_path), xml_bytes)
+
+            meta = parse_metadata(xml_bytes)
+            self.assertEqual(meta["title"], "Настоящие сказки братьев Гримм")
+            self.assertEqual(meta["first"], "Якоб")
+            self.assertEqual(meta["last"], "Гримм")
+            self.assertEqual(meta["publisher"], "Подарочное издание")
+            self.assertEqual(meta["isbn"], "978-5-17-123456-7")
+            self.assertEqual(meta["annotation"], "Сборник сказок.")
+            self.assertEqual(meta["lang"], "ru")
+
+            cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes)
+            self.assertTrue(cover_bytes)
+            self.assertIn(cover_mime, ("image/png", "image/jpeg"))
+
+            report = inspect_fb2(xml_bytes)
+            self.assertTrue(report["xml_valid_strict"])
+            self.assertEqual(report["chapter_count"], 2)
+            self.assertGreaterEqual(len(report["images"]), 2)
+
+            with self.assertRaises(RuntimeError):
+                save_book_changes_to_source({"path": prc_path, "meta": meta})
+
+    def test_azw3_kf8_badge_and_uncompressed_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            azw3_path = os.path.join(tmp, "book.azw3")
+            _build_synthetic_mobi(
+                azw3_path,
+                html_text="<html><body><h1>Chapter 1</h1><p>KF8 content text.</p></body></html>",
+                title="KF8 Novel",
+                author="Jane Doe",
+                lang="en",
+                compression=1,
+                file_version=8,
+            )
+            self.assertEqual(detect_source_format(azw3_path), "AZW3")
+            xml_bytes = mobi_to_fb2_bytes(azw3_path)
+            meta = parse_metadata(xml_bytes)
+            self.assertEqual(meta["title"], "KF8 Novel")
+            self.assertEqual(meta["last"], "Doe")
+            self.assertIn(b"KF8 content text.", xml_bytes)
+
+    def test_plain_palmdoc_prc_without_mobi_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prc_path = os.path.join(tmp, "Автор - Старый PalmDOC.prc")
+            _build_synthetic_mobi(
+                prc_path,
+                html_text="Первый абзац текста.\n\nВторой абзац текста.",
+                title="PalmDOC",
+                compression=2,
+                pdb_type=b"TEXt",
+                pdb_creator=b"REAd",
+                include_mobi_header=False,
+            )
+            xml_bytes = mobi_to_fb2_bytes(prc_path)
+            self.assertIn("Первый абзац текста.".encode("utf-8"), xml_bytes)
+            self.assertIn("Второй абзац текста.".encode("utf-8"), xml_bytes)
+
+    def test_drm_protected_mobi_raises_mobi_drm_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            drm_path = os.path.join(tmp, "locked.azw")
+            _build_synthetic_mobi(
+                drm_path,
+                html_text="<p>Secret</p>",
+                encryption_type=2,
+            )
+            with self.assertRaises(MobiDrmError):
+                mobi_to_fb2_bytes(drm_path)
+            with self.assertRaises(MobiDrmError):
+                list(iter_fb2_from_file(drm_path))
+
+    def test_non_ebook_prc_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_prc = os.path.join(tmp, "palm_app.prc")
+            with open(app_prc, "wb") as fh:
+                fh.write(b"MyApp".ljust(60, b"\x00") + b"appl" + b"TEST" + b"\x00" * 20)
+            self.assertFalse(is_file_readable_and_ready(app_prc))
+            with self.assertRaises(MobiError):
+                mobi_to_fb2_bytes(app_prc)
+
+
+if __name__ == "__main__":
+    unittest.main()

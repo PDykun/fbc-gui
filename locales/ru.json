@@ -188,7 +188,7 @@
     "filter_images": "Изображения (*.jpg *.jpeg *.png *.webp *.bmp)",
     "err_update_cover": "Не удалось обновить обложку:\n{e}",
     "dlg_select_books": "Выберите книги (FB2, ZIP, EPUB, DOCX, TXT, MD)",
-    "filter_books": "Книги (*.fb2 *.zip *.epub *.docx *.txt *.md)",
+    "filter_books": "Книги (*.fb2 *.zip *.epub *.docx *.txt *.md *.mobi *.prc *.azw *.azw3)",
     "warn_empty_list": "Список файлов пуст.",
     "err_convert_title": "Ошибка конвертации",
     "err_summary_header": "Ошибки конвертации ({count}):",
