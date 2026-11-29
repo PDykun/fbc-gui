@@ -24,6 +24,17 @@ Download the native installer for your platform from the GitHub Releases page (l
 - **macOS (Intel):** `FBC_GUI_v*_macos_x64.dmg`.
 - **Windows (x64 / ARM64):** `FBC_GUI_Setup_v*_win_x64.exe` or `FBC_GUI_Setup_v*_win_arm64.exe` — optionally enable the **"Open with FBC GUI"** Explorer context menu for `.fb2` and `.zip` files during setup.
 
+### Installing via Package Managers
+- **macOS (Homebrew Cask — automatically installs `libmtp` for MTP readers):**
+  ```bash
+  brew tap pdykun/tap
+  brew install --cask pdykun/tap/fbc-gui
+  ```
+- **Windows (WinGet — x64 & ARM64):**
+  ```powershell
+  winget install PDykun.FBCGUI
+  ```
+
 ### Automatic `fb2cng` Setup
 The third-party `fb2cng` (`fbc` / `fbc.exe`) converter is not bundled with installers. On first launch, FBC GUI:
 1. Scans your system `PATH` and standard install directories for a compatible `fb2cng` (`>= 2.1.1`).

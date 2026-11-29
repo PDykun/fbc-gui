@@ -1,0 +1,51 @@
+name: Publish WinGet Manifest
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.16)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update-winget:
+    name: Update microsoft/winget-pkgs (PDykun.FBCGUI)
+    runs-on: windows-latest
+    steps:
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.event.release.tag_name }}"
+          if (-not $tag) { throw "Release tag is empty" }
+          $ver = $tag.TrimStart("v", "V")
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Check WINGET_TOKEN secret
+        id: check_secret
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_TOKEN)) {
+            Write-Host "::notice::WINGET_TOKEN secret is not configured. Skipping automatic WinGet PR submission."
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Submit WinGet manifest update
+        if: steps.check_secret.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: PDykun.FBCGUI
+          version: ${{ steps.meta.outputs.version }}
+          installers-regex: '\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

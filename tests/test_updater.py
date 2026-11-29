@@ -256,6 +256,7 @@ class TestUpdater(unittest.TestCase):
                 args = popen_mock.call_args[0][0]
                 self.assertEqual(args[0], setup_exe)
                 self.assertIn("/SILENT", args)
+                self.assertIn("/AUTORESTART=1", args)
 
             with mock.patch("core.updater.subprocess.Popen") as popen_mock:
                 res_port = apply_downloaded_update(
@@ -525,6 +526,22 @@ class TestUpdater(unittest.TestCase):
                 req, None, 302, "Found", {},
                 "https://other.example/asset/pkg",
             )
+
+    def test_winget_installer_and_package_manager_workflows(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(repo_root, "installer.iss"), encoding="utf-8") as fh:
+            iss_src = fh.read()
+        self.assertIn("Check: ShouldAutoLaunchSilent", iss_src)
+        self.assertIn("AUTORESTART", iss_src)
+
+        with open(os.path.join(repo_root, ".github", "workflows", "winget.yml"), encoding="utf-8") as fh:
+            winget_src = fh.read()
+        self.assertIn("PDykun.FBCGUI", winget_src)
+
+        with open(os.path.join(repo_root, ".github", "workflows", "homebrew-tap.yml"), encoding="utf-8") as fh:
+            brew_src = fh.read()
+        self.assertIn('arch arm: "arm64", intel: "x64"', brew_src)
+        self.assertIn('depends_on formula: "libmtp"', brew_src)
 
 
 if __name__ == "__main__":

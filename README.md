@@ -296,6 +296,17 @@ Native prebuilt installers for all **4 supported platforms** are built automatic
 - 📦 **Direct Installer Downloads:** **[GitHub Releases](https://github.com/PDykun/fbc-gui/releases)**
 - 🔄 **In-App Updates:** once installed, FBC GUI checks GitHub Releases automatically (or via **Help → Check for Updates...**), verifies the **SHA-256** checksum, and installs the matching build for your OS and architecture.
 
+### Package Managers (Homebrew & WinGet)
+- **macOS (Homebrew Cask — automatically installs `libmtp` for MTP readers):**
+  ```bash
+  brew tap pdykun/tap
+  brew install --cask pdykun/tap/fbc-gui
+  ```
+- **Windows (WinGet — x64 & ARM64):**
+  ```powershell
+  winget install PDykun.FBCGUI
+  ```
+
 > [!NOTE]
 > **No third-party binaries bundled:** `fb2cng` (`fbc` / `fbc.exe`) is intentionally excluded from this repository and from all installers. On first launch, FBC GUI automatically locates it in your system `PATH` or downloads and verifies the matching release from [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng). MTP/USB reader delivery is built directly into FBC GUI (on macOS, MTP mode uses the `libmtp` system library via `brew install libmtp`).
 

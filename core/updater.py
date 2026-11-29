@@ -669,7 +669,7 @@ def apply_downloaded_update(
             logger.info("Запущен скрипт обновления портативной версии: %s", bat_path)
             return {"action": "portable_script_launched", "should_quit": True, "path": bat_path}
 
-        cmd = [file_path, silent_flag, "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
+        cmd = [file_path, silent_flag, "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", "/AUTORESTART=1"]
         subprocess.Popen(cmd, creationflags=creationflags, close_fds=True)
         logger.info("Запущен тихий установщик обновления Windows: %s", cmd)
         return {"action": "installer_launched", "should_quit": True, "path": file_path}

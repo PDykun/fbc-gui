@@ -327,7 +327,13 @@ jobs:
 
           [Run]
           Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-          Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall skipifnotsilent
+          Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall skipifnotsilent; Check: ShouldAutoLaunchSilent
+
+          [Code]
+          function ShouldAutoLaunchSilent(): Boolean;
+          begin
+            Result := ExpandConstant('{param:AUTORESTART|0}') = '1';
+          end;
           '@ | Set-Content -Path "installer.iss" -Encoding utf8
           }
 
