@@ -646,7 +646,7 @@ class MainWindow(
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 p = url.toLocalFile()
-                if p and (os.path.isdir(p) or p.lower().endswith(('.fb2', '.zip') + VALID_FONT_EXTENSIONS)):
+                if p and (os.path.isdir(p) or p.lower().endswith(('.fb2', '.zip', '.epub') + VALID_FONT_EXTENSIONS)):
                     event.acceptProposedAction()
                     return
 

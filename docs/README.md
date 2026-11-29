@@ -5,6 +5,7 @@
 
 ## История релизов / Release Notes
 
+- [v2.16](RELEASE_NOTES_v2.16.md) — Поддержка входного формата EPUB / EPUB 3, обратная запись метаданных/обложки в OPF и защита Watch Folder от зацикливания / EPUB / EPUB 3 Input Format Support, Atomic OPF/Cover Write-Back & Watch Folder Loop Protection
 - [v2.15](RELEASE_NOTES_v2.15.md) — Полный отказ от внешнего `sync2kindle` (`s2k`) и встроенная нативная MTP/USB-доставка книг / Complete Removal of External `sync2kindle` (`s2k`) & Built-in Native MTP/USB Book Delivery
 - [v2.14](RELEASE_NOTES_v2.14.md) — Динамическая вкладка «Ридер» (MTP / USB), управление книгами на устройстве и подсветка «На ридере» в Конвертере и Библиотеке / Dynamic Reader Tab (MTP / USB), On-Device Book Management & «On Reader» Highlighting in Converter & Library
 - [v2.13.1](RELEASE_NOTES_v2.13.1.md) — Исправления отправки на ридер и sync2kindle, папка вывода для Библиотеки, удаление после отправки и ускорение FB2 / Reader Delivery & sync2kindle Fixes, Library Output Folder, Delete After Send & Faster FB2 Conversion

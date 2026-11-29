@@ -53,7 +53,7 @@ logger = get_logger("watch_folder")
 PRESET_CURRENT_TOKEN = "__current__"
 WATCH_DELIVERY_MODES = ("folder", "email", "device_sync")
 WATCH_POST_ACTIONS = ("move_processed", "keep", "trash")
-WATCH_SUPPORTED_EXTS = (".fb2", ".zip")
+WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub")
 WATCH_IGNORED_TEMP_EXTS = (
     ".crdownload",
     ".part",
@@ -195,8 +195,22 @@ def normalize_watch_rules(raw_list):
     return result
 
 
-def is_ignored_watch_path(filepath, watch_root):
-    """Возвращает True для служебных, скрытых, временных файлов и внутренних подпапок Processed/Failed/Converted."""
+def _is_strict_subpath(child_path, parent_dir):
+    """Возвращает True, если child_path находится строго внутри parent_dir."""
+    if not child_path or not parent_dir:
+        return False
+    try:
+        abs_child = os.path.normcase(os.path.abspath(child_path))
+        abs_parent = os.path.normcase(os.path.abspath(parent_dir))
+        if abs_child == abs_parent:
+            return False
+        return os.path.commonpath([abs_child, abs_parent]) == abs_parent
+    except ValueError:
+        return False
+
+
+def is_ignored_watch_path(filepath, watch_root, output_dir=""):
+    """Возвращает True для служебных, скрытых, временных файлов, внутренних подпапок и вложенной output_dir."""
     if not filepath:
         return True
     name = os.path.basename(filepath)
@@ -215,18 +229,20 @@ def is_ignored_watch_path(filepath, watch_root):
                 return True
         except ValueError:
             pass
+        if output_dir and _is_strict_subpath(output_dir, watch_root) and _is_strict_subpath(filepath, output_dir):
+            return True
     return False
 
 
 def is_supported_watch_book(filepath):
-    """Проверяет, является ли путь поддерживаемым файлом книги (.fb2 или .zip)."""
+    """Проверяет, является ли путь поддерживаемым файлом книги (.fb2, .zip или .epub)."""
     if not filepath or not os.path.isfile(filepath):
         return False
     return filepath.lower().endswith(WATCH_SUPPORTED_EXTS)
 
 
 def is_file_readable_and_ready(filepath):
-    """Проверяет, что файл не пуст, доступен для чтения (не заблокирован) и валиден как ZIP при расширении .zip."""
+    """Проверяет, что файл не пуст, доступен для чтения и валиден как ZIP при расширении .zip/.epub."""
     try:
         st = os.stat(filepath)
         if st.st_size <= 0:
@@ -235,7 +251,7 @@ def is_file_readable_and_ready(filepath):
             head = fh.read(64)
             if not head:
                 return False
-        if filepath.lower().endswith(".zip"):
+        if filepath.lower().endswith((".zip", ".epub")):
             if not zipfile.is_zipfile(filepath):
                 return False
             with zipfile.ZipFile(filepath, "r") as zf:
@@ -660,9 +676,13 @@ class WatchJobWorker(QThread):
                 summary["error_count"] += 1
                 summary["errors"].append((os.path.basename(src_path), final_err or "Conversion failed"))
 
+            norm_src = os.path.normcase(os.path.abspath(src_path))
+            created_norm = {os.path.normcase(os.path.abspath(fp)) for fp in (src_created or [])}
+            overwritten_in_place = norm_src in created_norm
+
             try:
-                # При ошибке доставки на ридер исходник лучше оставить на месте, чтобы не потерять его
-                if delivery_err and delivery_mode == "device_sync":
+                # При ошибке доставки на ридер или перезаписи выходного файла поверх исходника оставляем файл на месте
+                if (delivery_err and delivery_mode == "device_sync") or overwritten_in_place:
                     moved_to = src_path
                 else:
                     moved_to = apply_post_action(
@@ -675,10 +695,18 @@ class WatchJobWorker(QThread):
                 logger.warning("Ошибка пост-обработки %s: %s", src_path, post_err)
                 moved_to = src_path
 
+            rec_size, rec_mtime = src_size, src_mtime
+            if overwritten_in_place and os.path.isfile(src_path):
+                try:
+                    st_new = os.stat(src_path)
+                    rec_size, rec_mtime = st_new.st_size, st_new.st_mtime
+                except OSError:
+                    pass
+
             summary["processed_sources"].append({
                 "path": src_path,
-                "size": src_size,
-                "mtime": src_mtime,
+                "size": rec_size,
+                "mtime": rec_mtime,
                 "ok": ok,
                 "error": final_err,
                 "moved_to": moved_to,
@@ -1033,6 +1061,14 @@ class WatchFolderManager(QObject):
         worker.scan_finished.connect(self._on_background_scan_finished)
         worker.start()
 
+    def _rule_output_dir(self, rule_id):
+        for rule in self._rules:
+            if rule.get("id") == rule_id:
+                if rule.get("delivery_mode") == "folder":
+                    return rule.get("output_dir", "")
+                return ""
+        return ""
+
     def _on_background_scan_finished(self, results):
         worker = self._scan_worker
         self._scan_worker = None
@@ -1058,7 +1094,7 @@ class WatchFolderManager(QObject):
                 continue
             if status != "ok":
                 continue
-            self._ingest_rule_candidates(rid, folder, res.get("files") or [])
+            self._ingest_rule_candidates(rid, folder, res.get("files") or [], output_dir=self._rule_output_dir(rid))
 
     def _iter_rule_files(self, rule):
         root = rule["folder"]
@@ -1089,13 +1125,14 @@ class WatchFolderManager(QObject):
             return
         except OSError:
             return
-        self._ingest_rule_candidates(rid, folder, candidates)
+        out_dir = rule.get("output_dir", "") if rule.get("delivery_mode") == "folder" else ""
+        self._ingest_rule_candidates(rid, folder, candidates, output_dir=out_dir)
 
-    def _ingest_rule_candidates(self, rid, folder, candidates):
+    def _ingest_rule_candidates(self, rid, folder, candidates, output_dir=""):
         self._rule_statuses[rid] = "paused" if self._paused else "active"
         found_new = False
         for fp in candidates:
-            if is_ignored_watch_path(fp, folder) or not is_supported_watch_book(fp):
+            if is_ignored_watch_path(fp, folder, output_dir=output_dir) or not is_supported_watch_book(fp):
                 continue
             try:
                 st = os.stat(fp)
@@ -1267,6 +1304,26 @@ class WatchFolderManager(QObject):
                 "error": rec.get("error", ""),
                 "timestamp": now_ts,
             })
+        recorded_paths = {os.path.normcase(os.path.abspath(item["path"])) for item in batch_state_entries}
+        for out_fp in summary.get("converted_files") or []:
+            if not out_fp or not os.path.isfile(out_fp):
+                continue
+            norm_out = os.path.normcase(os.path.abspath(out_fp))
+            if norm_out in recorded_paths:
+                continue
+            try:
+                st_out = os.stat(out_fp)
+            except OSError:
+                continue
+            recorded_paths.add(norm_out)
+            batch_state_entries.append({
+                "path": out_fp,
+                "size": st_out.st_size,
+                "mtime": st_out.st_mtime,
+                "status": "generated",
+                "error": "",
+            })
+
         if batch_state_entries:
             self.state_store.mark_processed_batch(rule_id, batch_state_entries)
 

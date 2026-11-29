@@ -523,6 +523,8 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES):
     src_path = data.get("path")
     if not src_path or not os.path.isfile(src_path):
         raise FileNotFoundError(f"Исходный файл не найден: {src_path}")
+    if src_path.lower().endswith(".epub"):
+        raise RuntimeError("Автоисправление FB2 не применяется к исходным файлам EPUB.")
     xml_bytes = get_book_xml(data)
     if not xml_bytes:
         raise RuntimeError(f"Не удалось прочитать исходный FB2: {src_path}")

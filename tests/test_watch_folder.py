@@ -591,6 +591,94 @@ class TestWatchFolderAndTray(unittest.TestCase):
             self.assertIn(key, mgr._retry_backoff)
             mgr.stop()
 
+    def test_watch_epub_supported_and_loop_prevention(self):
+        from core.watch_folder import WatchJobWorker, is_supported_watch_book
+
+        with tempfile.TemporaryDirectory() as tmp:
+            watch_dir = os.path.join(tmp, "inbox")
+            nested_out = os.path.join(watch_dir, "StyledEpub")
+            os.makedirs(nested_out)
+
+            # 1. .epub поддерживается и проверяется как ZIP
+            bad_epub = os.path.join(watch_dir, "half.epub")
+            with open(bad_epub, "wb") as fh:
+                fh.write(b"partial-epub")
+            self.assertTrue(is_supported_watch_book(bad_epub))
+            self.assertFalse(is_file_readable_and_ready(bad_epub))
+            os.remove(bad_epub)
+
+            good_epub = os.path.join(watch_dir, "book.epub")
+            with zipfile.ZipFile(good_epub, "w") as zf:
+                zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+            self.assertTrue(is_file_readable_and_ready(good_epub))
+
+            # 2. Вложенная пользовательская output_dir игнорируется сканером
+            out_inside_nested = os.path.join(nested_out, "book.epub")
+            self.assertTrue(is_ignored_watch_path(out_inside_nested, watch_dir, output_dir=nested_out))
+            self.assertFalse(is_ignored_watch_path(good_epub, watch_dir, output_dir=nested_out))
+
+            # 3. Если output_dir == watch_dir и post_action == keep, сгенерированный .epub
+            # помечается в WatchStateStore (status="generated") и НЕ попадает в повторную конвертацию
+            gen_epub = os.path.join(watch_dir, "book.kepub.epub")
+            with zipfile.ZipFile(gen_epub, "w") as zf:
+                zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+            st_src = os.stat(good_epub)
+
+            mgr = WatchFolderManager(
+                base_dir=tmp,
+                get_fbc_cmd=lambda: "",
+                get_app_settings=get_default_app_settings,
+                fbc_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+            )
+            rule = {
+                "id": "r_epub_loop",
+                "enabled": True,
+                "folder": watch_dir,
+                "delivery_mode": "folder",
+                "output_dir": watch_dir,
+                "post_action": "keep",
+            }
+            mgr.set_rules([rule])
+            mgr._on_job_finished({
+                "rule_id": "r_epub_loop",
+                "rule_name": "inbox",
+                "delivery_mode": "folder",
+                "cancelled": False,
+                "converted_files": [gen_epub],
+                "processed_sources": [
+                    {"path": good_epub, "size": st_src.st_size, "mtime": st_src.st_mtime, "ok": True, "error": ""}
+                ],
+            })
+            mgr._pending_files.clear()
+            mgr._scan_rule(mgr.rules[0])
+            self.assertEqual(mgr._pending_files, {})
+            mgr.stop()
+
+            # 4. In-place перезапись (output == src) не переносит выходной файл в Processed/
+            worker = WatchJobWorker(
+                {"id": "r_inplace", "folder": watch_dir, "delivery_mode": "folder", "post_action": "move_processed"},
+                [good_epub],
+                fbc_cmd="",
+                base_config_path="",
+                base_css_path="",
+                fonts_dir="",
+                presets_dir="",
+                base_dir=tmp,
+                base_app_settings={},
+            )
+            summary = {"success_count": 0, "error_count": 0, "converted_files": [], "errors": [], "processed_sources": []}
+            worker._finalize_watch_outcomes(
+                summary,
+                [(good_epub, st_src.st_size, st_src.st_mtime, [good_epub], "")],
+                "folder",
+                "",
+            )
+            self.assertTrue(os.path.isfile(good_epub))
+            self.assertFalse(os.path.exists(os.path.join(watch_dir, "Processed", "book.epub")))
+
 
 if __name__ == "__main__":
     unittest.main()

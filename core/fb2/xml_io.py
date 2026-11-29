@@ -67,8 +67,11 @@ def extract_fb2_xml(filepath):
     return None
 
 
+SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub')
+
+
 def collect_book_paths(paths):
-    """Рекурсивно собирает пути к .fb2 и .zip файлам из списка файлов и папок."""
+    """Рекурсивно собирает пути к .fb2, .zip и .epub файлам из списка файлов и папок."""
     collected = []
     seen = set()
 
@@ -87,11 +90,11 @@ def collect_book_paths(paths):
                 for fname in sorted(files):
                     if fname.startswith('._'):
                         continue
-                    if fname.lower().endswith(('.fb2', '.zip')):
+                    if fname.lower().endswith(SUPPORTED_BOOK_EXTENSIONS):
                         _add(os.path.join(root_dir, fname))
         elif os.path.isfile(raw_path):
             bname = os.path.basename(raw_path)
-            if not bname.startswith('._') and raw_path.lower().endswith(('.fb2', '.zip')):
+            if not bname.startswith('._') and raw_path.lower().endswith(SUPPORTED_BOOK_EXTENSIONS):
                 _add(raw_path)
 
     return collected
@@ -113,7 +116,7 @@ def collect_startup_paths(argv):
                 candidate = candidate[1:]
         if not os.path.exists(candidate):
             continue
-        if os.path.isdir(candidate) or candidate.lower().endswith(('.fb2', '.zip')):
+        if os.path.isdir(candidate) or candidate.lower().endswith(SUPPORTED_BOOK_EXTENSIONS):
             norm = os.path.abspath(candidate)
             if norm not in seen:
                 seen.add(norm)
@@ -164,11 +167,25 @@ def book_matches_filter(data, query="", status_filter="all", target_name=""):
 
 
 def iter_fb2_from_file(filepath):
-    """Генерирует кортежи (source_key, archive_entry, display_name, xml_bytes) для всех FB2 внутри файла или ZIP."""
+    """Генерирует кортежи (source_key, archive_entry, display_name, xml_bytes) для FB2, ZIP и EPUB."""
     abs_path = os.path.abspath(filepath)
     base_name = os.path.basename(filepath)
+    low = filepath.lower()
 
-    if filepath.lower().endswith('.zip'):
+    if low.endswith('.epub'):
+        from core.epub_importer import EpubDrmError, epub_to_fb2_bytes
+
+        try:
+            xml_bytes = epub_to_fb2_bytes(filepath)
+            if xml_bytes:
+                yield (abs_path, None, base_name, xml_bytes)
+        except EpubDrmError:
+            raise
+        except Exception as e:
+            logger.warning("Не удалось импортировать EPUB %s: %s", filepath, e)
+        return
+
+    if low.endswith('.zip'):
         try:
             with zipfile.ZipFile(filepath, 'r') as z:
                 fb2_names = []
@@ -207,23 +224,27 @@ def iter_fb2_from_file(filepath):
 
 
 def extract_all_fb2_from_file(filepath):
-    """Возвращает список (source_key, display_name, xml_bytes) для всех FB2 внутри файла или ZIP-архива."""
+    """Возвращает список (source_key, display_name, xml_bytes) для всех FB2/EPUB внутри файла или ZIP-архива."""
     return [(sk, dn, xb) for sk, _ae, dn, xb in iter_fb2_from_file(filepath)]
 
 
 def load_book_xml(filepath, archive_entry=None):
-    """Лениво загружает сырые байты FB2 с диска или из конкретного файла внутри ZIP-архива."""
+    """Лениво загружает сырые байты FB2 с диска, из ZIP-архива или преобразует EPUB в FB2."""
     if not filepath or not os.path.isfile(filepath):
         return None
     try:
         if archive_entry is not None:
             with zipfile.ZipFile(filepath, 'r') as z:
                 return _read_zip_entry_limited(z, archive_entry)
-        if filepath.lower().endswith('.zip'):
+        low = filepath.lower()
+        if low.endswith('.epub'):
+            from core.epub_importer import epub_to_fb2_bytes
+            return epub_to_fb2_bytes(filepath)
+        if low.endswith('.zip'):
             return extract_fb2_xml(filepath)
         return _read_plain_file_limited(filepath)
     except Exception as e:
-        logger.warning("Не удалось прочитать исходный FB2 %s (%s): %s", filepath, archive_entry or "", e)
+        logger.warning("Не удалось прочитать исходную книгу %s (%s): %s", filepath, archive_entry or "", e)
         return None
 
 

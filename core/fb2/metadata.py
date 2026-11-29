@@ -519,10 +519,33 @@ def update_fb2_xml(xml_bytes, meta, cover_bytes=None, cover_mime="image/jpeg", c
 
 
 def save_book_changes_to_source(data):
-    """Атомарно сохраняет изменённые метаданные и обложку обратно в исходный .fb2 или .zip файл."""
+    """Атомарно сохраняет изменённые метаданные и обложку обратно в исходный .fb2, .zip или .epub файл."""
     src_path = data.get("path")
     if not src_path or not os.path.isfile(src_path):
         raise FileNotFoundError(f"Исходный файл не найден: {src_path}")
+
+    if src_path.lower().endswith(".epub"):
+        from core.epub_importer import epub_to_fb2_bytes, save_epub_metadata_to_source
+
+        save_epub_metadata_to_source(
+            src_path,
+            data["meta"],
+            cover_bytes=data.get("cover_bytes"),
+            cover_mime=data.get("cover_mime", "image/jpeg"),
+            cover_modified=bool(data.get("cover_modified", False)),
+            orig_meta=data.get("orig_meta"),
+        )
+        if data.get("cover_modified"):
+            data["orig_cover_bytes"] = data.get("cover_bytes")
+            data["orig_cover_mime"] = data.get("cover_mime")
+            data["cover_modified"] = False
+        data["orig_meta"] = copy_meta_dict(data["meta"])
+        refreshed_xml = epub_to_fb2_bytes(src_path)
+        if "xml" in data:
+            data["xml"] = refreshed_xml
+        from core.fb2.diagnostics import refresh_book_warnings
+        refresh_book_warnings(data, xml_bytes=refreshed_xml)
+        return src_path
 
     xml_bytes = get_book_xml(data)
     if not xml_bytes:
