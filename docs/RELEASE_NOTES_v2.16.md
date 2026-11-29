@@ -1,4 +1,4 @@
-# FBC GUI v2.16 (build 166)
+# FBC GUI v2.16 (build 167)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -16,7 +16,7 @@
 *_Исправления ошибок и техническое обслуживание_*
 - *Безопасность импорта: защита от zip-бомб, decompression-бомб, path-traversal и XXE/`<!ENTITY>`; проверка DRM в EPUB (`META-INF/rights.xml`, `META-INF/encryption.xml` с разрешением обфускации шрифтов) и в MOBI/AZW (`encryption_type != 0`); автоисправление FB2 (`repair_book_in_source`) безопасно ограничено форматами `.fb2` и `.zip`, а кнопка ремонта в Инспекторе книги скрывается для не-FB2 форматов.*
 - *Открытие `.epub`, `.docx`, `.txt`, `.md`, `.mobi`, `.prc`, `.azw` и `.azw3` остаётся строго внутри FBC GUI без системного перехвата ОС (macOS `Info.plist` и Windows Inno Setup не изменены).*
-- *Обновлены подсказки в баннере очереди, диалоге выбора файлов и настройках Watch Folder (`locales/ru.json`, `locales/en.json`) с перечислением `MOBI`, `PRC`, `AZW`, `AZW3`.*
+- *Обновлены подсказки в баннере очереди, диалоге выбора файлов и настройках Watch Folder (`locales/ru.json`, `locales/en.json`) с перечислением `MOBI`, `PRC`, `AZW`, `AZW3`; подпись баннера очереди разбита на две строки с переносом (`setWordWrap(True)`), чтобы не увеличивать минимальную ширину окна.*
 - *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширен `tests/test_watch_folder.py`. Пройдены `ruff check --select F,E9` (0 ошибок) и **311 unit-тестов**.*
 
 ---
@@ -37,5 +37,5 @@
 *_Bug Fixes & Maintenance_*
 - *Import hardening: zip-bomb, decompression-bomb, path-traversal, and XXE/`<!ENTITY>` guards; DRM detection in EPUB (`META-INF/rights.xml`, `META-INF/encryption.xml` allowing font obfuscation) and MOBI/AZW (`encryption_type != 0`); FB2 auto-repair (`repair_book_in_source`) restricted to `.fb2`/`.zip` with the repair button hidden for non-FB2 books in Book Inspector.*
 - *Opening `.epub`, `.docx`, `.txt`, `.md`, `.mobi`, `.prc`, `.azw`, and `.azw3` stays strictly in-app without registering OS-level file associations.*
-- *Updated queue banner, file picker, and Watch Folder hints (`locales/ru.json`, `locales/en.json`) to list `MOBI`, `PRC`, `AZW`, and `AZW3`.*
+- *Updated queue banner, file picker, and Watch Folder hints (`locales/ru.json`, `locales/en.json`) to list `MOBI`, `PRC`, `AZW`, and `AZW3`; wrapped the queue banner subtitle onto two lines (`setWordWrap(True)`) to keep the minimum window width compact.*
 - *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py`. Verified with `ruff check --select F,E9` (0 errors) and **311 unit tests**.*

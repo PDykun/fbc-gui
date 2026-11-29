@@ -38,7 +38,7 @@
   },
   "converter": {
     "banner_title": "Book List and Metadata Management",
-    "banner_desc": "Drag and drop FB2, ZIP, EPUB, MOBI, PRC, AZW3, DOCX, TXT, or Markdown files into the table",
+    "banner_desc": "Drag and drop FB2, ZIP, EPUB, MOBI,\nPRC, AZW3, DOCX, TXT, or Markdown files",
     "btn_add": "Add Files",
     "btn_clear": "Clear",
     "lbl_format": "Format:",

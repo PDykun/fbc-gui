@@ -27,6 +27,7 @@ def _build_converter_banner(win):
     b_title.setObjectName("RowTitle")
     b_desc = QLabel(tr("converter.banner_desc"))
     b_desc.setObjectName("RowDesc")
+    b_desc.setWordWrap(True)
     txt_box.addWidget(b_title)
     txt_box.addWidget(b_desc)
     b_layout.addLayout(txt_box, 1)
