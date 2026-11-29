@@ -7,30 +7,15 @@ from PyQt6.QtWidgets import (
 from core.i18n import tr
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import COVER_PREVIEW_SIZE, FORMAT_EXT_MAP
-from ui.theme import RoundedRowDelegate, FormatComboBox, PillSelector
+from ui.theme import RoundedRowDelegate, FormatComboBox
 
 
 def _build_converter_banner(win):
     banner = QFrame()
     banner.setObjectName("BannerCard")
     b_layout = QHBoxLayout(banner)
-    b_layout.setContentsMargins(18, 14, 18, 14)
-    b_layout.setSpacing(14)
-
-    icon_lbl = QLabel("⚡")
-    icon_lbl.setStyleSheet("font-size: 22px;")
-    b_layout.addWidget(icon_lbl)
-
-    txt_box = QVBoxLayout()
-    txt_box.setSpacing(2)
-    b_title = QLabel(tr("converter.banner_title"))
-    b_title.setObjectName("RowTitle")
-    b_desc = QLabel(tr("converter.banner_desc"))
-    b_desc.setObjectName("RowDesc")
-    b_desc.setWordWrap(True)
-    txt_box.addWidget(b_title)
-    txt_box.addWidget(b_desc)
-    b_layout.addLayout(txt_box, 1)
+    b_layout.setContentsMargins(14, 10, 14, 10)
+    b_layout.setSpacing(8)
 
     btn_add = QPushButton(tr("converter.btn_add"))
     btn_add.setObjectName("SecondaryButton")
@@ -44,12 +29,7 @@ def _build_converter_banner(win):
     btn_clear.clicked.connect(win.clear_list)
     b_layout.addWidget(btn_clear)
 
-    fmt_box = QHBoxLayout()
-    fmt_box.setContentsMargins(6, 0, 2, 0)
-    fmt_box.setSpacing(8)
-    lbl_fmt = QLabel(tr("converter.lbl_format"))
-    lbl_fmt.setObjectName("RowDesc")
-    fmt_box.addWidget(lbl_fmt)
+    b_layout.addStretch(1)
 
     win.format_combo = FormatComboBox()
     win.format_combo.setToolTip(tr("converter.format_tooltip"))
@@ -63,22 +43,13 @@ def _build_converter_banner(win):
         lambda idx: win.on_format_changed(win.format_combo.itemData(idx))
         if idx >= 0 and win.format_combo.itemData(idx) else None
     )
-    fmt_box.addWidget(win.format_combo)
-    b_layout.addLayout(fmt_box)
-
-    win.btn_convert_selected = QPushButton(tr("converter.btn_convert_selected_empty"))
-    win.btn_convert_selected.setObjectName("SecondaryButton")
-    win.btn_convert_selected.setProperty("variant", "secondary")
-    win.btn_convert_selected.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_convert_selected.setEnabled(False)
-    win.btn_convert_selected.clicked.connect(win.convert_selected)
-    b_layout.addWidget(win.btn_convert_selected)
+    b_layout.addWidget(win.format_combo)
 
     win.btn_convert = QPushButton(tr("converter.btn_convert"))
     win.btn_convert.setObjectName("AccentButton")
     win.btn_convert.setProperty("variant", "primary")
     win.btn_convert.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_convert.clicked.connect(win.convert_all)
+    win.btn_convert.clicked.connect(win.on_convert_button_clicked)
     b_layout.addWidget(win.btn_convert)
 
     win.btn_sync_device = QPushButton(tr("converter.btn_sync_device"))
@@ -92,28 +63,33 @@ def _build_converter_banner(win):
 def _build_queue_filter_bar(win):
     filter_bar = QHBoxLayout()
     filter_bar.setContentsMargins(0, 0, 0, 0)
-    filter_bar.setSpacing(10)
+    filter_bar.setSpacing(8)
 
     win.search_edit = QLineEdit()
     win.search_edit.setPlaceholderText(tr("converter.search_placeholder"))
     win.search_edit.setClearButtonEnabled(True)
-    win.search_edit.setMinimumWidth(220)
+    win.search_edit.setMinimumWidth(145)
     win.search_edit.textChanged.connect(win.on_table_filter_changed)
     win.search_edit.installEventFilter(win)
     filter_bar.addWidget(win.search_edit, 1)
 
-    win.status_filter_selector = PillSelector(
-        [
-            (tr("converter.filter_all"), "all"),
-            (tr("converter.filter_pending"), "pending"),
-            (tr("converter.filter_ok"), "ok"),
-            (tr("converter.filter_error"), "error"),
-            (tr("converter.filter_warnings"), "warnings"),
-        ],
-        default=getattr(win, "_table_status_filter", "all"),
-        callback=win.on_status_filter_changed,
+    win.status_filter_combo = FormatComboBox()
+    for label, val in (
+        (tr("converter.filter_all"), "all"),
+        (tr("converter.filter_pending"), "pending"),
+        (tr("converter.filter_ok"), "ok"),
+        (tr("converter.filter_error"), "error"),
+        (tr("converter.filter_warnings"), "warnings"),
+    ):
+        win.status_filter_combo.addItem(label, val)
+    cur_filter = getattr(win, "_table_status_filter", "all")
+    f_idx = win.status_filter_combo.findData(cur_filter)
+    win.status_filter_combo.setCurrentIndex(f_idx if f_idx >= 0 else 0)
+    win.status_filter_combo.currentIndexChanged.connect(
+        lambda idx: win.on_status_filter_changed(win.status_filter_combo.itemData(idx))
+        if idx >= 0 else None
     )
-    filter_bar.addWidget(win.status_filter_selector)
+    filter_bar.addWidget(win.status_filter_combo)
 
     win.lbl_filter_count = QLabel(tr("converter.filter_count", shown=0, total=0))
     win.lbl_filter_count.setObjectName("RowDesc")
@@ -193,6 +169,32 @@ def _build_queue_table(win):
     win.table.itemChanged.connect(win.on_table_item_changed)
     win.table.itemSelectionChanged.connect(win.on_table_selection_changed)
     win.table.installEventFilter(win)
+
+    # Подсказка о перетаскивании по центру пустой таблицы (empty-state)
+    overlay_layout = QVBoxLayout(win.table.viewport())
+    overlay_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    overlay_layout.setContentsMargins(24, 24, 24, 24)
+    win.table_empty_overlay = QFrame(win.table.viewport())
+    win.table_empty_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+    win.table_empty_overlay.setStyleSheet("background: transparent; border: none;")
+    ov_box = QVBoxLayout(win.table_empty_overlay)
+    ov_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    ov_box.setSpacing(6)
+    ov_icon = QLabel("⚡")
+    ov_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    ov_icon.setStyleSheet("font-size: 28px; background: transparent;")
+    ov_title = QLabel(tr("converter.banner_title"))
+    ov_title.setObjectName("RowTitle")
+    ov_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    ov_desc = QLabel(tr("converter.banner_desc"))
+    ov_desc.setObjectName("RowDesc")
+    ov_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    ov_desc.setWordWrap(True)
+    ov_box.addWidget(ov_icon)
+    ov_box.addWidget(ov_title)
+    ov_box.addWidget(ov_desc)
+    overlay_layout.addWidget(win.table_empty_overlay)
+
     return win.table
 
 

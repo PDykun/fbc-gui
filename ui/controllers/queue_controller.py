@@ -342,6 +342,8 @@ class QueueController:
             self.table.setRowHidden(r, not visible)
             if visible:
                 shown += 1
+        if hasattr(self, "table_empty_overlay"):
+            self.table_empty_overlay.setVisible(total == 0)
         if hasattr(self, "lbl_filter_count"):
             self.lbl_filter_count.setText(tr("converter.filter_count", shown=shown, total=total))
         self._update_convert_selected_button()
@@ -562,22 +564,26 @@ class QueueController:
                 )
             )
 
-    def _update_convert_selected_button(self, selected_count=None):
-        if not hasattr(self, "btn_convert_selected"):
-            return
-        if selected_count is None:
-            if hasattr(self, "table"):
-                selected_count = sum(
-                    1 for idx in self.table.selectionModel().selectedRows()
-                    if not self.table.isRowHidden(idx.row())
-                )
-            else:
-                selected_count = 0
-        self.btn_convert_selected.setEnabled(selected_count > 0)
-        if selected_count > 0:
-            self.btn_convert_selected.setText(tr("converter.btn_convert_selected", count=selected_count))
+    def _get_visible_and_selected_counts(self):
+        if not hasattr(self, "table"):
+            return 0, 0
+        visible_count = sum(1 for r in range(self.table.rowCount()) if not self.table.isRowHidden(r))
+        selected_count = sum(
+            1 for idx in self.table.selectionModel().selectedRows()
+            if not self.table.isRowHidden(idx.row())
+        )
+        return visible_count, selected_count
+
+    def on_convert_button_clicked(self):
+        visible_count, selected_count = self._get_visible_and_selected_counts()
+        if 0 < selected_count < visible_count:
+            self.convert_selected()
         else:
-            self.btn_convert_selected.setText(tr("converter.btn_convert_selected_empty"))
+            self.convert_all()
+
+    def _update_convert_selected_button(self, selected_count=None):
+        if hasattr(self, "update_convert_button_text"):
+            self.update_convert_button_text()
 
     def on_table_selection_changed(self):
         rows = [idx for idx in self.table.selectionModel().selectedRows() if not self.table.isRowHidden(idx.row())]

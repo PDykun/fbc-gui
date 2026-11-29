@@ -363,7 +363,18 @@ class SettingsController:
     def update_convert_button_text(self):
         if not hasattr(self, "btn_convert"):
             return
-        if self.is_email_auto_send_ready():
+        visible_count, selected_count = (
+            self._get_visible_and_selected_counts()
+            if hasattr(self, "_get_visible_and_selected_counts")
+            else (0, 0)
+        )
+        email_ready = self.is_email_auto_send_ready()
+        if 0 < selected_count < visible_count:
+            if email_ready:
+                self.btn_convert.setText(tr("converter.btn_convert_selected_send", count=selected_count))
+            else:
+                self.btn_convert.setText(tr("converter.btn_convert_selected", count=selected_count))
+        elif email_ready:
             self.btn_convert.setText(tr("converter.btn_convert_send"))
         else:
             self.btn_convert.setText(tr("converter.btn_convert"))

@@ -33,7 +33,6 @@ THIRD_PARTY_VERSION = "2.1.1"
 THIRD_PARTY_URL = "https://github.com/rupor-github/fb2cng"
 
 from core.config import (
-    DEFAULT_OUTPUT_FORMAT,
     cleanup_stale_temp_dirs,
     get_default_app_settings,
     migrate_fbc_config_211,
@@ -675,23 +674,10 @@ class MainWindow(
         header_layout.setColumnStretch(0, 1)
         header_layout.setColumnStretch(1, 0)
         header_layout.setColumnStretch(2, 1)
-        header_layout.setColumnMinimumWidth(0, 440)
-        header_layout.setColumnMinimumWidth(2, 440)
-
-        title_widget = QWidget()
-        title_box = QVBoxLayout(title_widget)
-        title_box.setContentsMargins(0, 0, 0, 0)
-        title_box.setSpacing(2)
 
         self.lbl_app_title = QLabel(APP_NAME)
         self.lbl_app_title.setObjectName("AppTitle")
-        title_box.addWidget(self.lbl_app_title)
-
-        self.lbl_status_sub = QLabel(self._get_status_text())
-        self.lbl_status_sub.setObjectName("AppSubtitle")
-        title_box.addWidget(self.lbl_status_sub)
-
-        header_layout.addWidget(title_widget, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header_layout.addWidget(self.lbl_app_title, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self.theme_toggle = ThemeToggleWidget(callback=self.on_header_day_night_toggled)
         header_layout.addWidget(self.theme_toggle, 0, 1, Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
@@ -760,16 +746,8 @@ class MainWindow(
         self._update_reader_nav_visibility()
         self.update_convert_button_text()
 
-    def _get_status_text(self):
-        cnt = len(self.files_data)
-        fmt = self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT).upper()
-        save_txt = tr("status.source_folder") if self.app_settings.get("save_mode") == "source" else tr("status.custom_folder")
-        ver_txt = getattr(self, "fbc_version", THIRD_PARTY_VERSION) or THIRD_PARTY_VERSION
-        return tr("status.summary", cnt=cnt, fmt=fmt, save=save_txt, ver=ver_txt)
-
     def update_header_status(self):
-        if hasattr(self, 'lbl_status_sub'):
-            self.lbl_status_sub.setText(self._get_status_text())
+        pass
 
     def switch_page(self, idx):
         for i, btn in self.nav_buttons.items():
@@ -842,8 +820,12 @@ class MainWindow(
         if obj is getattr(self, "search_edit", None) and event.type() == QEvent.Type.KeyPress:
             if event.key() == Qt.Key.Key_Escape:
                 self.search_edit.clear()
-                if hasattr(self, "status_filter_selector"):
-                    self.status_filter_selector.set("all")
+                if hasattr(self, "status_filter_combo"):
+                    idx_all = self.status_filter_combo.findData("all")
+                    if idx_all >= 0:
+                        self.status_filter_combo.blockSignals(True)
+                        self.status_filter_combo.setCurrentIndex(idx_all)
+                        self.status_filter_combo.blockSignals(False)
                 self.on_status_filter_changed("all")
                 return True
         if obj is getattr(self, "table", None) and event.type() == QEvent.Type.KeyPress:
