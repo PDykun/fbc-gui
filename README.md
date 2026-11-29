@@ -2,7 +2,7 @@
 
 # 📚 FBC GUI
 
-**Cross-platform desktop FB2 library browser, converter, styling studio & e-reader delivery hub powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
+**Cross-platform desktop e-book studio: multi-format converter (`FB2`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), local INPX library browser, visual CSS & E Ink studio & native MTP/USB e-reader hub powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
 
 <p>
   <a href="https://pashka.eu/fbc_gui/"><img src="https://img.shields.io/badge/Website-pashka.eu%2Ffbc__gui-0ea5e9?style=for-the-badge&logo=safari&logoColor=white" alt="Website"></a>
@@ -40,7 +40,7 @@
 
 ---
 
-**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, or heavy library managers, FBC GUI brings together an **opt-in local INPX Library browser (freeLib-style, 700k+ books with instant SQLite FTS5 search & one-click Send to Reader)**, a **dynamic Reader tab for browsing, downloading & deleting books on connected MTP/USB devices**, a **visual typography editor with base font size, display-aware E Ink color palettes & two-page book-spread preview**, **E Ink image optimization**, **Cover Studio**, **multi-folder Watch Folder automation with System Tray / macOS Menu Bar**, **batch metadata, online lookup & FB2 Omnibus merging with full Undo/Redo**, **drag-and-drop filename & title template builders**, **8 one-click e-reader presets**, **built-in native USB/MTP & Send-to-Kindle / SMTP delivery**, and **SHA-256 verified in-app updates** — all in a single clean interface.
+**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, third-party sync utilities, or heavy library managers, FBC GUI brings together **built-in zero-dependency multi-format importers (`FB2`, `FB2.ZIP`, `EPUB 2/3`, `MOBI/PRC/AZW/AZW3`, `DOCX`, `Markdown`, `TXT`) with DRM detection, color-coded format badges & atomic metadata write-back**, an **opt-in local INPX Library browser (freeLib-style, 700k+ books with instant SQLite FTS5 search & one-click Send to Reader)**, a **dynamic Reader tab & built-in native MTP/USB delivery (Windows WPD COM & macOS `libmtp` with zero external sync binaries and `'On reader'` highlighting)**, a **visual typography editor with base font size (`8pt–24pt`), display-aware E Ink color palettes & two-page book-spread preview**, **E Ink image optimization**, **Cover Studio**, **multi-folder Watch Folder automation with System Tray / macOS Menu Bar**, **batch metadata, online lookup & FB2 Omnibus merging with full Undo/Redo**, **drag-and-drop filename & title template builders**, **8 one-click e-reader presets**, **Homebrew Cask & WinGet packaging**, and **SHA-256 verified in-app updates** — all in a single clean interface.
 
 > [!TIP]
 > **Official project website, screenshots & full visual guide (EN / RU):** **[https://pashka.eu/fbc_gui/](https://pashka.eu/fbc_gui/)**
@@ -79,7 +79,7 @@
 </picture>
 
 ### Settings & Delivery
-*10 formats, visual template builders, Watch Folders & USB/MTP sync*
+*10 output formats, visual template builders, Watch Folders & built-in USB/MTP sync*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp">
@@ -87,33 +87,46 @@
   <img alt="FBC GUI — Settings, Presets & Device Delivery" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
 </picture>
 
-*More interactive dark/light comparisons (including the **Golden** theme and feature dialogs) are available on [pashka.eu/fbc_gui](https://pashka.eu/fbc_gui/).*
+*More interactive dark/light comparisons (including the **Golden** theme, dynamic **Reader** tab, and feature dialogs) are available on [pashka.eu/fbc_gui](https://pashka.eu/fbc_gui/).*
 
 ---
 
-## Why FBC GUI?
+## Why FBC GUI? (Comparison with Similar & Adjacent Programs)
 
-Most FB2 workflows force you to stitch together multiple tools: desktop INPX catalogers like **[freeLib](https://github.com/petrovvlad/freeLib)** and **[MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib)** (Windows-only) excel at browsing Flibusta/Lib.rus.ec dumps but lack native `fb2cng` KFX/KEPUB3 conversion, visual CSS/E Ink styling, live 2-page book previews, and modern USB/MTP sideloading; **[Calibre](https://calibre-ebook.com/)** is a heavy library manager that duplicates books into its own database with a generic HTML pipeline (and requires the KFX Output plugin + Amazon Kindle Previewer 3 for KFX); **raw [`fb2cng`](https://github.com/rupor-github/fb2cng) CLI** produces great books but demands manual YAML/CSS/Go-template editing and a separate CLI for device sync; and self-hosted Docker wrappers like **[`fb2cng-web`](https://github.com/asm0dey/fb2cng-web)** or **[`freeLib-Web`](https://github.com/Kwull/freeLib-Web)** target LAN web servers rather than a native desktop workflow with USB/MTP delivery and visual typography editing.
+Most e-book preparation workflows force you to stitch together multiple tools across three separate niches:
 
-| Capability | **FBC GUI** | [freeLib](https://github.com/petrovvlad/freeLib) | [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib) | [Calibre](https://calibre-ebook.com/) | Raw [`fb2cng`](https://github.com/rupor-github/fb2cng) CLI |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Cross-platform native desktop** (macOS Silicon/Intel & Windows x64/ARM64) | ✅ macOS & Windows | ✅ Qt (Win/Mac/Linux) | ❌ Windows only | ✅ Win/Mac/Linux | ✅ CLI binary |
-| **Local INPX Library browser** (700k+ books, Authors/Series/Genres/Search, alphabet bar, annotation & cover, zero-unpack) | ✅ Opt-in SQLite FTS5 (< 1 ms) | ✅ Built-in (+ OPDS/Web) | ✅ Built-in (+ metabib) | ❌ No native INPX browser | ❌ None |
-| **Native `fb2cng` engine** (EPUB2/3, KEPUB, AZW3, KFX/AZW8, PDF, TXT, MD) | ✅ All 10 formats | ⚠️ EPUB, AZW3, MOBI (no KFX/KEPUB) | ⚠️ External converter scripts | ⚠️ Generic pipeline; KFX needs plugin + Kindle Previewer 3 | ✅ CLI flags |
-| **Zero-config engine setup** (auto-detect, checksum verify & GitHub download) | ✅ Automatic (`fbc`) | ⚠️ Bundled/legacy tools | ❌ Manual external tools | ⚠️ Built-in + plugins | ❌ Manual |
-| **Visual CSS studio, base font size, display-aware E Ink palettes & live 2-page FB2 preview** | ✅ Live controls + WKWebView / WebView2 | ❌ Manual CSS / no live preview | ❌ None | ⚠️ Raw CSS box; preview after convert | ❌ Manual CSS |
-| **E Ink image optimization & display simulation** (Carta, 16-gray, Kaleido 3, Gallery 3) | ✅ Built-in + live E Ink toggle | ❌ None | ❌ None | ❌ None | ⚠️ Basic resize / grayscale |
-| **Visual drag-and-drop template builder** (`output_name` & `title_template`) | ✅ Pill timeline | ⚠️ String templates | ⚠️ String templates | ⚠️ Python templates | ❌ Hand-written Go |
-| **Batch metadata, online lookup** (`FantLab`, `LitRes`, `Open Library`, `Google Books`, `OPDS`) **& source save-back** | ✅ Inline + Undo/Redo + atomic save-back | ❌ Read-only catalog | ⚠️ DB-only edits | ✅ Lookup (writes to own DB copy) | ❌ External tools |
-| **FB2 Structure Inspector, Auto-Repair, Cover Studio & Omnibus Merger** | ✅ All built-in | ❌ None | ❌ None | ⚠️ Via plugins (e.g. EpubMerge) | ❌ None |
-| **Device profiles + shareable Settings+CSS presets** (`.fbcpreset.json`) | ✅ 8 built-in + custom | ⚠️ Export profiles | ❌ None | ⚠️ Separate profiles | ❌ Manual YAML |
-| **Multi-folder Watch Folder mode + System Tray / macOS Menu Bar** | ✅ Multi-folder, per-folder presets & delivery | ❌ None | ❌ None | ⚠️ Single auto-add folder into DB | ❌ External scripts |
-| **Direct built-in USB/MTP delivery, Reader tab, auto-detect & SMTP** | ✅ Native USB/MTP + Reader tab + 20 MB SMTP | ⚠️ Folder export + email | ⚠️ Folder export | ✅ USB/MTP + SMTP | ❌ External tools |
-| **100% local & private** (no forced library copy, no cloud uploads) | ✅ Local files (optional cache) | ✅ Local files | ✅ Local files | ⚠️ Own DB copy | ✅ Local files |
+- **INPX Catalogers ([freeLib](https://github.com/petrovvlad/freeLib), [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib)):** great at browsing Flibusta/Lib.rus.ec dumps, but MyHomeLib is Windows-only, and neither offers native `fb2cng` KFX/KEPUB3 conversion, multi-format importers (`EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), visual CSS/E Ink palettes, live 2-page previews, Cover Studio, or native MTP device management.
+- **Heavy Library Managers ([Calibre](https://calibre-ebook.com/)):** powerful universal library manager with a huge plugin ecosystem, but duplicates books into its own database folder, uses a generic HTML conversion pipeline (KFX requires the KFX Output plugin + Amazon Kindle Previewer 3), lacks a native INPX browser, and has no live E Ink display palettes/simulation or visual drag-and-drop template builders.
+- **CLI Engines, Web Wrappers & Format Specialists ([`fb2cng`](https://github.com/rupor-github/fb2cng) CLI, [`fb2cng-web`](https://github.com/asm0dey/fb2cng-web), [`freeLib-Web`](https://github.com/Kwull/freeLib-Web), [Sigil](https://sigil-ebook.com/), [Kepubify](https://pgaskin.net/kepubify/)):** raw `fb2cng` CLI produces best-in-class typography from FB2 but accepts FB2 only and requires hand-editing YAML, CSS, and Go templates; Docker web wrappers target LAN servers rather than a native desktop workflow with USB/MTP sideloading; [Sigil](https://sigil-ebook.com/) is a dedicated EPUB 2/3 code editor (no FB2/MOBI/KFX conversion, INPX, or e-reader sync); and [Kepubify](https://pgaskin.net/kepubify/) is a fast CLI utility focused strictly on EPUB → KEPUB for Kobo.
+
+| Capability | **FBC GUI** | [freeLib](https://github.com/petrovvlad/freeLib) | [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib) | [Calibre](https://calibre-ebook.com/) | Raw [`fb2cng`](https://github.com/rupor-github/fb2cng) CLI | [Sigil](https://sigil-ebook.com/) / [Kepubify](https://pgaskin.net/kepubify/) *(Adjacent)* |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Native cross-platform desktop** (macOS Silicon/Intel & Windows x64/ARM64) | ✅ macOS & Windows | ✅ Qt (Win/Mac/Linux) | ❌ Windows only | ✅ Win/Mac/Linux | ✅ CLI binary | ✅ Sigil (GUI) / CLI (Kepubify) |
+| **Multi-format input** (`FB2`, `EPUB 2/3`, `MOBI/PRC/AZW/AZW3`, `DOCX`, `MD`, `TXT`) | ✅ All built-in (zero extra deps, DRM check) | ⚠️ FB2 / EPUB catalog | ⚠️ FB2 / INPX catalog | ✅ Broad format support | ❌ FB2 / FB2.ZIP only | ⚠️ EPUB only |
+| **Local INPX Library browser** (700k+ books, Authors/Series/Genres/Search, alphabet bar, annotation & cover, zero-unpack) | ✅ Opt-in SQLite FTS5 (< 1 ms) | ✅ Built-in (+ OPDS/Web) | ✅ Built-in (+ metabib) | ❌ No native INPX browser | ❌ None | ❌ None |
+| **Native `fb2cng` output** (`EPUB2/3`, `KEPUB/3`, `AZW3`, `KFX/AZW8`, `PDF`, `TXT`, `MD`) | ✅ All 10 formats | ⚠️ EPUB, AZW3, MOBI (no KFX/KEPUB) | ⚠️ External converter scripts | ⚠️ Generic pipeline; KFX needs plugin + Kindle Previewer 3 | ✅ CLI flags | ⚠️ EPUB (Sigil) / KEPUB only (Kepubify) |
+| **Zero-config engine setup** (auto-detect, checksum verify & GitHub download) | ✅ Automatic (`fbc`) | ⚠️ Bundled/legacy tools | ❌ Manual external tools | ⚠️ Built-in + plugins | ❌ Manual | ✅ Standalone |
+| **Visual CSS studio, base font size (`8pt–24pt`), display-aware E Ink palettes & live 2-page preview** | ✅ Live controls + WKWebView / WebView2 | ❌ Manual CSS / no live preview | ❌ None | ⚠️ Raw CSS box; preview after convert | ❌ Manual CSS | ⚠️ Code + live EPUB preview (Sigil only) |
+| **E Ink image optimization & display simulation** (Carta, 16-gray, Kaleido 3, Gallery 3) | ✅ Built-in + live E Ink toggle | ❌ None | ❌ None | ❌ None | ⚠️ Basic resize / grayscale | ❌ None |
+| **Visual drag-and-drop template builder** (`output_name` & `title_template`) | ✅ Pill timeline | ⚠️ String templates | ⚠️ String templates | ⚠️ Python templates | ❌ Hand-written Go | ❌ None |
+| **Batch metadata, online lookup** (`FantLab`, `LitRes`, `Open Library`, `Google Books`, `OPDS`) **& atomic source write-back** | ✅ Inline + Undo/Redo + write-back (`.fb2`/`.zip`/`.epub`/`.docx`/`.md`) | ❌ Read-only catalog | ⚠️ DB-only edits | ✅ Lookup (writes to own DB copy) | ❌ External tools | ⚠️ EPUB metadata editor (Sigil) |
+| **Book Structure Inspector, FB2 Auto-Repair, Cover Studio & Omnibus Merger** | ✅ All built-in | ❌ None | ❌ None | ⚠️ Via plugins (e.g. EpubMerge) | ❌ None | ⚠️ EPUB validation (Sigil) |
+| **Device profiles + shareable Settings+CSS+Cover presets** (`.fbcpreset.json`) | ✅ 8 built-in + custom | ⚠️ Export profiles | ❌ None | ⚠️ Separate profiles | ❌ Manual YAML | ❌ None |
+| **Multi-folder Watch Folder mode + System Tray / macOS Menu Bar** | ✅ Multi-folder, multi-format, loop-safe | ❌ None | ❌ None | ⚠️ Single auto-add folder into DB | ❌ External scripts | ❌ None |
+| **Built-in native USB/MTP delivery, Dynamic Reader tab, `'On reader'` badges & SMTP** | ✅ Native WPD/`libmtp` (no external sync tool) + Reader tab + 20 MB SMTP | ⚠️ Folder export + email | ⚠️ Folder export | ✅ USB/MTP + SMTP | ❌ External tools | ❌ None |
+| **Package managers & SHA-256 in-app auto-updates** | ✅ Homebrew Cask, WinGet & SHA-256 updater | ⚠️ Manual downloads | ⚠️ Manual downloads | ✅ Homebrew/WinGet | ✅ Manual / Go | ✅ Homebrew/WinGet (Sigil) |
+| **100% local & private** (no forced library copy, no cloud uploads) | ✅ Local files (optional cache) | ✅ Local files | ✅ Local files | ⚠️ Own DB copy | ✅ Local files | ✅ Local files |
 
 ---
 
 ## Key Features
+
+### 📥 Multi-Format Input, Format Badges & Atomic Write-Back
+- **Zero-dependency built-in importers (9 input formats):** add `.fb2`, `.fb2.zip`/`.zip`, `.epub` (EPUB 2 & EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` (including double extensions like `.mobi.prc`), `.docx`, `.md`, and `.txt` via Drag & Drop, **Add Files**, folder import, or Watch Folders — all strictly in-app without hijacking OS file associations.
+- **EPUB 2 / EPUB 3 (`core/epub_importer.py`):** extracts OPF 2.0/3.0 metadata (title, authors, translators, language, publisher, ISBN, description, genres, `belongs-to-collection` & `calibre:series`), 4-level cover discovery, `nav.xhtml` / `toc.ncx` chapter titles, lists, tables, blockquotes, embedded images, and EPUB 3 footnotes (`noteref`/`footnote` → `<body name="notes">`), with DRM detection (`META-INF/rights.xml` & `META-INF/encryption.xml`, allowing standard font obfuscation) and **atomic OCF write-back** (`mimetype` first `ZIP_STORED` + `testzip()`).
+- **MOBI / PRC / AZW / AZW3 (`core/mobi_importer.py`):** binary PalmDB (`BOOK`/`MOBI` & `TEXt`/`REAd`) parser supporting uncompressed, PalmDOC LZ77, and HUFF/CDIC streams, trailing-entry stripping (`extra_data_flags`), EXTH metadata, covers & embedded images (`recindex` / `kindle:embed:`), KF8 `FDST` flows, and automatic DRM detection (`encryption_type != 0`).
+- **DOCX, Markdown & TXT (`core/doc_importer.py`):** parses Word `.docx` metadata (`docProps/core.xml`, `app.xml`), heading styles, formatting, lists, tables, images, and footnotes/endnotes with **atomic write-back to `docProps/core.xml`**; Markdown YAML frontmatter, headings, code blocks, tables, footnotes (`[^1]`), and path-traversal-guarded local images with **atomic YAML frontmatter write-back**; and TXT encoding auto-detection (`UTF-8`, `UTF-16`, `Windows-1251`, `KOI8-R`) with chapter splitting.
+- **Color-coded format badges & unified UI:** compact format badges (`FB2`, `FB2.ZIP`, `EPUB`, `EPUB3`, `MOBI`, `AZW3`, `DOCX`, `MD`, `TXT`) appear in the top-right corner of the **Source File** column; context menus and dialogs are format-neutral (**Book Inspector...**, **Save Metadata to Source File**, **Organize / Rename Source Files...**), while FB2 auto-repair is safely scoped to `.fb2`/`.zip`.
 
 ### 📖 Local INPX Library Browser (freeLib-Style)
 - **Opt-in Library tab:** enable **Library tab** at the top of Settings to add a dedicated **Library** view next to Converter, with an integrated `.inpx` connection bar (**Choose INPX...**, **Reindex**, and collection status).
@@ -122,53 +135,41 @@ Most FB2 workflows force you to stitch together multiple tools: desktop INPX cat
 - **Hierarchical book tree, annotation & cover preview:** `Author → Series → Books` tree with high-contrast vector cascading checkboxes, ratings, sizes, dates, and genres; bottom pane displays clickable author/series/genre links, on-demand FB2 annotation, archive metadata, and book cover.
 - **Zero-unpack transfer & one-click Send to Reader:** send checked/selected books or an **entire series** directly to the Converter queue without unpacking ZIP archives, or convert and deliver straight to your e-reader in one click via the **Send to Reader** toolbar button or right-click menu.
 
-### ⚡ Next-Gen Conversion Engine & Formats
+### 📱 Dynamic Reader Tab & Built-In Native MTP / USB Delivery
+- **Zero-idle hot-plug detection:** connecting a physical e-reader (Kindle Scribe / Paperwhite 12 / Colorsoft over MTP, or mounted USB Kobo / PocketBook / ONYX BOOX) automatically reveals the **Reader** tab between Library and Converter using native OS events (macOS IOKit + `/Volumes`, Windows `WM_DEVICECHANGE`) — zero background polling and automatic hiding on disconnect.
+- **Built-in native MTP engine (`core/mtp/` & `core/device_sync.py`):** zero external sync binaries required (`sync2kindle` / `s2k` completely removed). Uses native **Windows Portable Devices (WPD) COM** on Windows (`x64` & `ARM64`) and system **`libmtp`** on macOS to browse, upload, create nested folders (`documents/books`), skip unchanged books, transfer `.apnx` sidecars, save copies back to disk, and delete books with companion `.sdr`/`.apnx` cleanup.
+- **`✓ On reader` highlighting:** books already present on the connected device are highlighted in emerald directly inside both the Converter queue and the INPX Library tree (with Unicode NFC/NFD normalization and transliteration-aware matching).
+
+### ⚡ Next-Gen Conversion Engine & Output Formats
 - **10 output formats without Calibre or KindleGen:** `EPUB2`, `EPUB3`, `KEPUB`, `KEPUB3`, native `AZW3` (with optional `.apnx` page sidecars & HuffDic/Standard compression), `KFX` / `AZW8` (LZMA compression), `PDF`, `TXT`, and `Markdown`.
-- **Parallel multi-threaded batch conversion:** configurable worker pool (`Auto` or `1–8` concurrent `fb2cng` processes) with per-book live status (`⏳ Running`, `✓ Done`, `✕ Error`, `⊘ Cancelled`).
-- **Instant cancellation & Retry Failed:** cancelling terminates active `fbc` subprocesses immediately; failed books can be retried in one click from the summary dialog.
+- **Parallel multi-threaded batch conversion:** configurable worker pool (`Auto` or `1–8` concurrent `fb2cng` processes) with per-book live status (`⏳ Running`, `✓ Done`, `✕ Error`, `⊘ Cancelled`), instant cancellation, and one-click **Retry Failed**.
 - **One-click `--debug` diagnostic reports:** generate `*_fbc-report.zip` archives directly from the table context menu for troubleshooting malformed books.
 - **Resilient broken-FB2 parser:** handles missing `xmlns:l`, unescaped `&`, UTF-8 BOM, control characters, legacy `windows-1251` / `KOI8-R` encodings, and multi-book `.zip` archives without crashing.
 
 ### 🗂️ Batch Queue & Metadata Studio
-- **Non-blocking background import:** drag-and-drop folders, `.fb2`, or multi-book `.zip` archives with lazy on-demand XML loading to keep RAM usage low on large libraries.
-- **Inline table editing, resizable columns & extended metadata studio:** resize **Source File**, **Series**, **Title**, and **File Name** columns freely with automatic hover tooltips for truncated cells; edit Author (Last / First / Middle), Series, Series #, and Book Title directly in the table, or open the two-tab **Edit Book** / **Batch Edit** dialogs to manage **FB2 Genres** (searchable FictionBook 2.1 taxonomy + custom tags + Add/Replace/Remove batch modes), **Language**, **Translator** (preserving co-translators), **Publisher**, **ISBN** (with ISBN-10/13 validation), and **Annotation** (with rich-XML preservation when untouched).
-- **Online Cover & Metadata Lookup (`FantLab`, `LitRes`, `Open Library`, optional `Google Books` & custom `OPDS`):** fetch missing covers, series, genres, annotations, translators, publishers, and ISBNs directly from the cover panel (**Fetch Online**), context menu, or **Edit Book** dialog. Supports any standard **OPDS (Atom XML / OpenSearch)** catalog (Calibre-Web, Kavita, self-hosted archives, or public OPDS libraries) with optional Basic Auth, a **Current → Found** comparison table (**Empty Only / All Found / Cover Only**), a deduplicated cover gallery, and full Undo/Redo.
-- **Series auto-numbering & row ordering:** automatically number selected books (`1, 2, 3…`), sort by any column, or reorder rows via `Alt+↑` / `Alt+↓`.
-- **Full Undo / Redo (`QUndoStack`):** undo/redo every metadata edit, online lookup, batch update, cover replacement, row reorder, removal, or list clear (`Cmd/Ctrl+Z`, `Shift+Cmd+Z` / `Ctrl+Y`).
-- **Pre-flight diagnostics, FB2 Structure Inspector & Auto-Repair:** lightweight import checks flag XML defects, missing covers, or empty metadata with a `⚠` badge and **⚠ Warnings** filter pill; open **FB2 Inspector...** from the context menu to inspect XML status, chapter TOC tree, footnote counts, and embedded images (`> 2 MB` / corrupted detection), run **Repair & Optimize FB2** (clean UTF-8 XML, strip broken binaries, downsize oversized images), or launch diagnostic report conversion in one click.
-- **Source FB2 Organizer (without conversion) & Omnibus Merger:** copy or move selected `.fb2` / `.fb2.zip` files into **Author / Series / File**, **Author / File**, or **Flat** folder layouts with a live **Before → After** preview table, or combine multiple books into a single valid **FB2 Omnibus** volume with isolated IDs, footnotes, and images.
-- **Queue deduplication & skip existing:** automatically flags logical duplicates (by author, series, number, and title) with a one-click **Remove duplicates** action (Undo/Redo supported), and lets you toggle **Skip existing** to bypass already up-to-date output files (`↷ Skipped`).
-- **Real-time search & status filters:** instant filter (`Cmd/Ctrl+F`, `Esc` to reset) across filenames, authors, series, titles, genres, language, publisher, ISBN, and output names, paired with status pills (**All / Pending / Done / Errors / ⚠ Warnings**).
-- **Cover Studio & cover manager:** preview covers, replace with automatic `600×900 px` LANCZOS resizing, restore originals, or generate crisp offline typographic covers with **Cover Studio** (5 templates, 6 palettes + custom hex pickers, deterministic per-series colors, live E Ink simulation, batch apply for all or missing covers only, Undo/Redo, and `.fbcpreset.json` preset persistence), and atomically write edited metadata & covers back into the original `.fb2` or `.zip` file.
+- **Compact, focused workspace:** dynamically centered theme switcher in the header, centered drag-and-drop empty-state overlay inside the queue table, active preset & device profile readout in the converter toolbar, unified context-aware **Convert** / **Convert (N)** button, and a compact status filter dropdown (**All / Pending / Done / Errors / ⚠ Warnings**).
+- **Inline table editing, resizable columns & extended metadata studio:** resize **Source File**, **Series**, **Title**, and **File Name** columns freely with automatic hover tooltips; edit Author, Series, Series #, and Book Title directly in the table, or open the two-tab **Edit Book** / **Batch Edit** dialogs to manage **FB2 Genres** (searchable FictionBook 2.1 taxonomy + custom tags + Add/Replace/Remove batch modes), **Language**, **Translator**, **Publisher**, **ISBN** (ISBN-10/13 validation), and **Annotation** (preserving rich XML when untouched).
+- **Online Cover & Metadata Lookup (`FantLab`, `LitRes`, `Open Library`, optional `Google Books` & custom `OPDS`):** fetch missing covers, series, genres, annotations, translators, publishers, and ISBNs with a **Current → Found** comparison table (**Empty Only / All Found / Cover Only**), SHA-256 deduplicated cover gallery, and full Undo/Redo.
+- **Series auto-numbering, row ordering & Full Undo / Redo (`QUndoStack`):** auto-number selected books (`1, 2, 3…`), sort columns, reorder rows (`Alt+↑` / `Alt+↓`), and undo/redo every metadata edit, lookup, cover change, reorder, or removal (`Cmd/Ctrl+Z`, `Shift+Cmd+Z` / `Ctrl+Y`).
+- **Pre-flight diagnostics, Book Structure Inspector & Auto-Repair:** import checks flag XML defects, missing covers, or empty metadata with a `⚠` badge; **Book Inspector...** shows XML status, chapter TOC tree, footnote counts, and embedded images (`> 2 MB` / corrupted detection), with one-click **Repair & Optimize FB2** for `.fb2`/`.zip`.
+- **Source File Organizer (without conversion) & FB2 Omnibus Merger:** copy or move source books into **Author / Series / File**, **Author / File**, or **Flat** layouts with a live **Before → After** preview table, or merge multiple books into a single valid **FB2 Omnibus** volume.
+- **Queue deduplication, skip existing & Cover Studio:** flag logical duplicates with one-click **Remove duplicates**, toggle **Skip existing** (`↷ Skipped`), replace covers with `600×900 px` LANCZOS auto-fit, or generate offline typographic covers in **Cover Studio** (5 templates, 6 palettes + custom hex pickers, deterministic per-series colors, live E Ink simulation, batch apply, and `.fbcpreset.json` persistence).
 
 ### 🎨 Visual CSS & Live Book Preview
-- **Complete visual stylesheet builder (`ebook_styles.css`) & Base Font Size:** configure body/title/author/drop-cap fonts (or `None` to use e-reader system fonts), **Base font size** (`Default (reader)` or `8pt–24pt` with proportional heading/indent scaling and live page reflow), heading hierarchy (`H1–H5`), paragraph alignment & indents, drop caps, annotations, epigraphs, poems, footnotes (background & border), illustration widths, and PDF page frames.
-- **Display-aware E Ink color palettes:** color pickers and shade lists automatically adapt to the selected device / Reader Display profile and Grayscale mode (16-level B&W E Ink Carta, Kaleido 3, Gallery 3, plus monochrome footnote background filtering).
-- **Built-in User Font Manager:** install custom `.ttf`, `.otf`, `.woff`, and `.woff2` fonts via the **+ Add Font...** button or direct Drag & Drop with magic-byte validation and instant picker/preview refresh.
-- **Two-page book-spread live preview:** renders your currently selected FB2 book as a realistic spread — full-bleed cover with spine shadow on the left page and title, annotation, epigraph, and opening chapter on the right — or a comprehensive style sample inside a native web view (**WKWebView** on macOS, **Edge WebView2** on Windows) or your system browser.
-- **E Ink image optimization & display simulation:** optimize covers and illustrations for **Carta 1200/1300**, **16-level Dithered B&W**, **Kaleido 3 (4096 colors)**, or **Gallery 3 / Canvas Color** displays (synced with built-in device presets), and toggle **Simulate E Ink Display** in Preview to inspect physical e-ink rendering.
-- **Automatic font embedding & weight isolation:** selected fonts from `fonts/` (including bundled open-source **PT Astra Serif** and **Pomorsky Unicode**) are automatically resolved with properly isolated Regular / Bold / Italic `@font-face` rules and embedded during conversion.
+- **Complete visual stylesheet builder (`ebook_styles.css`) & Base Font Size:** configure body/title/author/drop-cap fonts (or `None` to use e-reader system fonts), **Base font size** (`Default (reader)` or `8pt–24pt` with proportional heading/indent scaling and live page reflow), heading hierarchy (`H1–H5`), paragraph alignment & indents, drop caps, annotations (Justify by default), epigraphs, poems, footnotes (background & border), illustration widths, and PDF page frames.
+- **Display-aware E Ink color palettes:** color pickers and shade lists automatically adapt to the selected device / Reader Display profile and Grayscale mode (16-level B&W E Ink Carta with paper contrast feedback, Kaleido 3, Gallery 3, plus monochrome footnote background filtering).
+- **Built-in User Font Manager:** install custom `.ttf`, `.otf`, `.woff`, and `.woff2` fonts via **+ Add Font...** or Drag & Drop with magic-byte validation and instant picker/preview refresh.
+- **Two-page book-spread live preview & E Ink simulation:** renders your selected book as a realistic spread — full-bleed cover with spine shadow on the left page and title, annotation, epigraph, and opening chapter on the right — inside a native web view (**WKWebView** on macOS, **Edge WebView2** on Windows) with live **Simulate E Ink Display** toggle (**Carta 1200/1300**, **16-level Dithered B&W**, **Kaleido 3**, **Gallery 3**).
 
-### 📱 Device Presets, Typography & Template Builders
-- **8 built-in e-reader presets + custom shareable bundles (`.fbcpreset.json`):** switch entire conversion + CSS configurations in one click, restore defaults, or export/import presets with friends (private SMTP credentials and local paths are automatically stripped).
-- **Visual drag-and-drop template builders:** build Go templates visually using draggable metadata pills (`Last Name`, `First Name`, `Series`, `Series Abbr`, `Series #`, `Title`, `Format`) and custom separators for both:
-  - **Output filenames** (`output_name_template`) with live preview (with & without series);
-  - **E-reader library titles** (`metainformation.title_template`).
-- **Full `fb2cng` typography, navigation & image controls:** soft hyphenation, drop caps toggle, direct speech / dash / dialogue `text_transformations`, separate annotation page & annotation-in-TOC, visible TOC placement (`None / Before / After`), TOC type (`Normal / Old Kindle / Flat`), untitled chapters in TOC, EPUB `page_map` (with Adobe DE mode), `fix_zip`, image `scale_factor` (`0.5–2.0`), open-from-cover, auto-generated fallback covers, `--no-cover`, Baseline JPEG compatibility, SVG vector vs. raster toggle, transparency removal, grayscale, screen resolution & DPI.
-
-### ✉️ Watch Folder Mode, Direct Device Delivery (USB / MTP) & Send-to-Kindle (SMTP)
-- **Multi-Folder Watch Mode with Book Preparation, System Tray / macOS Menu Bar & Autostart:** assign multiple watched folders simultaneously (each with its own preset, delivery method, post-action, optional **Auto-Repair**, confidence-gated **Auto-Enrich**, and **Cover Studio fallback** without altering source files by default) for isolated background conversion with partial-download protection, native OS notifications with preparation counters, tray/Menu Bar controls, optional macOS Dock hiding, and opt-in login autostart.
-- **Built-in Native USB / MTP & Mounted Folder Delivery + Auto-Detection:** deliver converted books straight to modern MTP Kindles (Scribe, PW12, Colorsoft) using the built-in MTP engine (**Windows Portable Devices (WPD) COM** on Windows and **`libmtp`** on macOS — no external sync binaries needed), to legacy USB Kindles, or to auto-detected mounted Kobo / PocketBook / ONYX BOOX / Kobo cloud folders with **Dry Run** preview and automatic `.apnx` sidecar transfer.
-- **Automatic SMTP delivery:** optionally email converted books straight to your Kindle / PocketBook / personal inbox right after conversion finishes, with automatic **20 MB batch splitting**, `certifi`-verified SSL / STARTTLS support, and a built-in **Send Test Email** check.
-- **Hardened OS-native secret storage:** SMTP passwords and optional Google Books API keys are stored securely in **macOS Keychain** (passed via `stdin`, never exposed in process arguments) or **Windows Credential Manager** via `keyring`, and are never exported in presets.
+### 📱 Device Presets, Template Builders & Watch Folders
+- **8 built-in e-reader presets + custom shareable bundles (`.fbcpreset.json`):** switch conversion + CSS + Cover Studio configurations in one click or share presets safely (SMTP secrets and local paths are automatically stripped).
+- **Visual drag-and-drop template builders:** build Go templates visually using draggable metadata pills (`Last Name`, `First Name`, `Series`, `Series Abbr`, `Series #`, `Title`, `Format`) for both **Output filenames** and **E-reader library titles** (`metainformation.title_template`).
+- **Multi-Folder Watch Mode with Book Preparation, Loop Protection & System Tray / macOS Menu Bar:** monitor multiple folders simultaneously for `.fb2`, `.zip`, `.epub`, `.docx`, `.txt`, `.md`, `.mobi`, `.prc`, `.azw`, and `.azw3` — each with its own preset, delivery target (folder, native USB/MTP, or 20 MB batched SMTP), optional **Auto-Repair**, confidence-gated **Auto-Enrich**, and **Cover Studio fallback**, plus 3-layer loop protection (ignoring nested custom output dirs, `status="generated"` tracking in `watch_state.json`, and in-place overwrite guards).
 
 ### 🖥️ Native Desktop Experience, Auto-Updates & Security
-- **Built-in GitHub Releases auto-updater (SHA-256 verified):** checks `releases/latest/download/version.json` via CDN (no API rate limits) automatically after launch or on demand via **Help → Check for Updates...** and the **About** page. Uses semantic versioning (`packaging.version`), detects your exact OS and CPU architecture (`macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`), downloads in-app with MB progress and cancellation, verifies **SHA-256** checksums before launch, and applies updates natively (silent Inno Setup upgrade with auto-relaunch on Windows; auto-mounted `.dmg` in Finder on macOS).
-- **Single-instance & OS file integration:** open `.fb2` / `.zip` files via macOS Finder *"Open With"* / Dock drag-and-drop or the optional Windows Explorer context menu — files automatically route into the running window.
-- **2 theme families × 3 appearance modes & refined controls:** **Modern** and **Golden** external QSS themes with **Auto (system) / Light / Dark** smooth crossfade switching, high-contrast segmented-pill tabs in modal dialogs (**FB2 Inspector** and **Edit Book**), and smooth drag-and-drop template pills with a vertical insertion indicator.
-- **Bilingual UI:** instant switching between **English** and **Russian** via external `locales/*.json` files.
-- **Clean, verified `fb2cng` auto-setup:** no third-party binaries are bundled in the repo or installers. On startup, FBC GUI scans your OS `PATH` and standard install paths, verifies binary identity (`--version`), version compatibility (`>= 2.1.1`), and MD5/SHA256 checksums against [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng).
-- **Security, diagnostics & reliability hardening:** atomic writes (`fsync` + `os.replace`) for configs, CSS, and presets (with automatic `.bak` recovery on corrupted settings), zip-bomb & `realpath` path-traversal guards for INPX archives, XXE-hardened `lxml` parsing, `http`/`https` URL validation, `certifi`-backed TLS verification, and an opt-in **Debug** diagnostic logging checkbox on the **About** page (`DEBUG` level with PID/TID & call sites, OS/Python/Qt/SQLite summary, Qt message capture, all-thread stack dumps on unhandled exceptions, and `faulthandler` native crash traces).
+- **Built-in GitHub Releases auto-updater (SHA-256 verified):** checks `releases/latest/download/version.json` via CDN (no API rate limits), detects OS & CPU architecture (`macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`), verifies **SHA-256** checksums, and applies updates natively (`/SILENT /AUTORESTART=1` on Windows; auto-mounted `.dmg` in Finder on macOS).
+- **2 theme families × 3 appearance modes & bilingual UI:** **Modern** and **Golden** external QSS themes with **Auto / Light / Dark** crossfade switching and instant **English / Russian** localization via `locales/*.json`.
+- **Clean, verified `fb2cng` auto-setup & hardened security:** zero third-party binaries bundled; OS-native secret storage (macOS Keychain via `stdin`, Windows Credential Manager via `keyring`), atomic writes (`fsync` + `os.replace`) with `.bak` recovery, zip-bomb / decompression-bomb / path-traversal / XXE guards, `certifi`-backed TLS verification, and opt-in **Debug** diagnostic logging (`fbc_gui.log` + separate `fbc_gui_crash.log` via `faulthandler`).
 
 ---
 
@@ -176,18 +177,32 @@ Most FB2 workflows force you to stitch together multiple tools: desktop INPX cat
 
 ```mermaid
 flowchart LR
-    A[Local INPX Library / FB2 / Multi-book ZIP / Folders / Watch Folders] --> B[Background Import & Resilient XML Parser]
-    B --> C[Metadata, Online Lookup & Omnibus Studio<br/>Inline Edit • Inspector/Repair • Undo/Redo • Save-Back]
-    C --> D[Visual CSS, E Ink Optimizer & Template Studio<br/>2-Page Live Preview • E Ink Simulation • 8 Device Presets]
+    A[Local INPX Library / FB2 / ZIP / EPUB / MOBI / AZW3 / DOCX / MD / TXT / Watch Folders] --> B[Background Import<br/>Built-in Zero-Dep Importers & Resilient XML Parser]
+    B --> C[Metadata, Online Lookup & Omnibus Studio<br/>Inline Edit • Book Inspector • Undo/Redo • Atomic Write-Back]
+    C --> D[Visual CSS, E Ink Optimizer & Template Studio<br/>Base Font Size • 2-Page Live Preview • 8 Device Presets]
     D --> E{fb2cng Auto-Manager<br/>PATH Search → MD5/SHA256 Verify<br/>→ GitHub Download if needed}
     E --> F[Parallel fb2cng Workers<br/>EPUB2/3 • KEPUB • AZW3 • KFX • PDF • TXT • MD]
     F --> G[Source / Custom Folder]
-    F -. Optional .-> H[Built-in USB/MTP • Mounted Reader • 20 MB SMTP]
+    F -. Optional .-> H[Built-in Native USB/MTP • Dynamic Reader Tab • 20 MB SMTP]
 ```
 
 ---
 
 ## Detailed Reference
+
+<details>
+<summary><strong>📥 Supported Input Formats (9 formats, zero extra dependencies)</strong></summary>
+
+| Format | Extensions | Atomic Write-Back | Highlights |
+| :--- | :--- | :---: | :--- |
+| **FictionBook 2** | `.fb2`, `.fb2.zip`, `.zip` | ✅ `.fb2` / `.zip` | Resilient broken-XML recovery, multi-book ZIP archives, Book Inspector & Auto-Repair, Omnibus merger |
+| **EPUB 2 / EPUB 3** | `.epub` | ✅ OPF + cover (OCF) | OPF 2.0/3.0 metadata, 4-level cover discovery, `nav.xhtml`/`toc.ncx` TOC, EPUB 3 footnotes, DRM detection |
+| **MOBI / PRC / AZW / AZW3** | `.mobi`, `.prc`, `.azw`, `.azw3`, `.mobi.prc` | ❌ Read-only | PalmDB (`BOOK`/`MOBI`, `TEXt`/`REAd`), LZ77 & HUFF/CDIC, EXTH metadata, images, KF8 `FDST`, DRM detection |
+| **Word Document** | `.docx` | ✅ `docProps/core.xml` | Heading styles, formatting, lists, tables, embedded images, footnotes/endnotes |
+| **Markdown** | `.md` | ✅ YAML frontmatter | YAML frontmatter, headings, code blocks, tables, footnotes (`[^1]`), path-traversal-guarded local images |
+| **Plain Text** | `.txt` | ❌ Read-only | Auto-detects `UTF-8`, `UTF-16`, `Windows-1251`, `KOI8-R`, infers author/title from filename, chapter splitting |
+
+</details>
 
 <details>
 <summary><strong>📄 Supported Output Formats (10 formats)</strong></summary>
@@ -220,7 +235,7 @@ flowchart LR
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Cmd+O` / `Ctrl+O` | Add FB2 / ZIP files |
+| `Cmd+O` / `Ctrl+O` | Add book files (`.fb2`, `.zip`, `.epub`, `.mobi`, `.azw3`, `.docx`, `.md`, `.txt`) |
 | `Cmd+F` / `Ctrl+F` | Focus queue search bar (`Esc` resets search & status filter) |
 | `Cmd+Z` / `Ctrl+Z` | Undo last queue / metadata / cover action |
 | `Shift+Cmd+Z` / `Ctrl+Y` | Redo |
@@ -237,19 +252,24 @@ flowchart LR
 ```text
 fbc-gui/
 ├── fbc_gui.py              # Thin MainWindow coordinator, menu actions, QFileOpenEvent & app entry point
+├── pyproject.toml          # Unified ruff lint configuration (E9, F, I, B, UP)
 ├── core/
 │   ├── version.py          # Single source of truth for app version, build number & metadata
 │   ├── fb2/                # Domain FB2 package (common, xml_io, templates, metadata, diagnostics, converter, organizer, omnibus)
 │   ├── fb2_processor.py    # Backward-compatible facade re-exporting core/fb2/*
+│   ├── epub_importer.py    # Zero-dep EPUB 2/3 -> FB2 2.1 importer, DRM check & atomic OCF OPF/cover write-back
+│   ├── doc_importer.py     # Zero-dep DOCX / Markdown / TXT -> FB2 2.1 importer & atomic DOCX/MD write-back
+│   ├── mobi_importer.py    # Zero-dep MOBI / PRC / AZW / AZW3 PalmDB/LZ77/HUFF-CDIC/KF8 importer & DRM check
+│   ├── mtp/                # Native MTP engine package (models, macos_libmtp, windows_wpd, session)
+│   ├── mtp_browser.py      # Backward-compatible facade re-exporting core/mtp/*
+│   ├── device_sync.py      # Built-in native MTP/USB book delivery, mounted-folder sync & USB reader detection
+│   ├── reader_monitor.py   # Hot-plug USB/MTP e-reader monitor (macOS IOKit / Windows WM_DEVICECHANGE)
 │   ├── cover_studio.py     # Offline typographic cover generator (5 templates, series palettes, E Ink profiles)
 │   ├── image_optimizer.py  # Extensible E Ink image optimization profiles & preview display simulation
-│   ├── watch_folder.py     # Isolated multi-folder Watch Folder with Auto-Repair, Auto-Enrich & Cover fallback
+│   ├── watch_folder.py     # Isolated multi-folder, multi-format Watch Folder with loop protection & book prep
 │   ├── notifier.py         # Native macOS & Windows batch notifications
 │   ├── autostart.py        # Cross-platform login autostart (LaunchAgents / Windows HKCU Run)
 │   ├── fbc_manager.py      # OS PATH discovery, --version & MD5/SHA256 check, GitHub auto-download
-│   ├── device_sync.py      # Built-in native MTP/USB book delivery, mounted-folder sync & USB reader detection
-│   ├── mtp_browser.py      # Native MTP engine (libmtp on macOS, Windows WPD COM on Windows): list, upload, download, delete
-│   ├── reader_monitor.py   # Hot-plug USB/MTP e-reader monitor (macOS IOKit / Windows WM_DEVICECHANGE)
 │   ├── metadata_lookup.py  # Online cover & metadata lookup (FantLab, LitRes, Open Library, Google Books, OPDS)
 │   ├── fb2_genres.py       # Canonical FictionBook 2.1 genre groups, normalization & i18n lookup
 │   ├── workers.py          # Background workers (Import, Convert, TestEmail, DeviceSync, MetadataLookup, CoverFetch)
@@ -263,18 +283,19 @@ fbc-gui/
 │   ├── i18n.py             # External JSON localization loader
 │   └── logger.py           # Application logger & Debug crash/thread-dump diagnostics
 ├── ui/
-│   ├── controllers/        # MainWindow controllers (library, settings, presets, preview, queue, conversion, tray, updates)
+│   ├── controllers/        # MainWindow controllers (library, reader, settings, presets, preview, queue, conversion, tray, updates)
 │   ├── dialogs/            # Modular themed dialogs (common, progress, book_edit, cover_studio, metadata_lookup, inspector, organizer, watch_folder, setup_update)
 │   ├── theme.py            # External QSS theme registry, PillSelector, ColorPicker, TemplateBuilder
+│   ├── widgets.py          # Custom widgets (RoundedRowDelegate with format badges, ThemeToggleWidget, SegmentedTabBar)
 │   ├── native_webview.py   # Isolated WKWebView (macOS) / Edge WebView2 (Windows) / fallback renderer
-│   └── pages/              # Library, Converter, Styles, Preview, Settings (sectioned), About views
+│   └── pages/              # Library, Reader, Converter, Styles, Preview, Settings (sectioned), About views
 ├── icons/                  # System Tray (Windows) & Menu Bar template icons (macOS)
 ├── themes/                 # modern_{dark,light}.qss & golden_{dark,light}.qss
 ├── locales/                # en.json & ru.json
 ├── presets_defaults/       # 8 built-in device presets
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 265+ unit tests across core, controllers, UI, and worker modules
+└── tests/                  # 313 unit tests across importers, MTP, Watch Folder, INPX, controllers, UI, and workers
 ```
 
 </details>
@@ -328,8 +349,10 @@ pip install -r requirements.txt
 python3 fbc_gui.py
 ```
 
-### Running Unit Tests
+### Running Unit Tests & Linter
 ```bash
+./test.sh
+# or directly:
 python3 -m unittest discover -s tests -v
 ```
 
