@@ -671,14 +671,16 @@ class MainWindow(
 
         header_layout = QHBoxLayout()
         header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(14)
+        header_layout.setSpacing(12)
 
         self.lbl_app_title = QLabel(APP_NAME)
         self.lbl_app_title.setObjectName("AppTitle")
         header_layout.addWidget(self.lbl_app_title, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
+        header_layout.addStretch(1)
+
         self.theme_toggle = ThemeToggleWidget(callback=self.on_header_day_night_toggled)
-        header_layout.addWidget(self.theme_toggle, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header_layout.addWidget(self.theme_toggle, 0, Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
 
         header_layout.addStretch(1)
 
