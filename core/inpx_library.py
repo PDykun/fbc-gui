@@ -1,5 +1,6 @@
 """Локальная библиотека книг в формате INPX с быстрым SQLite FTS5 кэш-индексом."""
 
+from contextlib import contextmanager
 import os
 import re
 import sqlite3
@@ -333,6 +334,8 @@ class InpxLibraryIndex:
     def __init__(self, db_path):
         self.db_path = os.path.abspath(db_path)
         self._ro_lock = threading.Lock()
+        self._ro_cond = threading.Condition(self._ro_lock)
+        self._active_readers = 0
         self._ro_conns = {}  # thread_ident -> (sqlite3.Connection, (mtime_ns, size) | None)
 
     def __enter__(self):
@@ -346,8 +349,9 @@ class InpxLibraryIndex:
         self.close()
 
     def close(self):
-        """Закрывает все кэшированные read-only соединения SQLite во всех потоках (важно перед заменой файла на Windows)."""
-        with self._ro_lock:
+        """Закрывает все кэшированные read-only соединения SQLite после завершения активных чтений (важно для Windows)."""
+        with self._ro_cond:
+            self._ro_cond.wait_for(lambda: self._active_readers == 0, timeout=5.0)
             conns = [entry[0] for entry in self._ro_conns.values()]
             self._ro_conns.clear()
         for conn in conns:
@@ -357,6 +361,49 @@ class InpxLibraryIndex:
                 except sqlite3.Error:
                     pass
 
+    def _create_readonly_connection(self):
+        # check_same_thread=False используется исключительно для безопасного close() из другого потока,
+        # тогда как каждое соединение закреплено за своим thread_ident.
+        conn = sqlite3.connect(self.db_path, timeout=10, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        # Прогрев read-only соединения: memory-mapped I/O (128 МБ) и кэш страниц в ОЗУ (16 МБ)
+        for pragma in (
+            "PRAGMA query_only = ON",
+            "PRAGMA temp_store = MEMORY",
+            "PRAGMA cache_size = -16000",
+            "PRAGMA mmap_size = 134217728",
+        ):
+            try:
+                conn.execute(pragma)
+            except sqlite3.Error:
+                pass
+        return conn
+
+    @contextmanager
+    def _open_readonly(self):
+        """Выдаёт read-only соединение без утечек в короткоживущих потоках и без гонки с close()."""
+        is_main = threading.current_thread() is threading.main_thread()
+        with self._ro_cond:
+            self._active_readers += 1
+        conn = None
+        ephemeral = not is_main
+        try:
+            if is_main:
+                conn = self._connect(readonly=True)
+            else:
+                conn = self._create_readonly_connection()
+            yield conn
+        finally:
+            if ephemeral and conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            with self._ro_cond:
+                self._active_readers = max(0, self._active_readers - 1)
+                if self._active_readers == 0:
+                    self._ro_cond.notify_all()
+
     def _connect(self, readonly=False):
         if readonly and os.path.isfile(self.db_path):
             try:
@@ -365,33 +412,27 @@ class InpxLibraryIndex:
             except OSError:
                 sig = None
             tid = threading.get_ident()
-            stale_conn = None
+            stale_conns = []
+            live_tids = {t.ident for t in threading.enumerate()}
             with self._ro_lock:
+                for dead_tid in [k for k in list(self._ro_conns.keys()) if k != tid and k not in live_tids]:
+                    stale_conns.append(self._ro_conns.pop(dead_tid)[0])
                 entry = self._ro_conns.get(tid)
                 if entry is not None and entry[1] == sig:
-                    return entry[0]
-                if entry is not None:
-                    stale_conn = self._ro_conns.pop(tid)[0]
-            if stale_conn is not None:
-                try:
-                    stale_conn.close()
-                except sqlite3.Error:
-                    pass
-            # check_same_thread=False используется исключительно для безопасного close() из другого потока,
-            # тогда как каждое соединение закреплено за своим thread_ident.
-            conn = sqlite3.connect(self.db_path, timeout=10, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            # Прогрев read-only соединения: memory-mapped I/O (128 МБ) и кэш страниц в ОЗУ (16 МБ)
-            for pragma in (
-                "PRAGMA query_only = ON",
-                "PRAGMA temp_store = MEMORY",
-                "PRAGMA cache_size = -16000",
-                "PRAGMA mmap_size = 134217728",
-            ):
-                try:
-                    conn.execute(pragma)
-                except sqlite3.Error:
-                    pass
+                    conn = entry[0]
+                else:
+                    if entry is not None:
+                        stale_conns.append(self._ro_conns.pop(tid)[0])
+                    conn = None
+            for sc in stale_conns:
+                if sc is not None:
+                    try:
+                        sc.close()
+                    except sqlite3.Error:
+                        pass
+            if conn is not None:
+                return conn
+            conn = self._create_readonly_connection()
             with self._ro_lock:
                 prev = self._ro_conns.get(tid)
                 self._ro_conns[tid] = (conn, sig)
@@ -410,7 +451,7 @@ class InpxLibraryIndex:
         if not os.path.isfile(self.db_path):
             return {}
         try:
-            with self._connect(readonly=True) as conn:
+            with self._open_readonly() as conn:
                 rows = conn.execute("SELECT key, value FROM meta").fetchall()
                 return {r["key"]: r["value"] for r in rows}
         except sqlite3.Error:
@@ -778,7 +819,7 @@ class InpxLibraryIndex:
             return []
         cnt_col = "count_active" if hide_deleted else "count_all"
         lim = max(1, min(MAX_INPX_LANGUAGES, int(limit or MAX_INPX_LANGUAGES)))
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             rows = conn.execute(
                 f"SELECT lang FROM lang_summary WHERE {cnt_col} > 0 ORDER BY {cnt_col} DESC, lang LIMIT ?",
                 (lim,),
@@ -807,7 +848,7 @@ class InpxLibraryIndex:
                 f"WHERE {' AND '.join(where)} "
                 f"ORDER BY name_low LIMIT ?"
             )
-            with self._connect(readonly=True) as conn:
+            with self._open_readonly() as conn:
                 rows = conn.execute(sql, params + [lim]).fetchall()
                 return [{"id": r["id"], "name": r["name"], "count": int(r["cnt"])} for r in rows]
 
@@ -830,7 +871,7 @@ class InpxLibraryIndex:
             f"GROUP BY a.id, a.name "
             f"ORDER BY a.name_low LIMIT ?"
         )
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             rows = conn.execute(sql, [lang_f] + params + [lim]).fetchall()
             return [{"id": r["id"], "name": r["name"], "count": int(r["cnt"])} for r in rows]
 
@@ -855,7 +896,7 @@ class InpxLibraryIndex:
                 f"WHERE {' AND '.join(where)} "
                 f"ORDER BY series_low LIMIT ?"
             )
-            with self._connect(readonly=True) as conn:
+            with self._open_readonly() as conn:
                 rows = conn.execute(sql, params + [lim]).fetchall()
                 return [{"name": r["name"], "count": int(r["cnt"])} for r in rows]
 
@@ -875,7 +916,7 @@ class InpxLibraryIndex:
             f"GROUP BY b.series_low "
             f"ORDER BY b.series_low LIMIT ?"
         )
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             rows = conn.execute(sql, params + [lim]).fetchall()
             return [{"name": r["name"], "count": int(r["cnt"])} for r in rows]
 
@@ -886,7 +927,7 @@ class InpxLibraryIndex:
         lang_f = str(lang or "all").strip().lower()
         if not lang_f or lang_f == "all":
             cnt_col = "count_active" if hide_deleted else "count_all"
-            with self._connect(readonly=True) as conn:
+            with self._open_readonly() as conn:
                 rows = conn.execute(
                     f"SELECT genre AS code, {cnt_col} AS cnt FROM genre_summary "
                     f"WHERE {cnt_col} > 0 ORDER BY {cnt_col} DESC, genre"
@@ -905,7 +946,7 @@ class InpxLibraryIndex:
             f"GROUP BY bg.genre "
             f"ORDER BY cnt DESC, bg.genre"
         )
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             rows = conn.execute(sql, params).fetchall()
             return [{"code": r["code"], "count": int(r["cnt"])} for r in rows]
 
@@ -928,7 +969,7 @@ class InpxLibraryIndex:
             f"ORDER BY b.series_low, b.serno_num, b.title_low "
             f"LIMIT ?"
         )
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             rows = conn.execute(sql, params + [int(limit or 500)]).fetchall()
             return [dict(r) for r in rows]
 
@@ -951,7 +992,7 @@ class InpxLibraryIndex:
             f"ORDER BY b.author_low, b.serno_num, b.title_low "
             f"LIMIT ?"
         )
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             rows = conn.execute(sql, params + [int(limit or 500)]).fetchall()
             return [dict(r) for r in rows]
 
@@ -970,7 +1011,7 @@ class InpxLibraryIndex:
             where.append("b.lang = ?")
             params.append(lang_f)
         where_sql = " AND ".join(where)
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             total = conn.execute(
                 f"SELECT COUNT(*) AS cnt FROM book_genres bg JOIN books b ON b.id = bg.book_id WHERE {where_sql}",
                 params,
@@ -1015,7 +1056,7 @@ class InpxLibraryIndex:
                     if expr:
                         fts_parts.append(f"({expr})")
 
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             if has_fts5 and fts_parts:
                 fts_query = " AND ".join(fts_parts)
                 where_sql = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
@@ -1072,7 +1113,7 @@ class InpxLibraryIndex:
             where_clauses.append("b.lang = ?")
             params.append(lang_f)
 
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             if q and has_fts5:
                 fts_expr = _build_fts_match_expr(q, field=field)
                 if fts_expr:
@@ -1146,7 +1187,7 @@ class InpxLibraryIndex:
             if first_last:
                 where.append("author_low LIKE ?")
                 params.append(f"%{first_last}%")
-        with self._connect(readonly=True) as conn:
+        with self._open_readonly() as conn:
             rows = conn.execute(
                 f"SELECT * FROM books WHERE {' AND '.join(where)} "
                 f"ORDER BY serno_num, serno, title_low LIMIT ?",

@@ -370,7 +370,7 @@ class ReaderController:
             if reader.kind == "folder":
                 dev_info, books = inspect_mounted_folder_reader(reader, cancel_event=cancel_ev)
                 return {"dev_info": dev_info, "books": books, "sig": sig}
-            with MtpSession() as mtp:
+            with MtpSession(device_id=reader.device_id) as mtp:
                 dev_info = mtp.get_device_info()
                 try:
                     books = mtp.list_books(scan_root, recursive=True, cancel_event=cancel_ev)
@@ -585,7 +585,7 @@ class ReaderController:
                     deleted_ids.add(bk.entry.object_id)
                 dev_info, _ = inspect_mounted_folder_reader(reader, cancel_event=cancel_ev)
                 return deleted_ids, dev_info
-            with MtpSession() as mtp:
+            with MtpSession(device_id=reader.device_id) as mtp:
                 for bk in books:
                     if cancel_ev.is_set():
                         raise MtpCancelledError("Операция удаления отменена.")
@@ -660,7 +660,7 @@ class ReaderController:
                     shutil.copy2(bk.entry.object_id, dst)
                     saved.append(dst)
                 return saved
-            with MtpSession() as mtp:
+            with MtpSession(device_id=reader.device_id) as mtp:
                 for bk, dst in targets:
                     if cancel_ev.is_set():
                         raise MtpCancelledError("Операция скачивания отменена.")

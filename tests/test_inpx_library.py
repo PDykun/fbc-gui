@@ -408,6 +408,36 @@ class TestInpxLibrary(unittest.TestCase):
                 self.assertNotIn("Ёлкин Иван", authors_hash)
                 self.assertNotIn("Zebra Author", authors_hash)
 
+    def test_ephemeral_worker_threads_do_not_leak_ro_conns_and_close_waits_safely(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "leak.inpx")
+            db_path = os.path.join(td, "leak.sqlite")
+            row = _make_default_inp_row("Толстой,Лев,:", "prose:", "Анна Каренина", "", "", "99")
+            _build_inpx(inpx_path, {"fb2-01.inp": [row]})
+
+            with InpxLibraryIndex(db_path) as idx:
+                idx.build_index(inpx_path)
+                errors = []
+
+                def _worker():
+                    try:
+                        res = idx.search("Анна")
+                        if res.get("total") != 1:
+                            errors.append(f"unexpected: {res}")
+                    except Exception as exc:
+                        errors.append(repr(exc))
+
+                threads = [threading.Thread(target=_worker) for _ in range(5)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=5)
+                self.assertEqual(errors, [])
+                # Короткоживущие фоновые потоки не должны оставлять кэшированные соединения в _ro_conns
+                self.assertEqual(len(idx._ro_conns), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

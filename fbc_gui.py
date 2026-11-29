@@ -392,14 +392,18 @@ class MainWindow(
 
         active = self._get_active_workers()
         seen_workers = {w for _, w in active}
-        for pw in list(getattr(self, "_lib_preview_workers", ()) or ()):
-            if pw not in seen_workers:
-                try:
-                    if pw.isRunning():
-                        active.append(("_lib_preview_worker", pw))
-                        seen_workers.add(pw)
-                except RuntimeError:
-                    pass
+        for set_attr, label in (
+            ("_lib_preview_workers", "_lib_preview_worker"),
+            ("_lib_query_workers", "_lib_query_worker"),
+        ):
+            for pw in list(getattr(self, set_attr, ()) or ()):
+                if pw not in seen_workers:
+                    try:
+                        if pw.isRunning():
+                            active.append((label, pw))
+                            seen_workers.add(pw)
+                    except RuntimeError:
+                        pass
         for _, worker in active:
             try:
                 if hasattr(worker, "cancel"):

@@ -648,11 +648,7 @@ class _LibMtpBackend(_BaseMtpBackend):
         target_idx = 0
         try:
             if device_id:
-                found_idx = None
-                for idx in range(count.value):
-                    if self._raw_device_id(raw_ptr[idx]) == device_id:
-                        found_idx = idx
-                        break
+                found_idx = self._match_raw_device_index(raw_ptr, count.value, device_id)
                 if found_idx is None:
                     raise MtpNoDeviceError(f"MTP-устройство {device_id} не найдено.")
                 target_idx = found_idx
@@ -673,33 +669,57 @@ class _LibMtpBackend(_BaseMtpBackend):
             self._dev_ptr = dev_ptr
             self._device_id = sel_id
             self._opened_raw_meta = (vid, pid, bus, devnum)
-            # LIBMTP_Open_Raw_Device_Uncached может повторно выставить DEVICE_FLAGS_ANDROID_BUGS
-            # (включая FORCE_RESET_ON_CLOSE) при обнаружении расширения android.com — снимаем его в PTP_USB.
-            self._clear_force_reset_on_close(dev_ptr, vid, pid, bus, devnum)
-            lib.LIBMTP_Clear_Errorstack(self._dev_ptr)
-            info = self.get_device_info()
-            logger.info("MTP-сессия открыта: %s (%s)", sel_id, info.display_name)
-            return info
+            try:
+                # LIBMTP_Open_Raw_Device_Uncached может повторно выставить DEVICE_FLAGS_ANDROID_BUGS
+                # (включая FORCE_RESET_ON_CLOSE) при обнаружении расширения android.com — снимаем его в PTP_USB.
+                self._clear_force_reset_on_close(dev_ptr, vid, pid, bus, devnum)
+                lib.LIBMTP_Clear_Errorstack(self._dev_ptr)
+                info = self.get_device_info()
+                logger.info("MTP-сессия открыта: %s (%s)", sel_id, info.display_name)
+                return info
+            except Exception:
+                self.close()
+                raise
         finally:
             if raw_ptr:
                 self._free_mem(raw_ptr)
 
+    @classmethod
+    def _match_raw_device_index(cls, raw_ptr, count: int, device_id: str) -> int | None:
+        """Находит индекс устройства по точному libmtp-ID или по VID:PID из macOS ioreg-ID (usb:<vid>:<pid>:...)."""
+        for idx in range(count):
+            if cls._raw_device_id(raw_ptr[idx]) == device_id:
+                return idx
+        if isinstance(device_id, str) and device_id.startswith("usb:"):
+            parts = device_id.split(":")
+            if len(parts) >= 3:
+                try:
+                    req_vid = int(parts[1], 16)
+                    req_pid = int(parts[2], 16)
+                except ValueError:
+                    return None
+                for idx in range(count):
+                    de = raw_ptr[idx].device_entry
+                    if int(de.vendor_id) == req_vid and int(de.product_id) == req_pid:
+                        return idx
+        return None
+
     @staticmethod
     def _clear_force_reset_on_close(dev_ptr, vid: int, pid: int, bus: int, devnum: int) -> bool:
         """Снимает бит DEVICE_FLAG_FORCE_RESET_ON_CLOSE в PTP_USB.rawdevice, чтобы закрытие не делало USB reset."""
-        if not dev_ptr or ctypes.sizeof(ctypes.c_void_p) != 8:
+        if not dev_ptr or ctypes.sizeof(ctypes.c_void_p) != 8 or vid <= 0 or pid <= 0:
             return False
         try:
-            usbinfo_addr = dev_ptr.contents.usbinfo
+            usbinfo_addr = int(dev_ptr.contents.usbinfo or 0)
         except Exception:
             return False
-        if not usbinfo_addr:
+        if usbinfo_addr <= 0x10000:
             return False
         # На 64-bit libmtp 1.1.x поле rawdevice находится в PTP_USB строго по смещению 0x58.
         # Не сканируем произвольные смещения, чтобы исключить чтение за пределами структуры.
         off = 0x58
         try:
-            cand = _LibMtpRawDevice.from_address(int(usbinfo_addr) + off)
+            cand = _LibMtpRawDevice.from_address(usbinfo_addr + off)
             if (
                 int(cand.device_entry.vendor_id) == vid
                 and int(cand.device_entry.product_id) == pid
@@ -717,6 +737,13 @@ class _LibMtpBackend(_BaseMtpBackend):
                         new_flags,
                     )
                     return True
+                return False
+            logger.warning(
+                "Смещение PTP_USB (0x%x) не совпало с открытым устройством %04x:%04x; пропуск снятия FORCE_RESET_ON_CLOSE",
+                off,
+                vid,
+                pid,
+            )
         except Exception:
             return False
         return False
@@ -921,6 +948,11 @@ class _PROPERTYKEY(ctypes.Structure):
     _fields_ = [("fmtid", _GUID), ("pid", ctypes.c_uint32)]
 
 
+# На 64-bit Windows (x64/ARM64) union в Win32 PROPVARIANT занимает 16 байт (BLOB/CALPWSTR/DECIMAL),
+# поэтому полный sizeof(PROPVARIANT) равен 24 байтам (8 байт заголовка + 16 байт union).
+_PROPVARIANT_UNION_PAD_BYTES = 16 if ctypes.sizeof(ctypes.c_void_p) == 8 else 8
+
+
 class _PROPVARIANT_UNION(ctypes.Union):
     _fields_ = [
         ("bVal", ctypes.c_ubyte),
@@ -934,6 +966,7 @@ class _PROPVARIANT_UNION(ctypes.Union):
         ("pwszVal", ctypes.c_wchar_p),
         ("puuid", ctypes.POINTER(_GUID)),
         ("punkVal", ctypes.c_void_p),
+        ("_pad", ctypes.c_ubyte * _PROPVARIANT_UNION_PAD_BYTES),
     ]
 
 
@@ -1241,24 +1274,22 @@ class _WpdBackend(_BaseMtpBackend):
     def open(self, device_id: str | None = None) -> MtpDeviceInfo:
         self.close()
         self._init_com()
-        self._mgr = self._co_create(_CLSID_PORTABLE_DEVICE_MANAGER, _IID_IPORTABLE_DEVICE_MANAGER)
-        dev_ids = self._list_device_ids(self._mgr)
-        if not dev_ids:
-            self.close()
-            raise MtpNoDeviceError("Подключённый MTP-ридер не найден.")
-        target_id = device_id if (device_id and device_id in dev_ids) else (dev_ids[0] if not device_id else "")
-        if not target_id:
-            self.close()
-            raise MtpNoDeviceError(f"MTP-устройство {device_id} не найдено.")
-
-        client_info = self._build_client_info()
+        client_info = None
         try:
+            self._mgr = self._co_create(_CLSID_PORTABLE_DEVICE_MANAGER, _IID_IPORTABLE_DEVICE_MANAGER)
+            dev_ids = self._list_device_ids(self._mgr)
+            if not dev_ids:
+                raise MtpNoDeviceError("Подключённый MTP-ридер не найден.")
+            target_id = device_id if (device_id and device_id in dev_ids) else (dev_ids[0] if not device_id else "")
+            if not target_id:
+                raise MtpNoDeviceError(f"MTP-устройство {device_id} не найдено.")
+
+            client_info = self._build_client_info()
             self._device = self._co_create(_CLSID_PORTABLE_DEVICE_FTM, _IID_IPORTABLE_DEVICE)
             # IPortableDevice::Open (slot 3)
             open_fn = _com_vtable_fn(self._device, 3, ctypes.c_long, ctypes.c_wchar_p, ctypes.c_void_p)
             hr = open_fn(self._device, target_id, client_info)
             if hr < 0:
-                self.close()
                 raise MtpDeviceBusyError(
                     f"Не удалось открыть WPD-устройство (HRESULT=0x{hr & 0xFFFFFFFF:08X})."
                 )
@@ -1269,7 +1300,6 @@ class _WpdBackend(_BaseMtpBackend):
                 self._device, ctypes.byref(content_ptr)
             )
             if hr < 0 or not content_ptr.value:
-                self.close()
                 raise MtpOperationError("Не удалось получить IPortableDeviceContent.")
             self._content = content_ptr
             # IPortableDeviceContent::Properties (slot 4)
@@ -1278,10 +1308,12 @@ class _WpdBackend(_BaseMtpBackend):
                 self._content, ctypes.byref(props_ptr)
             )
             if hr < 0 or not props_ptr.value:
-                self.close()
                 raise MtpOperationError("Не удалось получить IPortableDeviceProperties.")
             self._properties = props_ptr
             return self.get_device_info()
+        except Exception:
+            self.close()
+            raise
         finally:
             _com_release(client_info)
 
@@ -1583,8 +1615,7 @@ class MtpSession:
 
     def close(self) -> None:
         try:
-            if self._is_open:
-                self._backend.close()
+            self._backend.close()
         finally:
             self._is_open = False
             self._device_info = None
@@ -1741,21 +1772,25 @@ class MtpSession:
         # Группируем по родительскому каталогу для точной привязки sidecar-файлов/папок
         sidecars_by_dir_stem: dict[tuple[str, str], list[MtpEntry]] = {}
         book_entries: list[MtpEntry] = []
+        book_counts_by_dir_stem: dict[tuple[str, str], int] = {}
 
         for entry in all_entries:
             parent_dir = os.path.dirname(entry.path).lower()
+            key = (parent_dir, _entry_stem_key(entry))
             if entry.is_dir:
                 if entry.extension in MTP_SIDECAR_DIR_EXTENSIONS:
-                    sidecars_by_dir_stem.setdefault((parent_dir, _entry_stem_key(entry)), []).append(entry)
+                    sidecars_by_dir_stem.setdefault(key, []).append(entry)
             elif entry.extension in book_exts:
                 book_entries.append(entry)
+                book_counts_by_dir_stem[key] = book_counts_by_dir_stem.get(key, 0) + 1
             elif entry.extension in MTP_SIDECAR_FILE_EXTENSIONS:
-                sidecars_by_dir_stem.setdefault((parent_dir, _entry_stem_key(entry)), []).append(entry)
+                sidecars_by_dir_stem.setdefault(key, []).append(entry)
 
         books: list[MtpBookItem] = []
         for entry in book_entries:
-            parent_dir = os.path.dirname(entry.path).lower()
-            sidecars = tuple(sidecars_by_dir_stem.get((parent_dir, _entry_stem_key(entry)), ()))
+            key = (os.path.dirname(entry.path).lower(), _entry_stem_key(entry))
+            # Не привязываем общий sidecar (.sdr/.apnx), если в папке несколько форматов с тем же именем
+            sidecars = tuple(sidecars_by_dir_stem.get(key, ())) if book_counts_by_dir_stem.get(key, 0) == 1 else ()
             books.append(
                 MtpBookItem(
                     entry=entry,

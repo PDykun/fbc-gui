@@ -422,6 +422,77 @@ class TestMtpBrowser(unittest.TestCase):
         self.assertFalse(_matches_reader_keys(cyrillic_target, keys, transliterate=False))
         self.assertTrue(_matches_reader_keys(cyrillic_target, keys, transliterate=True))
 
+    def test_propvariant_struct_size_matches_platform_abi(self):
+        import ctypes
+        from core.mtp_browser import _PROPVARIANT
+
+        expected = 24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 16
+        self.assertEqual(ctypes.sizeof(_PROPVARIANT), expected)
+
+    def test_mtp_session_closes_backend_when_open_fails_partially(self):
+        class _FailingOpenBackend(_FakeMtpBackend):
+            def open(self, device_id=None):
+                self.opened = True
+                self.closed = False
+                raise RuntimeError("get_device_info failed after handle open")
+
+        be = _FailingOpenBackend()
+        with self.assertRaises(RuntimeError):
+            with MtpSession(backend=be):
+                pass
+        self.assertTrue(be.closed)
+        self.assertTrue(DEVICE_SYNC_EXEC_LOCK.acquire(blocking=False))
+        DEVICE_SYNC_EXEC_LOCK.release()
+
+    def test_libmtp_matches_usb_vid_pid_device_id_and_rejects_mismatch(self):
+        from core.mtp_browser import _LibMtpBackend, _LibMtpRawDevice
+
+        arr = (_LibMtpRawDevice * 2)()
+        arr[0].device_entry.vendor_id = 0x1949
+        arr[0].device_entry.product_id = 0x9981
+        arr[0].bus_location = 1
+        arr[0].devnum = 3
+        arr[1].device_entry.vendor_id = 0x2237
+        arr[1].device_entry.product_id = 0x4235
+        arr[1].bus_location = 2
+        arr[1].devnum = 5
+
+        self.assertEqual(_LibMtpBackend._match_raw_device_index(arr, 2, "libmtp:2237:4235:2:5"), 1)
+        self.assertEqual(_LibMtpBackend._match_raw_device_index(arr, 2, "usb:2237:4235:SERIAL"), 1)
+        self.assertIsNone(_LibMtpBackend._match_raw_device_index(arr, 2, "usb:dead:beef:NOPE"))
+
+    def test_shared_sidecars_not_attached_when_multiple_formats_share_stem(self):
+        from core.reader_monitor import ReaderConnectionInfo, inspect_mounted_folder_reader
+
+        tree = {
+            None: [MtpEntry("10", "", "st-1", "documents", "documents", True)],
+            "10": [
+                MtpEntry("1", "10", "st-1", "Dune.kfx", "Dune.kfx", False, 1000, 1700000000, ".kfx"),
+                MtpEntry("2", "10", "st-1", "Dune.azw3", "Dune.azw3", False, 900, 1700000000, ".azw3"),
+                MtpEntry("3", "10", "st-1", "Dune.sdr", "Dune.sdr", True, 0, 1700000000, ".sdr"),
+                MtpEntry("4", "10", "st-1", "Solo.kfx", "Solo.kfx", False, 800, 1700000000, ".kfx"),
+                MtpEntry("5", "10", "st-1", "Solo.sdr", "Solo.sdr", True, 0, 1700000000, ".sdr"),
+            ],
+        }
+        with MtpSession(backend=_FakeMtpBackend(tree=tree)) as mtp:
+            books = {b.entry.name: b for b in mtp.list_books("documents")}
+            self.assertEqual(books["Dune.kfx"].sidecars, ())
+            self.assertEqual(books["Dune.azw3"].sidecars, ())
+            self.assertEqual(len(books["Solo.kfx"].sidecars), 1)
+
+        with tempfile.TemporaryDirectory() as td:
+            for fn in ("Dune.kfx", "Dune.azw3", "Solo.kfx"):
+                with open(os.path.join(td, fn), "wb") as fh:
+                    fh.write(b"DATA")
+            os.makedirs(os.path.join(td, "Dune.sdr"), exist_ok=True)
+            os.makedirs(os.path.join(td, "Solo.sdr"), exist_ok=True)
+            reader = ReaderConnectionInfo(kind="folder", name="Kindle USB", device_id=td, path=td)
+            _, folder_books = inspect_mounted_folder_reader(reader)
+            by_name = {b.entry.name: b for b in folder_books}
+            self.assertEqual(by_name["Dune.kfx"].sidecars, ())
+            self.assertEqual(by_name["Dune.azw3"].sidecars, ())
+            self.assertEqual(len(by_name["Solo.kfx"].sidecars), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

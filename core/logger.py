@@ -366,6 +366,7 @@ def init_logging(base_dir, log_filename="fbc_gui.log", max_bytes=_STD_MAX_BYTES,
             )
             file_handler.setLevel(logging.DEBUG if debug else logging.INFO)
             file_handler.setFormatter(formatter)
+            file_handler.addFilter(home_filter)
             root_logger.addHandler(file_handler)
             _FILE_HANDLER = file_handler
         except Exception as e:
@@ -379,6 +380,7 @@ def init_logging(base_dir, log_filename="fbc_gui.log", max_bytes=_STD_MAX_BYTES,
         console_handler = logging.StreamHandler(sys.stderr)
         console_handler.setLevel(logging.WARNING)
         console_handler.setFormatter(formatter)
+        console_handler.addFilter(home_filter)
         root_logger.addHandler(console_handler)
 
     _LOGGING_INITIALIZED = True

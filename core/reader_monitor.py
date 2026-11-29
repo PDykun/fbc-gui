@@ -295,23 +295,30 @@ def inspect_mounted_folder_reader(
 
     sidecars_by_dir_stem: dict[tuple[str, str], list[MtpEntry]] = {}
     book_entries: list[MtpEntry] = []
+    book_counts_by_dir_stem: dict[tuple[str, str], int] = {}
     for entry in all_entries:
         parent_dir = os.path.dirname(entry.path).lower()
+        key = (parent_dir, _entry_stem_key(entry))
         if entry.is_dir:
-            sidecars_by_dir_stem.setdefault((parent_dir, _entry_stem_key(entry)), []).append(entry)
+            sidecars_by_dir_stem.setdefault(key, []).append(entry)
         elif entry.extension in book_exts:
             book_entries.append(entry)
+            book_counts_by_dir_stem[key] = book_counts_by_dir_stem.get(key, 0) + 1
         elif entry.extension in MTP_SIDECAR_FILE_EXTENSIONS:
-            sidecars_by_dir_stem.setdefault((parent_dir, _entry_stem_key(entry)), []).append(entry)
+            sidecars_by_dir_stem.setdefault(key, []).append(entry)
 
-    books = [
-        MtpBookItem(
-            entry=e,
-            sidecars=tuple(sidecars_by_dir_stem.get((os.path.dirname(e.path).lower(), _entry_stem_key(e)), ())),
-            match_key=normalize_book_match_key(e.name),
+    books = []
+    for e in book_entries:
+        key = (os.path.dirname(e.path).lower(), _entry_stem_key(e))
+        # Не привязываем общий sidecar (.sdr/.apnx), если в папке несколько форматов с тем же именем
+        sidecars = tuple(sidecars_by_dir_stem.get(key, ())) if book_counts_by_dir_stem.get(key, 0) == 1 else ()
+        books.append(
+            MtpBookItem(
+                entry=e,
+                sidecars=sidecars,
+                match_key=normalize_book_match_key(e.name),
+            )
         )
-        for e in book_entries
-    ]
     books.sort(key=lambda b: b.entry.path.lower())
     return dev_info, books
 

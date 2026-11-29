@@ -107,6 +107,31 @@ class TestDebugLogging(unittest.TestCase):
                 log_mod._disable_faulthandler()
                 log_mod._LOG_FILE_PATH = orig_log_path
 
+    def test_home_path_mask_filter_masks_child_logger_records_on_handler(self):
+        home = os.path.expanduser("~")
+        if not home or len(home) <= 3:
+            self.skipTest("Home path too short to mask")
+        captured = []
+
+        class _ListHandler(logging.Handler):
+            def emit(self, record):
+                captured.append(self.format(record))
+
+        handler = _ListHandler()
+        handler.addFilter(log_mod._HomePathMaskFilter())
+        root = logging.getLogger("fbc_gui")
+        root.addHandler(handler)
+        try:
+            log_mod.get_logger("app").info("Opening %s/Books/demo.fb2", home)
+            log_mod.get_logger("crash").error("Crash at %s/secret.fb2", home)
+        finally:
+            root.removeHandler(handler)
+
+        self.assertEqual(len(captured), 2)
+        for line in captured:
+            self.assertNotIn(home, line)
+            self.assertIn("~/", line)
+
 
 if __name__ == "__main__":
     unittest.main()
