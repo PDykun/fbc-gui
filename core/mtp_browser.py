@@ -1,12 +1,11 @@
-"""Кроссплатформенный модуль просмотра и управления файлами на MTP-ридерах.
+"""Кроссплатформенный модуль просмотра, загрузки и управления файлами на MTP-ридерах.
 
 Реализует единый фасад ``MtpSession`` поверх:
 - macOS: ``libmtp.dylib`` через ``ctypes`` (без внешних Python-зависимостей);
 - Windows: Windows Portable Devices (WPD) COM API через чистый ``ctypes`` (x64 и ARM64).
 
 Модуль не зависит от PyQt6, использует общий мьютекс ``DEVICE_SYNC_EXEC_LOCK`` из
-``core.s2k_manager`` (исключая конфликты с ``sync2kindle``) и поддерживает отмену
-операций через ``threading.Event``.
+``core.device_sync`` и поддерживает отмену операций через ``threading.Event``.
 """
 
 from __future__ import annotations
@@ -22,18 +21,18 @@ import threading
 import unicodedata
 from typing import Callable, Iterable
 
-from core.logger import get_logger
-from core.s2k_manager import (
+from core.device_sync import (
+    BOOK_SIDECAR_EXTENSIONS,
     DEVICE_SYNC_EXEC_LOCK,
     EBOOK_SYNC_EXTENSIONS,
-    S2K_SIDECAR_EXTENSIONS,
 )
+from core.logger import get_logger
 
 logger = get_logger("mtp_browser")
 
 # Расширения служебных папок/файлов, связанных с книгами на ридерах (Kindle .sdr, .apnx)
 MTP_SIDECAR_DIR_EXTENSIONS = (".sdr",)
-MTP_SIDECAR_FILE_EXTENSIONS = tuple(S2K_SIDECAR_EXTENSIONS) + (".mbp", ".tan", ".pdr", ".ea", ".han")
+MTP_SIDECAR_FILE_EXTENSIONS = tuple(BOOK_SIDECAR_EXTENSIONS) + (".mbp", ".tan", ".pdr", ".ea", ".han")
 MTP_DEFAULT_BOOK_EXTENSIONS = tuple(EBOOK_SYNC_EXTENSIONS)
 
 
@@ -258,6 +257,17 @@ class _BaseMtpBackend(ABC):
     def create_folder(self, name: str, parent_id: str | None, storage_id: str) -> str:
         """Создаёт папку на устройстве и возвращает её ``object_id``."""
 
+    @abstractmethod
+    def upload_file(
+        self,
+        local_path: str,
+        filename: str,
+        parent_id: str | None,
+        storage_id: str,
+        progress_cb: Callable[[int, int], bool | None] | None = None,
+    ) -> str:
+        """Загружает локальный файл в указанную папку MTP-устройства и возвращает его ``object_id``."""
+
 
 class _UnsupportedMtpBackend(_BaseMtpBackend):
     backend_name = "unsupported"
@@ -289,12 +299,16 @@ class _UnsupportedMtpBackend(_BaseMtpBackend):
     def create_folder(self, name: str, parent_id: str | None, storage_id: str) -> str:
         raise MtpUnavailableError(self.is_available()[1])
 
+    def upload_file(self, local_path: str, filename: str, parent_id: str | None, storage_id: str, progress_cb=None) -> str:
+        raise MtpUnavailableError(self.is_available()[1])
+
 
 # =============================================================================
 # macOS бэкенд: libmtp через ctypes (ABI libmtp 1.1.x)
 # =============================================================================
 
 _LIBMTP_FILETYPE_FOLDER = 0
+_LIBMTP_FILETYPE_UNKNOWN = 44
 _LIBMTP_FILES_AND_FOLDERS_ROOT = 0xFFFFFFFF
 _LIBMTP_STORAGE_SORTBY_NOTSORTED = 0
 _LIBMTP_ERROR_NONE = 0
@@ -540,6 +554,18 @@ class _LibMtpBackend(_BaseMtpBackend):
             ctypes.c_uint32,
         ]
         lib.LIBMTP_Create_Folder.restype = ctypes.c_uint32
+
+        lib.LIBMTP_new_file_t.argtypes = []
+        lib.LIBMTP_new_file_t.restype = ctypes.POINTER(_LibMtpFile)
+
+        lib.LIBMTP_Send_File_From_File.argtypes = [
+            ctypes.POINTER(_LibMtpDevice),
+            ctypes.c_char_p,
+            ctypes.POINTER(_LibMtpFile),
+            _LIBMTP_PROGRESS_CB,
+            ctypes.c_void_p,
+        ]
+        lib.LIBMTP_Send_File_From_File.restype = ctypes.c_int
 
         with _LibMtpBackend._init_lock:
             if not _LibMtpBackend._init_done:
@@ -933,6 +959,53 @@ class _LibMtpBackend(_BaseMtpBackend):
             raise MtpOperationError(f"Не удалось создать папку '{name}' на MTP-устройстве.")
         return str(int(folder_id))
 
+    def upload_file(
+        self,
+        local_path: str,
+        filename: str,
+        parent_id: str | None,
+        storage_id: str,
+        progress_cb: Callable[[int, int], bool | None] | None = None,
+    ) -> str:
+        lib, dev = self._require_open()
+        abs_src = os.path.abspath(local_path)
+        if not os.path.isfile(abs_src):
+            raise FileNotFoundError(f"Файл для отправки не найден: {abs_src}")
+        file_size = os.path.getsize(abs_src)
+        file_meta = lib.LIBMTP_new_file_t()
+        if not file_meta:
+            raise MtpOperationError("Не удалось выделить структуру LIBMTP_file_t для отправки файла.")
+        name_buf = ctypes.create_string_buffer(filename.encode("utf-8"))
+        cancelled = [False]
+        c_cb = _LIBMTP_PROGRESS_CB(0)
+        if progress_cb is not None:
+            def _wrapped(sent, total, _data):
+                if progress_cb(int(sent), int(total)) is False:
+                    cancelled[0] = True
+                    return 1
+                return 0
+            c_cb = _LIBMTP_PROGRESS_CB(_wrapped)
+        try:
+            fm = file_meta.contents
+            fm.filename = ctypes.cast(name_buf, ctypes.c_char_p)
+            fm.filesize = int(file_size)
+            fm.parent_id = 0 if not parent_id else int(parent_id)
+            fm.storage_id = int(storage_id)
+            fm.filetype = _LIBMTP_FILETYPE_UNKNOWN
+            lib.LIBMTP_Clear_Errorstack(dev)
+            rc = lib.LIBMTP_Send_File_From_File(dev, abs_src.encode("utf-8"), file_meta, c_cb, None)
+            if cancelled[0]:
+                raise MtpCancelledError("Отправка файла на MTP-устройство отменена.")
+            if rc != 0:
+                errs = self._consume_errorstack(dev)
+                detail = "; ".join(errs) if errs else f"libmtp rc={rc}"
+                raise MtpOperationError(f"Не удалось отправить файл '{filename}' на MTP-устройство: {detail}")
+            return str(int(fm.item_id))
+        finally:
+            # Обнуляем указатель на Python-буфер до LIBMTP_destroy_file_t(), чтобы избежать free() на чужой памяти
+            file_meta.contents.filename = None
+            lib.LIBMTP_destroy_file_t(file_meta)
+
 
 # =============================================================================
 # Windows бэкенд: WPD (Windows Portable Devices) через чистый ctypes COM
@@ -1025,9 +1098,11 @@ _CLSID_PORTABLE_DEVICE_KEY_COLLECTION = _GUID.from_str("de2d022d-2480-43be-97f0-
 _IID_IPORTABLE_DEVICE_KEY_COLLECTION = _GUID.from_str("dada2357-e0ad-492e-98db-dd61c53ba353")
 _CLSID_PORTABLE_DEVICE_PROPVARIANT_COLLECTION = _GUID.from_str("08a99e2f-6d6d-4b80-af5a-baf2bcbe4cb9")
 _IID_IPORTABLE_DEVICE_PROPVARIANT_COLLECTION = _GUID.from_str("89b2e422-4f1b-4316-bcef-a44afea83eb3")
+_IID_IPORTABLE_DEVICE_DATA_STREAM = _GUID.from_str("88e04db3-1012-4d64-9996-f703a950d3f4")
 
 _WPD_CONTENT_TYPE_FUNCTIONAL_OBJECT = "99ed0160-17ff-4c44-9d98-1d7a6f941921"
 _WPD_CONTENT_TYPE_FOLDER = "27e2e392-a111-48e0-ab0c-e17705a05f85"
+_WPD_CONTENT_TYPE_GENERIC_FILE = "0085e0a6-8d34-45d7-bc5c-447e59c73d48"
 _WPD_FUNCTIONAL_CATEGORY_STORAGE = "23f05bbc-15de-4c2a-a55b-a9af5ce412ef"
 
 _FMTID_OBJECT_PROPS = _GUID.from_str("ef6b490d-5cd8-437a-affc-da8b60ee4a3c")
@@ -1599,6 +1674,107 @@ class _WpdBackend(_BaseMtpBackend):
         finally:
             _com_release(vals)
 
+    def upload_file(
+        self,
+        local_path: str,
+        filename: str,
+        parent_id: str | None,
+        storage_id: str,
+        progress_cb: Callable[[int, int], bool | None] | None = None,
+    ) -> str:
+        if not self._content:
+            raise MtpOperationError("WPD-сессия не открыта.")
+        abs_src = os.path.abspath(local_path)
+        if not os.path.isfile(abs_src):
+            raise FileNotFoundError(f"Файл для отправки не найден: {abs_src}")
+        file_size = os.path.getsize(abs_src)
+
+        vals = self._co_create(_CLSID_PORTABLE_DEVICE_VALUES, _IID_IPORTABLE_DEVICE_VALUES)
+        stream_ptr = ctypes.c_void_p()
+        data_stream_ptr = ctypes.c_void_p()
+        try:
+            # PortableDeviceTypes.h: SetValue (slot 5), SetStringValue (slot 7), SetUnsignedLargeIntegerValue (slot 13)
+            set_val = _com_vtable_fn(vals, 5, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.POINTER(_PROPVARIANT))
+            set_str = _com_vtable_fn(vals, 7, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_wchar_p)
+            set_u64 = _com_vtable_fn(vals, 13, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_uint64)
+
+            set_str(vals, ctypes.byref(_WPD_OBJECT_PARENT_ID), parent_id or storage_id)
+            set_str(vals, ctypes.byref(_WPD_OBJECT_NAME), filename)
+            set_str(vals, ctypes.byref(_WPD_OBJECT_ORIGINAL_FILE_NAME), filename)
+            set_u64(vals, ctypes.byref(_WPD_OBJECT_SIZE), int(file_size))
+
+            file_guid = _GUID.from_str(_WPD_CONTENT_TYPE_GENERIC_FILE)
+            pv_guid = _PROPVARIANT()
+            pv_guid.vt = _VT_CLSID
+            pv_guid.val.puuid = ctypes.pointer(file_guid)
+            set_val(vals, ctypes.byref(_WPD_OBJECT_CONTENT_TYPE), ctypes.byref(pv_guid))
+
+            # PortableDeviceApi.h: IPortableDeviceContent::CreateObjectWithPropertiesAndData (slot 7)
+            opt_buf_size = ctypes.c_uint32(0)
+            hr = _com_vtable_fn(
+                self._content,
+                7,
+                ctypes.c_long,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_uint32),
+                ctypes.POINTER(ctypes.c_void_p),
+            )(self._content, vals, ctypes.byref(stream_ptr), ctypes.byref(opt_buf_size), None)
+            if hr < 0 or not stream_ptr.value:
+                raise MtpOperationError(
+                    f"Не удалось начать отправку файла '{filename}' на WPD-устройство (HRESULT=0x{hr & 0xFFFFFFFF:08X})"
+                )
+
+            chunk_len = max(65536, int(opt_buf_size.value or 65536))
+            # ISequentialStream::Write (slot 4), IStream::Commit (slot 8)
+            write_fn = _com_vtable_fn(
+                stream_ptr, 4, ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)
+            )
+            commit_fn = _com_vtable_fn(stream_ptr, 8, ctypes.c_long, ctypes.c_uint32)
+
+            sent = 0
+            with open(abs_src, "rb") as fh:
+                while True:
+                    chunk = fh.read(chunk_len)
+                    if not chunk:
+                        break
+                    c_buf = (ctypes.c_ubyte * len(chunk)).from_buffer_copy(chunk)
+                    written = ctypes.c_uint32(0)
+                    hr = write_fn(stream_ptr, c_buf, len(chunk), ctypes.byref(written))
+                    if hr < 0:
+                        raise MtpOperationError(
+                            f"Ошибка записи WPD-потока для '{filename}' (HRESULT=0x{hr & 0xFFFFFFFF:08X})"
+                        )
+                    sent += int(written.value or len(chunk))
+                    if progress_cb is not None and progress_cb(sent, file_size) is False:
+                        raise MtpCancelledError("Отправка файла на MTP-устройство отменена.")
+
+            hr = commit_fn(stream_ptr, 0)
+            if hr < 0:
+                raise MtpOperationError(
+                    f"Ошибка фиксации WPD-потока для '{filename}' (HRESULT=0x{hr & 0xFFFFFFFF:08X})"
+                )
+
+            # IUnknown::QueryInterface (slot 0) -> IPortableDeviceDataStream::GetObjectID (slot 14)
+            hr = _com_vtable_fn(
+                stream_ptr, 0, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)
+            )(stream_ptr, ctypes.byref(_IID_IPORTABLE_DEVICE_DATA_STREAM), ctypes.byref(data_stream_ptr))
+            if hr >= 0 and data_stream_ptr.value:
+                oid_ptr = ctypes.c_void_p()
+                hr_id = _com_vtable_fn(
+                    data_stream_ptr, 14, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p)
+                )(data_stream_ptr, ctypes.byref(oid_ptr))
+                if hr_id >= 0 and oid_ptr.value:
+                    try:
+                        return ctypes.wstring_at(oid_ptr.value)
+                    finally:
+                        self._ole32.CoTaskMemFree(oid_ptr)
+            return ""
+        finally:
+            _com_release(data_stream_ptr)
+            _com_release(stream_ptr)
+            _com_release(vals)
+
 
 # =============================================================================
 # Выбор бэкенда и высокоуровневый фасад MtpSession
@@ -1926,3 +2102,108 @@ class MtpSession:
                 raise MtpPathNotFoundError(f"Родительская папка '{norm_parent}' не найдена на MTP-устройстве.")
             parent_id = parent_entry.object_id
         return self._backend.create_folder(clean_name, parent_id=parent_id, storage_id=st_id)
+
+    def ensure_folder_path(
+        self,
+        path: str,
+        storage_id: str | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> MtpEntry | None:
+        """Гарантирует существование вложенного пути папок (например ``documents/books``) на MTP-устройстве."""
+        self._require_open()
+        st_id = self._resolve_storage_id(storage_id)
+        norm = normalize_mtp_path(path)
+        if not norm:
+            return None
+        parts = norm.split("/")
+        parent_id: str | None = None
+        current_path = ""
+        last_entry: MtpEntry | None = None
+
+        for segment in parts:
+            _check_cancel(cancel_event)
+            seg_key = unicodedata.normalize("NFC", segment).lower()
+            children = self._backend.iter_children(st_id, parent_id)
+            match = None
+            for child in children:
+                if unicodedata.normalize("NFC", child.name).lower() == seg_key:
+                    match = child
+                    break
+            if match is None:
+                new_id = self._backend.create_folder(segment, parent_id=parent_id, storage_id=st_id)
+                current_path = f"{current_path}/{segment}" if current_path else segment
+                last_entry = MtpEntry(
+                    object_id=new_id,
+                    parent_id=parent_id or "",
+                    storage_id=st_id,
+                    name=segment,
+                    path=current_path,
+                    is_dir=True,
+                )
+                parent_id = new_id
+            else:
+                if not match.is_dir:
+                    raise MtpOperationError(f"Путь '{current_path}/{match.name}' на MTP-устройстве является файлом, а не папкой.")
+                current_path = f"{current_path}/{match.name}" if current_path else match.name
+                last_entry = MtpEntry(
+                    object_id=match.object_id,
+                    parent_id=match.parent_id,
+                    storage_id=st_id,
+                    name=match.name,
+                    path=current_path,
+                    is_dir=True,
+                    size=0,
+                    modified_ts=match.modified_ts,
+                    extension=match.extension,
+                )
+                parent_id = match.object_id
+        return last_entry
+
+    def upload_file(
+        self,
+        local_path: str,
+        target_folder_path: str = "documents/books",
+        filename: str | None = None,
+        overwrite: bool = True,
+        storage_id: str | None = None,
+        progress_cb: Callable[[int, int], bool | None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> str:
+        """Загружает локальный файл в папку ``target_folder_path`` на MTP-устройстве."""
+        self._require_open()
+        _check_cancel(cancel_event)
+        abs_src = os.path.abspath(local_path)
+        if not os.path.isfile(abs_src):
+            raise FileNotFoundError(f"Файл для отправки не найден: {abs_src}")
+        target_name = str(filename or os.path.basename(abs_src)).strip()
+        if not target_name:
+            raise ValueError("Имя загружаемого файла не может быть пустым.")
+
+        st_id = self._resolve_storage_id(storage_id)
+        norm_folder = normalize_mtp_path(target_folder_path)
+        parent_id: str | None = None
+        if norm_folder:
+            folder_entry = self.ensure_folder_path(norm_folder, storage_id=st_id, cancel_event=cancel_event)
+            parent_id = folder_entry.object_id if folder_entry is not None else None
+
+        if overwrite:
+            name_key = unicodedata.normalize("NFC", target_name).lower()
+            for child in self._backend.iter_children(st_id, parent_id):
+                if not child.is_dir and unicodedata.normalize("NFC", child.name).lower() == name_key:
+                    self._backend.delete_object(child.object_id, recursive=False, storage_id=st_id)
+                    break
+
+        def _wrapped_prog(sent: int, total: int) -> bool | None:
+            if cancel_event is not None and cancel_event.is_set():
+                return False
+            if progress_cb is not None:
+                return progress_cb(sent, total)
+            return None
+
+        return self._backend.upload_file(
+            abs_src,
+            target_name,
+            parent_id=parent_id,
+            storage_id=st_id,
+            progress_cb=_wrapped_prog if (progress_cb is not None or cancel_event is not None) else None,
+        )

@@ -548,11 +548,9 @@ class TestControllers(unittest.TestCase):
             modal.close()
             app.processEvents()
 
-    def test_segmented_tabs_retain_python_bar_and_s2k_user_agent_and_keyring_copy(self):
+    def test_segmented_tabs_retain_python_bar_and_keyring_copy(self):
         import os
         from PyQt6.QtWidgets import QApplication
-        import core.s2k_manager as s2k_manager
-        import core.version as version_mod
         from core.i18n import tr
         from ui.dialogs.common import SegmentedTabBar, create_segmented_tabs
 
@@ -563,7 +561,6 @@ class TestControllers(unittest.TestCase):
         self.assertIs(tabs._segmented_tab_bar, tabs.tabBar())
         self.assertGreaterEqual(tabs.tabBar().metaObject().indexOfProperty("trackColor"), 0)
 
-        self.assertIn(version_mod.__version__, s2k_manager.S2K_HTTP_USER_AGENT)
         self.assertNotIn("settings.json", tr("settings.lookup_keyring_warning").lower())
 
     def test_send_test_email_rejects_crlf_in_app_name_subject(self):

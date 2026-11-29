@@ -21,7 +21,7 @@ from core.mtp_browser import (
     normalize_book_match_key,
     normalize_mtp_path,
 )
-from core.s2k_manager import DEVICE_SYNC_EXEC_LOCK
+from core.device_sync import DEVICE_SYNC_EXEC_LOCK
 
 
 class _FakeMtpBackend(_BaseMtpBackend):
@@ -121,6 +121,19 @@ class _FakeMtpBackend(_BaseMtpBackend):
         entry = MtpEntry(oid, parent_id or "", storage_id, name, name, True)
         self.tree.setdefault(parent_id, []).append(entry)
         self.created_folders.append((name, parent_id, storage_id, oid))
+        return oid
+
+    def upload_file(self, local_path, filename, parent_id, storage_id, progress_cb=None):
+        with open(local_path, "rb") as fh:
+            data = fh.read()
+        self._next_id += 1
+        oid = str(self._next_id)
+        ext = _entry_extension(filename, False)
+        entry = MtpEntry(oid, parent_id or "", storage_id, filename, filename, False, len(data), 1700001000, ext)
+        self.tree.setdefault(parent_id, []).append(entry)
+        self.payloads[oid] = data
+        if progress_cb is not None:
+            progress_cb(len(data), len(data))
         return oid
 
 
@@ -529,6 +542,43 @@ class TestMtpBrowser(unittest.TestCase):
         be._uninit_com()
         self.assertEqual(uninit_calls, [])
         self.assertFalse(be._com_inited)
+
+    def test_ensure_folder_path_and_upload_file_with_overwrite_and_cancel(self):
+        be = _FakeMtpBackend()
+        progress = []
+        with tempfile.TemporaryDirectory() as td:
+            book_fp = os.path.join(td, "NewBook.kfx")
+            with open(book_fp, "wb") as fh:
+                fh.write(b"KFX-V1")
+            with MtpSession(backend=be) as mtp:
+                folder = mtp.ensure_folder_path("documents/books/SciFi/2026")
+                self.assertEqual(folder.storage_id, "st-1")
+                self.assertIsNotNone(mtp.find_entry_by_path("documents/books/SciFi/2026"))
+                self.assertEqual(mtp.find_entry_by_path("documents/books/SciFi/2026").object_id, folder.object_id)
+
+                oid1 = mtp.upload_file(
+                    book_fp,
+                    target_folder_path="documents/books/SciFi/2026",
+                    progress_cb=lambda s, t: progress.append((s, t)),
+                )
+                self.assertEqual(be.payloads[oid1], b"KFX-V1")
+
+                with open(book_fp, "wb") as fh:
+                    fh.write(b"KFX-V2-UPDATED")
+                oid2 = mtp.upload_file(
+                    book_fp,
+                    target_folder_path="documents/books/SciFi/2026",
+                    overwrite=True,
+                )
+                self.assertNotEqual(oid1, oid2)
+                self.assertIn((oid1, False, "st-1"), be.deleted_calls)
+                self.assertEqual(be.payloads[oid2], b"KFX-V2-UPDATED")
+
+                cancel = threading.Event()
+                cancel.set()
+                with self.assertRaises(MtpCancelledError):
+                    mtp.upload_file(book_fp, target_folder_path="documents/books/SciFi/2026", cancel_event=cancel)
+        self.assertEqual(progress, [(6, 6)])
 
 
 if __name__ == "__main__":

@@ -65,7 +65,7 @@ WATCH_IGNORED_TEMP_EXTS = (
     ".!qb",
 )
 WATCH_INTERNAL_SUBDIRS = ("Processed", "Failed", "Converted")
-from core.s2k_manager import DEVICE_SYNC_EXEC_LOCK
+from core.device_sync import DEVICE_SYNC_EXEC_LOCK
 
 WATCH_STATE_FILENAME = "watch_state.json"
 WATCH_RETRY_BASE_SEC = 30.0
@@ -494,65 +494,36 @@ class WatchJobWorker(QThread):
         self.requestInterruption()
 
     def _deliver_via_device_sync(self, converted_files, source_dir):
-        from core.fb2_processor import _run_cancellable_process
-        from core.s2k_manager import (
-            build_s2k_sync_command,
-            resolve_local_s2k,
-            stage_books_for_s2k,
+        from core.device_sync import (
+            resolve_usb_reader_target,
+            sync_books_to_mtp_device,
             sync_folder_to_mounted_device,
-            write_s2k_sync_config,
         )
 
         mode = (self.rule.get("device_sync_mode") or self.base_app_settings.get("device_sync_mode") or "mtp").lower()
         target_dir = self.rule.get("device_sync_target") or self.base_app_settings.get("device_sync_target") or "documents/books"
-        ignore_rem = str(self.base_app_settings.get("device_sync_ignore_removals", "true")).lower() == "true"
+
+        if mode == "mtp":
+            res = sync_books_to_mtp_device(
+                source_dir,
+                target_dir=target_dir,
+                dry_run=False,
+                explicit_files=converted_files,
+                cancel_event=self._cancel_event,
+            )
+            if res.get("no_books"):
+                raise RuntimeError("No converted books available for device sync")
+            return
 
         with DEVICE_SYNC_EXEC_LOCK:
-            if mode == "folder":
-                sync_folder_to_mounted_device(
-                    source_dir,
-                    target_dir,
-                    dry_run=False,
-                    explicit_files=converted_files,
-                )
-                return
-
-            info = resolve_local_s2k(self.base_dir, raise_on_missing_lib=True)
-            if not info:
-                raise RuntimeError("sync2kindle is not installed; run Device Sync once from Settings to install it")
-
-            work_dir = self.base_dir if (self.base_dir and os.path.isdir(self.base_dir)) else os.path.dirname(info["path"])
-            staging_dir = tempfile.mkdtemp(prefix="s2k_watch_", dir=work_dir)
-            tmp_cfg_path = None
-            try:
-                staged = stage_books_for_s2k(source_dir, staging_dir, explicit_files=converted_files)
-                if not staged:
-                    raise RuntimeError("No converted books available for device sync")
-                fd, tmp_cfg_path = tempfile.mkstemp(prefix="s2k_watch_cfg_", suffix=".yaml", dir=work_dir)
-                os.close(fd)
-                write_s2k_sync_config(tmp_cfg_path, staging_dir, target_dir)
-                cmd = build_s2k_sync_command(
-                    info["path"],
-                    mode,
-                    staging_dir,
-                    target_dir,
-                    dry_run=False,
-                    ignore_device_removals=ignore_rem,
-                    config_path=tmp_cfg_path,
-                )
-                _run_cancellable_process(
-                    cmd,
-                    cwd=work_dir,
-                    cancel_event=self._cancel_event,
-                    timeout_sec=WATCH_DEVICE_SYNC_TIMEOUT_SEC,
-                )
-            finally:
-                if tmp_cfg_path and os.path.exists(tmp_cfg_path):
-                    try:
-                        os.remove(tmp_cfg_path)
-                    except OSError:
-                        pass
-                shutil.rmtree(staging_dir, ignore_errors=True)
+            target_path = resolve_usb_reader_target(target_dir) if mode == "usb" else target_dir
+            sync_folder_to_mounted_device(
+                source_dir,
+                target_path,
+                dry_run=False,
+                explicit_files=converted_files,
+                cancel_event=self._cancel_event,
+            )
 
     def _convert_watch_sources(
         self,

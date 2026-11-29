@@ -31,8 +31,6 @@ APP_URL = __url__
 THIRD_PARTY_NAME = "fbc2ng"
 THIRD_PARTY_VERSION = "2.1.1"
 THIRD_PARTY_URL = "https://github.com/rupor-github/fb2cng"
-S2K_THIRD_PARTY_NAME = "sync2kindle (s2k)"
-S2K_THIRD_PARTY_URL = "https://github.com/rupor-github/sync2kindle"
 
 from core.config import (
     DEFAULT_OUTPUT_FORMAT,
@@ -268,7 +266,7 @@ class MainWindow(
         self._settings_save_timer.setInterval(400)
         self._settings_save_timer.timeout.connect(self._flush_pending_settings)
         self._fbc_setup_dlg = None
-        self._s2k_setup_dlg = None
+        self._device_sync_dlg = None
         self._fbc_ready_callback = None
         self.fbc_cmd = FBC_CMD
         self.fbc_version = FBC_DETECTED_VERSION or THIRD_PARTY_VERSION
@@ -393,7 +391,7 @@ class MainWindow(
                 except RuntimeError:
                     pass
 
-        for dlg_attr in ("_convert_progress_dlg", "_import_progress_dlg", "_inpx_progress_dlg", "_fbc_setup_dlg", "_s2k_setup_dlg", "_update_dl_dlg"):
+        for dlg_attr in ("_convert_progress_dlg", "_import_progress_dlg", "_inpx_progress_dlg", "_fbc_setup_dlg", "_device_sync_dlg", "_update_dl_dlg"):
             dlg = getattr(self, dlg_attr, None)
             if dlg is not None:
                 try:
@@ -837,7 +835,6 @@ class MainWindow(
             parent,
             APP_NAME, APP_VERSION, APP_AUTHOR, APP_EMAIL, APP_URL,
             THIRD_PARTY_NAME, getattr(self, "fbc_version", THIRD_PARTY_VERSION) or THIRD_PARTY_VERSION, THIRD_PARTY_URL,
-            S2K_THIRD_PARTY_NAME, S2K_THIRD_PARTY_URL,
         )
 
     def eventFilter(self, obj, event):

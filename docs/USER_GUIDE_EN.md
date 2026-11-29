@@ -137,11 +137,11 @@ In **Settings → Email Delivery**:
 
 Passwords are stored in your OS secret vault (**macOS Keychain** or **Windows Credential Manager**). Large batches are automatically split into **20 MB** email chunks.
 
-### Direct Device Delivery (USB / MTP / sync2kindle)
-In **Settings → Device Delivery** (or via the **To Reader** button on the Converter toolbar):
-- **MTP (Kindle)** for modern Kindles (Scribe, Paperwhite 12, Colorsoft) and **USB (Kindle)** for legacy USB mass-storage Kindles. On first use, FBC GUI automatically downloads `sync2kindle` (`s2k`) from GitHub with checksum verification.
-- **Reader Folder** copies converted e-books (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) directly to a mounted Kobo / PocketBook / ONYX BOOX folder while skipping already up-to-date files. Click **Detect Reader** to automatically discover connected USB e-readers and local Kobo cloud sync folders.
-- Use **Dry Run** to preview changes safely; **Keep local books** prevents deleting local files on your computer.
+### Direct Device Delivery (MTP / USB / Reader Folder)
+In **Settings → Device Delivery** (or via the **Send to Reader** button on the Converter and Library toolbars):
+- **MTP (Kindle)** uses FBC GUI's built-in MTP engine (**Windows Portable Devices (WPD)** on Windows and system **`libmtp`** on macOS — no external delivery binaries required) for modern Kindles (Scribe, Paperwhite 12, Colorsoft), and **USB (Kindle)** for legacy USB mass-storage Kindles.
+- **Reader Folder** copies converted e-books (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) and companion `.apnx` files directly to a mounted Kobo / PocketBook / ONYX BOOX folder while skipping already up-to-date files. Click **Detect Reader** to automatically discover connected USB e-readers and local Kobo cloud sync folders.
+- Use **Dry Run** to preview changes safely without writing to the device.
 
 ### Watch Folder Mode & System Tray / macOS Menu Bar
 In **Settings → Auto-Conversion (Watch Folders) & Tray**:

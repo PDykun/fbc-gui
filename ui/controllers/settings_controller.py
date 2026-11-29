@@ -23,7 +23,7 @@ from core.fb2_processor import should_skip_existing_conversion, simulate_fbc_tar
 from core.i18n import tr
 from core.logger import get_log_file_path, get_logger, set_debug_logging
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER
-from core.s2k_manager import check_directory_access, check_sync_format_compatibility, detect_mounted_readers
+from core.device_sync import check_directory_access, check_sync_format_compatibility, detect_mounted_readers
 from core.workers import DeviceSyncWorker, TestEmailWorker
 from ui.dialogs import ConversionProgressDialog, show_themed_confirm, show_themed_message
 
@@ -785,7 +785,7 @@ class SettingsController:
                 return
         ignore_del = str(self.app_settings.get("device_sync_ignore_removals", "true")).lower() == "true"
         self._set_sync_buttons_enabled(False)
-        self._s2k_setup_dlg = None
+        self._device_sync_dlg = None
         self._device_sync_cancelled = False
         dlg_title = tr("settings.sync_title_dry") if dry_run else tr("settings.sync_title")
         sync_dlg = ConversionProgressDialog(
@@ -795,7 +795,7 @@ class SettingsController:
             show_convert=False,
             custom_title=dlg_title,
         )
-        self._s2k_setup_dlg = sync_dlg
+        self._device_sync_dlg = sync_dlg
         worker = DeviceSyncWorker(
             mode=mode,
             source_dir=source_dir,
@@ -819,8 +819,8 @@ class SettingsController:
         self._device_sync_worker = None
         if getattr(self, "_closing", False):
             return
-        dlg = getattr(self, "_s2k_setup_dlg", None)
-        self._s2k_setup_dlg = None
+        dlg = getattr(self, "_device_sync_dlg", None)
+        self._device_sync_dlg = None
         if dlg is not None:
             try:
                 dlg.finish_and_close()

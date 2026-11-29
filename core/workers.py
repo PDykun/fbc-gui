@@ -692,7 +692,7 @@ class SingleInstanceManager(QObject):
 
 
 class DeviceSyncWorker(QThread):
-    """Фоновый поток доставки книг на ридер через sync2kindle (MTP/USBMS) или смонтированную папку."""
+    """Фоновый поток доставки книг на ридер через встроенный MTP-бэкенд или смонтированную USB-папку."""
 
     status_changed = pyqtSignal(str)
     download_progress = pyqtSignal(object, object, str)
@@ -708,6 +708,7 @@ class DeviceSyncWorker(QThread):
         dry_run=False,
         ignore_device_removals=True,
         explicit_files=None,
+        device_id=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -718,6 +719,7 @@ class DeviceSyncWorker(QThread):
         self.dry_run = bool(dry_run)
         self.ignore_device_removals = bool(ignore_device_removals)
         self.explicit_files = list(explicit_files or [])
+        self.device_id = device_id
         self.sent_count = 0
         self.skipped_count = 0
         self.last_error_code = ""
@@ -728,67 +730,7 @@ class DeviceSyncWorker(QThread):
         self._cancel_event.set()
         self.requestInterruption()
 
-    def run(self):
-        import inspect
-        import shutil
-        import subprocess
-        import tempfile
-        from core.fb2_processor import _run_cancellable_process
-        from core.s2k_manager import (
-            DEVICE_SYNC_EXEC_LOCK,
-            S2kMissingLibraryError,
-            S2kPermissionError,
-            build_s2k_sync_command,
-            download_and_install_s2k,
-            is_missing_libmtp_stderr,
-            is_no_books_in_source_stderr,
-            parse_s2k_copy_action,
-            resolve_local_s2k,
-            stage_books_for_s2k,
-            summarize_s2k_output,
-            sync_folder_to_mounted_device,
-            write_s2k_sync_config,
-        )
-
-        with DEVICE_SYNC_EXEC_LOCK:
-            self._run_device_sync_locked(
-                _run_cancellable_process,
-                S2kMissingLibraryError,
-                S2kPermissionError,
-                build_s2k_sync_command,
-                download_and_install_s2k,
-                is_missing_libmtp_stderr,
-                is_no_books_in_source_stderr,
-                parse_s2k_copy_action,
-                resolve_local_s2k,
-                stage_books_for_s2k,
-                summarize_s2k_output,
-                sync_folder_to_mounted_device,
-                write_s2k_sync_config,
-                inspect,
-                shutil,
-                subprocess,
-                tempfile,
-            )
-
-    def _run_folder_sync(self, sync_folder_to_mounted_device):
-        self.status_changed.emit(tr("settings.sync_status_copying"))
-        self.sync_progress.emit(5, tr("settings.sync_status_copying"))
-
-        def _on_folder_prog(cur, total, fname):
-            pct = 5 + int(90 * cur / max(1, total))
-            self.sync_progress.emit(
-                pct,
-                tr("converter.progress_sync_file", cur=cur, total=total, name=fname),
-            )
-
-        res = sync_folder_to_mounted_device(
-            self.source_dir,
-            self.target_dir,
-            dry_run=self.dry_run,
-            explicit_files=self.explicit_files,
-            progress_callback=_on_folder_prog,
-        )
+    def _emit_folder_like_summary(self, res):
         self.sent_count = len(res["copied"])
         self.skipped_count = len(res["skipped"])
         self.sync_progress.emit(100, tr("converter.progress_sync_done", count=self.sent_count))
@@ -803,155 +745,92 @@ class DeviceSyncWorker(QThread):
             lines.append(tr("settings.sync_nothing"))
         self.finished_sync.emit(True, "\n".join(lines), self.dry_run)
 
-    def _ensure_s2k_binary(self, resolve_local_s2k, download_and_install_s2k):
-        self.status_changed.emit(tr("settings.sync_status_checking_s2k"))
-        self.sync_progress.emit(5, tr("settings.sync_status_checking_s2k"))
-        info = resolve_local_s2k(self.user_data_dir, raise_on_missing_lib=True)
-        if info:
-            return info
-        self.status_changed.emit("downloading")
-        self.sync_progress.emit(-1, tr("settings.sync_status_downloading_s2k"))
-
-        def _on_dl_prog(dl, tot, name):
-            self.download_progress.emit(dl, tot, name)
-            if tot and tot > 0:
-                pct = max(0, min(100, int(dl * 100 / tot)))
-                self.sync_progress.emit(pct, tr("settings.sync_status_downloading_s2k"))
-
-        def _on_dl_status(st):
-            self.status_changed.emit(st)
-            if st == "verifying":
-                self.sync_progress.emit(-1, tr("settings.sync_status_verifying_s2k"))
-
-        return download_and_install_s2k(
-            self.user_data_dir,
-            cancel_event=self._cancel_event,
-            progress_callback=_on_dl_prog,
-            status_callback=_on_dl_status,
+    def run(self):
+        import sys
+        from core.device_sync import (
+            DEVICE_SYNC_EXEC_LOCK,
+            DevicePermissionError,
+            resolve_usb_reader_target,
+            sync_books_to_mtp_device,
+            sync_folder_to_mounted_device,
         )
+        from core.mtp_browser import MtpCancelledError, MtpUnavailableError
 
-    def _run_device_sync_locked(
-        self,
-        _run_cancellable_process,
-        S2kMissingLibraryError,
-        S2kPermissionError,
-        build_s2k_sync_command,
-        download_and_install_s2k,
-        is_missing_libmtp_stderr,
-        is_no_books_in_source_stderr,
-        parse_s2k_copy_action,
-        resolve_local_s2k,
-        stage_books_for_s2k,
-        summarize_s2k_output,
-        sync_folder_to_mounted_device,
-        write_s2k_sync_config,
-        inspect,
-        shutil,
-        subprocess,
-        tempfile,
-    ):
-        tmp_cfg_path = None
-        staging_dir = None
-        history_dir = None
         try:
-            if self.mode == "folder":
-                self._run_folder_sync(sync_folder_to_mounted_device)
-                return
+            if self.mode == "mtp":
+                self.status_changed.emit("syncing")
+                self.sync_progress.emit(10, tr("converter.progress_sync_connect"))
 
-            info = self._ensure_s2k_binary(resolve_local_s2k, download_and_install_s2k)
-            work_dir = self.user_data_dir
-            if not work_dir or not os.path.isdir(work_dir):
-                work_dir = os.path.dirname(os.path.abspath(info["path"]))
-
-            staging_dir = tempfile.mkdtemp(prefix="s2k_stage_", dir=work_dir)
-            staged_books = stage_books_for_s2k(
-                self.source_dir,
-                staging_dir,
-                explicit_files=self.explicit_files,
-            )
-            if not staged_books:
-                logger.warning("В папке-источнике не найдено готовых книг для Kindle: %s", self.source_dir)
-                self.finished_sync.emit(
-                    False,
-                    tr("settings.sync_err_no_books_in_source", source=os.path.abspath(self.source_dir)),
-                    self.dry_run,
-                )
-                return
-            total_staged = len(staged_books)
-            logger.info("Подготовлено книг для sync2kindle: %d (из %s)", total_staged, self.source_dir)
-            self.sync_progress.emit(10, tr("converter.progress_sync_prep", total=total_staged))
-
-            history_dir = tempfile.mkdtemp(prefix="s2k_hist_", dir=work_dir)
-            fd, tmp_cfg_path = tempfile.mkstemp(prefix="s2k_sync_", suffix=".yaml", dir=work_dir)
-            os.close(fd)
-            write_s2k_sync_config(tmp_cfg_path, staging_dir, self.target_dir, history_dir=history_dir)
-
-            cmd = build_s2k_sync_command(
-                info["path"],
-                self.mode,
-                staging_dir,
-                self.target_dir,
-                dry_run=self.dry_run,
-                ignore_device_removals=self.ignore_device_removals,
-                config_path=tmp_cfg_path,
-            )
-            self.status_changed.emit("syncing")
-            self.sync_progress.emit(15, tr("converter.progress_sync_connect"))
-
-            live_copied = [0]
-
-            def _on_s2k_line(line):
-                fname = parse_s2k_copy_action(line)
-                if fname:
-                    live_copied[0] += 1
-                    cur = min(live_copied[0], total_staged)
-                    pct = 15 + int(80 * cur / max(1, total_staged))
+                def _on_mtp_prog(cur, total, fname):
+                    pct = 15 + int(80 * cur / max(1, total))
                     self.sync_progress.emit(
                         pct,
-                        tr("converter.progress_sync_file", cur=cur, total=total_staged, name=fname),
+                        tr("converter.progress_sync_file", cur=cur, total=total, name=fname),
                     )
 
-            try:
-                supports_streaming = "on_output_line" in inspect.signature(_run_cancellable_process).parameters
-            except (TypeError, ValueError):
-                supports_streaming = False
-
-            if supports_streaming:
-                stdout, stderr = _run_cancellable_process(
-                    cmd,
-                    cwd=work_dir,
-                    cancel_event=self._cancel_event,
-                    on_output_line=_on_s2k_line,
-                )
-            else:
-                stdout, stderr = _run_cancellable_process(
-                    cmd,
-                    cwd=work_dir,
+                res = sync_books_to_mtp_device(
+                    self.source_dir,
+                    target_dir=self.target_dir or "documents/books",
+                    dry_run=self.dry_run,
+                    explicit_files=self.explicit_files,
+                    device_id=self.device_id,
+                    progress_callback=_on_mtp_prog,
                     cancel_event=self._cancel_event,
                 )
+                if res.get("no_books"):
+                    logger.warning("В папке-источнике не найдено готовых книг для ридера: %s", self.source_dir)
+                    self.finished_sync.emit(
+                        False,
+                        tr("settings.sync_err_no_books_in_source", source=os.path.abspath(self.source_dir)),
+                        self.dry_run,
+                    )
+                    return
 
-            raw_output = "\n".join(p for p in ((stdout or "").strip(), (stderr or "").strip()) if p)
-            if raw_output:
-                logger.info("Вывод sync2kindle (dry_run=%s):\n%s", self.dry_run, raw_output)
-            summary = summarize_s2k_output(raw_output)
-            self.sent_count = summary["count"]
-            self.sync_progress.emit(100, tr("converter.progress_sync_done", count=self.sent_count))
+                self.sent_count = len(res["copied"])
+                self.skipped_count = len(res["skipped"])
+                self.sync_progress.emit(100, tr("converter.progress_sync_done", count=self.sent_count))
+                if self.sent_count > 0:
+                    summary_msg = (
+                        tr("converter.msg_sync_dry_count", count=self.sent_count)
+                        if self.dry_run
+                        else tr("converter.msg_sync_done_count", count=self.sent_count)
+                    )
+                else:
+                    summary_msg = tr("converter.msg_sync_done_none")
+                self.finished_sync.emit(True, summary_msg, self.dry_run)
+                return
 
-            if self.sent_count > 0:
-                summary_msg = (
-                    tr("converter.msg_sync_dry_count", count=self.sent_count)
-                    if self.dry_run
-                    else tr("converter.msg_sync_done_count", count=self.sent_count)
+            with DEVICE_SYNC_EXEC_LOCK:
+                self.status_changed.emit(tr("settings.sync_status_copying"))
+                self.sync_progress.emit(5, tr("settings.sync_status_copying"))
+
+                target_path = self.target_dir
+                if self.mode == "usb":
+                    target_path = resolve_usb_reader_target(self.target_dir)
+
+                def _on_folder_prog(cur, total, fname):
+                    pct = 5 + int(90 * cur / max(1, total))
+                    self.sync_progress.emit(
+                        pct,
+                        tr("converter.progress_sync_file", cur=cur, total=total, name=fname),
+                    )
+
+                res = sync_folder_to_mounted_device(
+                    self.source_dir,
+                    target_path,
+                    dry_run=self.dry_run,
+                    explicit_files=self.explicit_files,
+                    progress_callback=_on_folder_prog,
+                    cancel_event=self._cancel_event,
                 )
-            else:
-                summary_msg = tr("converter.msg_sync_done_none")
-            self.finished_sync.emit(True, summary_msg, self.dry_run)
-        except ConversionCancelledError:
+                self._emit_folder_like_summary(res)
+        except (ConversionCancelledError, MtpCancelledError):
             self.finished_sync.emit(False, tr("settings.sync_cancelled"), self.dry_run)
-        except S2kMissingLibraryError as e:
-            logger.error("sync2kindle не может запуститься: отсутствует libmtp (%s)", e)
-            self.finished_sync.emit(False, tr("settings.sync_err_macos_libmtp"), self.dry_run)
-        except S2kPermissionError as e:
+        except MtpUnavailableError as e:
+            logger.error("MTP-бэкенд недоступен: %s", e)
+            msg = tr("settings.sync_err_macos_libmtp") if sys.platform == "darwin" else str(e)
+            self.finished_sync.emit(False, msg, self.dry_run)
+        except DevicePermissionError as e:
             err_path = str(e).strip() if os.path.isabs(str(e).strip()) else os.path.abspath(self.source_dir)
             self.last_error_code = "permission"
             self.last_error_path = err_path
@@ -961,44 +840,12 @@ class DeviceSyncWorker(QThread):
                 tr("settings.sync_err_permission", source=err_path),
                 self.dry_run,
             )
-        except subprocess.CalledProcessError as e:
-            if self._cancel_event.is_set():
-                self.finished_sync.emit(False, tr("settings.sync_cancelled"), self.dry_run)
-                return
-            details = "\n".join(
-                p for p in ((getattr(e, "stderr", "") or "").strip(), (getattr(e, "output", "") or "").strip()) if p
-            )
-            if is_missing_libmtp_stderr(details):
-                logger.error("sync2kindle завершился с ошибкой отсутствия libmtp: %s", details)
-                self.finished_sync.emit(False, tr("settings.sync_err_macos_libmtp"), self.dry_run)
-                return
-            if is_no_books_in_source_stderr(details):
-                logger.warning("sync2kindle не нашёл готовых книг в %s: %s", self.source_dir, details)
-                self.finished_sync.emit(
-                    False,
-                    tr("settings.sync_err_no_books_in_source", source=os.path.abspath(self.source_dir)),
-                    self.dry_run,
-                )
-                return
-            err_msg = details or str(e)
-            logger.error("Ошибка синхронизации с ридером: %s", err_msg)
-            self.finished_sync.emit(False, err_msg, self.dry_run)
         except Exception as e:
             if self._cancel_event.is_set():
                 self.finished_sync.emit(False, tr("settings.sync_cancelled"), self.dry_run)
                 return
             logger.error("Ошибка синхронизации с ридером: %s", e)
             self.finished_sync.emit(False, str(e), self.dry_run)
-        finally:
-            if tmp_cfg_path and os.path.exists(tmp_cfg_path):
-                try:
-                    os.remove(tmp_cfg_path)
-                except OSError:
-                    pass
-            if staging_dir and os.path.isdir(staging_dir):
-                shutil.rmtree(staging_dir, ignore_errors=True)
-            if history_dir and os.path.isdir(history_dir):
-                shutil.rmtree(history_dir, ignore_errors=True)
 
 
 class MetadataLookupWorker(QThread):

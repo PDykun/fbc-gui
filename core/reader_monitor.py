@@ -34,7 +34,7 @@ from core.mtp_browser import (
     list_mtp_devices,
     normalize_book_match_key,
 )
-from core.s2k_manager import detect_mounted_readers
+from core.device_sync import detect_mounted_readers
 
 logger = get_logger("reader_monitor")
 

@@ -303,10 +303,10 @@ class TestWatchFolderAndTray(unittest.TestCase):
                 self.assertNotIn("--debug", val, f"CLI flag leaked into {k}")
 
     def test_watch_state_store_batch_saves_once_and_backoff_skips_rescan(self):
-        from core.s2k_manager import DEVICE_SYNC_EXEC_LOCK as S2K_LOCK
+        from core.device_sync import DEVICE_SYNC_EXEC_LOCK as SYNC_LOCK
         from core.watch_folder import DEVICE_SYNC_EXEC_LOCK as WF_LOCK
 
-        self.assertIs(S2K_LOCK, WF_LOCK)
+        self.assertIs(SYNC_LOCK, WF_LOCK)
 
         with tempfile.TemporaryDirectory() as tmp:
             state_path = os.path.join(tmp, "watch_state.json")

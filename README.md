@@ -40,7 +40,7 @@
 
 ---
 
-**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, or heavy library managers, FBC GUI brings together an **opt-in local INPX Library browser (freeLib-style, 700k+ books with instant SQLite FTS5 search & one-click Send to Reader)**, a **visual typography editor with base font size, display-aware E Ink color palettes & two-page book-spread preview**, **E Ink image optimization**, **Cover Studio**, **multi-folder Watch Folder automation with System Tray / macOS Menu Bar**, **batch metadata, online lookup & FB2 Omnibus merging with full Undo/Redo**, **drag-and-drop filename & title template builders**, **8 one-click e-reader presets**, **direct USB/MTP (`sync2kindle`) & Send-to-Kindle / SMTP delivery**, and **SHA-256 verified in-app updates** — all in a single clean interface.
+**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, or heavy library managers, FBC GUI brings together an **opt-in local INPX Library browser (freeLib-style, 700k+ books with instant SQLite FTS5 search & one-click Send to Reader)**, a **dynamic Reader tab for browsing, downloading & deleting books on connected MTP/USB devices**, a **visual typography editor with base font size, display-aware E Ink color palettes & two-page book-spread preview**, **E Ink image optimization**, **Cover Studio**, **multi-folder Watch Folder automation with System Tray / macOS Menu Bar**, **batch metadata, online lookup & FB2 Omnibus merging with full Undo/Redo**, **drag-and-drop filename & title template builders**, **8 one-click e-reader presets**, **built-in native USB/MTP & Send-to-Kindle / SMTP delivery**, and **SHA-256 verified in-app updates** — all in a single clean interface.
 
 > [!TIP]
 > **Official project website, screenshots & full visual guide (EN / RU):** **[https://pashka.eu/fbc_gui/](https://pashka.eu/fbc_gui/)**
@@ -100,7 +100,7 @@ Most FB2 workflows force you to stitch together multiple tools: desktop INPX cat
 | **Cross-platform native desktop** (macOS Silicon/Intel & Windows x64/ARM64) | ✅ macOS & Windows | ✅ Qt (Win/Mac/Linux) | ❌ Windows only | ✅ Win/Mac/Linux | ✅ CLI binary |
 | **Local INPX Library browser** (700k+ books, Authors/Series/Genres/Search, alphabet bar, annotation & cover, zero-unpack) | ✅ Opt-in SQLite FTS5 (< 1 ms) | ✅ Built-in (+ OPDS/Web) | ✅ Built-in (+ metabib) | ❌ No native INPX browser | ❌ None |
 | **Native `fb2cng` engine** (EPUB2/3, KEPUB, AZW3, KFX/AZW8, PDF, TXT, MD) | ✅ All 10 formats | ⚠️ EPUB, AZW3, MOBI (no KFX/KEPUB) | ⚠️ External converter scripts | ⚠️ Generic pipeline; KFX needs plugin + Kindle Previewer 3 | ✅ CLI flags |
-| **Zero-config engine setup** (auto-detect, checksum verify & GitHub download) | ✅ Automatic (`fbc` + `s2k`) | ⚠️ Bundled/legacy tools | ❌ Manual external tools | ⚠️ Built-in + plugins | ❌ Manual |
+| **Zero-config engine setup** (auto-detect, checksum verify & GitHub download) | ✅ Automatic (`fbc`) | ⚠️ Bundled/legacy tools | ❌ Manual external tools | ⚠️ Built-in + plugins | ❌ Manual |
 | **Visual CSS studio, base font size, display-aware E Ink palettes & live 2-page FB2 preview** | ✅ Live controls + WKWebView / WebView2 | ❌ Manual CSS / no live preview | ❌ None | ⚠️ Raw CSS box; preview after convert | ❌ Manual CSS |
 | **E Ink image optimization & display simulation** (Carta, 16-gray, Kaleido 3, Gallery 3) | ✅ Built-in + live E Ink toggle | ❌ None | ❌ None | ❌ None | ⚠️ Basic resize / grayscale |
 | **Visual drag-and-drop template builder** (`output_name` & `title_template`) | ✅ Pill timeline | ⚠️ String templates | ⚠️ String templates | ⚠️ Python templates | ❌ Hand-written Go |
@@ -108,7 +108,7 @@ Most FB2 workflows force you to stitch together multiple tools: desktop INPX cat
 | **FB2 Structure Inspector, Auto-Repair, Cover Studio & Omnibus Merger** | ✅ All built-in | ❌ None | ❌ None | ⚠️ Via plugins (e.g. EpubMerge) | ❌ None |
 | **Device profiles + shareable Settings+CSS presets** (`.fbcpreset.json`) | ✅ 8 built-in + custom | ⚠️ Export profiles | ❌ None | ⚠️ Separate profiles | ❌ Manual YAML |
 | **Multi-folder Watch Folder mode + System Tray / macOS Menu Bar** | ✅ Multi-folder, per-folder presets & delivery | ❌ None | ❌ None | ⚠️ Single auto-add folder into DB | ❌ External scripts |
-| **Direct USB/MTP delivery (`sync2kindle`), reader auto-detect & SMTP** | ✅ USB/MTP + auto-detect + 20 MB SMTP | ⚠️ Folder export + email | ⚠️ Folder export | ✅ USB/MTP + SMTP | ⚠️ Separate `s2k` CLI |
+| **Direct built-in USB/MTP delivery, Reader tab, auto-detect & SMTP** | ✅ Native USB/MTP + Reader tab + 20 MB SMTP | ⚠️ Folder export + email | ⚠️ Folder export | ✅ USB/MTP + SMTP | ❌ External tools |
 | **100% local & private** (no forced library copy, no cloud uploads) | ✅ Local files (optional cache) | ✅ Local files | ✅ Local files | ⚠️ Own DB copy | ✅ Local files |
 
 ---
@@ -158,7 +158,7 @@ Most FB2 workflows force you to stitch together multiple tools: desktop INPX cat
 
 ### ✉️ Watch Folder Mode, Direct Device Delivery (USB / MTP) & Send-to-Kindle (SMTP)
 - **Multi-Folder Watch Mode with Book Preparation, System Tray / macOS Menu Bar & Autostart:** assign multiple watched folders simultaneously (each with its own preset, delivery method, post-action, optional **Auto-Repair**, confidence-gated **Auto-Enrich**, and **Cover Studio fallback** without altering source files by default) for isolated background conversion with partial-download protection, native OS notifications with preparation counters, tray/Menu Bar controls, optional macOS Dock hiding, and opt-in login autostart.
-- **USB / MTP & Mounted Folder Sync ([`sync2kindle`](https://github.com/rupor-github/sync2kindle)) + Auto-Detection:** deliver converted books straight to modern MTP Kindles (Scribe, PW12, Colorsoft) and legacy USB Kindles via [`sync2kindle`](https://github.com/rupor-github/sync2kindle) (`s2k`, auto-downloaded from GitHub with checksum verification; on macOS, MTP mode uses `libmtp`), or to auto-detected mounted Kobo / PocketBook / ONYX BOOX / Kobo cloud folders with **Dry Run** preview and local-file protection.
+- **Built-in Native USB / MTP & Mounted Folder Delivery + Auto-Detection:** deliver converted books straight to modern MTP Kindles (Scribe, PW12, Colorsoft) using the built-in MTP engine (**Windows Portable Devices (WPD) COM** on Windows and **`libmtp`** on macOS — no external sync binaries needed), to legacy USB Kindles, or to auto-detected mounted Kobo / PocketBook / ONYX BOOX / Kobo cloud folders with **Dry Run** preview and automatic `.apnx` sidecar transfer.
 - **Automatic SMTP delivery:** optionally email converted books straight to your Kindle / PocketBook / personal inbox right after conversion finishes, with automatic **20 MB batch splitting**, `certifi`-verified SSL / STARTTLS support, and a built-in **Send Test Email** check.
 - **Hardened OS-native secret storage:** SMTP passwords and optional Google Books API keys are stored securely in **macOS Keychain** (passed via `stdin`, never exposed in process arguments) or **Windows Credential Manager** via `keyring`, and are never exported in presets.
 
@@ -167,7 +167,7 @@ Most FB2 workflows force you to stitch together multiple tools: desktop INPX cat
 - **Single-instance & OS file integration:** open `.fb2` / `.zip` files via macOS Finder *"Open With"* / Dock drag-and-drop or the optional Windows Explorer context menu — files automatically route into the running window.
 - **2 theme families × 3 appearance modes & refined controls:** **Modern** and **Golden** external QSS themes with **Auto (system) / Light / Dark** smooth crossfade switching, high-contrast segmented-pill tabs in modal dialogs (**FB2 Inspector** and **Edit Book**), and smooth drag-and-drop template pills with a vertical insertion indicator.
 - **Bilingual UI:** instant switching between **English** and **Russian** via external `locales/*.json` files.
-- **Clean, verified `fb2cng` & `sync2kindle` auto-setup:** no third-party binaries are bundled in the repo or installers. On startup, FBC GUI scans your OS `PATH` and standard install paths, verifies binary identity (`--version`), version compatibility (`>= 2.1.1`), and MD5/SHA256 checksums against [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng), and locates or downloads [`sync2kindle`](https://github.com/rupor-github/sync2kindle) (`s2k`) on demand with checksum verification when using USB/MTP sync.
+- **Clean, verified `fb2cng` auto-setup:** no third-party binaries are bundled in the repo or installers. On startup, FBC GUI scans your OS `PATH` and standard install paths, verifies binary identity (`--version`), version compatibility (`>= 2.1.1`), and MD5/SHA256 checksums against [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng).
 - **Security, diagnostics & reliability hardening:** atomic writes (`fsync` + `os.replace`) for configs, CSS, and presets (with automatic `.bak` recovery on corrupted settings), zip-bomb & `realpath` path-traversal guards for INPX archives, XXE-hardened `lxml` parsing, `http`/`https` URL validation, `certifi`-backed TLS verification, and an opt-in **Debug** diagnostic logging checkbox on the **About** page (`DEBUG` level with PID/TID & call sites, OS/Python/Qt/SQLite summary, Qt message capture, all-thread stack dumps on unhandled exceptions, and `faulthandler` native crash traces).
 
 ---
@@ -182,7 +182,7 @@ flowchart LR
     D --> E{fb2cng Auto-Manager<br/>PATH Search → MD5/SHA256 Verify<br/>→ GitHub Download if needed}
     E --> F[Parallel fb2cng Workers<br/>EPUB2/3 • KEPUB • AZW3 • KFX • PDF • TXT • MD]
     F --> G[Source / Custom Folder]
-    F -. Optional .-> H[USB/MTP sync2kindle • Mounted Reader • 20 MB SMTP]
+    F -. Optional .-> H[Built-in USB/MTP • Mounted Reader • 20 MB SMTP]
 ```
 
 ---
@@ -247,7 +247,9 @@ fbc-gui/
 │   ├── notifier.py         # Native macOS & Windows batch notifications
 │   ├── autostart.py        # Cross-platform login autostart (LaunchAgents / Windows HKCU Run)
 │   ├── fbc_manager.py      # OS PATH discovery, --version & MD5/SHA256 check, GitHub auto-download
-│   ├── s2k_manager.py      # sync2kindle (s2k) USB/MTP auto-manager, mounted-folder sync & USB reader detection
+│   ├── device_sync.py      # Built-in native MTP/USB book delivery, mounted-folder sync & USB reader detection
+│   ├── mtp_browser.py      # Native MTP engine (libmtp on macOS, Windows WPD COM on Windows): list, upload, download, delete
+│   ├── reader_monitor.py   # Hot-plug USB/MTP e-reader monitor (macOS IOKit / Windows WM_DEVICECHANGE)
 │   ├── metadata_lookup.py  # Online cover & metadata lookup (FantLab, LitRes, Open Library, Google Books, OPDS)
 │   ├── fb2_genres.py       # Canonical FictionBook 2.1 genre groups, normalization & i18n lookup
 │   ├── workers.py          # Background workers (Import, Convert, TestEmail, DeviceSync, MetadataLookup, CoverFetch)
@@ -295,7 +297,7 @@ Native prebuilt installers for all **4 supported platforms** are built automatic
 - 🔄 **In-App Updates:** once installed, FBC GUI checks GitHub Releases automatically (or via **Help → Check for Updates...**), verifies the **SHA-256** checksum, and installs the matching build for your OS and architecture.
 
 > [!NOTE]
-> **No third-party binaries bundled:** `fb2cng` (`fbc` / `fbc.exe`) and `sync2kindle` (`s2k` / `s2k.exe`) are intentionally excluded from this repository and from all installers. On first launch (or when using USB/MTP sync), FBC GUI automatically locates them in your system `PATH` or downloads and verifies the matching releases from [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng) and [rupor-github/sync2kindle](https://github.com/rupor-github/sync2kindle).
+> **No third-party binaries bundled:** `fb2cng` (`fbc` / `fbc.exe`) is intentionally excluded from this repository and from all installers. On first launch, FBC GUI automatically locates it in your system `PATH` or downloads and verifies the matching release from [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng). MTP/USB reader delivery is built directly into FBC GUI (on macOS, MTP mode uses the `libmtp` system library via `brew install libmtp`).
 
 ---
 
@@ -329,4 +331,3 @@ python3 -m unittest discover -s tests -v
   - **PT Astra Serif** (`fonts/PT-Astra-Serif_*.ttf`) — Copyright © 2016 JSC «RPA RusBITech» (designed by A. Korolkova & I. Chaeva, ParaType Ltd), licensed under the **SIL Open Font License 1.1 (OFL-1.1)** with Reserved Font Name `PT Astra Serif`.
   - **Pomorsky Unicode** (`fonts/PomorskyUnicode.otf`) — Copyright 1999–2000 Nikita Simmons; Copyright 2015 Aleksandr Andreev and Nikita Simmons (Church Slavonic Initiative / Ponomar Project), licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
 - **fb2cng (`fbc`)** — external third-party converter ([rupor-github/fb2cng](https://github.com/rupor-github/fb2cng), GPL-3.0). Not bundled with FBC GUI; located on the user's system or downloaded on demand from GitHub.
-- **sync2kindle (`s2k`)** — external third-party Kindle sideloading tool ([rupor-github/sync2kindle](https://github.com/rupor-github/sync2kindle), GPL-3.0) used for USB/MTP device synchronization (macOS MTP mode requires `libmtp`). Not bundled with FBC GUI; located on the user's system or downloaded on demand from GitHub.
