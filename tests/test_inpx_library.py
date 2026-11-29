@@ -438,6 +438,42 @@ class TestInpxLibrary(unittest.TestCase):
                 # Короткоживущие фоновые потоки не должны оставлять кэшированные соединения в _ro_conns
                 self.assertEqual(len(idx._ro_conns), 0)
 
+    def test_resolve_book_sources_reuses_zip_lookup_and_streaming_cancel(self):
+        import threading
+        from core.inpx_library import resolve_book_sources
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "batch.inpx")
+            db_path = os.path.join(td, "batch.sqlite")
+            zpath = os.path.join(td, "fb2-01.zip")
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("1.fb2", _make_sample_fb2("Книга 1"))
+                zf.writestr("2.fb2", _make_sample_fb2("Книга 2"))
+            rows = [
+                _make_default_inp_row("Автор,А,:", "sf:", f"Книга {i}", "", "", str(i))
+                for i in range(1, 2500)
+            ]
+            _build_inpx(inpx_path, {"fb2-01.inp": rows})
+
+            resolved, missing = resolve_book_sources(
+                inpx_path,
+                [
+                    {"inp_name": "fb2-01", "file": "1", "ext": "fb2", "folder": ""},
+                    {"inp_name": "fb2-01", "file": "2", "ext": "fb2", "folder": ""},
+                    {"inp_name": "fb2-01", "file": "999", "ext": "fb2", "folder": "", "title": "Отсутствует"},
+                ],
+            )
+            self.assertEqual(len(resolved), 2)
+            self.assertEqual(missing, ["Отсутствует"])
+
+            # Отмена до индексации должна прерывать build_index без создания БД
+            ev = threading.Event()
+            ev.set()
+            with InpxLibraryIndex(db_path) as idx:
+                with self.assertRaises(InterruptedError):
+                    idx.build_index(inpx_path, cancel_event=ev)
+                self.assertFalse(os.path.exists(db_path))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QFileDialog, QListWidgetItem, QMenu, QTreeWidgetItem
 
 from core.fb2_genres import get_genre_label
 from core.i18n import tr
-from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_source
+from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_source, resolve_book_sources
 from core.logger import get_logger
 from core.workers import BackgroundTaskWorker, FileImportWorker, InpxIndexWorker
 from ui.dialogs import ImportProgressDialog, show_themed_message
@@ -986,16 +986,23 @@ class LibraryController:
         if not inpx_path or not os.path.isfile(inpx_path):
             show_themed_message(self, tr("common.warning"), tr("library.warn_no_inpx"), "warning")
             return
+        rows = list(book_rows or [])
+        if len(rows) > 1:
+            if hasattr(self, "lbl_lib_results_info"):
+                self.lbl_lib_results_info.setText(tr("library.details_loading"))
+            self._run_library_bg_query(
+                "_lib_resolve_req_id",
+                lambda p=inpx_path, b=rows: resolve_book_sources(p, b),
+                lambda res, err: self._start_library_books_to_reader(*(res or ([], []))) if err is None else logger.error("Ошибка поиска файлов библиотеки: %s", err),
+            )
+            return
+        resolved, missing = resolve_book_sources(inpx_path, rows)
+        self._start_library_books_to_reader(resolved, missing)
 
-        resolved = []
-        missing = []
-        for book in book_rows:
-            src = resolve_book_source(inpx_path, book)
-            if src is not None:
-                resolved.append(src)
-            else:
-                missing.append(book.get("title") or book.get("file") or "?")
-
+    def _start_library_books_to_reader(self, resolved, missing):
+        if self._has_blocking_workers():
+            show_themed_message(self, tr("common.warning"), tr("common.busy_workers_warning"), "warning")
+            return
         if not resolved:
             show_themed_message(
                 self,
@@ -1067,16 +1074,20 @@ class LibraryController:
         if not inpx_path or not os.path.isfile(inpx_path):
             show_themed_message(self, tr("common.warning"), tr("library.warn_no_inpx"), "warning")
             return
+        rows = list(book_rows or [])
+        if len(rows) > 1:
+            if hasattr(self, "lbl_lib_results_info"):
+                self.lbl_lib_results_info.setText(tr("library.details_loading"))
+            self._run_library_bg_query(
+                "_lib_resolve_req_id",
+                lambda p=inpx_path, b=rows: resolve_book_sources(p, b),
+                lambda res, err: self._finish_send_library_books_to_converter(*(res or ([], []))) if err is None else logger.error("Ошибка поиска файлов библиотеки: %s", err),
+            )
+            return
+        resolved, missing = resolve_book_sources(inpx_path, rows)
+        self._finish_send_library_books_to_converter(resolved, missing)
 
-        resolved = []
-        missing = []
-        for book in book_rows:
-            src = resolve_book_source(inpx_path, book)
-            if src is not None:
-                resolved.append(src)
-            else:
-                missing.append(book.get("title") or book.get("file") or "?")
-
+    def _finish_send_library_books_to_converter(self, resolved, missing):
         if not resolved:
             show_themed_message(
                 self,

@@ -493,6 +493,44 @@ class TestMtpBrowser(unittest.TestCase):
             self.assertEqual(by_name["Dune.azw3"].sidecars, ())
             self.assertEqual(len(by_name["Solo.kfx"].sidecars), 1)
 
+    def test_libmtp_delete_object_guards_against_cycles_and_excessive_depth(self):
+        from core.mtp_browser import MtpOperationError, _LibMtpBackend
+
+        deleted = []
+
+        class _FakeLib:
+            def LIBMTP_Delete_Object(self, _dev, oid):
+                deleted.append(int(oid))
+                return 0
+
+        be = _LibMtpBackend()
+        be._lib = _FakeLib()
+        be._dev_ptr = object()
+        # Цикл 10 -> 20 -> 10 не должен вызывать RecursionError
+        children_map = {
+            "10": [MtpEntry("20", "10", "1", "sub", "sub", True)],
+            "20": [MtpEntry("10", "20", "1", "loop", "loop", True)],
+        }
+        be.iter_children = lambda _st, pid: list(children_map.get(pid, []))
+        be.delete_object("10", recursive=True, storage_id="1")
+        self.assertEqual(deleted, [20, 10])
+
+        # Превышение глубины должно отклоняться контролируемым MtpOperationError
+        with self.assertRaises(MtpOperationError):
+            be.delete_object("10", recursive=True, storage_id="1", _depth=be._MAX_DELETE_DEPTH)
+
+    def test_wpd_uninit_com_skips_wrong_thread(self):
+        from core.mtp_browser import _WpdBackend
+
+        uninit_calls = []
+        be = _WpdBackend()
+        be._ole32 = type("_FakeOle", (), {"CoUninitialize": lambda self: uninit_calls.append(threading.get_ident())})()
+        be._com_inited = True
+        be._com_tid = -1  # Имитируем другой поток
+        be._uninit_com()
+        self.assertEqual(uninit_calls, [])
+        self.assertFalse(be._com_inited)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -484,6 +484,7 @@
     "lbl_page_map": "Карта страниц",
     "desc_page_map": "Расчёт номеров страниц по числу символов на страницу и совместимость с Adobe Digital Editions",
     "lbl_page_map_size": "Симв./стр.:",
+    "lbl_page_map_adobe_de": "Adobe DE:",
     "lbl_fix_zip": "Совместимость старого ZIP",
     "desc_fix_zip": "Собирать EPUB/KEPUB без data descriptor для старых версий CoolReader и FBReader",
     "lbl_image_scale": "Масштаб иллюстраций",

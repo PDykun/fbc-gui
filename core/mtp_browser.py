@@ -868,13 +868,35 @@ class _LibMtpBackend(_BaseMtpBackend):
             node = nxt
         return entries
 
-    def delete_object(self, object_id: str, recursive: bool = False, storage_id: str | None = None) -> None:
+    _MAX_DELETE_DEPTH = 16
+
+    def delete_object(
+        self,
+        object_id: str,
+        recursive: bool = False,
+        storage_id: str | None = None,
+        *,
+        _visited: set[str] | None = None,
+        _depth: int = 0,
+    ) -> None:
         lib, dev = self._require_open()
         if recursive and storage_id:
+            if _depth >= self._MAX_DELETE_DEPTH:
+                raise MtpOperationError(f"Превышена максимальная глубина рекурсивного удаления MTP ({self._MAX_DELETE_DEPTH})")
+            visited = _visited if _visited is not None else set()
+            if object_id in visited:
+                return
+            visited.add(object_id)
             # libmtp удаляет только пустые папки, поэтому сначала очищаем дочерние элементы в post-order
             children = self.iter_children(storage_id, object_id)
             for child in children:
-                self.delete_object(child.object_id, recursive=child.is_dir, storage_id=storage_id)
+                self.delete_object(
+                    child.object_id,
+                    recursive=child.is_dir,
+                    storage_id=storage_id,
+                    _visited=visited,
+                    _depth=_depth + 1,
+                )
         rc = lib.LIBMTP_Delete_Object(dev, int(object_id))
         if rc != 0:
             raise MtpOperationError(f"Не удалось удалить MTP-объект {object_id} (libmtp rc={rc})")
@@ -1066,6 +1088,7 @@ class _WpdBackend(_BaseMtpBackend):
     def __init__(self):
         self._ole32 = None
         self._com_inited = False
+        self._com_tid: int | None = None
         self._mgr = None
         self._device = None
         self._content = None
@@ -1081,22 +1104,61 @@ class _WpdBackend(_BaseMtpBackend):
         except Exception as e:
             return False, f"WPD недоступен: {e}"
 
+    @staticmethod
+    def _configure_ole32(ole32) -> None:
+        """Явно задаёт argtypes/restype для COM-функций ole32 на 64-битной Windows."""
+        specs = (
+            ("CoInitializeEx", [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_long),
+            ("CoUninitialize", [], None),
+            (
+                "CoCreateInstance",
+                [
+                    ctypes.POINTER(_GUID),
+                    ctypes.c_void_p,
+                    ctypes.c_uint32,
+                    ctypes.POINTER(_GUID),
+                    ctypes.POINTER(ctypes.c_void_p),
+                ],
+                ctypes.c_long,
+            ),
+            ("CoTaskMemFree", [ctypes.c_void_p], None),
+            ("PropVariantClear", [ctypes.POINTER(_PROPVARIANT)], ctypes.c_long),
+        )
+        for fn_name, argtypes, restype in specs:
+            fn = getattr(ole32, fn_name, None)
+            if fn is not None and hasattr(fn, "argtypes"):
+                try:
+                    fn.argtypes = argtypes
+                    fn.restype = restype
+                except (AttributeError, TypeError):
+                    pass
+
     def _init_com(self) -> None:
         if self._ole32 is None:
             self._ole32 = ctypes.windll.ole32  # type: ignore[attr-defined]
+            self._configure_ole32(self._ole32)
         if not self._com_inited:
             hr = self._ole32.CoInitializeEx(None, _COINIT_MULTITHREADED)
-            # S_OK (0) или S_FALSE (1) требуют парного CoUninitialize; RPC_E_CHANGED_MODE (0x80010106) — нет
+            # S_OK (0) или S_FALSE (1) требуют парного CoUninitialize в том же потоке; RPC_E_CHANGED_MODE — нет
             if hr in (0, 1):
                 self._com_inited = True
+                self._com_tid = threading.get_ident()
 
     def _uninit_com(self) -> None:
         if self._com_inited and self._ole32 is not None:
-            try:
-                self._ole32.CoUninitialize()
-            except Exception:
-                pass
+            if self._com_tid is None or self._com_tid == threading.get_ident():
+                try:
+                    self._ole32.CoUninitialize()
+                except Exception:
+                    pass
+            else:
+                logger.debug(
+                    "Пропущен CoUninitialize в чужом потоке (init_tid=%s, cur_tid=%s)",
+                    self._com_tid,
+                    threading.get_ident(),
+                )
             self._com_inited = False
+            self._com_tid = None
 
     def _co_create(self, clsid: _GUID, iid: _GUID) -> ctypes.c_void_p:
         out = ctypes.c_void_p()

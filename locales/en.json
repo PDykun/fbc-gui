@@ -484,6 +484,7 @@
     "lbl_page_map": "Page map",
     "desc_page_map": "Synthetic page numbering by character count and Adobe Digital Editions compatibility",
     "lbl_page_map_size": "Chars/page:",
+    "lbl_page_map_adobe_de": "Adobe DE:",
     "lbl_fix_zip": "Legacy ZIP compatibility",
     "desc_fix_zip": "Build EPUB/KEPUB without data descriptors for older CoolReader and FBReader versions",
     "lbl_image_scale": "Illustration scale factor",

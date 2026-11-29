@@ -115,6 +115,19 @@ def _read_zip_entry_text(zf, info, max_bytes=MAX_INPX_ENTRY_BYTES):
     return data.decode("utf-8", errors="replace")
 
 
+def _iter_zip_entry_lines(zf, info, max_bytes=MAX_INPX_ENTRY_BYTES):
+    """Потоково читает строки из записи .inp без загрузки всего файла в память, соблюдая лимит байт."""
+    if info.file_size > max_bytes:
+        raise ValueError(f"INPX entry {info.filename} exceeds size limit ({max_bytes} bytes)")
+    bytes_read = 0
+    with zf.open(info, "r") as raw_fh:
+        for raw_line in raw_fh:
+            bytes_read += len(raw_line)
+            if bytes_read > max_bytes:
+                raise ValueError(f"INPX entry {info.filename} exceeds decompressed size limit")
+            yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
 def _parse_structure_info(zf):
     for info in zf.infolist():
         if info.filename.lower() == "structure.info":
@@ -153,27 +166,43 @@ def _is_within_dir(root_real, candidate_path):
         return False
 
 
-def _find_zip_entry_name(zip_path, file_stem, ext):
-    """Возвращает точное имя записи внутри ZIP-архива (<file>.<ext> или совпадение без учёта регистра)."""
-    target = f"{file_stem}.{ext}" if ext else file_stem
-    target_low = target.lower()
-    stem_low = file_stem.lower()
+def _get_zip_entry_lookup(zip_path, zip_cache=None):
+    """Возвращает кортеж (exact_names_set, base_lower_to_name) для ZIP-архива с опциональным кэшем."""
+    norm_key = os.path.normcase(os.path.abspath(zip_path))
+    if isinstance(zip_cache, dict) and norm_key in zip_cache:
+        return zip_cache[norm_key]
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
             names = zf.namelist()
-            if target in names:
-                return target
-            for name in names:
-                base = os.path.basename(name.replace("\\", "/"))
-                low = base.lower()
-                if low == target_low or (ext and low == f"{stem_low}.{ext.lower()}"):
-                    return name
+        exact = set(names)
+        by_base_low = {}
+        for name in names:
+            low = os.path.basename(name.replace("\\", "/")).lower()
+            by_base_low.setdefault(low, name)
+        lookup = (exact, by_base_low)
     except (OSError, zipfile.BadZipFile) as e:
         logger.debug("Не удалось прочитать ZIP-архив библиотеки %s: %s", zip_path, e)
+        lookup = (set(), {})
+    if isinstance(zip_cache, dict):
+        zip_cache[norm_key] = lookup
+    return lookup
+
+
+def _find_zip_entry_name(zip_path, file_stem, ext, zip_cache=None):
+    """Возвращает точное имя записи внутри ZIP-архива (<file>.<ext> или совпадение без учёта регистра)."""
+    target = f"{file_stem}.{ext}" if ext else file_stem
+    exact, by_base_low = _get_zip_entry_lookup(zip_path, zip_cache=zip_cache)
+    if target in exact:
+        return target
+    hit = by_base_low.get(target.lower())
+    if hit:
+        return hit
+    if ext:
+        return by_base_low.get(f"{file_stem.lower()}.{ext.lower()}")
     return None
 
 
-def resolve_book_source(inpx_path, book_row):
+def resolve_book_source(inpx_path, book_row, zip_cache=None):
     """
     Находит физический путь к книге из записи INPX:
     возвращает dict {'path', 'archive_entry', 'display_name'} или None, если файл/архив не найден.
@@ -215,7 +244,7 @@ def resolve_book_source(inpx_path, book_row):
                 continue
             checked_zips.add(norm)
             if os.path.isfile(cand) and _is_within_dir(root_real, cand):
-                entry = _find_zip_entry_name(cand, file_stem, ext)
+                entry = _find_zip_entry_name(cand, file_stem, ext, zip_cache=zip_cache)
                 if entry:
                     return {
                         "path": cand,
@@ -245,6 +274,20 @@ def resolve_book_source(inpx_path, book_row):
             }
 
     return None
+
+
+def resolve_book_sources(inpx_path, book_rows):
+    """Пакетно находит источники для списка книг INPX, переиспользуя индекс записей ZIP-архивов."""
+    zip_cache = {}
+    resolved = []
+    missing = []
+    for book in (book_rows or []):
+        src = resolve_book_source(inpx_path, book, zip_cache=zip_cache)
+        if src is not None:
+            resolved.append(src)
+        else:
+            missing.append((book.get("title") if isinstance(book, dict) else "") or (book.get("file") if isinstance(book, dict) else "") or "?")
+    return resolved, missing
 
 
 def load_book_preview_details(inpx_path, book_row):
@@ -650,8 +693,9 @@ class InpxLibraryIndex:
                         if progress_callback:
                             progress_callback(inp_pos, max(1, total_inps), info.filename)
 
-                        text = _read_zip_entry_text(zf, info)
-                        for raw_line in text.splitlines():
+                        for line_no, raw_line in enumerate(_iter_zip_entry_lines(zf, info), start=1):
+                            if cancel_event is not None and (line_no & 2047) == 0 and cancel_event.is_set():
+                                raise InterruptedError("INPX indexing cancelled")
                             if not raw_line:
                                 continue
                             parts = raw_line.split("\x04")
@@ -753,6 +797,8 @@ class InpxLibraryIndex:
                             [(k, v[0], v[1]) for k, v in lang_map.items()],
                         )
 
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("INPX indexing cancelled")
                     conn.execute("CREATE INDEX idx_books_series_low ON books(series_low)")
                     conn.execute("CREATE INDEX idx_books_lang_del ON books(deleted, lang)")
                     conn.execute("CREATE INDEX idx_ba_author ON book_authors(author_id, book_id)")
@@ -760,6 +806,8 @@ class InpxLibraryIndex:
                     conn.execute("CREATE INDEX idx_bg_genre ON book_genres(genre, book_id)")
                     conn.execute("CREATE INDEX idx_bg_book ON book_genres(book_id, genre)")
 
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("INPX indexing cancelled")
                     use_fts5 = _has_fts5_support(conn)
                     if use_fts5:
                         conn.execute(

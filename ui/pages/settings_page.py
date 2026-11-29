@@ -398,7 +398,7 @@ def _build_text_transforms_and_toc_rows(win, l_text):
     win.page_map_size_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.page_map_size_edit.textEdited.connect(lambda v: win.on_page_map_size_changed(v))
     pm_layout.addWidget(win.page_map_size_edit)
-    pm_layout.addWidget(QLabel("Adobe DE:"))
+    pm_layout.addWidget(QLabel(tr("settings.lbl_page_map_adobe_de")))
     win.page_map_adobe_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("page_map_adobe_de", "false")),

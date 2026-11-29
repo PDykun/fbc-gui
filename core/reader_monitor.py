@@ -391,7 +391,8 @@ class _MacOsUsbWatcher:
         self._cf = cf
         cf.CFRunLoopGetCurrent.restype = ctypes.c_void_p
         cf.CFRunLoopAddSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
-        cf.CFRunLoopRun.argtypes = []
+        cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
+        cf.CFRunLoopRunInMode.restype = ctypes.c_int32
         cf.CFRunLoopStop.argtypes = [ctypes.c_void_p]
 
         iokit.IONotificationPortCreate.argtypes = [ctypes.c_uint32]
@@ -462,8 +463,9 @@ class _MacOsUsbWatcher:
                 iterators.append(it_out.value)
 
         try:
-            if not self._stop_event.is_set():
-                cf.CFRunLoopRun()
+            # Используем CFRunLoopRunInMode с коротким таймаутом (0% CPU в простое), чтобы исключить гонку CFRunLoopStop до входа в цикл
+            while not self._stop_event.is_set():
+                cf.CFRunLoopRunInMode(mode_sym, 0.5, False)
         finally:
             for it_v in iterators:
                 try:

@@ -259,7 +259,7 @@ def apply_preset_to_settings(app_settings, payload, *, reset_default_tokens=Fals
 
 
 def sync_bundled_presets(bundled_dir, presets_dir):
-    """Копирует отсутствующие встроенные пресеты в пользовательскую папку без перезаписи изменённых."""
+    """Копирует отсутствующие встроенные пресеты и мягко дописывает новые ключи настроек без перезаписи правок пользователя."""
     if not bundled_dir or not presets_dir or not os.path.isdir(bundled_dir):
         return []
     os.makedirs(presets_dir, exist_ok=True)
@@ -269,10 +269,31 @@ def sync_bundled_presets(bundled_dir, presets_dir):
             continue
         src_fp = os.path.join(bundled_dir, fname)
         dst_fp = os.path.join(presets_dir, fname)
-        if os.path.isfile(src_fp) and not os.path.exists(dst_fp):
+        if not os.path.isfile(src_fp):
+            continue
+        if not os.path.exists(dst_fp):
             with open(src_fp, "r", encoding="utf-8") as sf:
                 atomic_write_text(dst_fp, sf.read())
             copied.append(dst_fp)
+            continue
+        # Мягкая миграция: добавляем только отсутствующие новые ключи из эталона, не трогая существующие значения
+        try:
+            with open(src_fp, "r", encoding="utf-8") as sf:
+                src_data = json.load(sf)
+            with open(dst_fp, "r", encoding="utf-8") as df:
+                dst_data = json.load(df)
+            src_settings = src_data.get("settings") if isinstance(src_data, dict) else None
+            dst_settings = dst_data.get("settings") if isinstance(dst_data, dict) else None
+            if isinstance(src_settings, dict) and isinstance(dst_settings, dict):
+                added_missing = False
+                for k, v in src_settings.items():
+                    if k not in dst_settings:
+                        dst_settings[k] = copy.deepcopy(v)
+                        added_missing = True
+                if added_missing:
+                    atomic_write_text(dst_fp, json.dumps(dst_data, ensure_ascii=False, indent=2))
+        except Exception as e:
+            logger.debug("Пропущена мягкая миграция пресета %s: %s", fname, e)
     return copied
 
 

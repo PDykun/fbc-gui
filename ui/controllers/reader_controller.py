@@ -575,8 +575,9 @@ class ReaderController:
         if hasattr(self, "lbl_reader_status"):
             self.lbl_reader_status.setText(tr("reader.status_deleting", count=len(books)))
 
+        deleted_ids: set[str] = set()
+
         def _work():
-            deleted_ids: set[str] = set()
             if reader.kind == "folder":
                 for bk in books:
                     if cancel_ev.is_set():
@@ -597,6 +598,16 @@ class ReaderController:
         worker = BackgroundTaskWorker(_work, parent=self)
         self._reader_op_worker = worker
 
+        def _apply_deleted(ids: set[str], dev_info=None):
+            if ids:
+                self._reader_books = [b for b in self._reader_books if b.entry.object_id not in ids]
+                self._reader_book_match_keys = {b.match_key for b in self._reader_books if b.match_key}
+            if dev_info is not None:
+                self._update_reader_storage_ui(dev_info)
+            if ids or dev_info is not None:
+                self._populate_reader_table(self._reader_books)
+                self._refresh_reader_highlights_everywhere()
+
         def _on_done(res, err, w=worker):
             if getattr(self, "_reader_op_worker", None) is w:
                 self._reader_op_worker = None
@@ -606,18 +617,16 @@ class ReaderController:
                 return
             self._set_reader_busy(False)
             if err is not None:
+                if deleted_ids:
+                    _apply_deleted(deleted_ids)
                 if isinstance(err, MtpCancelledError):
                     if hasattr(self, "lbl_reader_status"):
                         self.lbl_reader_status.setText(tr("reader.status_cancelled"))
                     return
                 show_themed_message(self, tr("common.error"), tr("reader.err_delete", e=err), "error")
                 return
-            deleted_ids, dev_info = res
-            self._reader_books = [b for b in self._reader_books if b.entry.object_id not in deleted_ids]
-            self._reader_book_match_keys = {b.match_key for b in self._reader_books if b.match_key}
-            self._update_reader_storage_ui(dev_info)
-            self._populate_reader_table(self._reader_books)
-            self._refresh_reader_highlights_everywhere()
+            done_ids, dev_info = res
+            _apply_deleted(done_ids, dev_info)
 
         worker.finished_task.connect(_on_done)
         worker.finished.connect(worker.deleteLater)
