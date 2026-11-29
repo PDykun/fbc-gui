@@ -55,6 +55,7 @@ FORMAT_BADGE_STYLES = {
     "EPUB3": ("#65A30D", "#FFFFFF"),
     "FB2": ("#2196F3", "#FFFFFF"),
     "FB2.ZIP": ("#1D6FD1", "#FFFFFF"),
+    "DOCX": ("#2B579A", "#FFFFFF"),
     "PDF": ("#DC2626", "#FFFFFF"),
     "AZW3": ("#D97706", "#FFFFFF"),
     "KFX": ("#D97706", "#FFFFFF"),

@@ -2,7 +2,7 @@
 
 **Русская версия:** [Руководство пользователя (RU)](USER_GUIDE_RU.md) • **Release History:** [docs/README.md](README.md)
 
-**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, and **EPUB / EPUB 3** e-books using the `fb2cng` engine.
+**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **DOCX**, **TXT**, and **Markdown** e-books using the `fb2cng` engine.
 
 ## Table of Contents
 
@@ -35,9 +35,9 @@ Application settings and user assets are stored in the `FBC_GUI` folder inside y
 ## 2. Converter Tab: Queue, Metadata & Covers
 
 ### Adding Books
-- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3) books, or entire folders onto the window.
+- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3) books, `.docx`, `.txt`, `.md` documents, or entire folders onto the window.
 - Click **Add Files** (`Cmd+O` / `Ctrl+O`).
-- Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (`.epub` files are opened inside FBC GUI without registering OS-level `.epub` interception).
+- Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (`.epub`, `.docx`, `.txt`, and `.md` files are opened inside FBC GUI without registering OS-level file associations).
 
 Importing runs in a background thread with lazy on-demand XML loading so large libraries keep RAM usage low.
 
@@ -49,7 +49,7 @@ Importing runs in a background thread with lazy on-demand XML loading so large l
 - **Online Cover & Metadata Lookup:** click **Fetch Online** right below **Restore Original** on the right cover panel (or inside the Edit Book dialog), or right-click a book → **Find Cover & Metadata Online...**. Searches **FantLab**, **LitRes** (ideal for Russian editions), **Open Library** (no key required), optional **Google Books** (using your own API key), and a universal **OPDS** catalog provider. Review the **Current → Found** comparison table, pick fields via checkboxes or presets (**Empty Only**, **All Found**, **Cover Only**), and select a cover from the deduplicated gallery — all backed by Undo/Redo.
 - **Batch editing:** select multiple books → right-click → **Batch Edit...** to update author, series, language, or **Add / Replace / Remove genres** in one step.
 - **Series auto-numbering:** select books in order → right-click → **Auto-number Series** (`1, 2, 3…`). Reorder rows anytime with `Alt+↑` / `Alt+↓`.
-- **Save back to source file (FB2 / ZIP / EPUB):** check the option in the Edit dialog or choose **Save Metadata to Source** from the context menu. FB2/ZIP writes are atomic with minimal-diff FictionBook 2.1 XSD ordering, while `.epub` writes atomically update OPF metadata and cover preserving OCF compliance (`mimetype` first, stored uncompressed).
+- **Save back to source file (FB2 / ZIP / EPUB / DOCX / MD):** check the option in the Edit dialog or choose **Save Metadata to Source File** from the context menu. FB2/ZIP writes are atomic in FictionBook 2.1 XSD order, `.epub` updates OPF and cover (OCF-compliant), `.docx` updates `docProps/core.xml`, and `.md` updates YAML frontmatter.
 - **Source FB2 Organizer (without conversion):** select one or more books → right-click → **Organize / Rename Source FB2...**. Pick a destination folder, layout (**Author / Series / File**, **Author / File**, or **Flat**), and action (**Copy** or **Move**), review the **Before → After** preview table, and click **Run**.
 - **Merge into Omnibus:** select 2 or more books in the desired order → right-click → **Merge into Omnibus (N)...** to combine them into a single valid `.fb2` volume with a unified table of contents, volume list annotation, and isolated internal IDs, footnotes, and images.
 
@@ -151,7 +151,7 @@ In **Settings → Auto-Conversion (Watch Folders) & Tray**:
   - **Online Auto-Lookup (Auto-Enrich)** — *Off*, *Missing cover only*, or *Empty fields & cover*, with selectable match accuracy (**Strict** `0.92`, **Balanced** `0.88`, **Relaxed** `0.80`), provider selection, and per-batch session caching.
   - **Cover Studio Fallback** — automatically generates a typographic cover with the selected template (and optional series color consistency) if no cover was found.
   - **Write repairs and cover back to the source file** — disabled by default so source files remain untouched (all changes apply to a temporary copy).
-- Incoming `.fb2`, `.zip`, and `.epub` files are converted in an isolated background environment (without modifying the main window's active settings or queue), with partial-download protection (`.crdownload`, `.part`, `.tmp`) and multi-layer `EPUB → EPUB` loop protection (ignoring nested custom output directories, tracking generated outputs in `watch_state.json`, and guarding in-place overwrites). Coalesced OS notifications include non-zero preparation counters (e.g., `To Kindle: 3 book(s) ready (Folder) • repaired: 1, enriched: 2, covers created: 1`).
+- Incoming `.fb2`, `.zip`, `.epub`, `.docx`, `.txt`, and `.md` files are converted in an isolated background environment (without modifying the main window's active settings or queue), with partial-download protection (`.crdownload`, `.part`, `.tmp`) and multi-layer `EPUB → EPUB` / `MD → MD` / `TXT → TXT` loop protection (ignoring nested custom output directories, tracking generated outputs in `watch_state.json`, and guarding in-place overwrites). Coalesced OS notifications include non-zero preparation counters (e.g., `To Kindle: 3 book(s) ready (Folder) • repaired: 1, enriched: 2, covers created: 1`).
 - Enable **System tray / Menu Bar icon** for background status, pause/resume, folder shortcuts, and recent history; macOS includes an optional **Hide Dock icon when minimized** toggle, and both macOS and Windows support opt-in **Launch at system login** (disabled by default).
 
 #### Watch Folder JSON Schema (`watch_folders` in `settings.json`)

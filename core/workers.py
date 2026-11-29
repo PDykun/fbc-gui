@@ -552,7 +552,7 @@ class SingleInstanceManager(QObject):
     """Обеспечивает единый экземпляр приложения на Windows/macOS через QLocalServer/QLocalSocket."""
 
     MAX_IPC_PAYLOAD_BYTES = 1024 * 1024
-    _ALLOWED_IPC_EXTENSIONS = (".fb2", ".zip", ".epub", ".ttf", ".otf", ".woff", ".woff2")
+    _ALLOWED_IPC_EXTENSIONS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md", ".ttf", ".otf", ".woff", ".woff2")
     activation_requested = pyqtSignal(list)
 
     @classmethod

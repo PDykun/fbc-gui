@@ -39,6 +39,7 @@ from core.config import (
     migrate_fbc_config_211,
 )
 from core.css_preview import VALID_FONT_EXTENSIONS
+from core.fb2.xml_io import SUPPORTED_BOOK_EXTENSIONS
 from core.fb2_processor import collect_startup_paths
 from core.fbc_manager import resolve_local_fbc
 from core.i18n import LOCALE, get_theme_choices, init_locale, tr
@@ -646,7 +647,7 @@ class MainWindow(
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 p = url.toLocalFile()
-                if p and (os.path.isdir(p) or p.lower().endswith(('.fb2', '.zip', '.epub') + VALID_FONT_EXTENSIONS)):
+                if p and (os.path.isdir(p) or p.lower().endswith(SUPPORTED_BOOK_EXTENSIONS + VALID_FONT_EXTENSIONS)):
                     event.acceptProposedAction()
                     return
 

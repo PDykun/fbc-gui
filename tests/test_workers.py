@@ -239,17 +239,19 @@ class TestWorkers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             fb2_p = os.path.join(td, "book.fb2")
             zip_p = os.path.join(td, "book.zip")
+            docx_p = os.path.join(td, "book.docx")
             ttf_p = os.path.join(td, "font.ttf")
-            txt_p = os.path.join(td, "note.txt")
-            for p in (fb2_p, zip_p, ttf_p, txt_p):
+            img_p = os.path.join(td, "photo.jpg")
+            for p in (fb2_p, zip_p, docx_p, ttf_p, img_p):
                 with open(p, "wb") as fh:
                     fh.write(b"x")
 
             self.assertTrue(SingleInstanceManager._is_allowed_ipc_path(td))
             self.assertTrue(SingleInstanceManager._is_allowed_ipc_path(fb2_p))
             self.assertTrue(SingleInstanceManager._is_allowed_ipc_path(zip_p))
+            self.assertTrue(SingleInstanceManager._is_allowed_ipc_path(docx_p))
             self.assertTrue(SingleInstanceManager._is_allowed_ipc_path(ttf_p))
-            self.assertFalse(SingleInstanceManager._is_allowed_ipc_path(txt_p))
+            self.assertFalse(SingleInstanceManager._is_allowed_ipc_path(img_p))
             self.assertFalse(SingleInstanceManager._is_allowed_ipc_path(fb2_p + "\x00.txt"))
 
     def test_conversion_worker_deepcopies_nested_app_settings(self):

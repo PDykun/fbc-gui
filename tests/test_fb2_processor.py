@@ -67,7 +67,7 @@ class TestFb2Processor(unittest.TestCase):
                 os.path.join(td, "._a.fb2"),
                 os.path.join(td, "__MACOSX", "x.fb2"),
                 os.path.join(td, ".hidden", "h.fb2"),
-                os.path.join(td, "readme.txt"),
+                os.path.join(td, "readme.bin"),
             ):
                 with open(p, "wb") as fh:
                     fh.write(b"x")
@@ -280,10 +280,10 @@ class TestFb2Processor(unittest.TestCase):
     def test_collect_startup_paths_filters_flags_and_handles_file_urls(self):
         with tempfile.TemporaryDirectory() as td:
             fb2 = os.path.join(td, "book.fb2")
-            txt = os.path.join(td, "notes.txt")
+            other = os.path.join(td, "notes.bin")
             with open(fb2, "wb") as fh:
                 fh.write(VALID_FB2)
-            with open(txt, "wb") as fh:
+            with open(other, "wb") as fh:
                 fh.write(b"hi")
 
             argv = [
@@ -292,7 +292,7 @@ class TestFb2Processor(unittest.TestCase):
                 "--debug",
                 fb2,
                 f"file://{fb2}",
-                txt,
+                other,
                 os.path.join(td, "missing.fb2"),
                 td,
             ]

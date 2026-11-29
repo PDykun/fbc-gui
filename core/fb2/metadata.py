@@ -524,7 +524,8 @@ def save_book_changes_to_source(data):
     if not src_path or not os.path.isfile(src_path):
         raise FileNotFoundError(f"Исходный файл не найден: {src_path}")
 
-    if src_path.lower().endswith(".epub"):
+    low_src = src_path.lower()
+    if low_src.endswith(".epub"):
         from core.epub_importer import epub_to_fb2_bytes, save_epub_metadata_to_source
 
         save_epub_metadata_to_source(
@@ -546,6 +547,33 @@ def save_book_changes_to_source(data):
         from core.fb2.diagnostics import refresh_book_warnings
         refresh_book_warnings(data, xml_bytes=refreshed_xml)
         return src_path
+
+    if low_src.endswith(".docx"):
+        from core.doc_importer import docx_to_fb2_bytes, save_docx_metadata_to_source
+
+        save_docx_metadata_to_source(src_path, data["meta"])
+        data["orig_meta"] = copy_meta_dict(data["meta"])
+        refreshed_xml = docx_to_fb2_bytes(src_path)
+        if "xml" in data:
+            data["xml"] = refreshed_xml
+        from core.fb2.diagnostics import refresh_book_warnings
+        refresh_book_warnings(data, xml_bytes=refreshed_xml)
+        return src_path
+
+    if low_src.endswith(".md"):
+        from core.doc_importer import md_to_fb2_bytes, save_md_metadata_to_source
+
+        save_md_metadata_to_source(src_path, data["meta"])
+        data["orig_meta"] = copy_meta_dict(data["meta"])
+        refreshed_xml = md_to_fb2_bytes(src_path)
+        if "xml" in data:
+            data["xml"] = refreshed_xml
+        from core.fb2.diagnostics import refresh_book_warnings
+        refresh_book_warnings(data, xml_bytes=refreshed_xml)
+        return src_path
+
+    if low_src.endswith(".txt"):
+        raise RuntimeError("Формат TXT не поддерживает встроенное сохранение метаданных и обложки.")
 
     xml_bytes = get_book_xml(data)
     if not xml_bytes:

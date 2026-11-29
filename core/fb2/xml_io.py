@@ -67,11 +67,11 @@ def extract_fb2_xml(filepath):
     return None
 
 
-SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub')
+SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub', '.docx', '.txt', '.md')
 
 
 def detect_source_format(filepath, archive_entry=None):
-    """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'EPUB', 'EPUB3', ...)."""
+    """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'EPUB', 'EPUB3', 'DOCX', 'TXT', 'MD', ...)."""
     low = str(filepath or "").lower()
     if low.endswith(".epub"):
         from core.epub_importer import detect_epub_format_badge
@@ -81,6 +81,7 @@ def detect_source_format(filepath, archive_entry=None):
     if low.endswith(".fb2"):
         return "FB2"
     for ext, label in (
+        (".docx", "DOCX"),
         (".pdf", "PDF"),
         (".azw3", "AZW3"),
         (".kfx", "KFX"),
@@ -209,6 +210,22 @@ def iter_fb2_from_file(filepath):
             logger.warning("Не удалось импортировать EPUB %s: %s", filepath, e)
         return
 
+    if low.endswith(('.docx', '.txt', '.md')):
+        from core.doc_importer import docx_to_fb2_bytes, md_to_fb2_bytes, txt_to_fb2_bytes
+
+        try:
+            if low.endswith('.docx'):
+                xml_bytes = docx_to_fb2_bytes(filepath)
+            elif low.endswith('.md'):
+                xml_bytes = md_to_fb2_bytes(filepath)
+            else:
+                xml_bytes = txt_to_fb2_bytes(filepath)
+            if xml_bytes:
+                yield (abs_path, None, base_name, xml_bytes)
+        except Exception as e:
+            logger.warning("Не удалось импортировать документ %s: %s", filepath, e)
+        return
+
     if low.endswith('.zip'):
         try:
             with zipfile.ZipFile(filepath, 'r') as z:
@@ -264,6 +281,15 @@ def load_book_xml(filepath, archive_entry=None):
         if low.endswith('.epub'):
             from core.epub_importer import epub_to_fb2_bytes
             return epub_to_fb2_bytes(filepath)
+        if low.endswith('.docx'):
+            from core.doc_importer import docx_to_fb2_bytes
+            return docx_to_fb2_bytes(filepath)
+        if low.endswith('.md'):
+            from core.doc_importer import md_to_fb2_bytes
+            return md_to_fb2_bytes(filepath)
+        if low.endswith('.txt'):
+            from core.doc_importer import txt_to_fb2_bytes
+            return txt_to_fb2_bytes(filepath)
         if low.endswith('.zip'):
             return extract_fb2_xml(filepath)
         return _read_plain_file_limited(filepath)

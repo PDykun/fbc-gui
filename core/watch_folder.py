@@ -53,7 +53,7 @@ logger = get_logger("watch_folder")
 PRESET_CURRENT_TOKEN = "__current__"
 WATCH_DELIVERY_MODES = ("folder", "email", "device_sync")
 WATCH_POST_ACTIONS = ("move_processed", "keep", "trash")
-WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub")
+WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md")
 WATCH_IGNORED_TEMP_EXTS = (
     ".crdownload",
     ".part",
@@ -251,7 +251,7 @@ def is_file_readable_and_ready(filepath):
             head = fh.read(64)
             if not head:
                 return False
-        if filepath.lower().endswith((".zip", ".epub")):
+        if filepath.lower().endswith((".zip", ".epub", ".docx")):
             if not zipfile.is_zipfile(filepath):
                 return False
             with zipfile.ZipFile(filepath, "r") as zf:

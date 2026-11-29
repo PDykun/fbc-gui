@@ -1,0 +1,255 @@
+"""Unit-тесты импорта DOCX, TXT и Markdown (.md), обратной записи метаданных и безопасности."""
+
+import base64
+import os
+import tempfile
+import unittest
+import zipfile
+import xml.etree.ElementTree as ET
+
+from core.doc_importer import (
+    DocImportError,
+    docx_to_fb2_bytes,
+    md_to_fb2_bytes,
+    txt_to_fb2_bytes,
+)
+from core.fb2_processor import (
+    copy_meta_dict,
+    detect_source_format,
+    iter_fb2_from_file,
+    parse_metadata,
+    repair_book_in_source,
+    save_book_changes_to_source,
+)
+
+_SAMPLE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+def _create_docx(
+    path: str,
+    *,
+    document_xml: str,
+    core_xml: str = "",
+    styles_xml: str = "",
+    footnotes_xml: str = "",
+    rels_xml: str = "",
+    extra_files: dict[str, bytes] | None = None,
+) -> str:
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("word/document.xml", document_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        if core_xml:
+            zf.writestr("docProps/core.xml", core_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        if styles_xml:
+            zf.writestr("word/styles.xml", styles_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        if footnotes_xml:
+            zf.writestr("word/footnotes.xml", footnotes_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        if rels_xml:
+            zf.writestr("word/_rels/document.xml.rels", rels_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        for name, data in (extra_files or {}).items():
+            zf.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED)
+    return path
+
+
+class TestDocImporter(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _make_sample_docx(self, filename: str = "sample.docx") -> str:
+        core_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+  xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>Рукопись романа</dc:title>
+  <dc:creator>Иван Сергеевич Тургенев</dc:creator>
+  <dc:description>Краткая аннотация рукописи.</dc:description>
+  <dc:subject>prose</dc:subject>
+  <dc:language>ru-RU</dc:language>
+</cp:coreProperties>"""
+        styles_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="H1Custom"><w:name w:val="heading 1"/></w:style>
+</w:styles>"""
+        footnotes_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:type="separator" w:id="0"><w:p><w:r><w:t>---</w:t></w:r></w:p></w:footnote>
+  <w:footnote w:id="1"><w:p><w:r><w:t>Примечание автора в сноске.</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"""
+        rels_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/pic.png"/>
+</Relationships>"""
+        doc_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="H1Custom"/></w:pPr><w:r><w:t>Глава 1. Начало</w:t></w:r></w:p>
+    <w:p>
+      <w:r><w:t>Обычный текст </w:t></w:r>
+      <w:r><w:rPr><w:b/></w:rPr><w:t>жирный</w:t></w:r>
+      <w:r><w:rPr><w:i/></w:rPr><w:t> курсив</w:t></w:r>
+      <w:r><w:footnoteReference w:id="1"/></w:r>
+    </w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr></w:pPr><w:r><w:t>Элемент списка</w:t></w:r></w:p>
+    <w:p><w:r><w:drawing><a:blip r:embed="rIdImg1"/></w:drawing></w:r></w:p>
+    <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Ячейка 1</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+  </w:body>
+</w:document>"""
+        return _create_docx(
+            os.path.join(self.tmp.name, filename),
+            document_xml=doc_xml,
+            core_xml=core_xml,
+            styles_xml=styles_xml,
+            footnotes_xml=footnotes_xml,
+            rels_xml=rels_xml,
+            extra_files={"word/media/pic.png": _SAMPLE_PNG},
+        )
+
+    def test_docx_import_metadata_structure_footnotes_images_and_writeback(self):
+        docx_path = self._make_sample_docx()
+        self.assertEqual(detect_source_format(docx_path), "DOCX")
+
+        entries = list(iter_fb2_from_file(docx_path))
+        self.assertEqual(len(entries), 1)
+        fb2_bytes = entries[0][3]
+        meta = parse_metadata(fb2_bytes)
+        self.assertEqual(meta["title"], "Рукопись романа")
+        self.assertEqual(meta["first"], "Иван")
+        self.assertEqual(meta["mid"], "Сергеевич")
+        self.assertEqual(meta["last"], "Тургенев")
+        self.assertEqual(meta["lang"], "ru")
+        self.assertIn("Краткая аннотация", meta["annotation"])
+        self.assertIn("prose", meta["genres"])
+
+        xml_str = fb2_bytes.decode("utf-8")
+        self.assertIn("Глава 1. Начало", xml_str)
+        self.assertIn("<strong>жирный</strong>", xml_str)
+        self.assertIn("<emphasis> курсив</emphasis>", xml_str)
+        self.assertIn("• Элемент списка", xml_str)
+        self.assertIn("Ячейка 1", xml_str)
+        self.assertIn('name="notes"', xml_str)
+        self.assertIn("Примечание автора в сноске.", xml_str)
+        root = ET.fromstring(fb2_bytes)
+        self.assertTrue(any(el.tag.endswith("binary") for el in root.iter()))
+
+        # Обратная запись метаданных в docProps/core.xml
+        orig_meta = copy_meta_dict(meta)
+        meta["title"] = "Отцы и дети"
+        meta["annotation"] = "Обновлённое описание."
+        save_book_changes_to_source({
+            "path": docx_path,
+            "display_name": "sample.docx",
+            "meta": meta,
+            "orig_meta": orig_meta,
+        })
+        meta_after = parse_metadata(docx_to_fb2_bytes(docx_path))
+        self.assertEqual(meta_after["title"], "Отцы и дети")
+        self.assertEqual(meta_after["annotation"], "Обновлённое описание.")
+
+    def test_docx_xxe_rejected(self):
+        xxe_doc = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE document [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>&xxe;</w:t></w:r></w:p></w:body></w:document>"""
+        bad_path = _create_docx(os.path.join(self.tmp.name, "xxe.docx"), document_xml=xxe_doc)
+        with self.assertRaises(DocImportError):
+            docx_to_fb2_bytes(bad_path)
+
+    def test_markdown_import_frontmatter_footnotes_images_and_writeback(self):
+        img_path = os.path.join(self.tmp.name, "fig.png")
+        with open(img_path, "wb") as fh:
+            fh.write(_SAMPLE_PNG)
+
+        md_path = os.path.join(self.tmp.name, "notes.md")
+        md_content = """---
+title: Заметки о Марсе
+author: Рэй Брэдбери
+series: Хроники
+series_index: 2
+lang: ru
+genres: sf
+description: Краткие заметки.
+---
+
+# Глава 1
+
+Текст с **жирным**, *курсивом* и сноской[^1].
+
+> Цитата из дневника
+
+- Пункт 1
+- Пункт 2
+
+![Рис](fig.png)
+![Escape](../outside.png)
+
+| Код | Имя |
+| --- | --- |
+| A1 | Марс |
+
+[^1]: Пояснение к первой сноске.
+"""
+        with open(md_path, "w", encoding="utf-8") as fh:
+            fh.write(md_content)
+
+        self.assertEqual(detect_source_format(md_path), "MD")
+        fb2_bytes = md_to_fb2_bytes(md_path)
+        meta = parse_metadata(fb2_bytes)
+        self.assertEqual(meta["title"], "Заметки о Марсе")
+        self.assertEqual(meta["first"], "Рэй")
+        self.assertEqual(meta["last"], "Брэдбери")
+        self.assertEqual(meta["series"], "Хроники")
+        self.assertEqual(meta["num"], "2")
+        self.assertIn("sf", meta["genres"])
+
+        xml_str = fb2_bytes.decode("utf-8")
+        self.assertIn("Глава 1", xml_str)
+        self.assertIn("<strong>жирным</strong>", xml_str)
+        self.assertIn("<emphasis>курсивом</emphasis>", xml_str)
+        self.assertIn("Цитата из дневника", xml_str)
+        self.assertIn("Пояснение к первой сноске.", xml_str)
+        root = ET.fromstring(fb2_bytes)
+        bins = [el for el in root.iter() if el.tag.endswith("binary")]
+        self.assertEqual(len(bins), 1)  # только fig.png, path-traversal ../outside.png отклонён
+
+        # Обратная запись в YAML frontmatter
+        orig_meta = copy_meta_dict(meta)
+        meta["title"] = "Марсианские хроники"
+        meta["num"] = "3"
+        save_book_changes_to_source({
+            "path": md_path,
+            "display_name": "notes.md",
+            "meta": meta,
+            "orig_meta": orig_meta,
+        })
+        meta_after = parse_metadata(md_to_fb2_bytes(md_path))
+        self.assertEqual(meta_after["title"], "Марсианские хроники")
+        self.assertEqual(meta_after["num"], "3")
+
+    def test_txt_import_cp1251_chapters_and_guards(self):
+        txt_path = os.path.join(self.tmp.name, "Антон Чехов - Вишнёвый сад.txt")
+        txt_body = "Глава 1\n\nПервый абзац текста.\n\nГлава 2\n\nВторой абзац текста.\n"
+        with open(txt_path, "wb") as fh:
+            fh.write(txt_body.encode("windows-1251"))
+
+        self.assertEqual(detect_source_format(txt_path), "TXT")
+        fb2_bytes = txt_to_fb2_bytes(txt_path)
+        meta = parse_metadata(fb2_bytes)
+        self.assertEqual(meta["first"], "Антон")
+        self.assertEqual(meta["last"], "Чехов")
+        self.assertEqual(meta["title"], "Вишнёвый сад")
+        xml_str = fb2_bytes.decode("utf-8")
+        self.assertIn("Глава 1", xml_str)
+        self.assertIn("Глава 2", xml_str)
+        self.assertIn("Первый абзац текста.", xml_str)
+
+        # TXT не поддерживает save-back и repair
+        with self.assertRaises(RuntimeError):
+            save_book_changes_to_source({"path": txt_path, "meta": meta})
+        with self.assertRaises(RuntimeError):
+            repair_book_in_source({"path": txt_path})
+
+
+if __name__ == "__main__":
+    unittest.main()
