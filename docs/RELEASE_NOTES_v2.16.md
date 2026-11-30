@@ -1,4 +1,4 @@
-# FBC GUI v2.16 (build 178)
+# FBC GUI v2.16 (build 179)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -23,8 +23,8 @@
 - *Исправление `.github/workflows/homebrew-tap.yml`: `git add Casks/fbc-gui.rb` перенесён до `git diff --cached --quiet`, чтобы первый коммит нового файла `Casks/fbc-gui.rb` в пустом tap-репозитории не пропускался как «без изменений».*
 - *Окончательное устранение Qt-предупреждений `SegmentedTabBar` (`trackColor` / `trackBorderColor`): Python-обёртка `SegmentedTabBar` удерживается в `_live_instances` до фактического C++ сигнала `destroyed`, исключая откат `metaObject()` к базовому `QTabBar` при отложенном `PolishRequest` / `DeferredDelete`.*
 - *Усиление `.github/workflows/homebrew-tap.yml`: отключено `persist-credentials` у основного checkout, клонирование `PDykun/homebrew-tap` переведено на `actions/checkout@v4` с `HOMEBREW_TAP_TOKEN`, добавлена явная проверка права `permissions.push` через GitHub API перед `git push`.*
-- *Обновлён `github_release.sh`: после успешной пересборки уже опубликованного (не draft) релиза автоматически запускается `gh workflow run homebrew-tap.yml -f tag=<TAG>` для синхронизации SHA-256 в Homebrew Tap.*
-- *Отказ от распространения через WinGet: удалён `.github/workflows/winget.yml` и все упоминания WinGet из документации и тестов (установка на Windows — через официальные установщики GitHub Releases со встроенным SHA-256 автообновлением).*
+- *Обновлён `github_release.sh`: после успешной пересборки уже опубликованного (не draft) релиза автоматически запускаются `homebrew-tap.yml` и `winget.yml` (`-f tag=<TAG>`) для синхронизации Homebrew Tap и WinGet.*
+- *Автоматическая выкладка новых релизов и пересобранных билдов в WinGet: в `installer.iss` и `release.yml` поле `AppVersion` формируется как `<version>.<build>` (`MyAppFullVersion`, без изменения имени файла установщика), добавлен workflow `.github/workflows/winget.yml` (`release: published` + `workflow_dispatch`), читающий `<version>.<build>` из `version.json` и отправляющий обновление `PDykun.FBCGUI` через `wingetcreate`, обновлены тесты и документация.*
 - *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширены `tests/test_watch_folder.py`, `tests/test_controllers.py` и `tests/test_updater.py`. Пройдены `ruff check` (0 ошибок) и **313 unit-тестов**.*
 
 ---
@@ -52,6 +52,6 @@
 - *Fixed `.github/workflows/homebrew-tap.yml`: staged `Casks/fbc-gui.rb` before `git diff --cached --quiet` so initial creation of an untracked cask file in a fresh tap repository is not skipped as unchanged.*
 - *Eliminated remaining `SegmentedTabBar` Qt property warnings (`trackColor` / `trackBorderColor`): keep the Python `SegmentedTabBar` wrapper alive until C++ `destroyed` fires so deferred `PolishRequest` / `DeferredDelete` never falls back to bare `QTabBar`.*
 - *Hardened `.github/workflows/homebrew-tap.yml`: disabled `persist-credentials` on the main repo checkout, switched `PDykun/homebrew-tap` checkout to `actions/checkout@v4` with `HOMEBREW_TAP_TOKEN`, and added an explicit GitHub API `permissions.push` check before pushing.*
-- *Updated `github_release.sh`: automatically triggers `gh workflow run homebrew-tap.yml -f tag=<TAG>` after rebuilding an already-published (non-draft) release so Homebrew Tap SHA-256 hashes stay in sync.*
-- *Dropped WinGet distribution: removed `.github/workflows/winget.yml` and WinGet references from documentation and tests (Windows users install via GitHub Releases installers with built-in SHA-256 auto-updates).*
+- *Updated `github_release.sh`: automatically triggers both `homebrew-tap.yml` and `winget.yml` (`-f tag=<TAG>`) after rebuilding an already-published (non-draft) release so Homebrew Tap and WinGet stay in sync.*
+- *Automated WinGet publishing for both new releases and rebuilt builds: `installer.iss` and `release.yml` now set `AppVersion` to `<version>.<build>` (`MyAppFullVersion`, keeping the installer filename unchanged), added `.github/workflows/winget.yml` (`release: published` + `workflow_dispatch`) reading `<version>.<build>` from `version.json` to submit `PDykun.FBCGUI` via `wingetcreate`, and updated tests and docs.*
 - *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py`, `tests/test_controllers.py`, and `tests/test_updater.py`. Verified with `ruff check` (0 errors) and **313 unit tests**.*

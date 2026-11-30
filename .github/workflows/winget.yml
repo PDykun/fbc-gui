@@ -1,0 +1,76 @@
+name: Publish WinGet Manifest
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.16; empty = latest published release)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update-winget:
+    name: Update microsoft/winget-pkgs (PDykun.FBCGUI)
+    runs-on: windows-latest
+    steps:
+      - name: Resolve release tag and full build version
+        id: meta
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $env:INPUT_TAG.Trim()
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:EVENT_TAG)) {
+            $env:EVENT_TAG.Trim()
+          } else {
+            (gh release view --repo $env:REPO --json tagName -q '.tagName').Trim()
+          }
+          if (-not $tag) { throw "Release tag is empty" }
+
+          $ver = $tag.TrimStart("v", "V")
+          $wingetVer = $ver
+          gh release download $tag --repo $env:REPO --pattern "version.json" --clobber
+          if (Test-Path "version.json") {
+            $manifest = Get-Content "version.json" -Raw -Encoding utf8 | ConvertFrom-Json
+            if ($manifest.version) { $ver = [string]$manifest.version }
+            if ($manifest.build) { $wingetVer = "$ver.$($manifest.build)" }
+          }
+
+          Write-Host "Resolved release tag=$tag, version=$ver, winget_version=$wingetVer"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "winget_version=$wingetVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Check WINGET_TOKEN secret
+        id: check_secret
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_TOKEN)) {
+            Write-Host "::notice::WINGET_TOKEN secret is not configured. Skipping automatic WinGet PR submission."
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Submit WinGet manifest update
+        if: steps.check_secret.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: PDykun.FBCGUI
+          version: ${{ steps.meta.outputs.winget_version }}
+          release-tag: ${{ steps.meta.outputs.tag }}
+          installers-regex: '\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

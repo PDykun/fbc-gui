@@ -40,7 +40,7 @@
 
 ---
 
-**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, third-party sync utilities, or heavy library managers, FBC GUI brings together **built-in zero-dependency multi-format importers (`FB2`, `FB2.ZIP`, `EPUB 2/3`, `MOBI/PRC/AZW/AZW3`, `DOCX`, `Markdown`, `TXT`) with DRM detection, color-coded format badges & atomic metadata write-back**, an **opt-in local INPX Library browser (freeLib-style, 700k+ books with instant SQLite FTS5 search & one-click Send to Reader)**, a **dynamic Reader tab & built-in native MTP/USB delivery (Windows WPD COM & macOS `libmtp` with zero external sync binaries and `'On reader'` highlighting)**, a **visual typography editor with base font size (`8pt–24pt`), display-aware E Ink color palettes & two-page book-spread preview**, **E Ink image optimization**, **Cover Studio**, **multi-folder Watch Folder automation with System Tray / macOS Menu Bar**, **batch metadata, online lookup & FB2 Omnibus merging with full Undo/Redo**, **drag-and-drop filename & title template builders**, **8 one-click e-reader presets**, **Homebrew Cask packaging**, and **SHA-256 verified in-app updates** — all in a single clean interface.
+**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, third-party sync utilities, or heavy library managers, FBC GUI brings together **built-in zero-dependency multi-format importers (`FB2`, `FB2.ZIP`, `EPUB 2/3`, `MOBI/PRC/AZW/AZW3`, `DOCX`, `Markdown`, `TXT`) with DRM detection, color-coded format badges & atomic metadata write-back**, an **opt-in local INPX Library browser (freeLib-style, 700k+ books with instant SQLite FTS5 search & one-click Send to Reader)**, a **dynamic Reader tab & built-in native MTP/USB delivery (Windows WPD COM & macOS `libmtp` with zero external sync binaries and `'On reader'` highlighting)**, a **visual typography editor with base font size (`8pt–24pt`), display-aware E Ink color palettes & two-page book-spread preview**, **E Ink image optimization**, **Cover Studio**, **multi-folder Watch Folder automation with System Tray / macOS Menu Bar**, **batch metadata, online lookup & FB2 Omnibus merging with full Undo/Redo**, **drag-and-drop filename & title template builders**, **8 one-click e-reader presets**, **Homebrew Cask & WinGet packaging**, and **SHA-256 verified in-app updates** — all in a single clean interface.
 
 > [!TIP]
 > **Official project website, screenshots & full visual guide (EN / RU):** **[https://pashka.eu/fbc_gui/](https://pashka.eu/fbc_gui/)**
@@ -114,7 +114,7 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 | **Device profiles + shareable Settings+CSS+Cover presets** (`.fbcpreset.json`) | ✅ 8 built-in + custom | ⚠️ Export profiles | ❌ None | ⚠️ Separate profiles | ❌ Manual YAML | ❌ None |
 | **Multi-folder Watch Folder mode + System Tray / macOS Menu Bar** | ✅ Multi-folder, multi-format, loop-safe | ❌ None | ❌ None | ⚠️ Single auto-add folder into DB | ❌ External scripts | ❌ None |
 | **Built-in native USB/MTP delivery, Dynamic Reader tab, `'On reader'` badges & SMTP** | ✅ Native WPD/`libmtp` (no external sync tool) + Reader tab + 20 MB SMTP | ⚠️ Folder export + email | ⚠️ Folder export | ✅ USB/MTP + SMTP | ❌ External tools | ❌ None |
-| **Package managers & SHA-256 in-app auto-updates** | ✅ Homebrew Cask & SHA-256 updater | ⚠️ Manual downloads | ⚠️ Manual downloads | ✅ Homebrew/WinGet | ✅ Manual / Go | ✅ Homebrew/WinGet (Sigil) |
+| **Package managers & SHA-256 in-app auto-updates** | ✅ Homebrew Cask, WinGet & SHA-256 updater | ⚠️ Manual downloads | ⚠️ Manual downloads | ✅ Homebrew/WinGet | ✅ Manual / Go | ✅ Homebrew/WinGet (Sigil) |
 | **100% local & private** (no forced library copy, no cloud uploads) | ✅ Local files (optional cache) | ✅ Local files | ✅ Local files | ⚠️ Own DB copy | ✅ Local files | ✅ Local files |
 
 ---
@@ -317,11 +317,15 @@ Native prebuilt installers for all **4 supported platforms** are built automatic
 - 📦 **Direct Installer Downloads:** **[GitHub Releases](https://github.com/PDykun/fbc-gui/releases)**
 - 🔄 **In-App Updates:** once installed, FBC GUI checks GitHub Releases automatically (or via **Help → Check for Updates...**), verifies the **SHA-256** checksum, and installs the matching build for your OS and architecture.
 
-### Package Manager (Homebrew Cask)
+### Package Managers (Homebrew & WinGet)
 - **macOS (Homebrew Cask — automatically installs `libmtp` for MTP readers):**
   ```bash
   brew tap pdykun/tap
   brew install --cask pdykun/tap/fbc-gui
+  ```
+- **Windows (WinGet — x64 & ARM64):**
+  ```powershell
+  winget install PDykun.FBCGUI
   ```
 
 > [!NOTE]
