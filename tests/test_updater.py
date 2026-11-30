@@ -549,6 +549,7 @@ class TestUpdater(unittest.TestCase):
             brew_src = fh.read()
         self.assertIn('arch arm: "arm64", intel: "x64"', brew_src)
         self.assertIn('depends_on formula: "libmtp"', brew_src)
+        self.assertIn("git diff --cached --quiet", brew_src)
 
 
 if __name__ == "__main__":
