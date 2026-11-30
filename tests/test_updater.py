@@ -527,7 +527,7 @@ class TestUpdater(unittest.TestCase):
                 "https://other.example/asset/pkg",
             )
 
-    def test_winget_installer_and_package_manager_workflows(self):
+    def test_silent_installer_and_homebrew_tap_workflow(self):
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(repo_root, ".github", "workflows", "release.yml"), encoding="utf-8") as fh:
             release_src = fh.read()
@@ -540,10 +540,6 @@ class TestUpdater(unittest.TestCase):
                 iss_src = fh.read()
             self.assertIn("Check: ShouldAutoLaunchSilent", iss_src)
             self.assertIn("AUTORESTART", iss_src)
-
-        with open(os.path.join(repo_root, ".github", "workflows", "winget.yml"), encoding="utf-8") as fh:
-            winget_src = fh.read()
-        self.assertIn("PDykun.FBCGUI", winget_src)
 
         with open(os.path.join(repo_root, ".github", "workflows", "homebrew-tap.yml"), encoding="utf-8") as fh:
             brew_src = fh.read()
