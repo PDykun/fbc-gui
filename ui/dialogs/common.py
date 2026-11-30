@@ -291,6 +291,8 @@ def _format_bytes_human(num_bytes):
 class SegmentedTabBar(QTabBar):
     """QTabBar с векторной скруглённой капсулой-треком (цвета задаются через QSS)."""
 
+    _live_instances: set = set()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("SegmentedTabBar")
@@ -300,6 +302,11 @@ class SegmentedTabBar(QTabBar):
         self.setExpanding(False)
         self.setUsesScrollButtons(False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Удерживаем Python-обёртку до фактического C++ ~QObject (destroyed), чтобы
+        # при отложенном QEvent::PolishRequest / DeferredDelete Qt не видел базовый QTabBar
+        # без @pyqtProperty trackColor / trackBorderColor.
+        SegmentedTabBar._live_instances.add(self)
+        self.destroyed.connect(lambda _obj=None, inst=self: SegmentedTabBar._live_instances.discard(inst))
 
     @pyqtProperty(QColor)
     def trackColor(self):

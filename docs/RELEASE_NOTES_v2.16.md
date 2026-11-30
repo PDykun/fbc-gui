@@ -1,4 +1,4 @@
-# FBC GUI v2.16 (build 174)
+# FBC GUI v2.16 (build 175)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -21,6 +21,7 @@
 - *Подготовка пакетных менеджеров (WinGet и Homebrew Cask): в `installer.iss` (и резервном шаблоне `release.yml`) тихий автозапуск ограничен флагом `/AUTORESTART=1` (передаётся только из `core/updater.py`), добавлены workflow `.github/workflows/winget.yml` и `.github/workflows/homebrew-tap.yml` (`arm64`/`x64` + `depends_on formula: "libmtp"`), обновлены инструкции установки в `README.md`, `docs/USER_GUIDE_RU.md` и `docs/USER_GUIDE_EN.md`.*
 - *Исправление CI-теста `test_winget_installer_and_package_manager_workflows` (`tests/test_updater.py`): проверка Inno Setup (`ShouldAutoLaunchSilent`, `AUTORESTART`) теперь выполняется по отслеживаемому `.github/workflows/release.yml`, а локальный `installer.iss` (игнорируемый `.gitignore`) проверяется только при наличии.*
 - *Исправление `.github/workflows/homebrew-tap.yml`: `git add Casks/fbc-gui.rb` перенесён до `git diff --cached --quiet`, чтобы первый коммит нового файла `Casks/fbc-gui.rb` в пустом tap-репозитории не пропускался как «без изменений».*
+- *Окончательное устранение Qt-предупреждений `SegmentedTabBar` (`trackColor` / `trackBorderColor`): Python-обёртка `SegmentedTabBar` удерживается в `_live_instances` до фактического C++ сигнала `destroyed`, исключая откат `metaObject()` к базовому `QTabBar` при отложенном `PolishRequest` / `DeferredDelete`.*
 - *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширены `tests/test_watch_folder.py`, `tests/test_controllers.py` и `tests/test_updater.py`. Пройдены `ruff check` (0 ошибок) и **313 unit-тестов**.*
 
 ---
@@ -46,4 +47,5 @@
 - *Package manager distribution (WinGet & Homebrew Cask): gated silent post-install relaunch in `installer.iss` (and `release.yml` fallback) behind `/AUTORESTART=1` (passed only by `core/updater.py`), added `.github/workflows/winget.yml` and `.github/workflows/homebrew-tap.yml` (`arm64`/`x64` + `depends_on formula: "libmtp"`), and updated installation guides in `README.md`, `docs/USER_GUIDE_RU.md`, and `docs/USER_GUIDE_EN.md`.*
 - *Fixed CI test `test_winget_installer_and_package_manager_workflows` (`tests/test_updater.py`) to always assert Inno Setup `/AUTORESTART` gating in tracked `.github/workflows/release.yml` and only inspect gitignored `installer.iss` when present locally.*
 - *Fixed `.github/workflows/homebrew-tap.yml`: staged `Casks/fbc-gui.rb` before `git diff --cached --quiet` so initial creation of an untracked cask file in a fresh tap repository is not skipped as unchanged.*
+- *Eliminated remaining `SegmentedTabBar` Qt property warnings (`trackColor` / `trackBorderColor`): keep the Python `SegmentedTabBar` wrapper alive until C++ `destroyed` fires so deferred `PolishRequest` / `DeferredDelete` never falls back to bare `QTabBar`.*
 - *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py`, `tests/test_controllers.py`, and `tests/test_updater.py`. Verified with `ruff check` (0 errors) and **313 unit tests**.*
