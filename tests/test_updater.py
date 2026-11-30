@@ -529,10 +529,17 @@ class TestUpdater(unittest.TestCase):
 
     def test_winget_installer_and_package_manager_workflows(self):
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        with open(os.path.join(repo_root, "installer.iss"), encoding="utf-8") as fh:
-            iss_src = fh.read()
-        self.assertIn("Check: ShouldAutoLaunchSilent", iss_src)
-        self.assertIn("AUTORESTART", iss_src)
+        with open(os.path.join(repo_root, ".github", "workflows", "release.yml"), encoding="utf-8") as fh:
+            release_src = fh.read()
+        self.assertIn("Check: ShouldAutoLaunchSilent", release_src)
+        self.assertIn("AUTORESTART", release_src)
+
+        iss_path = os.path.join(repo_root, "installer.iss")
+        if os.path.isfile(iss_path):
+            with open(iss_path, encoding="utf-8") as fh:
+                iss_src = fh.read()
+            self.assertIn("Check: ShouldAutoLaunchSilent", iss_src)
+            self.assertIn("AUTORESTART", iss_src)
 
         with open(os.path.join(repo_root, ".github", "workflows", "winget.yml"), encoding="utf-8") as fh:
             winget_src = fh.read()
