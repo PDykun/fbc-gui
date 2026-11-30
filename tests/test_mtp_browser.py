@@ -429,7 +429,17 @@ class TestMtpBrowser(unittest.TestCase):
             monitor.handle_windows_native_event(b"windows_generic_MSG", ctypes.addressof(msg_other_id))
             monitor.handle_windows_native_event(b"xcb_generic_event_t", ctypes.addressof(msg))
             self.assertEqual(len(triggered), 3)
+            self.assertFalse(monitor.handle_windows_native_event(b"windows_generic_MSG", 0))
+            monitor.start(initial_scan=False)
+            self.assertIsNotNone(monitor._win_poll_timer)
+            self.assertTrue(monitor._win_poll_timer.isActive())
         monitor.stop()
+        self.assertFalse(monitor._win_poll_timer.isActive())
+
+        import fbc_gui
+
+        # MainWindow не должен переопределять QMainWindow.nativeEvent (избегает 0xC000041D в QtCore.pyd на Windows ARM64)
+        self.assertNotIn("nativeEvent", fbc_gui.MainWindow.__dict__)
         app.processEvents()
 
     def test_reader_highlight_matches_transliterated_filenames_when_enabled(self):

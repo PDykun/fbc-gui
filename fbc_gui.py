@@ -164,7 +164,7 @@ def _read_startup_debug_flag(settings_path):
     if not settings_path or not os.path.isfile(settings_path):
         return False
     try:
-        with open(settings_path, encoding="utf-8") as f:
+        with open(settings_path, encoding="utf-8-sig") as f:
             data = json.load(f)
         if isinstance(data, dict):
             return str(data.get("debug_logging", "false")).strip().lower() == "true"
@@ -470,12 +470,6 @@ class MainWindow(
         if getattr(self, "_applying_theme", False):
             return
         self.apply_theme(self.app_settings.get("theme", "Modern"), save=False)
-
-    def nativeEvent(self, eventType, message):
-        monitor = getattr(self, "_reader_monitor", None)
-        if monitor is not None:
-            monitor.handle_windows_native_event(eventType, message)
-        return super().nativeEvent(eventType, message)
 
     def changeEvent(self, event):
         super().changeEvent(event)

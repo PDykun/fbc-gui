@@ -674,7 +674,7 @@ def save_app_settings(settings_path, app_settings):
 def load_app_settings(settings_path, app_settings):
     if os.path.exists(settings_path):
         try:
-            with open(settings_path, encoding="utf-8") as f:
+            with open(settings_path, encoding="utf-8-sig") as f:
                 data = json.load(f)
             if isinstance(data, dict):
                 app_settings.update(data)

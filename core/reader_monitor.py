@@ -501,6 +501,7 @@ class ReaderDeviceMonitor(QObject):
         self._stopped = False
         self._mac_usb_watcher: _MacOsUsbWatcher | None = None
         self._vol_watcher: QFileSystemWatcher | None = None
+        self._win_poll_timer: QTimer | None = None
 
         self._debounce_timer = QTimer(self)
         self._debounce_timer.setSingleShot(True)
@@ -523,6 +524,13 @@ class ReaderDeviceMonitor(QObject):
             if self._mac_usb_watcher is None:
                 self._mac_usb_watcher = _MacOsUsbWatcher(self._on_external_usb_event)
                 self._mac_usb_watcher.start()
+        elif sys.platform == "win32":
+            if self._win_poll_timer is None:
+                self._win_poll_timer = QTimer(self)
+                self._win_poll_timer.setInterval(5000)
+                self._win_poll_timer.timeout.connect(self.refresh_now)
+            if not self._win_poll_timer.isActive():
+                self._win_poll_timer.start()
         if initial_scan:
             self.refresh_now()
 
@@ -530,6 +538,8 @@ class ReaderDeviceMonitor(QObject):
         self._stopped = True
         if self._debounce_timer.isActive():
             self._debounce_timer.stop()
+        if self._win_poll_timer is not None and self._win_poll_timer.isActive():
+            self._win_poll_timer.stop()
         if self._mac_usb_watcher is not None:
             self._mac_usb_watcher.stop()
             self._mac_usb_watcher = None
@@ -569,7 +579,10 @@ class ReaderDeviceMonitor(QObject):
                     ("lParam", ctypes.c_ssize_t),
                 ]
 
-            msg = ctypes.cast(int(message), ctypes.POINTER(_MSG)).contents
+            addr = int(message) if message is not None else 0
+            if not addr:
+                return False
+            msg = ctypes.cast(addr, ctypes.POINTER(_MSG)).contents
             if msg.message == WM_DEVICECHANGE and msg.wParam in (
                 DBT_DEVICEARRIVAL,
                 DBT_DEVICEREMOVECOMPLETE,
