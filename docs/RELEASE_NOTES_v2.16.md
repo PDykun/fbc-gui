@@ -1,4 +1,4 @@
-# FBC GUI v2.16 (build 175)
+# FBC GUI v2.16 (build 176)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -22,6 +22,7 @@
 - *Исправление CI-теста `test_winget_installer_and_package_manager_workflows` (`tests/test_updater.py`): проверка Inno Setup (`ShouldAutoLaunchSilent`, `AUTORESTART`) теперь выполняется по отслеживаемому `.github/workflows/release.yml`, а локальный `installer.iss` (игнорируемый `.gitignore`) проверяется только при наличии.*
 - *Исправление `.github/workflows/homebrew-tap.yml`: `git add Casks/fbc-gui.rb` перенесён до `git diff --cached --quiet`, чтобы первый коммит нового файла `Casks/fbc-gui.rb` в пустом tap-репозитории не пропускался как «без изменений».*
 - *Окончательное устранение Qt-предупреждений `SegmentedTabBar` (`trackColor` / `trackBorderColor`): Python-обёртка `SegmentedTabBar` удерживается в `_live_instances` до фактического C++ сигнала `destroyed`, исключая откат `metaObject()` к базовому `QTabBar` при отложенном `PolishRequest` / `DeferredDelete`.*
+- *Усиление `.github/workflows/homebrew-tap.yml`: отключено `persist-credentials` у основного checkout, клонирование `PDykun/homebrew-tap` переведено на `actions/checkout@v4` с `HOMEBREW_TAP_TOKEN`, добавлена явная проверка права `permissions.push` через GitHub API перед `git push`.*
 - *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширены `tests/test_watch_folder.py`, `tests/test_controllers.py` и `tests/test_updater.py`. Пройдены `ruff check` (0 ошибок) и **313 unit-тестов**.*
 
 ---
@@ -48,4 +49,5 @@
 - *Fixed CI test `test_winget_installer_and_package_manager_workflows` (`tests/test_updater.py`) to always assert Inno Setup `/AUTORESTART` gating in tracked `.github/workflows/release.yml` and only inspect gitignored `installer.iss` when present locally.*
 - *Fixed `.github/workflows/homebrew-tap.yml`: staged `Casks/fbc-gui.rb` before `git diff --cached --quiet` so initial creation of an untracked cask file in a fresh tap repository is not skipped as unchanged.*
 - *Eliminated remaining `SegmentedTabBar` Qt property warnings (`trackColor` / `trackBorderColor`): keep the Python `SegmentedTabBar` wrapper alive until C++ `destroyed` fires so deferred `PolishRequest` / `DeferredDelete` never falls back to bare `QTabBar`.*
+- *Hardened `.github/workflows/homebrew-tap.yml`: disabled `persist-credentials` on the main repo checkout, switched `PDykun/homebrew-tap` checkout to `actions/checkout@v4` with `HOMEBREW_TAP_TOKEN`, and added an explicit GitHub API `permissions.push` check before pushing.*
 - *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py`, `tests/test_controllers.py`, and `tests/test_updater.py`. Verified with `ruff check` (0 errors) and **313 unit tests**.*
