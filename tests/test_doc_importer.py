@@ -318,5 +318,24 @@ nested:
         self.assertIn("Вторая строка:", meta_after["annotation"])
 
 
+    def test_markdown_total_embedded_images_limit(self):
+        from unittest.mock import patch
+
+        for idx in range(3):
+            with open(os.path.join(self.tmp.name, f"pic{idx}.png"), "wb") as fh:
+                fh.write(_SAMPLE_PNG)
+
+        md_path = os.path.join(self.tmp.name, "many_imgs.md")
+        with open(md_path, "w", encoding="utf-8") as fh:
+            fh.write("# Книга\n\n![1](pic0.png)\n\n![2](pic1.png)\n\n![3](pic2.png)\n")
+
+        limit_two = len(_SAMPLE_PNG) * 2 + 5
+        with patch("core.doc_importer._MAX_MD_TOTAL_IMAGES_BYTES", limit_two):
+            fb2_bytes = md_to_fb2_bytes(md_path)
+        root = ET.fromstring(fb2_bytes)
+        bins = [el for el in root.iter() if el.tag.endswith("binary")]
+        self.assertEqual(len(bins), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

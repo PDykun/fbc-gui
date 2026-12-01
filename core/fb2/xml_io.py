@@ -333,33 +333,77 @@ def get_book_xml(data):
 
 
 def _decode_fb2_text(xml_bytes):
-    """Декодирует байты FB2 с учётом BOM, объявленной кодировки и фоллбэков (UTF-8 / Windows-1251 / KOI8-R)."""
+    """Декодирует байты FB2 с учётом BOM (включая UTF-16/UTF-32), объявленной кодировки и фоллбэков."""
     if isinstance(xml_bytes, str):
         text = xml_bytes
     else:
-        raw = xml_bytes.lstrip(b'\xef\xbb\xbf\r\n\t ')
-        first_lt = raw.find(b'<')
-        if first_lt > 0:
-            raw = raw[first_lt:]
-        encodings = []
-        m_enc = _XML_ENCODING_RE.search(raw[:256])
-        if m_enc:
-            try:
-                encodings.append(m_enc.group(1).decode('ascii', errors='ignore').strip())
-            except Exception as e:
-                logger.debug("Не удалось извлечь объявленную кодировку XML: %s", e)
-        for enc in ('utf-8', 'windows-1251', 'koi8-r', 'latin1'):
-            if enc not in [e.lower() for e in encodings]:
-                encodings.append(enc)
+        raw = bytes(xml_bytes)
         text = None
-        for enc in encodings:
-            try:
-                text = raw.decode(enc)
-                break
-            except (LookupError, UnicodeDecodeError):
-                continue
-        if text is None:
-            text = raw.decode('utf-8', errors='replace')
+
+        # 1. Сначала определяем UTF-32/UTF-16 BOM и BOM-less UTF-16 ДО поиска ASCII b'<',
+        # иначе raw.find(b'<') срежет BOM или нарушит 2-байтовое выравнивание UTF-16BE.
+        if raw.startswith((b'\xff\xfe\x00\x00', b'\x00\x00\xfe\xff')):
+            text = raw.decode('utf-32', errors='replace')
+        elif raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+            text = raw.decode('utf-16', errors='replace')
+        else:
+            head = raw[:256]
+            utf16_bom_idx = -1
+            for bom in (b'\xff\xfe', b'\xfe\xff'):
+                pos = head.find(bom)
+                if pos != -1 and (utf16_bom_idx == -1 or pos < utf16_bom_idx):
+                    utf16_bom_idx = pos
+            if utf16_bom_idx != -1:
+                ascii_xml_pos = head.find(b'<?xml')
+                if ascii_xml_pos == -1 or utf16_bom_idx < ascii_xml_pos:
+                    try:
+                        cand = raw[utf16_bom_idx:].decode('utf-16')
+                        if '<' in cand:
+                            text = cand
+                    except UnicodeDecodeError:
+                        pass
+            if text is None:
+                for marker, enc in (
+                    (b'<\x00?\x00x\x00m\x00l\x00', 'utf-16-le'),
+                    (b'<\x00F\x00i\x00c\x00t\x00i\x00o\x00n\x00B\x00o\x00o\x00k\x00', 'utf-16-le'),
+                    (b'\x00<\x00?\x00x\x00m\x00l', 'utf-16-be'),
+                    (b'\x00<\x00F\x00i\x00c\x00t\x00i\x00o\x00n\x00B\x00o\x00o\x00k', 'utf-16-be'),
+                ):
+                    pos = head.find(marker)
+                    if pos != -1:
+                        try:
+                            text = raw[pos:].decode(enc)
+                            break
+                        except UnicodeDecodeError:
+                            pass
+
+        if text is not None:
+            first_lt_str = text.find('<')
+            if first_lt_str > 0:
+                text = text[first_lt_str:]
+        else:
+            raw = raw.lstrip(b'\xef\xbb\xbf\r\n\t ')
+            first_lt = raw.find(b'<')
+            if first_lt > 0:
+                raw = raw[first_lt:]
+            encodings = []
+            m_enc = _XML_ENCODING_RE.search(raw[:256])
+            if m_enc:
+                try:
+                    encodings.append(m_enc.group(1).decode('ascii', errors='ignore').strip())
+                except Exception as e:
+                    logger.debug("Не удалось извлечь объявленную кодировку XML: %s", e)
+            for enc in ('utf-8', 'utf-16', 'windows-1251', 'koi8-r', 'latin1'):
+                if enc not in [e.lower() for e in encodings]:
+                    encodings.append(enc)
+            for enc in encodings:
+                try:
+                    text = raw.decode(enc)
+                    break
+                except (LookupError, UnicodeDecodeError):
+                    continue
+            if text is None:
+                text = raw.decode('utf-8', errors='replace')
     return _XML_ILLEGAL_CHARS_RE.sub('', text)
 
 

@@ -200,33 +200,81 @@ class TestEpubImporter(unittest.TestCase):
         self.assertIn("Часть 1. Арракис", fb2_bytes.decode("utf-8"))
 
     def test_drm_rejected_but_font_obfuscation_allowed(self):
+        base_opf = (
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Font OK</dc:title></metadata>'
+            '<manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+            '<spine><itemref idref="c1"/></spine></package>'
+        )
+        base_files = {"OEBPS/c1.xhtml": '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Текст</p></body></html>'}
+
         # 1. Зашифрованный XHTML -> EpubDrmError
         enc_drm = """<?xml version="1.0" encoding="UTF-8"?>
 <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <EncryptedData><CipherData><CipherReference URI="OEBPS/ch1.xhtml"/></CipherData></EncryptedData>
+  <EncryptedData>
+    <EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+    <CipherData><CipherReference URI="OEBPS/ch1.xhtml"/></CipherData>
+  </EncryptedData>
 </encryption>"""
         drm_path = _create_epub(
             os.path.join(self.tmp.name, "drm.epub"),
-            opf_xml='<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>DRM</dc:title></metadata><manifest/><spine/></package>',
-            files={},
+            opf_xml=base_opf,
+            files=base_files,
             extra_meta_inf={"encryption.xml": enc_drm},
         )
         with self.assertRaises(EpubDrmError):
             epub_to_fb2_bytes(drm_path)
 
-        # 2. Обфускация шрифта .otf -> разрешено
-        enc_font = """<?xml version="1.0" encoding="UTF-8"?>
+        # 2. Обфускация шрифта по стандарту IDPF и Adobe -> разрешено
+        for idx, alg in enumerate((
+            "http://www.idpf.org/2008/embedding",
+            "http://ns.adobe.com/pdf/enc#RC",
+        )):
+            enc_font = f"""<?xml version="1.0" encoding="UTF-8"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <EncryptedData>
+    <EncryptionMethod Algorithm="{alg}"/>
+    <CipherData><CipherReference URI="OEBPS/fonts/MyFont.otf"/></CipherData>
+  </EncryptedData>
+</encryption>"""
+            font_path = _create_epub(
+                os.path.join(self.tmp.name, f"font_ok_{idx}.epub"),
+                opf_xml=base_opf,
+                files=base_files,
+                extra_meta_inf={"encryption.xml": enc_font},
+            )
+            fb2 = epub_to_fb2_bytes(font_path)
+            self.assertEqual(parse_metadata(fb2)["title"], "Font OK")
+
+        # 3. Шрифт без EncryptionMethod или с нестандартным Algorithm -> EpubDrmError
+        enc_font_no_alg = """<?xml version="1.0" encoding="UTF-8"?>
 <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <EncryptedData><CipherData><CipherReference URI="OEBPS/fonts/MyFont.otf"/></CipherData></EncryptedData>
 </encryption>"""
-        font_path = _create_epub(
-            os.path.join(self.tmp.name, "font_ok.epub"),
-            opf_xml='<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Font OK</dc:title></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>',
-            files={"OEBPS/c1.xhtml": '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Текст</p></body></html>'},
-            extra_meta_inf={"encryption.xml": enc_font},
+        no_alg_path = _create_epub(
+            os.path.join(self.tmp.name, "font_no_alg.epub"),
+            opf_xml=base_opf,
+            files=base_files,
+            extra_meta_inf={"encryption.xml": enc_font_no_alg},
         )
-        fb2 = epub_to_fb2_bytes(font_path)
-        self.assertEqual(parse_metadata(fb2)["title"], "Font OK")
+        with self.assertRaises(EpubDrmError):
+            epub_to_fb2_bytes(no_alg_path)
+
+        enc_font_bad_alg = """<?xml version="1.0" encoding="UTF-8"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <EncryptedData>
+    <EncryptionMethod Algorithm="urn:custom:drm-cipher"/>
+    <CipherData><CipherReference URI="OEBPS/fonts/MyFont.otf"/></CipherData>
+  </EncryptedData>
+</encryption>"""
+        bad_alg_path = _create_epub(
+            os.path.join(self.tmp.name, "font_bad_alg.epub"),
+            opf_xml=base_opf,
+            files=base_files,
+            extra_meta_inf={"encryption.xml": enc_font_bad_alg},
+        )
+        with self.assertRaises(EpubDrmError):
+            epub_to_fb2_bytes(bad_alg_path)
 
     def test_xxe_entity_rejected(self):
         xxe_opf = """<?xml version="1.0" encoding="utf-8"?>
@@ -235,6 +283,65 @@ class TestEpubImporter(unittest.TestCase):
         xxe_path = _create_epub(os.path.join(self.tmp.name, "xxe.epub"), opf_xml=xxe_opf, files={})
         with self.assertRaises(EpubError):
             epub_to_fb2_bytes(xxe_path)
+
+    def test_utf16_xxe_entity_rejected(self):
+        xxe_opf = """<?xml version="1.0" encoding="utf-16"?>
+<!DOCTYPE package [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>&xxe;</dc:title></metadata><manifest/><spine/></package>"""
+        for idx, (enc, bom) in enumerate((("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff"))):
+            epub_path = os.path.join(self.tmp.name, f"xxe_utf16_{idx}.epub")
+            with zipfile.ZipFile(epub_path, "w") as zf:
+                zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                zf.writestr(
+                    "META-INF/container.xml",
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+                    "</container>",
+                )
+                zf.writestr("OEBPS/content.opf", bom + xxe_opf.encode(enc))
+            with self.assertRaises(EpubError):
+                epub_to_fb2_bytes(epub_path)
+
+    def test_windows1251_xhtml_preserves_cyrillic(self):
+        opf = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Кириллица</dc:title></metadata>
+  <manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"""
+        ch1_cp1251 = (
+            '<?xml version="1.0" encoding="windows-1251"?>\n'
+            '<!DOCTYPE html>\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            '<p>Проверка&nbsp;&mdash; кириллический текст в Windows-1251.</p>'
+            '</body></html>'
+        ).encode("windows-1251")
+        epub_path = _create_epub(
+            os.path.join(self.tmp.name, "cp1251.epub"),
+            version="2.0",
+            opf_xml=opf,
+            files={"OEBPS/ch1.xhtml": ch1_cp1251},
+        )
+        fb2_text = epub_to_fb2_bytes(epub_path).decode("utf-8")
+        self.assertIn("Проверка\u00a0\u2014 кириллический текст в Windows-1251.", fb2_text)
+        self.assertNotIn("\ufffd", fb2_text)
+
+    def test_convert_image_for_fb2_enforces_pixel_limit(self):
+        import io
+        from unittest.mock import patch
+
+        from PIL import Image as PilImage
+
+        from core.epub_importer import _convert_image_for_fb2
+
+        buf = io.BytesIO()
+        PilImage.new("RGB", (20, 20), color=(255, 0, 0)).save(buf, format="BMP")
+        bmp_bytes = buf.getvalue()
+
+        with patch("core.fb2.xml_io.MAX_COVER_IMAGE_PIXELS", 100):
+            with self.assertRaises(ValueError):
+                _convert_image_for_fb2(bmp_bytes, "image/bmp")
 
     def test_save_metadata_and_cover_writeback_epub3(self):
         epub_path = self._make_epub3("writeback.epub", with_cover=True)

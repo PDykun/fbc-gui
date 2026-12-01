@@ -35,6 +35,8 @@ from core.fs_utils import atomic_replace
 from core.zip_security import ZipReadBudget, ZipSecurityError, read_zip_entry_streaming
 
 _MAX_TEXT_FILE_BYTES = 50 * 1024 * 1024
+_MAX_MD_SINGLE_IMAGE_BYTES = 16 * 1024 * 1024
+_MAX_MD_TOTAL_IMAGES_BYTES = 64 * 1024 * 1024
 
 _DC_NS = "http://purl.org/dc/elements/1.1/"
 _CP_NS = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
@@ -810,8 +812,10 @@ def md_to_fb2_bytes(filepath: str) -> bytes:
 
     base_dir = os.path.dirname(os.path.abspath(filepath))
     binaries: dict[str, tuple[str, bytes]] = {}
+    total_img_bytes = 0
 
     def _register_local_img(href: str) -> str:
+        nonlocal total_img_bytes
         clean_href = href.strip()
         if not clean_href or clean_href.startswith(("http://", "https://", "data:")):
             return ""
@@ -822,14 +826,35 @@ def md_to_fb2_bytes(filepath: str) -> bytes:
                 return ""
         except ValueError:
             return ""
-        if not os.path.isfile(cand) or os.path.getsize(cand) > 16 * 1024 * 1024:
+        if not os.path.isfile(cand):
+            return ""
+        file_size = os.path.getsize(cand)
+        if file_size > _MAX_MD_SINGLE_IMAGE_BYTES:
+            return ""
+        if total_img_bytes + file_size > _MAX_MD_TOTAL_IMAGES_BYTES:
+            logger.warning(
+                "Пропущено изображение '%s': превышен совокупный лимит встроенных изображений (%d байт)",
+                clean_href,
+                _MAX_MD_TOTAL_IMAGES_BYTES,
+            )
             return ""
         ext = os.path.splitext(cand)[1].lower()
         mime = _IMAGE_MIMES.get(ext, "")
         if not mime or mime == "image/svg+xml":
             return ""
         with open(cand, "rb") as fh:
-            conv_bytes, conv_mime = _convert_image_for_fb2(fh.read(), mime)
+            raw_img = fh.read(_MAX_MD_SINGLE_IMAGE_BYTES + 1)
+        if len(raw_img) > _MAX_MD_SINGLE_IMAGE_BYTES:
+            return ""
+        conv_bytes, conv_mime = _convert_image_for_fb2(raw_img, mime)
+        if total_img_bytes + len(conv_bytes) > _MAX_MD_TOTAL_IMAGES_BYTES:
+            logger.warning(
+                "Пропущено изображение '%s': превышен совокупный лимит встроенных изображений (%d байт)",
+                clean_href,
+                _MAX_MD_TOTAL_IMAGES_BYTES,
+            )
+            return ""
+        total_img_bytes += len(conv_bytes)
         bid = _SAFE_ID_RE.sub("_", os.path.basename(cand))
         if not bid or not bid[0].isalpha():
             bid = f"img_{len(binaries) + 1}_{bid}"
