@@ -83,14 +83,20 @@ class ConversionController:
         else:
             sync_src = device_sync_params.get("source_dir") or self._resolve_device_sync_source_dir()
 
+        mode = device_sync_params.get("mode", "mtp")
+        device_id = device_sync_params.get("device_id")
+        if device_id is None and mode == "mtp" and hasattr(self, "_get_selected_mtp_device_id"):
+            device_id = self._get_selected_mtp_device_id()
+
         sync_worker = DeviceSyncWorker(
-            mode=device_sync_params.get("mode", "mtp"),
+            mode=mode,
             source_dir=sync_src,
             target_dir=device_sync_params.get("target_dir", "documents/books"),
             user_data_dir=self.base_dir,
             dry_run=bool(device_sync_params.get("dry_run", False)),
             ignore_device_removals=bool(device_sync_params.get("ignore_device_removals", True)),
             explicit_files=sync_files,
+            device_id=device_id,
             parent=self,
         )
         self._device_sync_worker = sync_worker

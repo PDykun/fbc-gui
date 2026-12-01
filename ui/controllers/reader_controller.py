@@ -222,7 +222,7 @@ class ReaderController:
         self._sync_reader_device_selector()
 
         if not self._connected_readers:
-            self.cancel_reader_scan()
+            self.cancel_reader_scan(cancel_ops=False)
             self._reader_books = []
             self._reader_book_match_keys = set()
             self._reader_loaded_signature = None
@@ -283,6 +283,12 @@ class ReaderController:
                     return r
         return readers[0]
 
+    def _get_selected_mtp_device_id(self) -> str | None:
+        active = self._get_active_reader()
+        if active is not None and active.kind == "mtp" and active.device_id:
+            return active.device_id
+        return None
+
     def _get_reader_scan_root(self) -> str:
         scope = self.reader_scope_combo.currentData() if hasattr(self, "reader_scope_combo") else "target"
         if scope == "documents":
@@ -309,8 +315,9 @@ class ReaderController:
 
     # --- Фоновая загрузка списка книг с ридера ---
 
-    def cancel_reader_scan(self):
-        for attr in ("_reader_scan_cancel", "_reader_op_cancel"):
+    def cancel_reader_scan(self, _checked=False, *, cancel_ops: bool = True):
+        attrs = ("_reader_scan_cancel", "_reader_op_cancel") if cancel_ops else ("_reader_scan_cancel",)
+        for attr in attrs:
             ev = getattr(self, attr, None)
             if ev is not None:
                 ev.set()

@@ -80,7 +80,7 @@ WATCH_IGNORED_TEMP_EXTS = (
     ".!qb",
 )
 WATCH_INTERNAL_SUBDIRS = ("Processed", "Failed", "Converted")
-from core.device_sync import DEVICE_SYNC_EXEC_LOCK
+from core.device_sync import DEVICE_SYNC_EXEC_LOCK as DEVICE_SYNC_EXEC_LOCK
 
 WATCH_STATE_FILENAME = "watch_state.json"
 WATCH_RETRY_BASE_SEC = 30.0
@@ -550,15 +550,16 @@ class WatchJobWorker(QThread):
                 raise RuntimeError("No converted books available for device sync")
             return
 
-        with DEVICE_SYNC_EXEC_LOCK:
-            target_path = resolve_usb_reader_target(target_dir) if mode == "usb" else target_dir
-            sync_folder_to_mounted_device(
-                source_dir,
-                target_path,
-                dry_run=False,
-                explicit_files=converted_files,
-                cancel_event=self._cancel_event,
-            )
+        if self._cancel_event.is_set() or self.isInterruptionRequested():
+            raise ConversionCancelledError("Cancelled")
+        target_path = resolve_usb_reader_target(target_dir) if mode == "usb" else target_dir
+        sync_folder_to_mounted_device(
+            source_dir,
+            target_path,
+            dry_run=False,
+            explicit_files=converted_files,
+            cancel_event=self._cancel_event,
+        )
 
     def _convert_watch_sources(
         self,

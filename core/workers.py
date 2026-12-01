@@ -762,7 +762,6 @@ class DeviceSyncWorker(QThread):
         import sys
 
         from core.device_sync import (
-            DEVICE_SYNC_EXEC_LOCK,
             DevicePermissionError,
             resolve_usb_reader_target,
             sync_books_to_mtp_device,
@@ -814,30 +813,31 @@ class DeviceSyncWorker(QThread):
                 self.finished_sync.emit(True, summary_msg, self.dry_run)
                 return
 
-            with DEVICE_SYNC_EXEC_LOCK:
-                self.status_changed.emit(tr("settings.sync_status_copying"))
-                self.sync_progress.emit(5, tr("settings.sync_status_copying"))
+            if self._cancel_event.is_set() or self.isInterruptionRequested():
+                raise ConversionCancelledError("Cancelled")
+            self.status_changed.emit(tr("settings.sync_status_copying"))
+            self.sync_progress.emit(5, tr("settings.sync_status_copying"))
 
-                target_path = self.target_dir
-                if self.mode == "usb":
-                    target_path = resolve_usb_reader_target(self.target_dir)
+            target_path = self.target_dir
+            if self.mode == "usb":
+                target_path = resolve_usb_reader_target(self.target_dir)
 
-                def _on_folder_prog(cur, total, fname):
-                    pct = 5 + int(90 * cur / max(1, total))
-                    self.sync_progress.emit(
-                        pct,
-                        tr("converter.progress_sync_file", cur=cur, total=total, name=fname),
-                    )
-
-                res = sync_folder_to_mounted_device(
-                    self.source_dir,
-                    target_path,
-                    dry_run=self.dry_run,
-                    explicit_files=self.explicit_files,
-                    progress_callback=_on_folder_prog,
-                    cancel_event=self._cancel_event,
+            def _on_folder_prog(cur, total, fname):
+                pct = 5 + int(90 * cur / max(1, total))
+                self.sync_progress.emit(
+                    pct,
+                    tr("converter.progress_sync_file", cur=cur, total=total, name=fname),
                 )
-                self._emit_folder_like_summary(res)
+
+            res = sync_folder_to_mounted_device(
+                self.source_dir,
+                target_path,
+                dry_run=self.dry_run,
+                explicit_files=self.explicit_files,
+                progress_callback=_on_folder_prog,
+                cancel_event=self._cancel_event,
+            )
+            self._emit_folder_like_summary(res)
         except (ConversionCancelledError, MtpCancelledError):
             self.finished_sync.emit(False, tr("settings.sync_cancelled"), self.dry_run)
         except MtpUnavailableError as e:

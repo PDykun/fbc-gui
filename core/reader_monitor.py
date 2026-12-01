@@ -27,6 +27,7 @@ from core.mtp_browser import (
     MTP_SIDECAR_DIR_EXTENSIONS,
     MTP_SIDECAR_FILE_EXTENSIONS,
     MtpBookItem,
+    MtpDeviceBusyError,
     MtpDeviceInfo,
     MtpEntry,
     MtpStorageInfo,
@@ -187,6 +188,8 @@ def detect_connected_readers_passive(platform_name: str | None = None) -> list[R
                             device_id=mtp_dev.device_id,
                         )
                     )
+        except MtpDeviceBusyError:
+            raise
         except Exception as e:
             logger.debug("Пассивная проверка WPD-устройств пропущена: %s", e)
 
@@ -485,7 +488,7 @@ class ReaderDeviceMonitor(QObject):
     """Событийный монитор подключённых ридеров для MainWindow (0% CPU в простое)."""
 
     readers_changed = pyqtSignal(list)
-    _scan_completed = pyqtSignal(list)
+    _scan_completed = pyqtSignal(object)
     _trigger_debounce = pyqtSignal()
 
     def __init__(
@@ -605,6 +608,9 @@ class ReaderDeviceMonitor(QObject):
         def _worker():
             try:
                 found = list(self._detector() or [])
+            except MtpDeviceBusyError as e:
+                logger.debug("Пассивное сканирование ридеров отложено: MTP занят (%s)", e)
+                found = None
             except Exception as e:
                 logger.debug("Ошибка фонового сканирования ридеров: %s", e)
                 found = []
@@ -613,9 +619,14 @@ class ReaderDeviceMonitor(QObject):
 
         threading.Thread(target=_worker, name="ReaderPassiveScan", daemon=True).start()
 
-    def _on_scan_completed(self, found: list) -> None:
+    def _on_scan_completed(self, found: list | None) -> None:
         self._scan_in_progress = False
         if self._stopped:
+            return
+        if found is None:
+            if self._rescan_requested:
+                self._rescan_requested = False
+                self._debounce_timer.start()
             return
         old_keys = [r.identity_key for r in self._current]
         new_keys = [r.identity_key for r in found]

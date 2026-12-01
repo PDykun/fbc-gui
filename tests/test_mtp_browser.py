@@ -669,6 +669,225 @@ class TestMtpBrowser(unittest.TestCase):
                     mtp.upload_file(book_fp, target_folder_path="documents/books/SciFi/2026", cancel_event=cancel)
         self.assertEqual(progress, [(6, 6)])
 
+    def test_windows_passive_poll_busy_preserves_readers_and_does_not_abort_active_op(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QApplication
+
+        import core.reader_monitor as rm
+        from ui.controllers.reader_controller import ReaderController
+
+        app = QApplication.instance() or QApplication([])
+
+        # 1. detect_connected_readers_passive на Windows пробрасывает MtpDeviceBusyError
+        with (
+            patch.object(rm, "detect_mounted_readers", return_value=[]),
+            patch.object(rm, "list_mtp_devices", side_effect=MtpDeviceBusyError("busy")),
+        ):
+            with self.assertRaises(MtpDeviceBusyError):
+                rm.detect_connected_readers_passive(platform_name="win32")
+
+        # 2. ReaderDeviceMonitor при MtpDeviceBusyError сохраняет текущий список ридеров и не эмитит []
+        kindle = rm.ReaderConnectionInfo(kind="mtp", name="Kindle Scribe", device_id="wpd:kindle-1")
+        state = {"busy": False}
+
+        def _detector():
+            if state["busy"]:
+                raise MtpDeviceBusyError("active MTP transfer")
+            return [kindle]
+
+        monitor = rm.ReaderDeviceMonitor(detector=_detector)
+        emitted = []
+        monitor.readers_changed.connect(lambda lst: emitted.append(list(lst)))
+
+        monitor._on_scan_completed([kindle])
+        self.assertEqual(monitor.current_readers, [kindle])
+        self.assertEqual(len(emitted), 1)
+
+        # Имитируем 5-секундный опрос во время занятого MTP
+        state["busy"] = True
+        monitor._on_scan_completed(None)
+        self.assertEqual(monitor.current_readers, [kindle])
+        self.assertEqual(len(emitted), 1)
+
+        # Полный прогон фонового потока _start_background_scan при MtpDeviceBusyError
+        done_ev = threading.Event()
+        orig_on_done = monitor._on_scan_completed
+
+        def _wrapped_on_done(found):
+            orig_on_done(found)
+            done_ev.set()
+
+        monitor._scan_completed.disconnect()
+        monitor._scan_completed.connect(_wrapped_on_done)
+        monitor.refresh_now()
+        for _ in range(50):
+            app.processEvents()
+            if done_ev.is_set():
+                break
+            threading.Event().wait(0.01)
+        self.assertTrue(done_ev.is_set())
+        self.assertEqual(monitor.current_readers, [kindle])
+        self.assertEqual(len(emitted), 1)
+        monitor.stop()
+
+        # 3. ReaderController._on_connected_readers_changed([]) не сбрасывает _reader_op_cancel
+        class _DummyReaderHost(ReaderController):
+            def _update_reader_nav_visibility(self):
+                pass
+
+            def _sync_reader_device_selector(self):
+                pass
+
+            def _populate_reader_table(self, _books):
+                pass
+
+            def _refresh_reader_highlights_everywhere(self):
+                pass
+
+        host = _DummyReaderHost()
+        host._connected_readers = [kindle]
+        host._reader_scan_cancel = threading.Event()
+        host._reader_op_cancel = threading.Event()
+
+        host._on_connected_readers_changed([])
+        self.assertTrue(host._reader_scan_cancel.is_set())
+        self.assertFalse(host._reader_op_cancel.is_set())
+
+        # Явный cancel_reader_scan() по-прежнему отменяет и операции
+        host.cancel_reader_scan()
+        self.assertTrue(host._reader_op_cancel.is_set())
+
+    def test_controllers_pass_selected_mtp_device_id_to_device_sync_worker(self):
+        from unittest.mock import MagicMock, patch
+
+        import ui.controllers.conversion_controller as cc_mod
+        import ui.controllers.settings_controller as sc_mod
+        from core.reader_monitor import ReaderConnectionInfo
+        from ui.controllers.conversion_controller import ConversionController
+        from ui.controllers.reader_controller import ReaderController
+        from ui.controllers.settings_controller import SettingsController
+
+        kindle2 = ReaderConnectionInfo(kind="mtp", name="Kindle Paperwhite", device_id="wpd:kindle-2")
+
+        class _DummyHost(ConversionController, SettingsController, ReaderController):
+            def __init__(self, tmp_dir):
+                self.base_dir = tmp_dir
+                self.files_data = {}
+                self.app_settings = {
+                    "device_sync_mode": "mtp",
+                    "device_sync_target": "documents/books",
+                    "device_sync_ignore_removals": "true",
+                    "save_mode": "custom",
+                    "custom_output_dir": tmp_dir,
+                }
+                self._connected_readers = [kindle2]
+
+            def _set_sync_buttons_enabled(self, _enabled):
+                pass
+
+        with tempfile.TemporaryDirectory() as td:
+            host = _DummyHost(td)
+            self.assertEqual(host._get_selected_mtp_device_id(), "wpd:kindle-2")
+
+            fake_worker = MagicMock()
+            fake_worker.isRunning.return_value = False
+            fake_dlg = MagicMock()
+            with patch.object(cc_mod, "DeviceSyncWorker", return_value=fake_worker) as conv_cls:
+                host._start_device_sync_after_conversion(
+                    {"mode": "mtp", "target_dir": "documents/books"},
+                    "custom",
+                    td,
+                    [],
+                    fake_dlg,
+                    lambda *_a: None,
+                )
+                self.assertEqual(conv_cls.call_args.kwargs.get("device_id"), "wpd:kindle-2")
+
+            host._device_sync_worker = None
+            with (
+                patch.object(sc_mod, "DeviceSyncWorker", return_value=fake_worker) as set_cls,
+                patch.object(sc_mod, "ConversionProgressDialog", return_value=fake_dlg),
+                patch.object(sc_mod, "check_directory_access", return_value={"protected": False}),
+            ):
+                host.run_device_sync(dry_run=True, source_dir_override=td, explicit_files=[])
+                self.assertEqual(set_cls.call_args.kwargs.get("device_id"), "wpd:kindle-2")
+
+    def test_folder_and_usb_delivery_do_not_block_on_mtp_exec_lock_and_support_cancel(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+
+        from core.watch_folder import WatchJobWorker
+        from core.workers import DeviceSyncWorker
+
+        QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as dst_dir:
+            book_fp = os.path.join(src_dir, "TestBook.epub")
+            with open(book_fp, "wb") as fh:
+                fh.write(b"EPUB-CONTENT")
+
+            # Удерживаем DEVICE_SYNC_EXEC_LOCK, имитируя активную длинную MTP-операцию
+            self.assertTrue(DEVICE_SYNC_EXEC_LOCK.acquire(blocking=False))
+            try:
+                # 1. DeviceSyncWorker в режиме folder не должен блокироваться на DEVICE_SYNC_EXEC_LOCK
+                results = []
+                worker = DeviceSyncWorker(
+                    mode="folder",
+                    source_dir=src_dir,
+                    target_dir=dst_dir,
+                    user_data_dir=src_dir,
+                    dry_run=False,
+                    explicit_files=[book_fp],
+                )
+                worker.finished_sync.connect(lambda ok, out, dry: results.append((ok, out, dry)))
+                worker.run()
+                self.assertEqual(len(results), 1)
+                self.assertTrue(results[0][0], results[0][1])
+                self.assertTrue(os.path.isfile(os.path.join(dst_dir, "TestBook.epub")))
+
+                # 2. Отмена DeviceSyncWorker (folder) работает немедленно даже при занятом MTP-локе
+                cancel_results = []
+                cancelled_worker = DeviceSyncWorker(
+                    mode="folder",
+                    source_dir=src_dir,
+                    target_dir=dst_dir,
+                    user_data_dir=src_dir,
+                    dry_run=False,
+                    explicit_files=[book_fp],
+                )
+                cancelled_worker.finished_sync.connect(lambda ok, out, dry: cancel_results.append((ok, out, dry)))
+                cancelled_worker.cancel()
+                cancelled_worker.run()
+                self.assertEqual(len(cancel_results), 1)
+                self.assertFalse(cancel_results[0][0])
+
+                # 3. WatchJobWorker._deliver_via_device_sync (folder) не блокируется на DEVICE_SYNC_EXEC_LOCK
+                dst_watch = os.path.join(dst_dir, "watch_out")
+                os.makedirs(dst_watch, exist_ok=True)
+                wf_worker = WatchJobWorker(
+                    rule={
+                        "id": "r1",
+                        "folder": src_dir,
+                        "delivery_mode": "device_sync",
+                        "device_sync_mode": "folder",
+                        "device_sync_target": dst_watch,
+                    },
+                    filepaths=[book_fp],
+                    fbc_cmd="",
+                    base_config_path="",
+                    base_css_path="",
+                    fonts_dir="",
+                    presets_dir="",
+                    base_dir=src_dir,
+                    base_app_settings={},
+                )
+                wf_worker._deliver_via_device_sync([book_fp], src_dir)
+                self.assertTrue(os.path.isfile(os.path.join(dst_watch, "TestBook.epub")))
+            finally:
+                DEVICE_SYNC_EXEC_LOCK.release()
+
 
 if __name__ == "__main__":
     unittest.main()

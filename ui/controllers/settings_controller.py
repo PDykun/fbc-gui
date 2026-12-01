@@ -672,6 +672,11 @@ class SettingsController:
 
         ignore_del = str(self.app_settings.get("device_sync_ignore_removals", "true")).lower() == "true"
         delete_after = self._is_delete_after_send_enabled()
+        selected_device_id = (
+            self._get_selected_mtp_device_id()
+            if mode == "mtp" and hasattr(self, "_get_selected_mtp_device_id")
+            else None
+        )
 
         if target_items is not None:
             items = [d for d in target_items if isinstance(d, dict) and d.get("path")]
@@ -719,6 +724,7 @@ class SettingsController:
                         "dry_run": False,
                         "existing_files": existing_files,
                         "source_dir": src_dir,
+                        "device_id": selected_device_id,
                     },
                 )
                 return
@@ -726,6 +732,7 @@ class SettingsController:
                 dry_run=False,
                 source_dir_override=src_dir,
                 explicit_files=existing_files,
+                device_id=selected_device_id,
             )
             return
 
@@ -744,6 +751,7 @@ class SettingsController:
                         "dry_run": False,
                         "existing_files": existing_files,
                         "source_dir": self._resolve_device_sync_source_dir(),
+                        "device_id": selected_device_id,
                     },
                 )
                 return
@@ -751,6 +759,7 @@ class SettingsController:
         self.run_device_sync(
             dry_run=False,
             explicit_files=existing_files,
+            device_id=selected_device_id,
         )
 
     def _show_sync_permission_dialog(self, folder_path, dry_run=False):
@@ -771,7 +780,7 @@ class SettingsController:
         else:
             show_themed_message(self, title, msg, "error")
 
-    def run_device_sync(self, dry_run=False, source_dir_override="", explicit_files=None):
+    def run_device_sync(self, dry_run=False, source_dir_override="", explicit_files=None, device_id=None):
         if getattr(self, "_device_sync_worker", None) is not None and self._device_sync_worker.isRunning():
             return
         source_dir = (
@@ -804,6 +813,8 @@ class SettingsController:
                 logger.error("Ранняя проверка доступа: папка ридера защищена ОС (%s)", target_dir)
                 self._show_sync_permission_dialog(target_dir, dry_run=dry_run)
                 return
+        if device_id is None and mode == "mtp" and hasattr(self, "_get_selected_mtp_device_id"):
+            device_id = self._get_selected_mtp_device_id()
         ignore_del = str(self.app_settings.get("device_sync_ignore_removals", "true")).lower() == "true"
         self._set_sync_buttons_enabled(False)
         self._device_sync_dlg = None
@@ -825,6 +836,7 @@ class SettingsController:
             dry_run=dry_run,
             ignore_device_removals=ignore_del,
             explicit_files=explicit_files,
+            device_id=device_id,
             parent=self,
         )
         self._device_sync_worker = worker
