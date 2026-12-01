@@ -341,19 +341,73 @@ class WindowsWebView2Widget(QWidget):
             self._wv.navigate_to_string(html_text)
 
 
+def _is_preview_url_allowed(url_obj, allowed_dir):
+    """Разрешает для изолированного превью только data: и file:// внутри allowed_dir."""
+    if url_obj is None:
+        return False
+    if isinstance(url_obj, str):
+        qurl = QUrl(url_obj)
+    else:
+        qurl = url_obj
+    scheme = str(qurl.scheme() or "").strip().lower()
+    if scheme == "data":
+        return True
+    if scheme == "file":
+        if not allowed_dir:
+            return False
+        local_path = qurl.toLocalFile()
+        if not local_path:
+            return False
+        try:
+            real_target = os.path.realpath(local_path)
+            real_root = os.path.realpath(allowed_dir)
+            return os.path.commonpath([real_target, real_root]) == real_root
+        except ValueError:
+            return False
+    return False
+
+
 class QtWebEnginePreviewWidget(QWidget):
     """Опциональная обёртка для QWebEngineView, если пакет PyQt6-WebEngine установлен."""
 
     def __init__(self, parent=None):
-        from PyQt6.QtWebEngineCore import QWebEngineSettings
+        from PyQt6.QtWebEngineCore import (
+            QWebEnginePage,
+            QWebEngineProfile,
+            QWebEngineSettings,
+            QWebEngineUrlRequestInterceptor,
+        )
         from PyQt6.QtWebEngineWidgets import QWebEngineView
 
         super().__init__(parent)
         self._render_path = None
         self._preview_temp_dir = None
+
+        class _PreviewUrlRequestInterceptor(QWebEngineUrlRequestInterceptor):
+            def __init__(self, interceptor_parent=None):
+                super().__init__(interceptor_parent)
+                self._allowed_dir = None
+
+            def set_allowed_dir(self, path):
+                self._allowed_dir = os.path.abspath(path) if path else None
+
+            def interceptRequest(self, info):
+                if not _is_preview_url_allowed(info.requestUrl(), self._allowed_dir):
+                    info.block(True)
+
+        # Выделенный off-the-record профиль без хранения cookies/кэша и с перехватом сетевых/файловых запросов
+        self._profile = QWebEngineProfile(self)
+        self._interceptor = _PreviewUrlRequestInterceptor(self._profile)
+        self._profile.setUrlRequestInterceptor(self._interceptor)
+
         self._view = QWebEngineView(self)
-        settings = self._view.settings()
-        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+        self._page = QWebEnginePage(self._profile, self._view)
+        self._view.setPage(self._page)
+
+        settings = self._page.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
+        if hasattr(QWebEngineSettings.WebAttribute, "LocalContentCanAccessRemoteUrls"):
+            settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
 
         layout = QVBoxLayout(self)
@@ -362,6 +416,9 @@ class QtWebEnginePreviewWidget(QWidget):
         layout.addWidget(self._view)
 
     def _detach_native_view(self, *args):
+        interceptor = getattr(self, "_interceptor", None)
+        if interceptor is not None:
+            interceptor.set_allowed_dir(None)
         self._render_path = None
         _cleanup_preview_temp_dir(getattr(self, "_preview_temp_dir", None))
         self._preview_temp_dir = None
@@ -375,6 +432,7 @@ class QtWebEnginePreviewWidget(QWidget):
             if not self._preview_temp_dir or not os.path.isdir(self._preview_temp_dir):
                 self._preview_temp_dir = tempfile.mkdtemp(prefix="fbc_preview_")
                 _register_preview_temp_dir(self._preview_temp_dir)
+            self._interceptor.set_allowed_dir(self._preview_temp_dir)
             render_path, _read_root = _stage_isolated_preview(self._preview_temp_dir, html_text, base_dir)
             self._render_path = render_path
             self._view.setUrl(QUrl.fromLocalFile(os.path.abspath(render_path)))

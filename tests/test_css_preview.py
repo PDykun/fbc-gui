@@ -471,5 +471,156 @@ class TestCssPreview(unittest.TestCase):
         self.assertGreater(p2_small.count("<p "), p2_large.count("<p "))
 
 
+    def test_css_value_sanitization_blocks_obfuscated_url_and_image_set(self):
+        from core.css_preview import _sanitize_css_value
+
+        for payload in (
+            'u/**/rl("https://example.invalid/track.png")',
+            '\\75 rl("https://example.invalid/track.png")',
+            '\\000075rl(https://example.invalid/track.png)',
+            'image-set("https://example.invalid/a.png" 1x)',
+            '-webkit-image-set(url("https://example.invalid/a.png") 1x)',
+            '\\69 mage-set("https://example.invalid/a.png" 1x)',
+            '@/**/import "https://example.invalid/x.css"',
+        ):
+            self.assertEqual(_sanitize_css_value(payload, "fallback"), "fallback", payload)
+        self.assertEqual(_sanitize_css_value("#112233", "fallback"), "#112233")
+
+    def test_fallback_preview_sanitizes_ttf_font_family_injection(self):
+        from core.css_preview import _prepare_preview_style_context, get_default_css_ui_state
+
+        malicious_families = {
+            "para": "BadFont'; background: u/**/rl(https://example.invalid/p); /*",
+            "title": "Evil</style><div id=x>bad</div>",
+            "author": "\\75 rl(https://example.invalid/a)",
+            "drop": "Good Serif",
+        }
+        ctx = _prepare_preview_style_context(
+            get_default_css_ui_state(),
+            malicious_families,
+            fonts_dir="",
+            rich_html=False,
+            grayscale=False,
+        )
+        self.assertNotIn("example.invalid", ctx["para_stack"])
+        self.assertNotIn("background", ctx["para_stack"])
+        self.assertNotIn("</style>", ctx["title_stack"])
+        self.assertNotIn("<div", ctx["title_stack"])
+        self.assertNotIn("example.invalid", ctx["author_stack"])
+        self.assertIn("'Good Serif', Georgia, serif", ctx["drop_stack"])
+
+    def test_qtwebengine_preview_isolation_and_url_interceptor(self):
+        import sys
+        import types
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtWidgets import QApplication, QWidget
+
+        import ui.native_webview as nw
+
+        _app = QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as allowed_dir, tempfile.TemporaryDirectory() as other_dir:
+            ok_file = os.path.join(allowed_dir, "preview.html")
+            font_file = os.path.join(allowed_dir, "fonts", "test.ttf")
+            outside_file = os.path.join(other_dir, "secret.txt")
+            os.makedirs(os.path.dirname(font_file), exist_ok=True)
+            for fp in (ok_file, font_file, outside_file):
+                with open(fp, "wb") as fh:
+                    fh.write(b"x")
+
+            self.assertTrue(nw._is_preview_url_allowed(QUrl("data:image/png;base64,AAAA"), allowed_dir))
+            self.assertTrue(nw._is_preview_url_allowed(QUrl.fromLocalFile(ok_file), allowed_dir))
+            self.assertTrue(nw._is_preview_url_allowed(QUrl.fromLocalFile(font_file), allowed_dir))
+            self.assertFalse(nw._is_preview_url_allowed(QUrl.fromLocalFile(outside_file), allowed_dir))
+            self.assertFalse(nw._is_preview_url_allowed(QUrl("https://example.invalid/a.png"), allowed_dir))
+            self.assertFalse(nw._is_preview_url_allowed(QUrl("ftp://example.invalid/x"), allowed_dir))
+
+            recorded = {"attrs": {}, "interceptor": None, "off_the_record": False}
+
+            class _FakeSettings:
+                class WebAttribute:
+                    LocalContentCanAccessFileUrls = "LocalContentCanAccessFileUrls"
+                    LocalContentCanAccessRemoteUrls = "LocalContentCanAccessRemoteUrls"
+                    JavascriptEnabled = "JavascriptEnabled"
+
+                def setAttribute(self, attr, val):
+                    recorded["attrs"][attr] = val
+
+            class _FakeProfile:
+                def __init__(self, *args):
+                    recorded["off_the_record"] = (len(args) <= 1 and not isinstance(args[0] if args else None, str))
+
+                def setUrlRequestInterceptor(self, interceptor):
+                    recorded["interceptor"] = interceptor
+
+            class _FakePage:
+                def __init__(self, profile, parent=None):
+                    self._profile = profile
+                    self._settings = _FakeSettings()
+
+                def settings(self):
+                    return self._settings
+
+            class _FakeInterceptorBase:
+                def __init__(self, parent=None):
+                    pass
+
+            class _FakeView(QWidget):
+                def setPage(self, page):
+                    self._page = page
+
+                def setUrl(self, url):
+                    self._url = url
+
+                def setHtml(self, html):
+                    self._html = html
+
+            fake_core = types.ModuleType("PyQt6.QtWebEngineCore")
+            fake_core.QWebEnginePage = _FakePage
+            fake_core.QWebEngineProfile = _FakeProfile
+            fake_core.QWebEngineSettings = _FakeSettings
+            fake_core.QWebEngineUrlRequestInterceptor = _FakeInterceptorBase
+
+            fake_widgets = types.ModuleType("PyQt6.QtWebEngineWidgets")
+            fake_widgets.QWebEngineView = _FakeView
+
+            with patch.dict(sys.modules, {"PyQt6.QtWebEngineCore": fake_core, "PyQt6.QtWebEngineWidgets": fake_widgets}):
+                w = nw.QtWebEnginePreviewWidget()
+                try:
+                    self.assertTrue(recorded["off_the_record"])
+                    self.assertIs(recorded["attrs"].get("LocalContentCanAccessFileUrls"), False)
+                    self.assertIs(recorded["attrs"].get("LocalContentCanAccessRemoteUrls"), False)
+                    self.assertIs(recorded["attrs"].get("JavascriptEnabled"), False)
+                    self.assertIsNotNone(recorded["interceptor"])
+
+                    w.set_preview_html("<html><body>Preview</body></html>")
+                    blocked_flags = []
+
+                    class _FakeReqInfo:
+                        def __init__(self, qurl):
+                            self._qurl = qurl
+
+                        def requestUrl(self):
+                            return self._qurl
+
+                        def block(self, flag):
+                            blocked_flags.append(flag)
+
+                    recorded["interceptor"].interceptRequest(_FakeReqInfo(QUrl("https://example.invalid/img.png")))
+                    self.assertEqual(blocked_flags, [True])
+
+                    blocked_flags.clear()
+                    recorded["interceptor"].interceptRequest(_FakeReqInfo(QUrl.fromLocalFile(outside_file)))
+                    self.assertEqual(blocked_flags, [True])
+
+                    blocked_flags.clear()
+                    recorded["interceptor"].interceptRequest(_FakeReqInfo(QUrl.fromLocalFile(w._render_path)))
+                    self.assertEqual(blocked_flags, [])
+                finally:
+                    w.close()
+
+
 if __name__ == "__main__":
     unittest.main()

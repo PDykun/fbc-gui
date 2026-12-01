@@ -395,5 +395,25 @@ class TestPresets(unittest.TestCase):
         self.assertNotIn("evil.example", cleaned.lower())
 
 
+    def test_sanitize_preset_css_blocks_comment_escape_and_image_set_bypasses(self):
+        from core.presets import sanitize_preset_css
+
+        obfuscated = (
+            'body { background: u/**/rl("https://evil.example/a.png"); }\n'
+            'p { background-image: \\75 rl("https://evil.example/b.png"); }\n'
+            'div { background: image-set(url("https://evil.example/c.png") 1x, "https://evil.example/d.png" 2x); }\n'
+            'span { background: -webkit-image-set("https://evil.example/e.png" 1x); }\n'
+            '@/**/import "https://evil.example/x.css";\n'
+            '@\\69 mport "https://evil.example/y.css";\n'
+            '@font-face { font-family: "paragraph"; src: url("fonts/PT-Astra-Serif_Regular.ttf"); }\n'
+        )
+        cleaned = sanitize_preset_css(obfuscated)
+        self.assertNotIn("evil.example", cleaned)
+        self.assertNotIn("@import", cleaned.lower())
+        self.assertNotIn("image-set", cleaned.lower())
+        # Легитимный локальный @font-face сохранён
+        self.assertIn('url("fonts/PT-Astra-Serif_Regular.ttf")', cleaned)
+
+
 if __name__ == "__main__":
     unittest.main()

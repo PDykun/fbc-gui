@@ -315,15 +315,60 @@ def parse_css_file_to_state(css_path):
 
 
 _CSS_UNSAFE_RE = re.compile(r'[<>{};"\'\\\r\n\x00-\x1f]')
-_CSS_FORBIDDEN_TOKEN_RE = re.compile(r'(?:url\s*\(|expression\s*\(|@import|javascript\s*:)', re.IGNORECASE)
+_CSS_COMMENT_RE = re.compile(r'/\*.*?\*/|/\*.*$', re.DOTALL)
+_CSS_HEX_ESCAPE_RE = re.compile(r'\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?')
+_CSS_LINE_CONT_RE = re.compile(r'\\(?:\r\n|[\r\n\f])')
+_CSS_SIMPLE_ESCAPE_RE = re.compile(r'\\([^\r\n\f0-9a-fA-F])')
+_CSS_FORBIDDEN_TOKEN_RE = re.compile(
+    r'(?:url\s*\(|(?:-webkit-)?image-set\s*\(|expression\s*\(|@import\b|javascript\s*:|vbscript\s*:)',
+    re.IGNORECASE,
+)
+
+
+def normalize_css_obfuscation(text):
+    """Удаляет CSS-комментарии /*...*/ и декодирует CSS escape-последовательности до проверки безопасности."""
+    s = str(text if text is not None else "")
+    if not s:
+        return ""
+    s = _CSS_COMMENT_RE.sub("", s)
+    s = _CSS_LINE_CONT_RE.sub("", s)
+
+    def _decode_hex(match):
+        try:
+            cp = int(match.group(1), 16)
+            if 0 < cp <= 0x10FFFF:
+                return chr(cp)
+        except ValueError:
+            pass
+        return ""
+
+    s = _CSS_HEX_ESCAPE_RE.sub(_decode_hex, s)
+    s = _CSS_SIMPLE_ESCAPE_RE.sub(r"\1", s)
+    # Повторно снимаем комментарии, если escape-последовательность собрала '/*' или '*/'
+    s = _CSS_COMMENT_RE.sub("", s)
+    return s
 
 
 def _sanitize_css_value(val, fallback=""):
-    """Очищает значение CSS-свойства от инъекций (<, >, {, }, ;, кавычек, управляющих символов)."""
-    s = _CSS_UNSAFE_RE.sub("", str(val if val is not None else "")).strip()
+    """Очищает значение CSS-свойства от инъекций (<, >, {, }, ;, кавычек, комментариев, escape-обходов)."""
+    raw = str(val if val is not None else "")
+    normalized = normalize_css_obfuscation(raw)
+    if _CSS_FORBIDDEN_TOKEN_RE.search(normalized):
+        return fallback
+    no_comments = _CSS_COMMENT_RE.sub("", raw)
+    s = _CSS_UNSAFE_RE.sub("", no_comments).strip()
     if not s or _CSS_FORBIDDEN_TOKEN_RE.search(s):
         return fallback
     return s
+
+
+def _sanitize_css_font_family_name(name, fallback="Georgia"):
+    """Очищает имя семейства шрифта (например, из parse_ttf_names) перед подстановкой в CSS font-family."""
+    clean = _sanitize_css_value(name, "")
+    clean = clean.replace(",", " ").replace("`", "").strip()
+    if not clean:
+        return fallback
+    return clean
 
 
 def _sanitize_font_filename(val, fallback="__none__"):
@@ -775,10 +820,15 @@ def _prepare_preview_style_context(
         drop_stack = stacks["drop"]
     else:
         font_faces = ""
-        para_stack = f"'{font_families.get('para', 'Georgia')}', Georgia, serif"
-        title_stack = f"'{font_families.get('title', 'Georgia')}', Georgia, serif"
-        author_stack = f"'{font_families.get('author', 'Georgia')}', Georgia, serif"
-        drop_stack = f"'{font_families.get('drop', 'Georgia')}', Georgia, serif"
+        ff_map = font_families if isinstance(font_families, dict) else {}
+        para_fam = _sanitize_css_font_family_name(ff_map.get("para", "Georgia"), "Georgia")
+        title_fam = _sanitize_css_font_family_name(ff_map.get("title", "Georgia"), "Georgia")
+        author_fam = _sanitize_css_font_family_name(ff_map.get("author", "Georgia"), "Georgia")
+        drop_fam = _sanitize_css_font_family_name(ff_map.get("drop", "Georgia"), "Georgia")
+        para_stack = f"'{para_fam}', Georgia, serif"
+        title_stack = f"'{title_fam}', Georgia, serif"
+        author_stack = f"'{author_fam}', Georgia, serif"
+        drop_stack = f"'{drop_fam}', Georgia, serif"
 
     def _disp_font(fname):
         return tr("styles.font_none") if fname in ("__none__", "Нет", "None", "") else fname

@@ -4,6 +4,7 @@ import os
 import re
 
 from core.config import atomic_write_text
+from core.css_preview import normalize_css_obfuscation
 from core.fb2.organizer import _WIN_RESERVED_NAMES
 from core.logger import get_logger
 
@@ -17,19 +18,56 @@ _DANGEROUS_CSS_IMPORT_RE = re.compile(r"@import\b[^;{}]*(?:;|$)", re.IGNORECASE)
 _DANGEROUS_CSS_EXPR_RE = re.compile(r"expression\s*\([^)]*\)", re.IGNORECASE)
 _DANGEROUS_CSS_BEHAVIOR_RE = re.compile(r"(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)", re.IGNORECASE)
 _DANGEROUS_CSS_REMOTE_URL_RE = re.compile(
-    r"url\(\s*['\"]?\s*(?:https?:|file:|//|javascript:|vbscript:)[^)]*\)",
+    r"url\s*\(\s*['\"]?\s*(?:https?:|file:|//|javascript:|vbscript:)[^)]*\)",
+    re.IGNORECASE,
+)
+_DANGEROUS_CSS_IMAGE_SET_START_RE = re.compile(
+    r"(?<![a-zA-Z0-9_-])(?:-webkit-)?image-set\s*\(",
     re.IGNORECASE,
 )
 
 
+def _strip_css_function_calls(css_text, start_re, replacement="none"):
+    """Заменяет вызовы CSS-функций (например, image-set(...)) с учётом вложенных скобок и кавычек."""
+    out = []
+    pos = 0
+    n = len(css_text)
+    while pos < n:
+        m = start_re.search(css_text, pos)
+        if not m:
+            out.append(css_text[pos:])
+            break
+        out.append(css_text[pos : m.start()])
+        out.append(replacement)
+        idx = m.end()
+        depth = 1
+        quote = None
+        while idx < n and depth > 0:
+            ch = css_text[idx]
+            if quote is not None:
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            idx += 1
+        pos = idx
+    return "".join(out)
+
+
 def sanitize_preset_css(css_text):
-    """Удаляет потенциально опасные директивы (@import, expression, remote/script url) из CSS пресета."""
+    """Удаляет потенциально опасные директивы (@import, expression, image-set, remote/script url) из CSS пресета."""
     raw = str(css_text or "")
     if not raw:
         return ""
-    cleaned = _DANGEROUS_CSS_IMPORT_RE.sub("", raw)
+    cleaned = normalize_css_obfuscation(raw)
+    cleaned = _DANGEROUS_CSS_IMPORT_RE.sub("", cleaned)
     cleaned = _DANGEROUS_CSS_EXPR_RE.sub("", cleaned)
     cleaned = _DANGEROUS_CSS_BEHAVIOR_RE.sub("", cleaned)
+    cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_IMAGE_SET_START_RE, "none")
     cleaned = _DANGEROUS_CSS_REMOTE_URL_RE.sub("none", cleaned)
     return cleaned
 
