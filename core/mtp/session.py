@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import unicodedata
+import uuid
 from collections import deque
 from collections.abc import Callable, Iterable
 
@@ -426,7 +427,18 @@ class MtpSession:
         progress_cb: Callable[[int, int], bool | None] | None = None,
         cancel_event: threading.Event | None = None,
     ) -> str:
-        """Загружает локальный файл в папку ``target_folder_path`` на MTP-устройстве."""
+        """Загружает локальный файл в папку ``target_folder_path`` на MTP-устройстве.
+
+        При ``overwrite=True``:
+        - Если бэкенд/устройство поддерживает ``rename_object`` и на накопителе достаточно
+          места для временной копии, файл сначала загружается под временным именем, затем
+          удаляется старый объект и выполняется переименование (при сбое/отмене старый файл
+          сохраняется).
+        - Если переименование не поддерживается (типично для большинства MTP-ридеров,
+          включая Kindle, где ``SetObjectPropValue(ObjectFileName)`` недоступен), до удаления
+          существующего объекта проверяются ``cancel_event`` и достаточность свободного места
+          с учётом размера удаляемого файла.
+        """
         self._require_open()
         _check_cancel(cancel_event)
         abs_src = os.path.abspath(local_path)
@@ -435,6 +447,7 @@ class MtpSession:
         target_name = str(filename or os.path.basename(abs_src)).strip()
         if not target_name:
             raise ValueError("Имя загружаемого файла не может быть пустым.")
+        file_size = os.path.getsize(abs_src)
 
         st_id = self._resolve_storage_id(storage_id)
         norm_folder = normalize_mtp_path(target_folder_path)
@@ -443,12 +456,29 @@ class MtpSession:
             folder_entry = self.ensure_folder_path(norm_folder, storage_id=st_id, cancel_event=cancel_event)
             parent_id = folder_entry.object_id if folder_entry is not None else None
 
+        existing_entry: MtpEntry | None = None
         if overwrite:
             name_key = unicodedata.normalize("NFC", target_name).lower()
             for child in self._backend.iter_children(st_id, parent_id):
                 if not child.is_dir and unicodedata.normalize("NFC", child.name).lower() == name_key:
-                    self._backend.delete_object(child.object_id, recursive=False, storage_id=st_id)
+                    existing_entry = child
                     break
+
+        storage_info = None
+        try:
+            info = self.get_device_info()
+            storage_info = next((s for s in info.storages if s.storage_id == st_id), None)
+        except Exception:
+            storage_info = None
+
+        if storage_info is not None and storage_info.max_capacity > 0:
+            free_bytes = max(0, int(storage_info.free_space))
+            reclaimable = max(0, int(existing_entry.size)) if existing_entry is not None else 0
+            if file_size > free_bytes + reclaimable:
+                raise MtpOperationError(
+                    f"Недостаточно свободного места на MTP-устройстве для '{target_name}' "
+                    f"(требуется {file_size} байт, доступно {free_bytes + reclaimable} байт)."
+                )
 
         def _wrapped_prog(sent: int, total: int) -> bool | None:
             if cancel_event is not None and cancel_event.is_set():
@@ -457,10 +487,37 @@ class MtpSession:
                 return progress_cb(sent, total)
             return None
 
+        wrapped = _wrapped_prog if (progress_cb is not None or cancel_event is not None) else None
+
+        if existing_entry is not None:
+            _check_cancel(cancel_event)
+            rename_fn = getattr(self._backend, "rename_object", None)
+            has_room_for_temp = (
+                storage_info is None
+                or storage_info.max_capacity <= 0
+                or max(0, int(storage_info.free_space)) >= file_size
+            )
+            if callable(rename_fn) and has_room_for_temp:
+                tmp_name = f".fbc_tmp_{uuid.uuid4().hex[:8]}_{target_name}"
+                new_obj_id = self._backend.upload_file(
+                    abs_src,
+                    tmp_name,
+                    parent_id=parent_id,
+                    storage_id=st_id,
+                    progress_cb=wrapped,
+                )
+                self._backend.delete_object(existing_entry.object_id, recursive=False, storage_id=st_id)
+                rename_fn(new_obj_id, target_name, storage_id=st_id)
+                return new_obj_id
+
+            # Бэкенд/устройство не поддерживает переименование (или не хватает места на две копии одновременно):
+            # свободное место и отмена уже проверены выше до удаления старого объекта.
+            self._backend.delete_object(existing_entry.object_id, recursive=False, storage_id=st_id)
+
         return self._backend.upload_file(
             abs_src,
             target_name,
             parent_id=parent_id,
             storage_id=st_id,
-            progress_cb=_wrapped_prog if (progress_cb is not None or cancel_event is not None) else None,
+            progress_cb=wrapped,
         )

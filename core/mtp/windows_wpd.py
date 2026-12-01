@@ -754,38 +754,72 @@ class _WpdBackend(_BaseMtpBackend):
             )
             commit_fn = _com_vtable_fn(stream_ptr, 8, ctypes.c_long, ctypes.c_uint32)
 
-            sent = 0
-            with open(abs_src, "rb") as fh:
-                while True:
-                    chunk = fh.read(chunk_len)
-                    if not chunk:
-                        break
-                    c_buf = (ctypes.c_ubyte * len(chunk)).from_buffer_copy(chunk)
-                    written = ctypes.c_uint32(0)
-                    hr = write_fn(stream_ptr, c_buf, len(chunk), ctypes.byref(written))
-                    if hr < 0:
-                        raise MtpOperationError(
-                            f"Ошибка записи WPD-потока для '{filename}' (HRESULT=0x{hr & 0xFFFFFFFF:08X})"
-                        )
-                    sent += int(written.value or len(chunk))
-                    if progress_cb is not None and progress_cb(sent, file_size) is False:
-                        raise MtpCancelledError("Отправка файла на MTP-устройство отменена.")
+            def _ensure_data_stream() -> ctypes.c_void_p | None:
+                if data_stream_ptr.value:
+                    return data_stream_ptr
+                if not stream_ptr.value:
+                    return None
+                # IUnknown::QueryInterface (slot 0) -> IPortableDeviceDataStream
+                hr_qi = _com_vtable_fn(
+                    stream_ptr, 0, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)
+                )(stream_ptr, ctypes.byref(_IID_IPORTABLE_DEVICE_DATA_STREAM), ctypes.byref(data_stream_ptr))
+                if hr_qi >= 0 and data_stream_ptr.value:
+                    return data_stream_ptr
+                return None
 
-            hr = commit_fn(stream_ptr, 0)
-            if hr < 0:
-                raise MtpOperationError(
-                    f"Ошибка фиксации WPD-потока для '{filename}' (HRESULT=0x{hr & 0xFFFFFFFF:08X})"
-                )
+            committed = False
+            try:
+                sent = 0
+                with open(abs_src, "rb") as fh:
+                    while True:
+                        chunk = fh.read(chunk_len)
+                        if not chunk:
+                            break
+                        chunk_mv = memoryview(chunk)
+                        offset = 0
+                        while offset < len(chunk):
+                            remaining = len(chunk) - offset
+                            c_buf = (ctypes.c_ubyte * remaining).from_buffer_copy(chunk_mv[offset:])
+                            written = ctypes.c_uint32(0)
+                            hr = write_fn(stream_ptr, c_buf, remaining, ctypes.byref(written))
+                            if hr < 0:
+                                raise MtpOperationError(
+                                    f"Ошибка записи WPD-потока для '{filename}' (HRESULT=0x{hr & 0xFFFFFFFF:08X})"
+                                )
+                            step = int(written.value)
+                            if step <= 0:
+                                raise MtpOperationError(
+                                    f"WPD-поток записал 0 байт для '{filename}' (осталось {remaining} байт)"
+                                )
+                            offset += step
+                            sent += step
+                            if progress_cb is not None and progress_cb(sent, file_size) is False:
+                                raise MtpCancelledError("Отправка файла на MTP-устройство отменена.")
 
-            # IUnknown::QueryInterface (slot 0) -> IPortableDeviceDataStream::GetObjectID (slot 14)
-            hr = _com_vtable_fn(
-                stream_ptr, 0, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)
-            )(stream_ptr, ctypes.byref(_IID_IPORTABLE_DEVICE_DATA_STREAM), ctypes.byref(data_stream_ptr))
-            if hr >= 0 and data_stream_ptr.value:
+                hr = commit_fn(stream_ptr, 0)
+                if hr < 0:
+                    raise MtpOperationError(
+                        f"Ошибка фиксации WPD-потока для '{filename}' (HRESULT=0x{hr & 0xFFFFFFFF:08X})"
+                    )
+                committed = True
+            except Exception:
+                if stream_ptr.value and not committed:
+                    try:
+                        ds = _ensure_data_stream()
+                        if ds is not None:
+                            # IPortableDeviceDataStream::Cancel (slot 15)
+                            _com_vtable_fn(ds, 15, ctypes.c_long)(ds)
+                    except Exception:
+                        pass
+                raise
+
+            # IPortableDeviceDataStream::GetObjectID (slot 14)
+            ds = _ensure_data_stream()
+            if ds is not None:
                 oid_ptr = ctypes.c_void_p()
                 hr_id = _com_vtable_fn(
-                    data_stream_ptr, 14, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p)
-                )(data_stream_ptr, ctypes.byref(oid_ptr))
+                    ds, 14, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p)
+                )(ds, ctypes.byref(oid_ptr))
                 if hr_id >= 0 and oid_ptr.value:
                     try:
                         return ctypes.wstring_at(oid_ptr.value)

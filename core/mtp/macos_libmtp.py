@@ -655,13 +655,23 @@ class _LibMtpBackend(_BaseMtpBackend):
         lib, dev = self._require_open()
         abs_dest = os.path.abspath(dest_path)
         os.makedirs(os.path.dirname(abs_dest), exist_ok=True)
+        cancelled = [False]
         c_cb = _LIBMTP_PROGRESS_CB(0)
         if progress_cb is not None:
             def _wrapped(sent, total, _data):
-                res = progress_cb(int(sent), int(total))
-                return 1 if res is False else 0
+                if progress_cb(int(sent), int(total)) is False:
+                    cancelled[0] = True
+                    return 1
+                return 0
             c_cb = _LIBMTP_PROGRESS_CB(_wrapped)
         rc = lib.LIBMTP_Get_File_To_File(dev, int(object_id), abs_dest.encode("utf-8"), c_cb, None)
+        if cancelled[0]:
+            if os.path.isfile(abs_dest):
+                try:
+                    os.remove(abs_dest)
+                except OSError:
+                    pass
+            raise MtpCancelledError("Скачивание файла с MTP-устройства отменено.")
         if rc != 0:
             if os.path.isfile(abs_dest):
                 try:
