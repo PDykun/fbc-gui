@@ -229,6 +229,7 @@ class SettingsController:
         preset = DEVICE_PROFILES.get(key)
         if not preset:
             self.save_app_settings()
+            self.update_header_status()
             return
 
         self._applying_device_profile = True
@@ -306,6 +307,7 @@ class SettingsController:
         if not getattr(self, "_applying_device_profile", False):
             self.app_settings["device_profile"] = "custom"
             self._set_device_profile_combo("custom")
+            self.update_header_status()
         self._schedule_settings_save(update_fbc_config=True)
 
     def on_filename_mode_changed(self, mode_val):

@@ -115,6 +115,8 @@ class PreviewController:
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(self.fonts_dir)))
 
     def _schedule_refresh_preview(self, delay_ms=120):
+        if getattr(self, "_closing", False):
+            return
         timer = getattr(self, "_preview_refresh_timer", None)
         if timer is None:
             parent = self if isinstance(self, QObject) else None
@@ -281,7 +283,7 @@ class PreviewController:
         )
 
     def refresh_preview(self):
-        if not hasattr(self, 'preview_browser'):
+        if getattr(self, "_closing", False) or not hasattr(self, 'preview_browser'):
             return
         try:
             html = self._build_full_preview_html(for_browser=False)

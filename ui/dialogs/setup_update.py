@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
+from ui.dialogs.common import apply_themed_dialog_style
 
 
 class FbcSetupDialog(QDialog):
@@ -21,14 +22,11 @@ class FbcSetupDialog(QDialog):
         super().__init__(parent)
         title = title or tr("fbc_setup.title")
         self.setWindowTitle(title)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumWidth(480)
         self._allow_close = False
         self._cancelling = False
-
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 20, 20, 20)
@@ -136,14 +134,11 @@ class UpdateDownloadDialog(QDialog):
         super().__init__(parent)
         title = tr("about.update_dl_title")
         self.setWindowTitle(title)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumWidth(480)
         self._allow_close = False
         self._cancelling = False
-
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 20, 20, 20)

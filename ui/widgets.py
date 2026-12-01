@@ -489,8 +489,11 @@ class ReaderPaletteDialog(QDialog):
 
         self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        if parent is not None and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
+        self.setAutoFillBackground(True)
+        if parent is not None:
+            self.setPalette(parent.palette())
+            if parent.styleSheet():
+                self.setStyleSheet(parent.styleSheet())
         self.setMinimumWidth(420)
 
         root = QVBoxLayout(self)
@@ -602,12 +605,17 @@ class ReaderPaletteDialog(QDialog):
         dlg.setWindowTitle(tr("common.choose_color"))
         dlg.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
         dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        dlg.setAutoFillBackground(True)
+        dlg.setPalette(self.palette())
         if self.styleSheet():
             dlg.setStyleSheet(self.styleSheet())
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            col = dlg.currentColor()
-            if col.isValid():
-                self._select_hex(self._quantize(col.name()))
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                col = dlg.currentColor()
+                if col.isValid():
+                    self._select_hex(self._quantize(col.name()))
+        finally:
+            dlg.deleteLater()
 
     def _select_hex(self, hex_val):
         self._syncing = True
@@ -736,36 +744,46 @@ class ColorPickerWidget(QWidget):
             self._display_profile, grayscale=self._grayscale, custom_profile=self._custom_profile
         )
         cur_hex = self._resolve_hex(self._current_color)
+        win = self.window()
         if pal["mode"] in ("grayscale", "color_eink"):
             dlg = ReaderPaletteDialog(
                 cur_hex,
                 pal,
-                self.window(),
+                win,
                 grayscale=self._grayscale,
                 custom_profile=self._custom_profile,
             )
-            if dlg.exec() == QDialog.DialogCode.Accepted:
-                hex_c = dlg.selected_hex()
-                if hex_c not in self._values:
-                    self._values.append(hex_c)
-                    self.combo.addItem(hex_c)
-                self.combo.setCurrentText(hex_c)
+            try:
+                if dlg.exec() == QDialog.DialogCode.Accepted:
+                    hex_c = dlg.selected_hex()
+                    if hex_c not in self._values:
+                        self._values.append(hex_c)
+                        self.combo.addItem(hex_c)
+                    self.combo.setCurrentText(hex_c)
+            finally:
+                dlg.deleteLater()
             return
 
-        dlg = QColorDialog(QColor(cur_hex), self.window())
+        dlg = QColorDialog(QColor(cur_hex), win)
         dlg.setWindowTitle(tr("common.choose_color"))
         dlg.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
         dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        if self.window() and self.window().styleSheet():
-            dlg.setStyleSheet(self.window().styleSheet())
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            col = dlg.currentColor()
-            if col.isValid():
-                hex_c = col.name()
-                if hex_c not in self._values:
-                    self._values.append(hex_c)
-                    self.combo.addItem(hex_c)
-                self.combo.setCurrentText(hex_c)
+        dlg.setAutoFillBackground(True)
+        if win is not None:
+            dlg.setPalette(win.palette())
+            if win.styleSheet():
+                dlg.setStyleSheet(win.styleSheet())
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                col = dlg.currentColor()
+                if col.isValid():
+                    hex_c = col.name()
+                    if hex_c not in self._values:
+                        self._values.append(hex_c)
+                        self.combo.addItem(hex_c)
+                    self.combo.setCurrentText(hex_c)
+        finally:
+            dlg.deleteLater()
 
     def get(self):
         return self.combo.currentText().strip()

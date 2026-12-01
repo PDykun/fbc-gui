@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
-from ui.dialogs.common import _format_bytes_human, create_segmented_tabs
+from ui.dialogs.common import _format_bytes_human, apply_themed_dialog_style, create_segmented_tabs
 
 
 class BookInspectorDialog(QDialog):
@@ -27,13 +27,11 @@ class BookInspectorDialog(QDialog):
     def __init__(self, parent, display_name, report, *, source_format=""):
         super().__init__(parent)
         self.setWindowTitle(tr("inspector.title"))
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumSize(680, 520)
         self.debug_requested = False
         self.repair_requested = False
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         report = report or {}
         warnings = list(report.get("warnings") or [])

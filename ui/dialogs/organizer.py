@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 
 from core.fb2_processor import plan_organize_fb2_files
 from core.i18n import tr
+from ui.dialogs.common import apply_themed_dialog_style
 
 
 class OrganizeBooksDialog(QDialog):
@@ -29,11 +30,9 @@ class OrganizeBooksDialog(QDialog):
     def __init__(self, parent, items, default_dest_dir="", filename_mode="default", filename_tokens=None):
         super().__init__(parent)
         self.setWindowTitle(tr("converter.organize_title"))
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumSize(720, 480)
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         self._items = list(items or [])
         self._filename_mode = filename_mode

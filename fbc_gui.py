@@ -231,6 +231,7 @@ class MainWindow(
         init_app_runtime()
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
+        self.setMinimumSize(1020, 680)
         self.resize(1380, 880)
 
         # Рабочие пути и метаданные, используемые контроллерами без связи с глобальными переменными
@@ -385,6 +386,7 @@ class MainWindow(
             "_startup_fbc_timer",
             "_startup_update_timer",
             "_settings_save_timer",
+            "_preview_refresh_timer",
             "_import_dlg_timer",
             "_inpx_dlg_timer",
             "_bg_progress_timer",

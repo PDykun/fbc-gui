@@ -1381,6 +1381,102 @@ class TestControllers(unittest.TestCase):
         self.assertEqual(host._book_preview_cache[1], {"title": "Second"})
         self.assertEqual(host.refreshes, 1)
 
+    def test_custom_device_profile_and_screen_param_update_header_status(self):
+        class _CustomProfileHost(SettingsController):
+            def __init__(self):
+                self.app_settings = {"device_profile": "kindle"}
+                self.header_updates = 0
+                self.saved = 0
+                self.scheduled = []
+
+            def save_app_settings(self):
+                self.saved += 1
+
+            def update_header_status(self):
+                self.header_updates += 1
+
+            def _schedule_settings_save(self, update_fbc_config=False):
+                self.scheduled.append(update_fbc_config)
+
+        host = _CustomProfileHost()
+        host.on_device_profile_changed("custom")
+        self.assertEqual(host.app_settings["device_profile"], "custom")
+        self.assertEqual(host.header_updates, 1)
+
+        host.app_settings["device_profile"] = "kindle"
+        host.on_screen_param_changed("screen_width", "1200")
+        self.assertEqual(host.app_settings["device_profile"], "custom")
+        self.assertEqual(host.app_settings["screen_width"], "1200")
+        self.assertEqual(host.header_updates, 2)
+
+    def test_main_window_min_size_preview_timer_shutdown_and_segmented_tab_cleanup(self):
+        import gc
+        import os
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import QCoreApplication, QEvent
+        from PyQt6.QtWidgets import QApplication, QDialog
+
+        import fbc_gui
+        from ui.dialogs.common import SegmentedTabBar
+        from ui.dialogs.inspector import BookInspectorDialog
+
+        app = QApplication.instance() or QApplication([])
+        with (
+            patch.object(fbc_gui.MainWindow, "load_app_settings", lambda self: None),
+            patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup", lambda self, *a, **kw: None),
+            patch.object(fbc_gui.MainWindow, "_schedule_startup_update_check", lambda self, *a, **kw: None),
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                # 1. Разумный минимальный размер главного окна
+                self.assertGreaterEqual(win.minimumWidth(), 900)
+                self.assertGreaterEqual(win.minimumHeight(), 600)
+
+                # 2. _preview_refresh_timer останавливается при закрытии и refresh_preview() защищён _closing
+                win._schedule_refresh_preview(500)
+                self.assertTrue(win._preview_refresh_timer.isActive())
+
+                # 3. Модальный диалог с SegmentedTabBar освобождается после exec() через deleteLater()
+                before_bars = set(SegmentedTabBar._live_instances)
+                sample_report = {
+                    "xml_valid_strict": True,
+                    "xml_recovered": False,
+                    "encoding": "utf-8",
+                    "file_size_bytes": 100,
+                    "chapter_count": 0,
+                    "paragraph_count": 1,
+                    "footnotes_count": 0,
+                    "images": [],
+                    "toc": [],
+                    "warnings": [],
+                }
+                with patch.object(BookInspectorDialog, "exec", return_value=QDialog.DialogCode.Accepted):
+                    win._open_book_inspector_dialog(
+                        "1",
+                        {"path": "/tmp/a.fb2", "display_name": "a.fb2", "meta": {"title": "T"}},
+                        sample_report,
+                        "FB2",
+                    )
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                app.processEvents()
+                gc.collect()
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                self.assertEqual(set(SegmentedTabBar._live_instances) - before_bars, set())
+
+                win._force_quit = True
+                win.close()
+                app.processEvents()
+                self.assertTrue(win._closing)
+                self.assertFalse(win._preview_refresh_timer.isActive())
+                with patch.object(win, "_build_full_preview_html") as mock_build:
+                    win.refresh_preview()
+                    mock_build.assert_not_called()
+            finally:
+                win.deleteLater()
+                app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

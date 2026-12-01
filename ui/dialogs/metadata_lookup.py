@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 
 from core.i18n import tr
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER, PROVIDER_LABELS
+from ui.dialogs.common import apply_themed_dialog_style
 
 
 class MetadataLookupDialog(QDialog):
@@ -44,11 +45,9 @@ class MetadataLookupDialog(QDialog):
     def __init__(self, parent, current_meta, app_settings=None):
         super().__init__(parent)
         self.setWindowTitle(tr("lookup.title"))
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumSize(860, 640)
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         self._current_meta = dict(current_meta or {})
         self._app_settings = dict(app_settings or {})

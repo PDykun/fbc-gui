@@ -1019,12 +1019,15 @@ class QueueController:
             filename_mode=self.app_settings.get("filename_mode", "default"),
             filename_tokens=self.app_settings.get("filename_tokens"),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        plan = dlg.get_plan()
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            plan = dlg.get_plan()
+            copy_mode = dlg.is_copy_mode()
+        finally:
+            dlg.deleteLater()
         if not plan:
             return
-        copy_mode = dlg.is_copy_mode()
 
         def _work(progress_cb, cancel_event):
             return execute_organize_fb2_plan(
@@ -1188,10 +1191,15 @@ class QueueController:
             report,
             source_format=src_fmt,
         )
-        dlg.exec()
-        if dlg.debug_requested:
+        try:
+            dlg.exec()
+            debug_req = bool(dlg.debug_requested)
+            repair_req = bool(dlg.repair_requested)
+        finally:
+            dlg.deleteLater()
+        if debug_req:
             self.convert_selected(debug=True)
-        elif dlg.repair_requested:
+        elif repair_req:
             live = self.files_data.get(item_id)
             if not live:
                 return
@@ -1280,15 +1288,18 @@ class QueueController:
             initial_spec=initial_spec,
             fonts_dir=self.fonts_dir,
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            spec = dlg.get_spec()
+            only_missing = dlg.get_apply_mode() == "missing_only"
+        finally:
+            dlg.deleteLater()
 
-        spec = dlg.get_spec()
         self.app_settings["cover_studio_spec"] = spec.to_dict()
         if hasattr(self, "save_app_settings"):
             self.save_app_settings()
 
-        only_missing = dlg.get_apply_mode() == "missing_only"
         apply_cover_studio_to_books(
             self,
             item_ids,
@@ -1304,10 +1315,13 @@ class QueueController:
         if not data:
             return
         dlg = MetadataLookupDialog(self, data.get("meta", {}), app_settings=self.app_settings)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        updates = dlg.get_selected_meta_updates()
-        cov = dlg.get_selected_cover()
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            updates = dlg.get_selected_meta_updates()
+            cov = dlg.get_selected_cover()
+        finally:
+            dlg.deleteLater()
         if not updates and cov is None:
             return
         before = snapshot_book_state(data)
@@ -1344,10 +1358,18 @@ class QueueController:
             filename_tokens=self.app_settings.get("filename_tokens"),
             app_settings=self.app_settings,
         )
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            before = snapshot_book_state(data)
+        try:
+            accepted = dlg.exec() == QDialog.DialogCode.Accepted
+            if not accepted:
+                return
             new_meta = dlg.get_meta()
             cover_bytes, cover_mime, cover_modified = dlg.get_cover_state()
+            updated_cs_spec = dlg.get_cover_studio_spec()
+            save_to_source = dlg.should_save_to_source()
+        finally:
+            dlg.deleteLater()
+        if accepted:
+            before = snapshot_book_state(data)
             after = {
                 "meta": copy_meta_dict(new_meta),
                 "cover_bytes": cover_bytes,
@@ -1363,13 +1385,12 @@ class QueueController:
                     )
                 )
 
-            updated_cs_spec = dlg.get_cover_studio_spec()
             if isinstance(updated_cs_spec, dict) and updated_cs_spec != self.app_settings.get("cover_studio_spec"):
                 self.app_settings["cover_studio_spec"] = updated_cs_spec
                 if hasattr(self, "save_app_settings"):
                     self.save_app_settings()
 
-            if dlg.should_save_to_source():
+            if save_to_source:
                 save_snap = self._snapshot_book_for_bg_task(data)
 
                 def _save_work():
@@ -1411,10 +1432,13 @@ class QueueController:
             common_meta[key] = next(iter(vals)) if len(vals) == 1 else ""
 
         dlg = BatchEditDialog(self, len(rows), common_meta)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        updates = dlg.get_updates()
-        genre_op = dlg.get_genre_operation()
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            updates = dlg.get_updates()
+            genre_op = dlg.get_genre_operation()
+        finally:
+            dlg.deleteLater()
         if not updates and not genre_op:
             return
 

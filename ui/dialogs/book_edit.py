@@ -34,7 +34,7 @@ from core.fb2_genres import (
 )
 from core.fb2_processor import COVER_PREVIEW_SIZE, fit_image_to_cover_size, simulate_fbc_target
 from core.i18n import tr
-from ui.dialogs.common import create_segmented_tabs, show_themed_message
+from ui.dialogs.common import apply_themed_dialog_style, create_segmented_tabs, show_themed_message
 from ui.dialogs.cover_studio import CoverStudioDialog
 from ui.dialogs.metadata_lookup import MetadataLookupDialog
 
@@ -507,9 +507,13 @@ class BookEditDialog(QDialog):
 
     def _open_online_lookup(self):
         dlg = MetadataLookupDialog(self, self.get_meta(), app_settings=self._app_settings)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        updates = dlg.get_selected_meta_updates()
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            updates = dlg.get_selected_meta_updates()
+            cov = dlg.get_selected_cover()
+        finally:
+            dlg.deleteLater()
         if "title" in updates:
             self.ed_title.setText(updates["title"])
         if "last" in updates:
@@ -540,7 +544,6 @@ class BookEditDialog(QDialog):
             self._selected_genres = normalize_genre_list(updates["genres"])
             self._populate_genre_tree()
             self._rebuild_genre_chips()
-        cov = dlg.get_selected_cover()
         if cov is not None:
             self._cover_bytes, self._cover_mime = cov
             self._cover_modified = True
@@ -558,10 +561,13 @@ class BookEditDialog(QDialog):
             initial_spec=initial_spec,
             fonts_dir=fonts_dir,
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        self._app_settings["cover_studio_spec"] = dlg.get_spec().to_dict()
-        cover_bytes, cover_mime = dlg.get_rendered_cover()
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            self._app_settings["cover_studio_spec"] = dlg.get_spec().to_dict()
+            cover_bytes, cover_mime = dlg.get_rendered_cover()
+        finally:
+            dlg.deleteLater()
         if cover_bytes:
             self._cover_bytes = cover_bytes
             self._cover_mime = cover_mime
@@ -607,11 +613,9 @@ class BatchEditDialog(QDialog):
     def __init__(self, parent, count, common_meta=None):
         super().__init__(parent)
         self.setWindowTitle(tr("converter.batch_dlg_title"))
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumWidth(560)
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         common_meta = common_meta or {}
 

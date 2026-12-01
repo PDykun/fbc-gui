@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
+from ui.dialogs.common import apply_themed_dialog_style
 
 
 def _configure_status_label(label):
@@ -50,14 +51,11 @@ class ConversionProgressDialog(QDialog):
         else:
             title = tr("converter.progress_title")
         self.setWindowTitle(title)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumWidth(520)
         self._allow_close = False
         self._cancelling = False
-
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 20, 20, 20)
@@ -200,14 +198,11 @@ class ImportProgressDialog(QDialog):
         self._cancelling_text = cancelling_text or tr("converter.import_cancelling")
         self._progress_key = progress_key or "converter.import_progress"
         self.setWindowTitle(resolved_title)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        apply_themed_dialog_style(self, parent)
         self.setModal(True)
         self.setMinimumWidth(520)
         self._allow_close = False
         self._cancelling = False
-
-        if parent and parent.styleSheet():
-            self.setStyleSheet(parent.styleSheet())
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 20, 20, 20)

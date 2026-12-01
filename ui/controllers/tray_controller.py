@@ -366,10 +366,13 @@ class TrayWatchController:
             presets_dir=self.presets_dir,
             app_settings=self.app_settings,
         )
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            rules = list(self.app_settings.get("watch_folders") or [])
-            rules.append(dlg.get_rule())
-            self._apply_updated_watch_rules(rules)
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                rules = list(self.app_settings.get("watch_folders") or [])
+                rules.append(dlg.get_rule())
+                self._apply_updated_watch_rules(rules)
+        finally:
+            dlg.deleteLater()
 
     def _selected_watch_row(self):
         table = getattr(self, "watch_table", None)
@@ -420,9 +423,12 @@ class TrayWatchController:
             presets_dir=self.presets_dir,
             app_settings=self.app_settings,
         )
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            rules[row] = dlg.get_rule()
-            self._apply_updated_watch_rules(rules)
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                rules[row] = dlg.get_rule()
+                self._apply_updated_watch_rules(rules)
+        finally:
+            dlg.deleteLater()
 
     def delete_watch_folder_clicked(self):
         row = self._selected_watch_row()

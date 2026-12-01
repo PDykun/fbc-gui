@@ -18,16 +18,23 @@ from PyQt6.QtWidgets import (
 from core.i18n import tr
 
 
+def apply_themed_dialog_style(dlg, parent=None):
+    """Унифицирует фон, палитру и таблицу стилей модального диалога от родителя."""
+    dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    dlg.setAutoFillBackground(True)
+    if parent is not None:
+        dlg.setPalette(parent.palette())
+        if parent.styleSheet():
+            dlg.setStyleSheet(parent.styleSheet())
+
+
 def show_themed_message(parent, title, text, icon_type="info"):
     """Отображает кастомное диалоговое окно в стиле текущей темы."""
     dlg = QDialog(parent)
     dlg.setWindowTitle(title)
-    dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    apply_themed_dialog_style(dlg, parent)
     dlg.setModal(True)
     dlg.setMinimumWidth(420)
-
-    if parent and parent.styleSheet():
-        dlg.setStyleSheet(parent.styleSheet())
 
     root = QVBoxLayout(dlg)
     root.setContentsMargins(20, 20, 20, 18)
@@ -70,7 +77,10 @@ def show_themed_message(parent, title, text, icon_type="info"):
     btn_row.addWidget(btn_ok)
     root.addLayout(btn_row)
 
-    dlg.exec()
+    try:
+        dlg.exec()
+    finally:
+        dlg.deleteLater()
 
 
 def show_conversion_summary_dialog(parent, title, summary_text, icon_type="info", errors=None, output_dir=None, allow_retry=False):
@@ -79,12 +89,9 @@ def show_conversion_summary_dialog(parent, title, summary_text, icon_type="info"
     retry_requested = {"value": False}
     dlg = QDialog(parent)
     dlg.setWindowTitle(title)
-    dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    apply_themed_dialog_style(dlg, parent)
     dlg.setModal(True)
     dlg.setMinimumWidth(560 if errors else 440)
-
-    if parent and parent.styleSheet():
-        dlg.setStyleSheet(parent.styleSheet())
 
     root = QVBoxLayout(dlg)
     root.setContentsMargins(20, 20, 20, 18)
@@ -193,7 +200,10 @@ def show_conversion_summary_dialog(parent, title, summary_text, icon_type="info"
     btn_row.addWidget(btn_ok)
     root.addLayout(btn_row)
 
-    dlg.exec()
+    try:
+        dlg.exec()
+    finally:
+        dlg.deleteLater()
     return retry_requested["value"]
 
 
@@ -201,12 +211,9 @@ def show_themed_confirm(parent, title, text, confirm_label=None, cancel_label=No
     """Отображает тематическое окно подтверждения с двумя кнопками и возвращает True при подтверждении."""
     dlg = QDialog(parent)
     dlg.setWindowTitle(title)
-    dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    apply_themed_dialog_style(dlg, parent)
     dlg.setModal(True)
     dlg.setMinimumWidth(440)
-
-    if parent and parent.styleSheet():
-        dlg.setStyleSheet(parent.styleSheet())
 
     root = QVBoxLayout(dlg)
     root.setContentsMargins(20, 20, 20, 18)
@@ -254,7 +261,10 @@ def show_themed_confirm(parent, title, text, confirm_label=None, cancel_label=No
     btn_row.addWidget(btn_confirm)
     root.addLayout(btn_row)
 
-    return dlg.exec() == QDialog.DialogCode.Accepted
+    try:
+        return dlg.exec() == QDialog.DialogCode.Accepted
+    finally:
+        dlg.deleteLater()
 
 
 def show_update_dialog(parent, title, text, download_label, later_label):
@@ -271,12 +281,13 @@ def ask_themed_text(parent, title, label_text, initial_text=""):
     dlg.setOkButtonText(tr("common.save"))
     dlg.setCancelButtonText(tr("common.cancel"))
     dlg.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput, False)
-    dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    apply_themed_dialog_style(dlg, parent)
     dlg.setMinimumWidth(380)
-    if parent and parent.styleSheet():
-        dlg.setStyleSheet(parent.styleSheet())
-    ok = dlg.exec() == QDialog.DialogCode.Accepted
-    return dlg.textValue(), ok
+    try:
+        ok = dlg.exec() == QDialog.DialogCode.Accepted
+        return dlg.textValue(), ok
+    finally:
+        dlg.deleteLater()
 
 
 def _format_bytes_human(num_bytes):
