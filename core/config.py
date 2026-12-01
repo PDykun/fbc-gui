@@ -689,30 +689,27 @@ def load_app_settings(settings_path, app_settings):
             except Exception as bak_err:
                 logger.warning("Не удалось создать резервную копию %s: %s", backup_path, bak_err)
         changed = False
-        legacy_pwd = app_settings.get("smtp_password", "")
-        if legacy_pwd:
-            if _save_smtp_password_secure(legacy_pwd):
-                changed = True
-        else:
-            sec_pwd = _load_smtp_password_secure()
-            if sec_pwd:
-                app_settings["smtp_password"] = sec_pwd
-        legacy_gb = app_settings.get("google_books_api_key", "")
-        if legacy_gb:
-            if _save_google_books_key_secure(legacy_gb):
-                changed = True
-        else:
-            sec_gb = _load_google_books_key_secure()
-            if sec_gb:
-                app_settings["google_books_api_key"] = sec_gb
-        legacy_opds = app_settings.get("opds_password", "")
-        if legacy_opds:
-            if _save_opds_password_secure(legacy_opds):
-                changed = True
-        else:
-            sec_opds = _load_opds_password_secure()
-            if sec_opds:
-                app_settings["opds_password"] = sec_opds
+        for field_name, saver_fn, loader_fn, label in (
+            ("smtp_password", _save_smtp_password_secure, _load_smtp_password_secure, "SMTP-пароль"),
+            ("google_books_api_key", _save_google_books_key_secure, _load_google_books_key_secure, "API-ключ Google Books"),
+            ("opds_password", _save_opds_password_secure, _load_opds_password_secure, "пароль OPDS"),
+        ):
+            legacy_val = app_settings.get(field_name, "")
+            if legacy_val:
+                if saver_fn(legacy_val):
+                    changed = True
+                else:
+                    logger.warning(
+                        "Не удалось перенести legacy-секрет (%s) в защищённое хранилище; "
+                        "значение удаляется из settings.json и остаётся только в памяти текущей сессии",
+                        label,
+                    )
+                    # Перезаписываем settings.json, чтобы не оставлять plaintext-секрет молча на диске
+                    changed = True
+            else:
+                sec_val = loader_fn()
+                if sec_val:
+                    app_settings[field_name] = sec_val
         raw_provs = app_settings.get("metadata_providers")
         if not isinstance(raw_provs, list):
             app_settings["metadata_providers"] = list(DEFAULT_ENABLED_PROVIDERS)

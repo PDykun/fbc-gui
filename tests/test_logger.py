@@ -133,5 +133,31 @@ class TestDebugLogging(unittest.TestCase):
             self.assertIn("~/", line)
 
 
+    def test_home_path_mask_formatter_masks_paths_in_exc_info_traceback(self):
+        import logging
+
+        home = os.path.expanduser("~")
+        secret_fp = os.path.join(home, "private_books", "secret.fb2")
+        fmt = log_mod._HomePathMaskFormatter("%(levelname)s: %(message)s")
+
+        try:
+            raise FileNotFoundError(f"Missing file at {secret_fp}")
+        except FileNotFoundError:
+            exc_info = sys.exc_info()
+
+        record = logging.LogRecord(
+            name="fbc_gui.test",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg="Operation failed",
+            args=(),
+            exc_info=exc_info,
+        )
+        rendered = fmt.format(record)
+        self.assertNotIn(home, rendered)
+        self.assertIn("~/private_books/secret.fb2".replace("/", os.sep), rendered)
+
+
 if __name__ == "__main__":
     unittest.main()

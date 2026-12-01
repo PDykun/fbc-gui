@@ -34,32 +34,61 @@ _DEBUG_MAX_BYTES = 10 * 1024 * 1024
 _DEBUG_BACKUP_COUNT = 5
 
 
+def _get_home_path_variants():
+    home = os.path.expanduser("~")
+    return tuple(
+        v for v in dict.fromkeys((home, home.replace("\\", "/"), home.replace("/", "\\")))
+        if v and len(v) > 3
+    )
+
+
+def _mask_home_paths(text, home_variants=None):
+    if not text:
+        return text
+    variants = _get_home_path_variants() if home_variants is None else home_variants
+    if not variants:
+        return text
+    masked = text
+    for hv in variants:
+        if hv in masked:
+            masked = masked.replace(hv, "~")
+    return masked
+
+
 class _HomePathMaskFilter(logging.Filter):
     """Маскирует домашний каталог пользователя в сообщениях журнала для защиты приватности."""
 
     def __init__(self):
         super().__init__()
-        home = os.path.expanduser("~")
-        self._home_variants = tuple(
-            v for v in dict.fromkeys((home, home.replace("\\", "/"), home.replace("/", "\\")))
-            if v and len(v) > 3
-        )
+        self._home_variants = _get_home_path_variants()
 
     def filter(self, record):
         if not self._home_variants:
             return True
         try:
             msg = record.getMessage()
-            masked = msg
-            for hv in self._home_variants:
-                if hv in masked:
-                    masked = masked.replace(hv, "~")
+            masked = _mask_home_paths(msg, self._home_variants)
             if masked != msg:
                 record.msg = masked
                 record.args = None
         except Exception:
             pass
         return True
+
+
+class _HomePathMaskFormatter(logging.Formatter):
+    """Форматтер журнала, маскирующий домашний путь пользователя в тексте сообщения и в traceback (exc_info/stack_info)."""
+
+    def __init__(self, fmt=None, datefmt=None, style="%", validate=True):
+        super().__init__(fmt=fmt, datefmt=datefmt, style=style, validate=validate)
+        self._home_variants = _get_home_path_variants()
+
+    def format(self, record):
+        formatted = super().format(record)
+        try:
+            return _mask_home_paths(formatted, self._home_variants)
+        except Exception:
+            return formatted
 
 
 def _is_file_log_disabled():
@@ -250,7 +279,11 @@ _CRASH_LOG_FILENAME = "fbc_gui_crash.log"
 
 
 def get_crash_log_file_path():
-    """Возвращает путь к отдельному файлу аварийного дампа faulthandler (без конфликта ротации с fbc_gui.log)."""
+    """Возвращает путь к отдельному файлу аварийного дампа faulthandler.
+
+    Примечание о приватности: faulthandler пишет низкоуровневые стеки напрямую в файл в обход
+    logging.Formatter, поэтому fbc_gui_crash.log может содержать немаскированные пути домашнего каталога.
+    """
     if not _LOG_FILE_PATH:
         return ""
     return os.path.join(os.path.dirname(os.path.abspath(_LOG_FILE_PATH)), _CRASH_LOG_FILENAME)
@@ -267,6 +300,10 @@ def _enable_faulthandler():
         fh = open(crash_log_path, "a", encoding="utf-8", buffering=1)
         faulthandler.enable(file=fh, all_threads=True)
         _FAULTHANDLER_FILE = fh
+        get_logger("app").warning(
+            "Аварийный дамп faulthandler активен (%s): файл может содержать немаскированные локальные пути",
+            crash_log_path,
+        )
     except Exception as e:
         get_logger("app").debug("Не удалось включить faulthandler: %s", e)
 
@@ -313,7 +350,7 @@ def set_debug_logging(enabled, *, app_info=None):
     target_level = logging.DEBUG if flag else logging.INFO
     root_logger.setLevel(target_level)
 
-    fmt = logging.Formatter(_DEBUG_FORMAT if flag else _STD_FORMAT, datefmt=_STD_DATEFMT)
+    fmt = _HomePathMaskFormatter(_DEBUG_FORMAT if flag else _STD_FORMAT, datefmt=_STD_DATEFMT)
     if _FILE_HANDLER is not None:
         _FILE_HANDLER.setLevel(target_level)
         _FILE_HANDLER.setFormatter(fmt)
@@ -352,7 +389,7 @@ def init_logging(base_dir, log_filename="fbc_gui.log", max_bytes=_STD_MAX_BYTES,
             set_debug_logging(debug)
         return log_path
 
-    formatter = logging.Formatter(_DEBUG_FORMAT if debug else _STD_FORMAT, datefmt=_STD_DATEFMT)
+    formatter = _HomePathMaskFormatter(_DEBUG_FORMAT if debug else _STD_FORMAT, datefmt=_STD_DATEFMT)
     home_filter = _HomePathMaskFilter()
     root_logger.addFilter(home_filter)
 

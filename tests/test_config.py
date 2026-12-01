@@ -610,5 +610,49 @@ class TestConfig(unittest.TestCase):
             mock_sleep4.assert_not_called()
 
 
+    def test_load_app_settings_scrubs_legacy_plaintext_secrets_when_keyring_fails(self):
+        import json
+        from unittest.mock import patch
+
+        import core.config as cfg
+
+        with tempfile.TemporaryDirectory() as td:
+            sp = os.path.join(td, "settings.json")
+            with open(sp, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "smtp_password": "legacy-smtp-secret",
+                        "google_books_api_key": "legacy-gb-key",
+                        "opds_password": "legacy-opds-secret",
+                        "language": "ru",
+                    },
+                    fh,
+                )
+
+            app_settings = cfg.get_default_app_settings()
+            with (
+                patch.object(cfg, "_save_smtp_password_secure", return_value=False),
+                patch.object(cfg, "_save_google_books_key_secure", return_value=False),
+                patch.object(cfg, "_save_opds_password_secure", return_value=False),
+                self.assertLogs("fbc_gui.config", level="WARNING") as cm,
+            ):
+                cfg.load_app_settings(sp, app_settings)
+
+            # В памяти текущей сессии значения доступны, но на диске plaintext-секреты очищены
+            self.assertEqual(app_settings["smtp_password"], "legacy-smtp-secret")
+            self.assertEqual(app_settings["google_books_api_key"], "legacy-gb-key")
+            self.assertEqual(app_settings["opds_password"], "legacy-opds-secret")
+            with open(sp, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            self.assertEqual(saved["smtp_password"], "")
+            self.assertEqual(saved["google_books_api_key"], "")
+            self.assertEqual(saved["opds_password"], "")
+            self.assertTrue(any("legacy" in line.lower() for line in cm.output))
+            self.assertEqual(
+                set(cfg.get_last_plaintext_secret_fields()),
+                {"smtp_password", "google_books_api_key", "opds_password"},
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

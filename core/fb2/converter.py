@@ -491,7 +491,10 @@ def convert_book_file(
                     cmd.extend(["--compression", compression])
                 if no_cover and selected_format in ("epub2", "epub3", "kepub", "kepub3", "pdf"):
                     cmd.append("--no-cover")
-                cmd.extend(["--config", fbc_config, tmp_path, tmp_out_dir])
+                abs_fbc_config = os.path.abspath(fbc_config) if fbc_config else fbc_config
+                abs_tmp_path = os.path.abspath(tmp_path)
+                abs_tmp_out_dir = os.path.abspath(tmp_out_dir)
+                cmd.extend(["--config", abs_fbc_config, abs_tmp_path, abs_tmp_out_dir])
 
                 try:
                     run_proc = get_facade_attr("_run_cancellable_process", _run_cancellable_process)
