@@ -521,7 +521,29 @@ def update_fb2_xml(xml_bytes, meta, cover_bytes=None, cover_mime="image/jpeg", c
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
 
-def save_book_changes_to_source(data):
+def _compute_save_updates(data, refreshed_xml):
+    from core.fb2.diagnostics import refresh_book_warnings
+
+    probe = {
+        "meta": copy_meta_dict(data["meta"]),
+        "cover_bytes": data.get("cover_bytes"),
+        "warnings": list(data.get("warnings") or []),
+    }
+    warnings = refresh_book_warnings(probe, xml_bytes=refreshed_xml)
+    updates = {
+        "orig_meta": copy_meta_dict(data["meta"]),
+        "warnings": warnings,
+    }
+    if data.get("cover_modified"):
+        updates["orig_cover_bytes"] = data.get("cover_bytes")
+        updates["orig_cover_mime"] = data.get("cover_mime")
+        updates["cover_modified"] = False
+    if "xml" in data:
+        updates["xml"] = refreshed_xml
+    return updates
+
+
+def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
     """Атомарно сохраняет изменённые метаданные и обложку обратно в исходный .fb2, .zip или .epub файл."""
     src_path = data.get("path")
     if not src_path or not os.path.isfile(src_path):
@@ -539,41 +561,31 @@ def save_book_changes_to_source(data):
             cover_modified=bool(data.get("cover_modified", False)),
             orig_meta=data.get("orig_meta"),
         )
-        if data.get("cover_modified"):
-            data["orig_cover_bytes"] = data.get("cover_bytes")
-            data["orig_cover_mime"] = data.get("cover_mime")
-            data["cover_modified"] = False
-        data["orig_meta"] = copy_meta_dict(data["meta"])
         refreshed_xml = epub_to_fb2_bytes(src_path)
-        if "xml" in data:
-            data["xml"] = refreshed_xml
-        from core.fb2.diagnostics import refresh_book_warnings
-        refresh_book_warnings(data, xml_bytes=refreshed_xml)
-        return src_path
+        updates = _compute_save_updates(data, refreshed_xml)
+        if mutate:
+            data.update(updates)
+        return (src_path, updates) if return_updates else src_path
 
     if low_src.endswith(".docx"):
         from core.doc_importer import docx_to_fb2_bytes, save_docx_metadata_to_source
 
         save_docx_metadata_to_source(src_path, data["meta"])
-        data["orig_meta"] = copy_meta_dict(data["meta"])
         refreshed_xml = docx_to_fb2_bytes(src_path)
-        if "xml" in data:
-            data["xml"] = refreshed_xml
-        from core.fb2.diagnostics import refresh_book_warnings
-        refresh_book_warnings(data, xml_bytes=refreshed_xml)
-        return src_path
+        updates = _compute_save_updates(data, refreshed_xml)
+        if mutate:
+            data.update(updates)
+        return (src_path, updates) if return_updates else src_path
 
     if low_src.endswith(".md"):
         from core.doc_importer import md_to_fb2_bytes, save_md_metadata_to_source
 
         save_md_metadata_to_source(src_path, data["meta"])
-        data["orig_meta"] = copy_meta_dict(data["meta"])
         refreshed_xml = md_to_fb2_bytes(src_path)
-        if "xml" in data:
-            data["xml"] = refreshed_xml
-        from core.fb2.diagnostics import refresh_book_warnings
-        refresh_book_warnings(data, xml_bytes=refreshed_xml)
-        return src_path
+        updates = _compute_save_updates(data, refreshed_xml)
+        if mutate:
+            data.update(updates)
+        return (src_path, updates) if return_updates else src_path
 
     if low_src.endswith(".txt"):
         raise RuntimeError("Формат TXT не поддерживает встроенное сохранение метаданных и обложки.")
@@ -659,15 +671,9 @@ def save_book_changes_to_source(data):
                 os.remove(tmp_fb2)
             raise
 
-    if data.get("cover_modified"):
-        data["orig_cover_bytes"] = data.get("cover_bytes")
-        data["orig_cover_mime"] = data.get("cover_mime")
-        data["cover_modified"] = False
-    data["orig_meta"] = copy_meta_dict(data["meta"])
-    if "xml" in data:
-        data["xml"] = new_xml_bytes
-    from core.fb2.diagnostics import refresh_book_warnings
-    refresh_book_warnings(data, xml_bytes=new_xml_bytes)
+    updates = _compute_save_updates(data, new_xml_bytes)
+    if mutate:
+        data.update(updates)
     logger.info("Метаданные/обложка сохранены в исходный файл: %s", data.get("display_name") or src_path)
-    return src_path
+    return (src_path, updates) if return_updates else src_path
 

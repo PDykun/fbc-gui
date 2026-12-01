@@ -805,6 +805,44 @@ class QueueController:
             elif chosen == act_delete:
                 self.remove_book_rows(selected_rows)
 
+    @staticmethod
+    def _snapshot_book_for_bg_task(data):
+        snap = {
+            "path": data.get("path", ""),
+            "archive_entry": data.get("archive_entry"),
+            "source_key": data.get("source_key", ""),
+            "display_name": data.get("display_name", ""),
+            "source_format": data.get("source_format", ""),
+            "meta": copy_meta_dict(data.get("meta") or {}),
+            "orig_meta": copy_meta_dict(data.get("orig_meta") or {}),
+            "cover_bytes": data.get("cover_bytes"),
+            "cover_mime": data.get("cover_mime"),
+            "orig_cover_bytes": data.get("orig_cover_bytes"),
+            "orig_cover_mime": data.get("orig_cover_mime"),
+            "cover_modified": bool(data.get("cover_modified", False)),
+            "warnings": list(data.get("warnings") or []),
+        }
+        if "xml" in data:
+            snap["xml"] = data["xml"]
+        return snap
+
+    def _apply_bg_book_updates(self, item_id, updates):
+        data = self.files_data.get(item_id)
+        if data is None or not isinstance(updates, dict):
+            return None
+        for key in ("orig_meta", "orig_cover_bytes", "orig_cover_mime", "cover_modified", "warnings"):
+            if key in updates:
+                val = updates[key]
+                if key == "orig_meta" and isinstance(val, dict):
+                    data[key] = copy_meta_dict(val)
+                elif key == "warnings" and isinstance(val, list):
+                    data[key] = list(val)
+                else:
+                    data[key] = val
+        if "xml" in updates and "xml" in data:
+            data["xml"] = updates["xml"]
+        return data
+
     def _run_queue_bg_task(self, fn, on_done):
         existing = getattr(self, "_bg_task_worker", None)
         if existing is not None:
@@ -841,7 +879,7 @@ class QueueController:
             item_id = it0.data(Qt.ItemDataRole.UserRole)
             data = self.files_data.get(item_id)
             if data:
-                items.append(data)
+                items.append(self._snapshot_book_for_bg_task(data))
         if len(items) < 2:
             return
         first_meta = items[0].get("meta") or {}
@@ -965,43 +1003,48 @@ class QueueController:
             item_id = it0.data(Qt.ItemDataRole.UserRole)
             data = self.files_data.get(item_id)
             if data:
-                targets.append((item_id, data))
+                targets.append((item_id, self._snapshot_book_for_bg_task(data)))
         if not targets:
             return
 
         def _work():
-            saved_ids = []
+            saved_updates = []
             errors = []
-            for item_id, data in targets:
+            for item_id, snap in targets:
                 try:
-                    save_book_changes_to_source(data)
-                    saved_ids.append(item_id)
+                    _path, updates = save_book_changes_to_source(snap, mutate=False, return_updates=True)
+                    saved_updates.append((item_id, updates))
                 except Exception as e:
-                    logger.error("Ошибка сохранения в исходный FB2 (%s): %s", data.get("display_name") or data.get("path"), e)
-                    errors.append(f"{data.get('display_name') or os.path.basename(data['path'])}: {e}")
-            return saved_ids, errors
+                    logger.error("Ошибка сохранения в исходный FB2 (%s): %s", snap.get("display_name") or snap.get("path"), e)
+                    errors.append(f"{snap.get('display_name') or os.path.basename(snap['path'])}: {e}")
+            return saved_updates, errors
 
         def _done(res, err):
             if err is not None:
                 show_themed_message(self, tr("common.error"), tr("converter.err_save_source", e=err), "error")
                 return
-            saved_ids, errors = res
-            if saved_ids and hasattr(self, "table"):
+            saved_updates, errors = res
+            if saved_updates:
                 self._updating_table_items = True
                 try:
-                    for iid in saved_ids:
-                        data = self.files_data.get(iid)
-                        cur_row = self._find_table_row_by_item_id(iid)
-                        if data is not None and cur_row is not None and not data.get("status"):
-                            self.table.setItem(cur_row, 8, self._make_status_item("", "", data.get("warnings"), data.get("is_duplicate", False)))
+                    for iid, updates in saved_updates:
+                        live_data = self._apply_bg_book_updates(iid, updates)
+                        if live_data is not None and hasattr(self, "table"):
+                            cur_row = self._find_table_row_by_item_id(iid)
+                            if cur_row is not None and not live_data.get("status"):
+                                self.table.setItem(
+                                    cur_row,
+                                    8,
+                                    self._make_status_item("", "", live_data.get("warnings"), live_data.get("is_duplicate", False)),
+                                )
                 finally:
                     self._updating_table_items = False
             self.apply_table_filter()
             self.on_table_selection_changed()
             if errors:
                 show_themed_message(self, tr("common.error"), tr("converter.err_save_source", e="\n".join(errors)), "error")
-            elif saved_ids:
-                show_themed_message(self, tr("common.success"), tr("converter.msg_save_source_ok", count=len(saved_ids)), "info")
+            elif saved_updates:
+                show_themed_message(self, tr("common.success"), tr("converter.msg_save_source_ok", count=len(saved_updates)), "info")
 
         self._run_queue_bg_task(_work, _done)
 
@@ -1022,19 +1065,22 @@ class QueueController:
         if dlg.debug_requested:
             self.convert_selected(debug=True)
         elif dlg.repair_requested:
+            repair_snap = self._snapshot_book_for_bg_task(data)
+
             def _work():
-                return repair_book_in_source(data)
+                return repair_book_in_source(repair_snap, mutate=False)
 
             def _done(stats, err):
                 if err is not None:
-                    logger.error("Ошибка исправления FB2 (%s): %s", data.get("display_name") or data.get("path"), err)
+                    logger.error("Ошибка исправления FB2 (%s): %s", repair_snap.get("display_name") or repair_snap.get("path"), err)
                     show_themed_message(self, tr("common.error"), tr("inspector.err_repair", e=err), "error")
                     return
+                live_data = self._apply_bg_book_updates(item_id, stats.get("updates") if isinstance(stats, dict) else None)
                 cur_row = self._find_table_row_by_item_id(item_id)
-                if cur_row is not None and not data.get("status"):
+                if live_data is not None and cur_row is not None and not live_data.get("status"):
                     self._updating_table_items = True
                     try:
-                        self.table.setItem(cur_row, 8, self._make_status_item("", "", data.get("warnings"), data.get("is_duplicate", False)))
+                        self.table.setItem(cur_row, 8, self._make_status_item("", "", live_data.get("warnings"), live_data.get("is_duplicate", False)))
                     finally:
                         self._updating_table_items = False
                 self.apply_table_filter()
@@ -1193,13 +1239,28 @@ class QueueController:
                     self.save_app_settings()
 
             if dlg.should_save_to_source():
-                def _save_work():
-                    save_book_changes_to_source(data)
-                    return True
+                save_snap = self._snapshot_book_for_bg_task(data)
 
-                def _save_done(_res, err):
+                def _save_work():
+                    _path, updates = save_book_changes_to_source(save_snap, mutate=False, return_updates=True)
+                    return updates
+
+                def _save_done(updates, err):
                     if err is not None:
                         show_themed_message(self, tr("common.error"), tr("converter.err_save_source", e=err), "error")
+                    else:
+                        live_data = self._apply_bg_book_updates(item_id, updates)
+                        cur_row = self._find_table_row_by_item_id(item_id)
+                        if live_data is not None and cur_row is not None and not live_data.get("status"):
+                            self._updating_table_items = True
+                            try:
+                                self.table.setItem(
+                                    cur_row,
+                                    8,
+                                    self._make_status_item("", "", live_data.get("warnings"), live_data.get("is_duplicate", False)),
+                                )
+                            finally:
+                                self._updating_table_items = False
                     self.on_table_selection_changed()
 
                 self._run_queue_bg_task(_save_work, _save_done)

@@ -521,7 +521,7 @@ def repair_and_optimize_fb2(xml_bytes, max_image_bytes=OVERSIZED_IMAGE_BYTES, ma
     return repaired_bytes, stats
 
 
-def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES):
+def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES, *, mutate=True):
     """Исправляет и оптимизирует FB2 и атомарно записывает обратно в исходный .fb2 или .zip."""
     src_path = data.get("path")
     if not src_path or not os.path.isfile(src_path):
@@ -595,9 +595,17 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES):
                 os.remove(tmp_fb2)
             raise
 
+    probe = {
+        "meta": dict(data.get("meta") or {}),
+        "cover_bytes": data.get("cover_bytes"),
+        "warnings": list(data.get("warnings") or []),
+    }
+    updates = {"warnings": refresh_book_warnings(probe, xml_bytes=repaired_bytes)}
     if "xml" in data:
-        data["xml"] = repaired_bytes
-    refresh_book_warnings(data, xml_bytes=repaired_bytes)
+        updates["xml"] = repaired_bytes
+    stats["updates"] = updates
+    if mutate:
+        data.update(updates)
     logger.info("Исправлен FB2 %s: %s", data.get("display_name") or src_path, stats)
     return stats
 

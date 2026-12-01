@@ -1007,6 +1007,163 @@ class TestControllers(unittest.TestCase):
 
         self.assertEqual(qt_warns, [])
 
+    def test_save_and_repair_in_source_do_not_mutate_input_when_mutate_false(self):
+        import os
+        import tempfile
+
+        from core.fb2.diagnostics import repair_book_in_source
+        from core.fb2.metadata import parse_metadata, save_book_changes_to_source
+
+        valid_fb2 = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+            'xmlns:l="http://www.w3.org/1999/xlink">'
+            "<description><title-info>"
+            "<author><first-name>Лев</first-name><last-name>Толстой</last-name></author>"
+            "<book-title>Война и мир</book-title>"
+            "</title-info></description>"
+            "<body><section><p>Текст.</p></section></body>"
+            "</FictionBook>"
+        ).encode()
+
+        with tempfile.TemporaryDirectory() as td:
+            fb2_path = os.path.join(td, "book.fb2")
+            with open(fb2_path, "wb") as fh:
+                fh.write(valid_fb2)
+
+            orig_meta = parse_metadata(valid_fb2)
+            new_meta = {**orig_meta, "title": "Обновлённое название"}
+            new_cov = b"\xff\xd8\xff\xe0NEWCOV"
+            data = {
+                "path": fb2_path,
+                "archive_entry": None,
+                "display_name": "book.fb2",
+                "meta": dict(new_meta),
+                "orig_meta": dict(orig_meta),
+                "cover_bytes": new_cov,
+                "cover_mime": "image/jpeg",
+                "cover_modified": True,
+                "xml": valid_fb2,
+                "warnings": ["missing_cover"],
+            }
+
+            saved_path, updates = save_book_changes_to_source(data, mutate=False, return_updates=True)
+            self.assertEqual(saved_path, fb2_path)
+            # Исходный словарь не должен мутироваться
+            self.assertTrue(data["cover_modified"])
+            self.assertEqual(data["orig_meta"]["title"], "Война и мир")
+            self.assertEqual(data["xml"], valid_fb2)
+            self.assertEqual(data["warnings"], ["missing_cover"])
+            # Возвращённые обновления содержат новые поля
+            self.assertFalse(updates["cover_modified"])
+            self.assertEqual(updates["orig_meta"]["title"], "Обновлённое название")
+            self.assertEqual(updates["orig_cover_bytes"], new_cov)
+            self.assertEqual(updates["warnings"], [])
+            self.assertIn("Обновлённое название".encode(), updates["xml"])
+
+            # Проверка repair_book_in_source(..., mutate=False)
+            broken_fb2 = valid_fb2.replace("Война и мир".encode(), "Война & мир".encode())
+            broken_path = os.path.join(td, "broken.fb2")
+            with open(broken_path, "wb") as fh:
+                fh.write(broken_fb2)
+            broken_data = {
+                "path": broken_path,
+                "archive_entry": None,
+                "display_name": "broken.fb2",
+                "meta": {"title": "Война & мир", "last": "Толстой", "first": "Лев"},
+                "cover_bytes": new_cov,
+                "xml": broken_fb2,
+                "warnings": ["broken_xml"],
+            }
+            stats = repair_book_in_source(broken_data, mutate=False)
+            self.assertTrue(stats["xml_fixed"])
+            self.assertEqual(broken_data["warnings"], ["broken_xml"])
+            self.assertEqual(broken_data["xml"], broken_fb2)
+            self.assertEqual(stats["updates"]["warnings"], [])
+            self.assertNotEqual(stats["updates"]["xml"], broken_fb2)
+
+    def test_queue_controller_bg_tasks_use_snapshots_and_apply_updates_on_ui_thread(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
+
+        from core.fb2.metadata import parse_metadata
+
+        _app = QApplication.instance() or QApplication([])
+
+        valid_fb2 = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            "<description><title-info>"
+            "<author><first-name>Лев</first-name><last-name>Толстой</last-name></author>"
+            "<book-title>Старое название</book-title>"
+            "</title-info></description>"
+            "<body><section><p>Текст.</p></section></body>"
+            "</FictionBook>"
+        ).encode()
+
+        class _FakeQueueHost(QueueController):
+            def __init__(self, item_id, book_data):
+                self.files_data = {item_id: book_data}
+                self.table = QTableWidget(1, 9)
+                it0 = QTableWidgetItem(book_data["display_name"])
+                it0.setData(Qt.ItemDataRole.UserRole, item_id)
+                self.table.setItem(0, 0, it0)
+                self.captured_tasks = []
+
+            def _run_queue_bg_task(self, fn, on_done):
+                self.captured_tasks.append((fn, on_done))
+                return True
+
+            def apply_table_filter(self):
+                pass
+
+            def on_table_selection_changed(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as td:
+            fb2_path = os.path.join(td, "q.fb2")
+            with open(fb2_path, "wb") as fh:
+                fh.write(valid_fb2)
+            orig_meta = parse_metadata(valid_fb2)
+            live_data = {
+                "path": fb2_path,
+                "archive_entry": None,
+                "display_name": "q.fb2",
+                "meta": {**orig_meta, "title": "Снимок названия"},
+                "orig_meta": dict(orig_meta),
+                "cover_bytes": b"\xff\xd8\xff\xe0COV",
+                "cover_mime": "image/jpeg",
+                "cover_modified": True,
+                "xml": valid_fb2,
+                "warnings": ["missing_cover"],
+            }
+            host = _FakeQueueHost("1", live_data)
+
+            with patch("ui.controllers.queue_controller.show_themed_message"):
+                host.save_rows_to_source([0])
+                self.assertEqual(len(host.captured_tasks), 1)
+                work_fn, done_fn = host.captured_tasks[0]
+
+                # Пока воркер ещё не завершился, живой словарь не мутирован
+                res = work_fn()
+                self.assertTrue(host.files_data["1"]["cover_modified"])
+                self.assertEqual(host.files_data["1"]["orig_meta"]["title"], "Старое название")
+
+                # Применение результата строго в UI-слоте _done
+                done_fn(res, None)
+                self.assertFalse(host.files_data["1"]["cover_modified"])
+                self.assertEqual(host.files_data["1"]["orig_meta"]["title"], "Снимок названия")
+                self.assertEqual(host.files_data["1"]["warnings"], [])
+
+                # Если элемент удалён из очереди до завершения воркера, _done не падает
+                host.files_data.pop("1")
+                done_fn(res, None)
+
 
 if __name__ == "__main__":
     unittest.main()
