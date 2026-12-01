@@ -1,4 +1,4 @@
-# FBC GUI v2.16 (build 181)
+# FBC GUI v2.16 (build 182)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -27,7 +27,8 @@
 - *Автоматическая выкладка новых релизов и пересобранных билдов в WinGet: в `installer.iss` и `release.yml` поле `AppVersion` формируется как `<version>.<build>` (`MyAppFullVersion`, без изменения имени файла установщика), добавлен workflow `.github/workflows/winget.yml` (`release: published` + `workflow_dispatch`), читающий `<version>.<build>` из `version.json` и отправляющий обновление `PDykun.FBCGUI` через `wingetcreate`, обновлены тесты и документация.*
 - *Исправление аварийного завершения при запуске на Windows 11 ARM64 (`QtCore.pyd` `0xC0000005` / `0xC000041D` в `window.show()`): удалено переопределение `MainWindow.nativeEvent`, мониторинг подключения USB/MTP-ридеров на Windows переведён на безопасный фоновый `QTimer` (5 с); добавлена поддержка UTF-8 BOM (`utf-8-sig`) при чтении `settings.json`.*
 - *Усиление безопасности CI (`.github/workflows/homebrew-tap.yml`, `.github/workflows/winget.yml`): устранена инъекция скрипта через передачу тега в `env:` и строгую валидацию формата (`^v[0-9]+\.[0-9]+`), добавлено `persist-credentials: false` для `PDykun/homebrew-tap` с эфемерной авторизацией `git push`, версия Homebrew Cask формируется с номером билда из `version.json` по аналогии с WinGet, а `vedantmgoyal9/winget-releaser` зафиксирован на полный 40-символьный commit SHA.*
-- *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширены `tests/test_watch_folder.py`, `tests/test_controllers.py` и `tests/test_updater.py`. Пройдены `ruff check` (0 ошибок) и **313 unit-тестов**.*
+- *Исправление порядка освобождения COM-объектов в Windows WPD (`core/mtp/windows_wpd.py`): при исключении в `_WpdBackend.open()` указатель `client_info` освобождается и обнуляется строго до вызова `self.close()` / `CoUninitialize()`, а также усилена очистка COM-указателей в `_build_client_info()` и `list_devices()`.*
+- *Добавлены модульные тесты `tests/test_epub_importer.py`, `tests/test_doc_importer.py` и `tests/test_mobi_importer.py`, расширены `tests/test_watch_folder.py`, `tests/test_controllers.py`, `tests/test_mtp_browser.py` и `tests/test_updater.py`. Пройдены `ruff check` (0 ошибок) и **314 unit-тестов**.*
 
 ---
 
@@ -58,4 +59,5 @@
 - *Automated WinGet publishing for both new releases and rebuilt builds: `installer.iss` and `release.yml` now set `AppVersion` to `<version>.<build>` (`MyAppFullVersion`, keeping the installer filename unchanged), added `.github/workflows/winget.yml` (`release: published` + `workflow_dispatch`) reading `<version>.<build>` from `version.json` to submit `PDykun.FBCGUI` via `wingetcreate`, and updated tests and docs.*
 - *Fixed startup crash on Windows 11 ARM64 (`QtCore.pyd` `0xC0000005` / `0xC000041D` during `window.show()`): removed the `MainWindow.nativeEvent` override and switched Windows USB/MTP hot-plug detection in `ReaderDeviceMonitor` to a safe 5-second background `QTimer`; added UTF-8 BOM (`utf-8-sig`) tolerance when reading `settings.json`.*
 - *Hardened CI workflows (`.github/workflows/homebrew-tap.yml`, `.github/workflows/winget.yml`): eliminated script injection by passing the release tag via `env:` with strict regex validation (`^v[0-9]+\.[0-9]+`), added `persist-credentials: false` on the `PDykun/homebrew-tap` checkout with ephemeral `git push` auth, derived build-versioned Homebrew Cask versions from `version.json` matching WinGet, and pinned `vedantmgoyal9/winget-releaser` to a full 40-character commit SHA.*
-- *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py`, `tests/test_controllers.py`, and `tests/test_updater.py`. Verified with `ruff check` (0 errors) and **313 unit tests**.*
+- *Fixed Windows WPD COM teardown order (`core/mtp/windows_wpd.py`): `_WpdBackend.open()` now releases and clears `client_info` strictly before calling `self.close()` / `CoUninitialize()` on error, with matching COM cleanup hardening in `_build_client_info()` and `list_devices()`.*
+- *Added `tests/test_epub_importer.py`, `tests/test_doc_importer.py`, and `tests/test_mobi_importer.py`, expanded `tests/test_watch_folder.py`, `tests/test_controllers.py`, `tests/test_mtp_browser.py`, and `tests/test_updater.py`. Verified with `ruff check` (0 errors) and **314 unit tests**.*

@@ -296,14 +296,18 @@ class _WpdBackend(_BaseMtpBackend):
 
     def _build_client_info(self) -> ctypes.c_void_p:
         vals = self._co_create(_CLSID_PORTABLE_DEVICE_VALUES, _IID_IPORTABLE_DEVICE_VALUES)
-        # PortableDeviceTypes.h: IPortableDeviceValues::SetStringValue (slot 7), SetUnsignedIntegerValue (slot 9)
-        set_str = _com_vtable_fn(vals, 7, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_wchar_p)
-        set_u32 = _com_vtable_fn(vals, 9, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_uint32)
-        set_str(vals, ctypes.byref(_WPD_CLIENT_NAME), "FBC GUI")
-        set_u32(vals, ctypes.byref(_WPD_CLIENT_MAJOR_VERSION), 2)
-        set_u32(vals, ctypes.byref(_WPD_CLIENT_MINOR_VERSION), 14)
-        set_u32(vals, ctypes.byref(_WPD_CLIENT_REVISION), 0)
-        return vals
+        try:
+            # PortableDeviceTypes.h: IPortableDeviceValues::SetStringValue (slot 7), SetUnsignedIntegerValue (slot 9)
+            set_str = _com_vtable_fn(vals, 7, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_wchar_p)
+            set_u32 = _com_vtable_fn(vals, 9, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.c_uint32)
+            set_str(vals, ctypes.byref(_WPD_CLIENT_NAME), "FBC GUI")
+            set_u32(vals, ctypes.byref(_WPD_CLIENT_MAJOR_VERSION), 2)
+            set_u32(vals, ctypes.byref(_WPD_CLIENT_MINOR_VERSION), 14)
+            set_u32(vals, ctypes.byref(_WPD_CLIENT_REVISION), 0)
+            return vals
+        except Exception:
+            _com_release(vals)
+            raise
 
     def _get_values(self, obj_id: str, keys: list[_PROPERTYKEY]) -> dict[int, object]:
         key_col = self._co_create(_CLSID_PORTABLE_DEVICE_KEY_COLLECTION, _IID_IPORTABLE_DEVICE_KEY_COLLECTION)
@@ -400,8 +404,9 @@ class _WpdBackend(_BaseMtpBackend):
 
     def list_devices(self) -> list[MtpDeviceInfo]:
         self._init_com()
-        mgr = self._co_create(_CLSID_PORTABLE_DEVICE_MANAGER, _IID_IPORTABLE_DEVICE_MANAGER)
+        mgr = None
         try:
+            mgr = self._co_create(_CLSID_PORTABLE_DEVICE_MANAGER, _IID_IPORTABLE_DEVICE_MANAGER)
             devices = []
             for dev_id in self._list_device_ids(mgr):
                 # slots: 5=GetDeviceFriendlyName, 6=GetDeviceDescription, 7=GetDeviceManufacturer
@@ -463,6 +468,8 @@ class _WpdBackend(_BaseMtpBackend):
             self._properties = props_ptr
             return self.get_device_info()
         except Exception:
+            _com_release(client_info)
+            client_info = None
             self.close()
             raise
         finally:

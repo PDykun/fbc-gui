@@ -560,6 +560,78 @@ class TestMtpBrowser(unittest.TestCase):
         self.assertEqual(uninit_calls, [])
         self.assertFalse(be._com_inited)
 
+    def test_wpd_open_releases_client_info_strictly_before_co_uninitialize_on_error(self):
+        import ctypes
+        from unittest.mock import patch
+
+        import core.mtp.windows_wpd as wpd_mod
+        from core.mtp_browser import MtpOperationError, _WpdBackend
+
+        MGR_PTR = 101
+        CLIENT_INFO_PTR = 202
+        DEVICE_PTR = 303
+
+        def _run_case(fail_stage: str) -> None:
+            events = []
+
+            class _FakeOle:
+                def CoInitializeEx(self, _reserved, _coinit):
+                    events.append(("CoInitializeEx",))
+                    return 0
+
+                def CoUninitialize(self):
+                    events.append(("CoUninitialize",))
+
+            def _fake_co_create(clsid, _iid):
+                if clsid is wpd_mod._CLSID_PORTABLE_DEVICE_MANAGER:
+                    return ctypes.c_void_p(MGR_PTR)
+                if clsid is wpd_mod._CLSID_PORTABLE_DEVICE_VALUES:
+                    return ctypes.c_void_p(CLIENT_INFO_PTR)
+                if clsid is wpd_mod._CLSID_PORTABLE_DEVICE_FTM:
+                    return ctypes.c_void_p(DEVICE_PTR)
+                raise AssertionError(f"Unexpected CLSID: {clsid}")
+
+            def _fake_vtable_fn(com_ptr, slot, _restype, *_argtypes):
+                ptr_val = int(com_ptr.value or 0)
+
+                def _stub(*_args):
+                    if slot == 2:
+                        events.append(("Release", ptr_val))
+                        return 0
+                    if ptr_val == DEVICE_PTR and slot == 3:  # IPortableDevice::Open
+                        return -2147024891 if fail_stage == "open" else 0
+                    if ptr_val == DEVICE_PTR and slot == 5:  # IPortableDevice::Content
+                        return -2147467259 if fail_stage == "content" else 0
+                    return 0
+
+                return _stub
+
+            be = _WpdBackend()
+            be._ole32 = _FakeOle()
+            be._co_create = _fake_co_create
+            be._list_device_ids = lambda _mgr: ["dev-1"]
+
+            expected_exc = MtpDeviceBusyError if fail_stage == "open" else MtpOperationError
+            with patch.object(wpd_mod, "_com_vtable_fn", side_effect=_fake_vtable_fn):
+                with self.assertRaises(expected_exc):
+                    be.open("dev-1")
+
+            self.assertIn(("Release", CLIENT_INFO_PTR), events)
+            self.assertIn(("CoUninitialize",), events)
+            self.assertEqual(events.count(("Release", CLIENT_INFO_PTR)), 1)
+            self.assertEqual(events.count(("CoUninitialize",)), 1)
+
+            rel_idx = events.index(("Release", CLIENT_INFO_PTR))
+            uninit_idx = events.index(("CoUninitialize",))
+            self.assertLess(rel_idx, uninit_idx)
+            # После CoUninitialize не должно быть ни одного Release
+            releases_after_uninit = [ev for ev in events[uninit_idx + 1 :] if ev[0] == "Release"]
+            self.assertEqual(releases_after_uninit, [])
+
+        for stage in ("open", "content"):
+            with self.subTest(fail_stage=stage):
+                _run_case(stage)
+
     def test_ensure_folder_path_and_upload_file_with_overwrite_and_cancel(self):
         be = _FakeMtpBackend()
         progress = []
