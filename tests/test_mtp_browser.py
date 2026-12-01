@@ -394,61 +394,49 @@ class TestMtpBrowser(unittest.TestCase):
             self.assertNotIn((200, 9), calls)
 
 
-    def test_windows_native_event_triggers_debounced_scan_on_device_change(self):
+    def test_windows_poll_timer_and_no_dead_native_event_handler(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        import ctypes
         from unittest.mock import patch
 
         from PyQt6.QtWidgets import QApplication
 
         import core.reader_monitor as rm
+        import fbc_gui
 
         app = QApplication.instance() or QApplication([])
         monitor = rm.ReaderDeviceMonitor(detector=lambda: [])
-        triggered = []
-        monitor._schedule_debounced_scan = lambda: triggered.append(True)
-
-        class _MSG(ctypes.Structure):
-            _fields_ = [
-                ("hwnd", ctypes.c_void_p),
-                ("message", ctypes.c_uint),
-                ("wParam", ctypes.c_size_t),
-                ("lParam", ctypes.c_ssize_t),
-            ]
-
+        self.assertFalse(hasattr(monitor, "handle_windows_native_event"))
         with patch.object(rm.sys, "platform", "win32"):
-            for wp in (rm.DBT_DEVICEARRIVAL, rm.DBT_DEVICEREMOVECOMPLETE, rm.DBT_DEVNODES_CHANGED):
-                msg = _MSG(None, rm.WM_DEVICECHANGE, wp, 0)
-                self.assertFalse(monitor.handle_windows_native_event(b"windows_generic_MSG", ctypes.addressof(msg)))
-            self.assertEqual(len(triggered), 3)
-
-            # Посторонние сообщения, wParam и event_type должны игнорироваться
-            msg_other_wp = _MSG(None, rm.WM_DEVICECHANGE, 0x0018, 0)
-            monitor.handle_windows_native_event(b"windows_generic_MSG", ctypes.addressof(msg_other_wp))
-            msg_other_id = _MSG(None, 0x0001, rm.DBT_DEVICEARRIVAL, 0)
-            monitor.handle_windows_native_event(b"windows_generic_MSG", ctypes.addressof(msg_other_id))
-            monitor.handle_windows_native_event(b"xcb_generic_event_t", ctypes.addressof(msg))
-            self.assertEqual(len(triggered), 3)
-            self.assertFalse(monitor.handle_windows_native_event(b"windows_generic_MSG", 0))
             monitor.start(initial_scan=False)
             self.assertIsNotNone(monitor._win_poll_timer)
             self.assertTrue(monitor._win_poll_timer.isActive())
         monitor.stop()
         self.assertFalse(monitor._win_poll_timer.isActive())
 
-        import fbc_gui
-
         # MainWindow не должен переопределять QMainWindow.nativeEvent (избегает 0xC000041D в QtCore.pyd на Windows ARM64)
         self.assertNotIn("nativeEvent", fbc_gui.MainWindow.__dict__)
         app.processEvents()
 
-    def test_reader_highlight_matches_transliterated_filenames_when_enabled(self):
+    def test_reader_highlight_matches_transliterated_filenames_and_collision_suffixes(self):
         from ui.controllers.reader_controller import _matches_reader_keys
 
         keys = {normalize_book_match_key("Sukhov - (T-01) - Tma.kfx")}
         cyrillic_target = "Сухов - (Т-01) - Тьма.kfx"
         self.assertFalse(_matches_reader_keys(cyrillic_target, keys, transliterate=False))
         self.assertTrue(_matches_reader_keys(cyrillic_target, keys, transliterate=True))
+
+        # Суффикс коллизии (2) со стороны имени файла или со стороны ридера
+        self.assertTrue(_matches_reader_keys("Dune (2).kfx", {normalize_book_match_key("Dune.kfx")}))
+        self.assertTrue(_matches_reader_keys("Dune.kfx", {normalize_book_match_key("Dune (2).kfx")}))
+        self.assertTrue(
+            _matches_reader_keys(
+                "Сухов - (Т-01) - Тьма.kfx",
+                {normalize_book_match_key("Sukhov - (T-01) - Tma (2).kfx")},
+                transliterate=True,
+            )
+        )
+        # 4-значный год в скобках не считается суффиксом коллизии
+        self.assertFalse(_matches_reader_keys("Dune (1984).kfx", {normalize_book_match_key("Dune.kfx")}))
 
     def test_propvariant_struct_size_matches_platform_abi(self):
         import ctypes

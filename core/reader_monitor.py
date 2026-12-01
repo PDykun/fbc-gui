@@ -2,8 +2,7 @@
 
 - macOS: подписка на события USB ядра через IOKit (``IOServiceAddMatchingNotification`` + ``CFRunLoop``)
   и ``QFileSystemWatcher`` на ``/Volumes`` — ~0% CPU в простое, не захватывает MTP-интерфейс.
-- Windows: обработка системного события ``WM_DEVICECHANGE`` из ``MainWindow.nativeEvent`` + пассивное
-  чтение ``IPortableDeviceManager`` и смонтированных томов.
+- Windows: периодический пассивный опрос ``IPortableDeviceManager`` и смонтированных томов.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
 
 from core.device_sync import detect_mounted_readers
 from core.logger import get_logger
-from core.mtp_browser import (
+from core.mtp import (
     MTP_DEFAULT_BOOK_EXTENSIONS,
     MTP_SIDECAR_DIR_EXTENSIONS,
     MTP_SIDECAR_FILE_EXTENSIONS,
@@ -49,12 +48,6 @@ _KNOWN_READER_VIDS = frozenset({
     0x18D1,  # Google / Android MTP (используется частью BOOX)
 })
 _READER_NAME_TOKENS = ("kindle", "kobo", "pocketbook", "boox", "onyx", "remarkable", "tolino")
-
-# Константы Windows WM_DEVICECHANGE
-WM_DEVICECHANGE = 0x0219
-DBT_DEVNODES_CHANGED = 0x0007
-DBT_DEVICEARRIVAL = 0x8000
-DBT_DEVICEREMOVECOMPLETE = 0x8004
 
 
 @dataclass(frozen=True)
@@ -565,36 +558,6 @@ class ReaderDeviceMonitor(QObject):
     def refresh_now(self) -> None:
         if not self._stopped:
             self._start_background_scan()
-
-    def handle_windows_native_event(self, event_type, message) -> bool:
-        """Вызывается из MainWindow.nativeEvent на Windows для перехвата WM_DEVICECHANGE."""
-        if sys.platform != "win32" or self._stopped:
-            return False
-        try:
-            if bytes(event_type) not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
-                return False
-
-            class _MSG(ctypes.Structure):
-                _fields_ = [
-                    ("hwnd", ctypes.c_void_p),
-                    ("message", ctypes.c_uint),
-                    ("wParam", ctypes.c_size_t),
-                    ("lParam", ctypes.c_ssize_t),
-                ]
-
-            addr = int(message) if message is not None else 0
-            if not addr:
-                return False
-            msg = ctypes.cast(addr, ctypes.POINTER(_MSG)).contents
-            if msg.message == WM_DEVICECHANGE and msg.wParam in (
-                DBT_DEVICEARRIVAL,
-                DBT_DEVICEREMOVECOMPLETE,
-                DBT_DEVNODES_CHANGED,
-            ):
-                self._schedule_debounced_scan()
-        except Exception:
-            pass
-        return False
 
     def _start_background_scan(self) -> None:
         if self._stopped:

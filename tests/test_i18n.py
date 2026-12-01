@@ -68,6 +68,16 @@ class TestLocaleManager(unittest.TestCase):
             en_flat = _flatten(json.load(fh))
 
         self.assertEqual(set(ru_flat.keys()), set(en_flat.keys()))
+        for removed_key in (
+            "status.custom_folder",
+            "status.source_folder",
+            "status.summary",
+            "converter.btn_convert_selected_empty",
+            "converter.lbl_format",
+            "converter.progress_sync_prep",
+        ):
+            self.assertNotIn(removed_key, ru_flat)
+            self.assertNotIn(removed_key, en_flat)
         ph_re = re.compile(r"\{([a-zA-Z0-9_]+)(?:![rsa])?(?::[^}]+)?\}")
         for key in sorted(ru_flat.keys()):
             ru_val, en_val = ru_flat[key], en_flat[key]

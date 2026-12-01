@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 import unicodedata
@@ -142,6 +143,26 @@ def normalize_mtp_path(path: str) -> str:
     return "/".join(parts)
 
 
+_COLLISION_SUFFIX_RE = re.compile(r"\s+\([1-9]\d{0,2}\)$")
+
+_CYR_TRANSLIT_PRIMARY = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+    "ж": "zh", "з": "z", "и": "i", "й": "i", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "iu", "я": "ia",
+    "є": "ye", "і": "i", "ї": "yi", "ґ": "g",
+})
+_CYR_TRANSLIT_ALT = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    "є": "ye", "і": "i", "ї": "yi", "ґ": "g",
+})
+
+
 def normalize_book_match_key(filename: str) -> str:
     """Нормализует имя файла книги для сопоставления между macOS (NFD) и ридером (NFC)."""
     base = os.path.basename(str(filename or "").replace("\\", "/")).strip()
@@ -154,6 +175,46 @@ def normalize_book_match_key(filename: str) -> str:
     else:
         stem, _ = os.path.splitext(low)
     return " ".join(stem.split())
+
+
+def _strip_collision_suffix(key: str) -> str:
+    """Убирает числовой суффикс коллизии вида `` (2)`` в конце нормализованного ключа."""
+    return _COLLISION_SUFFIX_RE.sub("", key).strip()
+
+
+def transliterate_cyrillic_variants(text: str) -> tuple[str, ...]:
+    """Возвращает уникальные варианты латинской транслитерации кириллицы (primary + alt)."""
+    low = str(text or "").lower()
+    out: list[str] = []
+    for table in (_CYR_TRANSLIT_PRIMARY, _CYR_TRANSLIT_ALT):
+        tr_val = low.translate(table)
+        if tr_val != low and tr_val not in out:
+            out.append(tr_val)
+    return tuple(out)
+
+
+def matches_reader_keys(name: str, keys: set[str], transliterate: bool = False) -> bool:
+    """Проверяет совпадение имени книги с набором ключей ридера (с учётом транслитерации и суффиксов `` (2)``)."""
+    if not name or not keys:
+        return False
+    stripped_keys = {_strip_collision_suffix(k) for k in keys if k}
+
+    def _check(candidate_name: str) -> bool:
+        norm = normalize_book_match_key(candidate_name)
+        if not norm:
+            return False
+        if norm in keys or norm in stripped_keys:
+            return True
+        stripped = _strip_collision_suffix(norm)
+        return bool(stripped and stripped != norm and (stripped in keys or stripped in stripped_keys))
+
+    if _check(name):
+        return True
+    if transliterate:
+        for tr_name in transliterate_cyrillic_variants(name):
+            if _check(tr_name):
+                return True
+    return False
 
 
 def _normalize_extensions(extensions: Iterable[str] | None) -> tuple[str, ...] | None:

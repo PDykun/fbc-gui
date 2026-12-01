@@ -19,11 +19,6 @@
     "settings": "⚙ Settings",
     "about": "✦ About"
   },
-  "status": {
-    "source_folder": "source folder",
-    "custom_folder": "custom folder",
-    "summary": "Books: {cnt}  •  Format: {fmt}  •  Output: {save}  •  fb2cng {ver}"
-  },
   "common": {
     "ok": "OK",
     "save": "Save",
@@ -42,7 +37,6 @@
     "banner_profile_info": "Preset: {preset}  •  Device: {device}",
     "btn_add": "Add",
     "btn_clear": "Clear",
-    "lbl_format": "Format:",
     "format_tooltip": "Quickly switch target conversion format",
     "btn_convert": "Convert",
     "btn_convert_send": "Convert + Send",
@@ -50,7 +44,6 @@
     "btn_sync_device_tip": "Sync converted books folder to e-reader (USB / MTP / Reader folder)",
     "btn_convert_selected": "Convert ({count})",
     "btn_convert_selected_send": "Convert ({count}) + Send",
-    "btn_convert_selected_empty": "Selected",
     "ctx_convert_selected": "Convert Selected",
     "ctx_convert_selected_multi": "Convert Selected ({count})",
     "ctx_debug_convert": "Convert with Debug Report",
@@ -217,7 +210,6 @@
     "progress_email_send": "Email delivery: sending to {email}...",
     "progress_email_done": "Email delivery completed",
     "progress_sync_wait": "Sending to reader: waiting for conversion to finish...",
-    "progress_sync_prep": "Sending to reader: preparing books ({total})...",
     "progress_sync_connect": "Sending to reader: connecting to device...",
     "progress_sync_file": "Sending to reader ({cur} of {total}): {name}",
     "progress_sync_done": "Sending to reader completed (books: {count})",

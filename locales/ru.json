@@ -19,11 +19,6 @@
     "settings": "⚙ Настройки",
     "about": "✦ О программе"
   },
-  "status": {
-    "source_folder": "исходная папка",
-    "custom_folder": "выбранная папка",
-    "summary": "Книг в списке: {cnt}  •  Формат: {fmt}  •  Сохранение: {save}  •  fb2cng {ver}"
-  },
   "common": {
     "ok": "OK",
     "save": "Сохранить",
@@ -42,7 +37,6 @@
     "banner_profile_info": "Пресет: {preset}  •  Устройство: {device}",
     "btn_add": "Добавить",
     "btn_clear": "Очистить",
-    "lbl_format": "Формат:",
     "format_tooltip": "Быстрый выбор целевого формата конвертации",
     "btn_convert": "Конвертировать",
     "btn_convert_send": "Конвертировать и отправить",
@@ -50,7 +44,6 @@
     "btn_sync_device_tip": "Синхронизировать папку с книгами на ридер (USB / MTP / папка ридера)",
     "btn_convert_selected": "Конвертировать ({count})",
     "btn_convert_selected_send": "Конвертировать ({count}) и отправить",
-    "btn_convert_selected_empty": "Выбранные",
     "ctx_convert_selected": "Сконвертировать выбранную",
     "ctx_convert_selected_multi": "Сконвертировать выбранные ({count})",
     "ctx_debug_convert": "Сконвертировать с отчётом",
@@ -217,7 +210,6 @@
     "progress_email_send": "Отправка по эл. почте: передача на {email}...",
     "progress_email_done": "Отправка по эл. почте завершена",
     "progress_sync_wait": "Отправка на ридер: ожидание завершения конвертации...",
-    "progress_sync_prep": "Отправка на ридер: подготовка книг ({total})...",
     "progress_sync_connect": "Отправка на ридер: подключение к устройству...",
     "progress_sync_file": "Отправка на ридер ({cur} из {total}): {name}",
     "progress_sync_done": "Отправка на ридер завершена (книг: {count})",

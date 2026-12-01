@@ -10,14 +10,17 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFileDialog, QMenu, QTableWidgetItem
 
 from core.fb2_processor import simulate_fbc_target
+from core.fs_utils import format_bytes_human as _format_bytes_human
 from core.i18n import tr
 from core.logger import get_logger
-from core.mtp_browser import (
+from core.mtp import (
     MtpBookItem,
     MtpCancelledError,
     MtpPathNotFoundError,
     MtpSession,
-    normalize_book_match_key,
+)
+from core.mtp import (
+    matches_reader_keys as _matches_reader_keys,
 )
 from core.reader_monitor import (
     ReaderConnectionInfo,
@@ -35,20 +38,6 @@ PAGE_READER_INDEX = 6
 _ROLE_READER_BOOK = Qt.ItemDataRole.UserRole + 10
 
 
-def _format_bytes_human(num_bytes: int) -> str:
-    try:
-        b = max(0, int(num_bytes or 0))
-    except (TypeError, ValueError):
-        b = 0
-    if b < 1024:
-        return f"{b} B"
-    if b < 1024 * 1024:
-        return f"{b / 1024:.0f} KB"
-    if b < 1024 ** 3:
-        return f"{b / (1024 * 1024):.1f} MB"
-    return f"{b / (1024 ** 3):.2f} GB"
-
-
 def _format_ts(ts: int | None) -> str:
     if not ts:
         return "—"
@@ -56,38 +45,6 @@ def _format_ts(ts: int | None) -> str:
         return datetime.fromtimestamp(int(ts)).strftime("%Y-%m-%d %H:%M")
     except (OSError, OverflowError, ValueError):
         return "—"
-
-
-_CYR_TRANSLIT_PRIMARY = str.maketrans({
-    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
-    "ж": "zh", "з": "z", "и": "i", "й": "i", "к": "k", "л": "l", "м": "m",
-    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
-    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
-    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "iu", "я": "ia",
-    "є": "ye", "і": "i", "ї": "yi", "ґ": "g",
-})
-_CYR_TRANSLIT_ALT = str.maketrans({
-    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
-    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
-    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
-    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
-    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
-    "є": "ye", "і": "i", "ї": "yi", "ґ": "g",
-})
-
-
-def _matches_reader_keys(name: str, keys: set[str], transliterate: bool = False) -> bool:
-    if not name or not keys:
-        return False
-    if normalize_book_match_key(name) in keys:
-        return True
-    if transliterate:
-        low = str(name).lower()
-        for table in (_CYR_TRANSLIT_PRIMARY, _CYR_TRANSLIT_ALT):
-            tr_name = low.translate(table)
-            if tr_name != low and normalize_book_match_key(tr_name) in keys:
-                return True
-    return False
 
 
 class _NumericTableItem(QTableWidgetItem):

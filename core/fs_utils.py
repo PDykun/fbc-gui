@@ -190,3 +190,18 @@ def prepare_windows_io_path(
         errno.ENAMETOOLONG,
         f"Путь превышает лимит Windows MAX_PATH ({WIN_MAX_PATH} симв.) и не поддерживает префикс \\\\?\\: {raw}",
     )
+
+
+def format_bytes_human(num_bytes: int | float | None) -> str:
+    """Форматирует размер в байтах в человекочитаемый вид (B / KB / MB / GB)."""
+    try:
+        b = max(0, int(num_bytes or 0))
+    except (TypeError, ValueError):
+        b = 0
+    if b < 1024:
+        return f"{b} B"
+    if b < 1024 * 1024:
+        return f"{b / 1024:.1f} KB"
+    if b < 1024**3:
+        return f"{b / (1024 * 1024):.2f} MB"
+    return f"{b / (1024**3):.2f} GB"

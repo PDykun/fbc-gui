@@ -1,7 +1,7 @@
 """Встроенная доставка книг на ридеры (MTP, смонтированные USB-тома и облачные папки Kobo).
 
 Модуль не использует сторонние утилиты и работает полностью средствами Python:
-- MTP (Kindle Scribe / Paperwhite 12 / Colorsoft, Android/BOOX MTP): напрямую через ``core.mtp_browser``;
+- MTP (Kindle Scribe / Paperwhite 12 / Colorsoft, Android/BOOX MTP): напрямую через ``core.mtp``;
 - Смонтированные USB-ридеры (классические Kindle USB, Kobo, PocketBook, ONYX BOOX) и облачные папки Kobo:
   прямое копирование файлов с пропуском уже актуальных книг и переносом служебных ``.apnx``.
 """
@@ -235,7 +235,7 @@ def sync_books_to_mtp_device(
     session_factory=None,
 ):
     """Отправляет книги (и соседние .apnx) напрямую на MTP-ридер через встроенный MtpSession."""
-    from core.mtp_browser import MtpCancelledError, MtpSession, normalize_mtp_path
+    from core.mtp import MtpCancelledError, MtpSession, normalize_mtp_path
 
     candidate_files = collect_sync_book_files(source_dir, explicit_files=explicit_files)
     if not candidate_files:

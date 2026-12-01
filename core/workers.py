@@ -798,7 +798,7 @@ class DeviceSyncWorker(QThread):
             sync_books_to_mtp_device,
             sync_folder_to_mounted_device,
         )
-        from core.mtp_browser import MtpCancelledError, MtpUnavailableError
+        from core.mtp import MtpCancelledError, MtpUnavailableError
 
         try:
             if self.mode == "mtp":

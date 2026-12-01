@@ -15,7 +15,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from core.fs_utils import format_bytes_human
 from core.i18n import tr
+
+_format_bytes_human = format_bytes_human
 
 
 def apply_themed_dialog_style(dlg, parent=None):
@@ -289,14 +292,6 @@ def ask_themed_text(parent, title, label_text, initial_text=""):
     finally:
         dlg.deleteLater()
 
-
-def _format_bytes_human(num_bytes):
-    n = max(0, int(num_bytes or 0))
-    if n >= 1024 * 1024:
-        return f"{n / (1024 * 1024):.2f} MB"
-    if n >= 1024:
-        return f"{n / 1024:.1f} KB"
-    return f"{n} B"
 
 
 class SegmentedTabBar(QTabBar):

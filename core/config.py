@@ -9,16 +9,7 @@ import sys
 import tempfile
 import textwrap
 
-try:
-    from ruamel.yaml import YAML
-except ModuleNotFoundError:
-    _venv_lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".venv", "lib")
-    if os.path.isdir(_venv_lib):
-        for _py_dir in sorted(os.listdir(_venv_lib)):
-            _sp = os.path.join(_venv_lib, _py_dir, "site-packages")
-            if os.path.isdir(_sp) and _sp not in sys.path:
-                sys.path.append(_sp)
-    from ruamel.yaml import YAML
+from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarString
 

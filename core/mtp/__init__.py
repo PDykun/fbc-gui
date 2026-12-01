@@ -8,6 +8,8 @@ from core.mtp.macos_libmtp import (
     find_libmtp_library,
 )
 from core.mtp.models import (
+    _CYR_TRANSLIT_ALT,
+    _CYR_TRANSLIT_PRIMARY,
     MTP_DEFAULT_BOOK_EXTENSIONS,
     MTP_SIDECAR_DIR_EXTENSIONS,
     MTP_SIDECAR_FILE_EXTENSIONS,
@@ -29,8 +31,10 @@ from core.mtp.models import (
     _normalize_extensions,
     _UnsupportedMtpBackend,
     logger,
+    matches_reader_keys,
     normalize_book_match_key,
     normalize_mtp_path,
+    transliterate_cyrillic_variants,
 )
 from core.mtp.session import (
     MtpSession,
@@ -57,6 +61,8 @@ __all__ = [
     "MtpStorageInfo",
     "MtpUnavailableError",
     "_LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE",
+    "_CYR_TRANSLIT_ALT",
+    "_CYR_TRANSLIT_PRIMARY",
     "_BaseMtpBackend",
     "_LibMtpBackend",
     "_LibMtpDevice",
@@ -75,6 +81,8 @@ __all__ = [
     "is_mtp_backend_available",
     "list_mtp_devices",
     "logger",
+    "matches_reader_keys",
     "normalize_book_match_key",
     "normalize_mtp_path",
+    "transliterate_cyrillic_variants",
 ]
