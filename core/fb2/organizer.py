@@ -4,6 +4,12 @@ import shutil
 
 from core.fb2.common import _WHITESPACE_RE
 from core.fb2.templates import render_filename_from_tokens
+from core.fs_utils import (
+    WIN_SAFE_PATH_LIMIT,
+    fit_windows_path,
+    prepare_windows_io_path,
+    split_ebook_ext,
+)
 
 _INVALID_PATH_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _WIN_RESERVED_NAMES = frozenset(
@@ -28,6 +34,7 @@ def plan_organize_fb2_files(items, dest_root, pattern_mode="author_series", file
     plan = []
     claimed = set()
     seen_sources = set()
+    abs_dest_root = os.path.abspath(dest_root)
 
     for data in (items or []):
         src_path = data.get("path")
@@ -43,11 +50,8 @@ def plan_organize_fb2_files(items, dest_root, pattern_mode="author_series", file
         author_dir = _sanitize_fs_component(" ".join(author_parts), fallback="Unknown Author")
         series_dir = _sanitize_fs_component(meta.get("series"), fallback="") if (meta.get("series") or "").strip() else ""
 
-        src_low = src_path.lower()
-        if src_low.endswith(".fb2.zip"):
-            ext = ".fb2.zip"
-        else:
-            ext = os.path.splitext(src_path)[1] or ".fb2"
+        _, ext = split_ebook_ext(os.path.basename(src_path))
+        ext = ext or ".fb2"
 
         if filename_mode == "custom" and filename_tokens:
             stem = render_filename_from_tokens(filename_tokens, meta, "fb2")
@@ -66,12 +70,19 @@ def plan_organize_fb2_files(items, dest_root, pattern_mode="author_series", file
         elif pattern_mode == "author":
             sub_parts.append(author_dir)
 
+        sub_parts, stem, _ = fit_windows_path(abs_dest_root, sub_parts, stem, ext, max_path=WIN_SAFE_PATH_LIMIT)
+
         target_dir = os.path.join(dest_root, *sub_parts) if sub_parts else dest_root
+        abs_target_dir = os.path.abspath(target_dir)
         dst_path = os.path.join(target_dir, f"{stem}{ext}")
         norm_dst = os.path.normcase(os.path.abspath(dst_path))
         suffix_n = 2
         while norm_dst in claimed:
-            dst_path = os.path.join(target_dir, f"{stem} ({suffix_n}){ext}")
+            suffix = f" ({suffix_n})"
+            _, cand_stem, _ = fit_windows_path(
+                abs_target_dir, (), stem, f"{suffix}{ext}", max_path=WIN_SAFE_PATH_LIMIT
+            )
+            dst_path = os.path.join(target_dir, f"{cand_stem}{suffix}{ext}")
             norm_dst = os.path.normcase(os.path.abspath(dst_path))
             suffix_n += 1
         claimed.add(norm_dst)
@@ -80,7 +91,7 @@ def plan_organize_fb2_files(items, dest_root, pattern_mode="author_series", file
             "item_id": data.get("item_id", ""),
             "src_path": os.path.abspath(src_path),
             "dst_path": os.path.abspath(dst_path),
-            "dest_root": os.path.abspath(dest_root),
+            "dest_root": abs_dest_root,
             "display_name": data.get("display_name") or os.path.basename(src_path),
         })
     return plan
@@ -112,25 +123,33 @@ def execute_organize_fb2_plan(plan, copy_mode=True, dest_root=None, progress_cal
                 succeeded += 1
                 path_map[src] = dst
                 continue
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            io_src = prepare_windows_io_path(src)
+            io_dir = prepare_windows_io_path(os.path.dirname(dst))
+            io_dst = prepare_windows_io_path(dst)
+            os.makedirs(io_dir, exist_ok=True)
             final_dst = dst
-            if os.path.exists(final_dst):
-                low = final_dst.lower()
-                if low.endswith(".fb2.zip"):
-                    base, ext = final_dst[:-8], final_dst[-8:]
-                else:
-                    base, ext = os.path.splitext(final_dst)
+            if os.path.exists(io_dst):
+                dir_dst = os.path.dirname(final_dst)
+                stem_dst, ext = split_ebook_ext(os.path.basename(final_dst))
                 n = 2
-                while os.path.exists(f"{base} ({n}){ext}"):
+                while True:
+                    suffix = f" ({n})"
+                    _, cand_stem, _ = fit_windows_path(
+                        dir_dst, (), stem_dst, f"{suffix}{ext}", max_path=WIN_SAFE_PATH_LIMIT
+                    )
+                    cand_dst = os.path.join(dir_dst, f"{cand_stem}{suffix}{ext}")
+                    io_cand = prepare_windows_io_path(cand_dst)
+                    if not os.path.exists(io_cand):
+                        final_dst = cand_dst
+                        io_dst = io_cand
+                        break
                     n += 1
-                final_dst = f"{base} ({n}){ext}"
             if copy_mode:
-                shutil.copy2(src, final_dst)
+                shutil.copy2(io_src, io_dst)
             else:
-                shutil.move(src, final_dst)
+                shutil.move(io_src, io_dst)
             succeeded += 1
             path_map[src] = final_dst
         except Exception as e:
             errors.append((label, str(e)))
     return succeeded, errors, path_map
-

@@ -331,6 +331,76 @@ class TestDeviceSync(unittest.TestCase):
             self.assertEqual(resolved, os.path.join(vols, "Kindle", "documents", "books"))
             self.assertTrue(os.path.isdir(resolved))
 
+    def test_sync_folder_to_mounted_device_enforces_windows_max_path_with_sidecar(self):
+        from core.fs_utils import WIN_SAFE_PATH_LIMIT
+
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "src")
+            # Создаём глубокую папку назначения (~170 символов), чтобы длинное имя книги превысило 248 символов
+            dst = os.path.join(td, "reader_" + "r" * 45, "documents_" + "d" * 45, "books_" + "b" * 45)
+            os.makedirs(src)
+            os.makedirs(dst)
+
+            long_stem = "ОченьДлинноеНазваниеКнигиДляKindle" * 4
+            azw_path = os.path.join(src, f"{long_stem}.azw3")
+            apnx_path = os.path.join(src, f"{long_stem}.apnx")
+            with open(azw_path, "wb") as fh:
+                fh.write(b"AZW3")
+            with open(apnx_path, "wb") as fh:
+                fh.write(b"APNX")
+
+            with patch("core.fs_utils.sys.platform", "win32"):
+                res = sync_folder_to_mounted_device(src, dst, dry_run=False)
+
+            self.assertEqual(len(res["copied"]), 1)
+            copied_name = res["copied"][0]
+            self.assertTrue(copied_name.endswith(".azw3"), copied_name)
+            dst_full = os.path.join(dst, copied_name)
+            self.assertLessEqual(len(dst_full), WIN_SAFE_PATH_LIMIT)
+            self.assertTrue(os.path.isfile(dst_full))
+            # Сопутствующий .apnx должен получить то же усечённое базовое имя
+            expected_apnx = os.path.join(dst, os.path.splitext(copied_name)[0] + ".apnx")
+            self.assertTrue(os.path.isfile(expected_apnx))
+
+    def test_sync_folder_to_mounted_device_applies_win_extended_prefix_or_raises_before_write(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "src")
+            os.makedirs(src)
+            book = os.path.join(src, "novel.kfx")
+            with open(book, "wb") as fh:
+                fh.write(b"KFX")
+
+            # 1. Сверхдлинный путь без возможности \\?\ -> понятная ошибка до shutil.copy2
+            ultra_dst = os.path.join(td, *(["x" * 45] * 6))
+            os.makedirs(ultra_dst)
+            with (
+                patch("core.fs_utils.sys.platform", "win32"),
+                patch("core.device_sync.shutil.copy2") as mock_copy,
+            ):
+                with self.assertRaises(OSError) as ctx:
+                    sync_folder_to_mounted_device(src, ultra_dst, dry_run=False)
+                self.assertIn("MAX_PATH", str(ctx.exception))
+                mock_copy.assert_not_called()
+
+            # 2. Сверхдлинный локальный путь Windows E:\... -> применяется \\?\E:\...
+            win_target = "E:\\" + ("documents\\" * 26)
+            copied_pairs = []
+            with (
+                patch("core.fs_utils.sys.platform", "win32"),
+                patch("core.device_sync.os.path.isdir", return_value=True),
+                patch(
+                    "core.device_sync.check_directory_access",
+                    return_value={"exists": True, "readable": True, "protected": False, "error": ""},
+                ),
+                patch("core.device_sync.os.path.isfile", side_effect=lambda p: p == book),
+                patch("core.device_sync.os.path.abspath", side_effect=lambda p: p),
+                patch("core.device_sync.shutil.copy2", side_effect=lambda s, d: copied_pairs.append((s, d))),
+            ):
+                res = sync_folder_to_mounted_device(src, win_target, dry_run=False, explicit_files=[book])
+            self.assertEqual(len(res["copied"]), 1)
+            self.assertEqual(len(copied_pairs), 1)
+            self.assertTrue(copied_pairs[0][1].startswith("\\\\?\\E:\\"))
+
 
 if __name__ == "__main__":
     unittest.main()

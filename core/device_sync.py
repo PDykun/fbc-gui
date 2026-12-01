@@ -14,6 +14,12 @@ import sys
 import threading
 import unicodedata
 
+from core.fs_utils import (
+    WIN_SAFE_PATH_LIMIT,
+    fit_windows_path,
+    prepare_windows_io_path,
+    split_ebook_ext,
+)
 from core.logger import get_logger
 
 logger = get_logger("device_sync")
@@ -159,18 +165,40 @@ def sync_folder_to_mounted_device(
 
     copied: list[str] = []
     skipped: list[str] = []
+    used_dst_names: set[str] = set()
+    abs_target_dir = os.path.abspath(target_dir)
     total = len(candidate_files)
     for idx, src_fp in enumerate(candidate_files, start=1):
         if cancel_event is not None and cancel_event.is_set():
             from core.fb2_processor import ConversionCancelledError
             raise ConversionCancelledError("Отправка на ридер отменена.")
-        fname = os.path.basename(src_fp)
+        orig_fname = os.path.basename(src_fp)
+        stem, ext = split_ebook_ext(orig_fname)
+        _, fitted_stem, _ = fit_windows_path(abs_target_dir, (), stem, ext, max_path=WIN_SAFE_PATH_LIMIT)
+        dst_stem = fitted_stem
+        fname = f"{dst_stem}{ext}"
+        if os.path.normcase(fname) in used_dst_names:
+            suffix_n = 2
+            while True:
+                suffix = f" ({suffix_n})"
+                _, cand_stem, _ = fit_windows_path(
+                    abs_target_dir, (), fitted_stem, f"{suffix}{ext}", max_path=WIN_SAFE_PATH_LIMIT
+                )
+                cand_name = f"{cand_stem}{suffix}{ext}"
+                if os.path.normcase(cand_name) not in used_dst_names:
+                    dst_stem = f"{cand_stem}{suffix}"
+                    fname = cand_name
+                    break
+                suffix_n += 1
+        used_dst_names.add(os.path.normcase(fname))
         dst_fp = os.path.join(target_dir, fname)
-        if os.path.isfile(dst_fp):
+        io_src = prepare_windows_io_path(src_fp)
+        io_dst = prepare_windows_io_path(dst_fp)
+        if os.path.isfile(io_dst):
             try:
                 if (
-                    os.path.getsize(dst_fp) == os.path.getsize(src_fp)
-                    and os.path.getmtime(dst_fp) >= os.path.getmtime(src_fp)
+                    os.path.getsize(io_dst) == os.path.getsize(io_src)
+                    and os.path.getmtime(io_dst) >= os.path.getmtime(io_src)
                 ):
                     skipped.append(fname)
                     if progress_callback is not None:
@@ -180,9 +208,14 @@ def sync_folder_to_mounted_device(
                 pass
         if not dry_run:
             try:
-                shutil.copy2(src_fp, dst_fp)
+                shutil.copy2(io_src, io_dst)
                 for sc_src in _companion_sidecar_paths(src_fp):
-                    shutil.copy2(sc_src, os.path.join(target_dir, os.path.basename(sc_src)))
+                    sc_ext = os.path.splitext(sc_src)[1]
+                    sc_dst = os.path.join(target_dir, f"{dst_stem}{sc_ext}")
+                    shutil.copy2(
+                        prepare_windows_io_path(sc_src),
+                        prepare_windows_io_path(sc_dst),
+                    )
             except PermissionError as e:
                 raise DevicePermissionError(os.path.abspath(src_fp)) from e
         copied.append(fname)
