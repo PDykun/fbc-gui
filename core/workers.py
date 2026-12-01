@@ -1008,3 +1008,32 @@ class BackgroundTaskWorker(QThread):
             self.finished_task.emit(result, None)
         except Exception as e:
             self.finished_task.emit(None, e)
+
+
+class ProgressTaskWorker(QThread):
+    """Фоновый поток для пакетных операций с индикацией прогресса и поддержкой отмены."""
+
+    progress = pyqtSignal(int, int, str)
+    finished_task = pyqtSignal(object, bool, object)
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self._fn = fn
+        self._cancel_event = threading.Event()
+
+    def cancel(self):
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self):
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
+
+    def run(self):
+        def _emit_progress(cur, total, name=""):
+            self.progress.emit(int(cur), int(total), str(name or ""))
+
+        try:
+            result = self._fn(_emit_progress, self._cancel_event)
+            self.finished_task.emit(result, self.is_cancelled(), None)
+        except Exception as e:
+            self.finished_task.emit(None, self.is_cancelled(), e)

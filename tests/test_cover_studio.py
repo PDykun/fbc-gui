@@ -307,6 +307,82 @@ class TestCoverStudioDialogAndUndo(unittest.TestCase):
         finally:
             cs_dlg.close()
 
+    def test_apply_cover_studio_background_completes_and_supports_cancel(self) -> None:
+        import threading
+        from unittest.mock import patch
+
+        files_data = {
+            "1": {
+                "display_name": "b1.fb2",
+                "meta": {"last": "Лем", "first": "Станислав", "mid": "", "series": "", "num": "", "title": "Солярис"},
+                "cover_bytes": None,
+                "cover_mime": None,
+                "cover_modified": False,
+            },
+            "2": {
+                "display_name": "b2.fb2",
+                "meta": {"last": "Лем", "first": "Станислав", "mid": "", "series": "", "num": "", "title": "Эдем"},
+                "cover_bytes": None,
+                "cover_mime": None,
+                "cover_modified": False,
+            },
+        }
+        target = _FakeQueueTarget(files_data)
+        spec = cs.CoverSpec(template_id="eink_minimal", palette_id="graphite", output_size=(200, 300))
+
+        # 1. Полное завершение фоновой пакетной генерации с прогрессом
+        done_events = []
+        progress_events = []
+        worker = apply_cover_studio_to_books(
+            target,
+            ["1", "2"],
+            spec,
+            background=True,
+            on_finished=lambda cnt, canc: done_events.append((cnt, canc)),
+        )
+        self.assertIsNotNone(worker)
+        worker.progress.connect(lambda c, t, n: progress_events.append((c, t, n)))
+        self.assertTrue(worker.wait(5000))
+        self._app.processEvents()
+
+        self.assertEqual(done_events, [(2, False)])
+        self.assertIsNotNone(files_data["1"]["cover_bytes"])
+        self.assertIsNotNone(files_data["2"]["cover_bytes"])
+        self.assertTrue(target.undo_stack.canUndo())
+
+        # 2. Отмена фоновой пакетной генерации не применяет частичные изменения
+        target.undo_stack.undo()
+        self.assertIsNone(files_data["1"]["cover_bytes"])
+        self.assertIsNone(files_data["2"]["cover_bytes"])
+
+        started_first = threading.Event()
+        allow_continue = threading.Event()
+        cancel_done = []
+
+        def _slow_render(*_args, **_kwargs):
+            started_first.set()
+            allow_continue.wait(timeout=3.0)
+            return b"\xff\xd8\xff\xe0FAKE"
+
+        with patch("ui.dialogs.cover_studio.render_cover_bytes", side_effect=_slow_render):
+            w_cancel = apply_cover_studio_to_books(
+                target,
+                ["1", "2"],
+                spec,
+                background=True,
+                on_finished=lambda cnt, canc: cancel_done.append((cnt, canc)),
+            )
+            self.assertIsNotNone(w_cancel)
+            self.assertTrue(started_first.wait(timeout=3.0))
+            w_cancel.cancel()
+            allow_continue.set()
+            self.assertTrue(w_cancel.wait(5000))
+            self._app.processEvents()
+
+        self.assertEqual(cancel_done, [(0, True)])
+        self.assertIsNone(files_data["1"]["cover_bytes"])
+        self.assertIsNone(files_data["2"]["cover_bytes"])
+
 
 if __name__ == "__main__":
     unittest.main()

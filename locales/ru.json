@@ -236,7 +236,12 @@
     "msg_import_skipped_header": "Не удалось импортировать часть файлов ({count}):",
     "import_reason_drm": "защита DRM",
     "import_reason_error": "ошибка чтения или повреждённый файл",
-    "msg_import_skipped_more": "… и ещё {count}"
+    "msg_import_skipped_more": "… и ещё {count}",
+    "organize_progress_running": "Обработка файлов...",
+    "cover_studio_progress_title": "Cover Studio — Создание обложек",
+    "cover_studio_progress_running": "Генерация обложек...",
+    "progress_item": "Обработка ({cur} из {total}): {name}",
+    "progress_stopping": "Остановка операции..."
   },
   "styles": {
     "info_bar": "Настройка шрифтов, цветов, отступов и иллюстраций книги (автосохранение при изменении)",

@@ -1243,6 +1243,144 @@ class TestControllers(unittest.TestCase):
             host._on_import_finished([], True, skipped)
             mock_msg_cancel.assert_not_called()
 
+    def test_organize_fb2_plan_supports_progress_and_cancel(self):
+        import os
+        import tempfile
+        import threading
+
+        from core.fb2.organizer import execute_organize_fb2_plan
+
+        with tempfile.TemporaryDirectory() as td:
+            src1 = os.path.join(td, "a.fb2")
+            src2 = os.path.join(td, "b.fb2")
+            dst1 = os.path.join(td, "out", "a.fb2")
+            dst2 = os.path.join(td, "out", "b.fb2")
+            for p in (src1, src2):
+                with open(p, "wb") as fh:
+                    fh.write(b"<FictionBook/>")
+            plan = [
+                {"src_path": src1, "dst_path": dst1, "dest_root": td, "display_name": "a.fb2"},
+                {"src_path": src2, "dst_path": dst2, "dest_root": td, "display_name": "b.fb2"},
+            ]
+            cancel_ev = threading.Event()
+            seen_prog = []
+
+            def _on_prog(cur, total, name):
+                seen_prog.append((cur, total, name))
+                if cur == 1:
+                    cancel_ev.set()
+
+            count, errors, path_map = execute_organize_fb2_plan(
+                plan, copy_mode=True, progress_callback=_on_prog, cancel_event=cancel_ev
+            )
+            self.assertEqual(count, 1)
+            self.assertEqual(errors, [])
+            self.assertEqual(seen_prog, [(1, 2, "a.fb2")])
+            self.assertIn(src1, path_map)
+            self.assertNotIn(src2, path_map)
+            self.assertTrue(os.path.isfile(dst1))
+            self.assertFalse(os.path.exists(dst2))
+
+    def test_inspect_book_row_async_discards_stale_results(self):
+        import os
+        import threading
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])
+
+        class _FakeInspectHost(QueueController):
+            def __init__(self):
+                self.files_data = {
+                    "1": {"path": "/tmp/b1.fb2", "display_name": "b1.fb2", "meta": {"title": "Book 1"}},
+                    "2": {"path": "/tmp/b2.fb2", "display_name": "b2.fb2", "meta": {"title": "Book 2"}},
+                }
+                self.opened = []
+
+            def _open_book_inspector_dialog(self, item_id, data, report, src_fmt):
+                self.opened.append((item_id, report.get("tag")))
+
+        host = _FakeInspectHost()
+        book1_started = threading.Event()
+        allow_book1_finish = threading.Event()
+
+        def _fake_inspect(_xml, meta=None, cover_bytes=None):
+            title = (meta or {}).get("title")
+            if title == "Book 1":
+                book1_started.set()
+                allow_book1_finish.wait(timeout=3.0)
+                return {"tag": "report_1"}
+            return {"tag": "report_2"}
+
+        with (
+            patch("ui.controllers.queue_controller.get_book_xml", return_value=b"<FictionBook/>"),
+            patch("ui.controllers.queue_controller.inspect_fb2", side_effect=_fake_inspect),
+        ):
+            w1 = host.inspect_book_row(0, "1")
+            self.assertTrue(book1_started.wait(timeout=3.0))
+            w2 = host.inspect_book_row(1, "2")
+            self.assertTrue(w2.wait(3000))
+            app.processEvents()
+            allow_book1_finish.set()
+            self.assertTrue(w1.wait(3000))
+            app.processEvents()
+
+        # Должен открыться только актуальный отчёт Book 2; устаревший Book 1 отброшен
+        self.assertEqual(host.opened, [("2", "report_2")])
+
+    def test_preview_controller_async_cache_miss_discards_stale_results(self):
+        import os
+        import threading
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])
+
+        class _FakeAsyncPreviewHost(PreviewController):
+            def __init__(self):
+                self.refreshes = 0
+
+            def refresh_preview(self):
+                self.refreshes += 1
+
+        host = _FakeAsyncPreviewHost()
+        book1 = {"source_key": "k1", "path": "/nonexistent/b1.fb2", "meta": {"title": "First"}}
+        book2 = {"source_key": "k2", "path": "/nonexistent/b2.fb2", "meta": {"title": "Second"}}
+
+        b1_started = threading.Event()
+        allow_b1_finish = threading.Event()
+
+        def _fake_extract(_xml, meta=None, cover_bytes=None, cover_mime=None):
+            title = (meta or {}).get("title")
+            if title == "First":
+                b1_started.set()
+                allow_b1_finish.wait(timeout=3.0)
+            return {"title": title}
+
+        with (
+            patch("ui.controllers.preview_controller.get_book_xml", return_value=b"<FictionBook/>"),
+            patch("ui.controllers.preview_controller.extract_book_preview_data", side_effect=_fake_extract),
+        ):
+            self.assertIsNone(host._get_cached_book_preview(book1, allow_async=True))
+            self.assertTrue(b1_started.wait(timeout=3.0))
+            self.assertIsNone(host._get_cached_book_preview(book2, allow_async=True))
+
+            # Ждём завершения воркера book2, затем отпускаем book1
+            workers_snapshot = list(host._book_preview_workers)
+            self.assertEqual(len(workers_snapshot), 2)
+            # Завершаем book2 и убеждаемся, что кэш заполнен book2
+            allow_b1_finish.set()
+            for w in workers_snapshot:
+                self.assertTrue(w.wait(3000))
+            app.processEvents()
+
+        self.assertEqual(host._book_preview_cache[1], {"title": "Second"})
+        self.assertEqual(host.refreshes, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

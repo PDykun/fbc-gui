@@ -31,7 +31,7 @@ from core.undo_commands import (
     UpdateBooksCommand,
     snapshot_book_state,
 )
-from core.workers import BackgroundTaskWorker, FileImportWorker
+from core.workers import BackgroundTaskWorker, FileImportWorker, ProgressTaskWorker
 from ui.dialogs import (
     BatchEditDialog,
     BookEditDialog,
@@ -867,6 +867,73 @@ class QueueController:
         worker.start()
         return True
 
+    def _run_queue_progress_task(self, fn, on_done, *, title, initial_status, icon="⚙"):
+        existing = getattr(self, "_bg_task_worker", None)
+        if existing is not None:
+            try:
+                if existing.isRunning():
+                    show_themed_message(self, tr("common.warning"), tr("common.busy_workers_warning"), "warning")
+                    return None
+            except RuntimeError:
+                pass
+        from PyQt6.QtWidgets import QWidget
+        parent_w = self if isinstance(self, QWidget) else None
+        worker = ProgressTaskWorker(fn, parent=parent_w)
+        self._bg_task_worker = worker
+        prog_dlg = None
+        dlg_timer = None
+        if parent_w is not None:
+            prog_dlg = ImportProgressDialog(
+                parent_w,
+                title=title,
+                initial_status=initial_status,
+                cancelling_text=tr("converter.progress_stopping"),
+                progress_key="converter.progress_item",
+                icon=icon,
+            )
+            self._bg_progress_dlg = prog_dlg
+            worker.progress.connect(prog_dlg.update_progress)
+            prog_dlg.cancel_requested.connect(worker.cancel)
+            dlg_timer = QTimer(parent_w)
+            dlg_timer.setSingleShot(True)
+            self._bg_progress_timer = dlg_timer
+
+            def _show_dlg(w=worker, d=prog_dlg):
+                try:
+                    if w.isRunning() and not d.isVisible():
+                        d.open()
+                except RuntimeError:
+                    pass
+
+            dlg_timer.timeout.connect(_show_dlg)
+            dlg_timer.start(180)
+
+        def _handle_done(result, cancelled, error, w=worker, d=prog_dlg, tm=dlg_timer):
+            if getattr(self, "_bg_task_worker", None) is w:
+                self._bg_task_worker = None
+            if tm is not None:
+                try:
+                    if tm.isActive():
+                        tm.stop()
+                except RuntimeError:
+                    pass
+            if d is not None:
+                if getattr(self, "_bg_progress_dlg", None) is d:
+                    self._bg_progress_dlg = None
+                try:
+                    d.finish_and_close()
+                    d.deleteLater()
+                except RuntimeError:
+                    pass
+            if getattr(self, "_closing", False):
+                return
+            on_done(result, bool(cancelled), error)
+
+        worker.finished_task.connect(_handle_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return worker
+
     def merge_omnibus_rows(self, rows):
         """Объединяет выбранные книги (в порядке таблицы) в один том FB2 (Омнибус) и добавляет его в очередь."""
         if not rows or len(rows) < 2:
@@ -929,7 +996,7 @@ class QueueController:
         self._run_queue_bg_task(_work, _done)
 
     def organize_fb2_rows(self, rows):
-        """Копирует или перемещает исходные .fb2/.zip выбранных строк по папкам Автор/Серия без конвертации."""
+        """Копирует или перемещает исходные .fb2/.zip выбранных строк по папкам Автор/Серия в фоновом потоке."""
         if not rows:
             return
         items = []
@@ -955,41 +1022,65 @@ class QueueController:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         plan = dlg.get_plan()
+        if not plan:
+            return
         copy_mode = dlg.is_copy_mode()
-        count, errors, path_map = execute_organize_fb2_plan(plan, copy_mode=copy_mode)
-        if not copy_mode and path_map:
-            self._updating_table_items = True
-            try:
-                for _item_id, data in self.files_data.items():
-                    old_abs = os.path.abspath(data.get("path", ""))
-                    if old_abs in path_map:
-                        new_path = path_map[old_abs]
-                        data["path"] = new_path
-                        entry = data.get("archive_entry")
-                        base = os.path.basename(new_path)
-                        if entry:
-                            data["source_key"] = f"{new_path}::{entry}"
-                            if " / " in (data.get("display_name") or ""):
-                                entry_name = os.path.basename(entry.replace("\\", "/"))
-                                data["display_name"] = f"{base} / {entry_name}"
+
+        def _work(progress_cb, cancel_event):
+            return execute_organize_fb2_plan(
+                plan,
+                copy_mode=copy_mode,
+                progress_callback=progress_cb,
+                cancel_event=cancel_event,
+            )
+
+        def _done(res, cancelled, err):
+            if err is not None:
+                logger.error("Ошибка организации FB2: %s", err)
+                show_themed_message(self, tr("common.error"), tr("converter.organize_err", e=err), "error")
+                return
+            count, errors, path_map = res or (0, [], {})
+            if not copy_mode and path_map:
+                self._updating_table_items = True
+                try:
+                    for _item_id, data in self.files_data.items():
+                        old_abs = os.path.abspath(data.get("path", ""))
+                        if old_abs in path_map:
+                            new_path = path_map[old_abs]
+                            data["path"] = new_path
+                            entry = data.get("archive_entry")
+                            base = os.path.basename(new_path)
+                            if entry:
+                                data["source_key"] = f"{new_path}::{entry}"
+                                if " / " in (data.get("display_name") or ""):
+                                    entry_name = os.path.basename(entry.replace("\\", "/"))
+                                    data["display_name"] = f"{base} / {entry_name}"
+                                else:
+                                    data["display_name"] = base
                             else:
+                                data["source_key"] = new_path
                                 data["display_name"] = base
-                        else:
-                            data["source_key"] = new_path
-                            data["display_name"] = base
-                for r in range(self.table.rowCount()):
-                    it0 = self.table.item(r, 0)
-                    if it0:
-                        d = self.files_data.get(it0.data(Qt.ItemDataRole.UserRole))
-                        if d:
-                            it0.setText(d.get("display_name") or os.path.basename(d["path"]))
-            finally:
-                self._updating_table_items = False
-        if errors:
-            err_txt = "\n".join(f"{name}: {msg}" for name, msg in errors)
-            show_themed_message(self, tr("common.error"), tr("converter.organize_err", e=err_txt), "error")
-        elif count > 0:
-            show_themed_message(self, tr("common.success"), tr("converter.organize_msg_ok", count=count), "info")
+                    for r in range(self.table.rowCount()):
+                        it0 = self.table.item(r, 0)
+                        if it0:
+                            d = self.files_data.get(it0.data(Qt.ItemDataRole.UserRole))
+                            if d:
+                                it0.setText(d.get("display_name") or os.path.basename(d["path"]))
+                finally:
+                    self._updating_table_items = False
+            if errors:
+                err_txt = "\n".join(f"{name}: {msg}" for name, msg in errors)
+                show_themed_message(self, tr("common.error"), tr("converter.organize_err", e=err_txt), "error")
+            elif not cancelled and count > 0:
+                show_themed_message(self, tr("common.success"), tr("converter.organize_msg_ok", count=count), "info")
+
+        self._run_queue_progress_task(
+            _work,
+            _done,
+            title=tr("converter.organize_title"),
+            initial_status=tr("converter.organize_progress_running"),
+            icon="📂",
+        )
 
     def save_rows_to_source(self, rows):
         """Сохраняет текущие метаданные и обложки выбранных строк обратно в исходные .fb2/.zip файлы."""
@@ -1052,9 +1143,45 @@ class QueueController:
         data = self.files_data.get(item_id)
         if not data:
             return
-        xml_bytes = get_book_xml(data)
-        report = inspect_fb2(xml_bytes, meta=data.get("meta"), cover_bytes=data.get("cover_bytes"))
-        src_fmt = data.get("source_format") or detect_source_format(data.get("path", ""), data.get("archive_entry"))
+        snap = self._snapshot_book_for_bg_task(data)
+        req_id = getattr(self, "_inspect_req_id", 0) + 1
+        self._inspect_req_id = req_id
+        workers_set = getattr(self, "_inspect_workers", None)
+        if workers_set is None:
+            workers_set = set()
+            self._inspect_workers = workers_set
+
+        def _load_report():
+            xml_bytes = get_book_xml(snap)
+            report = inspect_fb2(xml_bytes, meta=snap.get("meta"), cover_bytes=snap.get("cover_bytes"))
+            src_fmt = snap.get("source_format") or detect_source_format(snap.get("path", ""), snap.get("archive_entry"))
+            return report, src_fmt
+
+        from PyQt6.QtWidgets import QWidget
+        parent_w = self if isinstance(self, QWidget) else None
+        worker = BackgroundTaskWorker(_load_report, parent=parent_w)
+        workers_set.add(worker)
+
+        def _on_report_ready(res, err, w=worker, rid=req_id, iid=item_id):
+            workers_set.discard(w)
+            if getattr(self, "_closing", False) or rid != getattr(self, "_inspect_req_id", 0):
+                return
+            live_data = self.files_data.get(iid)
+            if live_data is None:
+                return
+            if err is not None:
+                logger.error("Ошибка инспектора книги (%s): %s", snap.get("display_name") or snap.get("path"), err)
+                show_themed_message(self, tr("common.error"), str(err), "error")
+                return
+            report, src_fmt = res
+            self._open_book_inspector_dialog(iid, live_data, report, src_fmt)
+
+        worker.finished_task.connect(_on_report_ready)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return worker
+
+    def _open_book_inspector_dialog(self, item_id, data, report, src_fmt):
         dlg = BookInspectorDialog(
             self,
             data.get("display_name") or os.path.basename(data.get("path", "")),
@@ -1065,7 +1192,10 @@ class QueueController:
         if dlg.debug_requested:
             self.convert_selected(debug=True)
         elif dlg.repair_requested:
-            repair_snap = self._snapshot_book_for_bg_task(data)
+            live = self.files_data.get(item_id)
+            if not live:
+                return
+            repair_snap = self._snapshot_book_for_bg_task(live)
 
             def _work():
                 return repair_book_in_source(repair_snap, mutate=False)
@@ -1165,8 +1295,9 @@ class QueueController:
             spec,
             only_missing=only_missing,
             fonts_dir=self.fonts_dir,
+            background=True,
+            on_finished=lambda _cnt, _canc: self.on_table_selection_changed(),
         )
-        self.on_table_selection_changed()
 
     def lookup_book_metadata_row(self, row, item_id):
         data = self.files_data.get(item_id)

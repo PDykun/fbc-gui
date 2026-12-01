@@ -86,14 +86,21 @@ def plan_organize_fb2_files(items, dest_root, pattern_mode="author_series", file
     return plan
 
 
-def execute_organize_fb2_plan(plan, copy_mode=True, dest_root=None):
+def execute_organize_fb2_plan(plan, copy_mode=True, dest_root=None, progress_callback=None, cancel_event=None):
     """Выполняет план копирования или перемещения исходных FB2/ZIP, возвращая (count, errors, path_map)."""
     succeeded = 0
     errors = []
     path_map = {}
-    for entry in (plan or []):
+    entries = list(plan or [])
+    total = len(entries)
+    for idx, entry in enumerate(entries, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            break
         src = entry["src_path"]
         dst = entry["dst_path"]
+        label = entry.get("display_name") or os.path.basename(src)
+        if progress_callback is not None:
+            progress_callback(idx, total, label)
         try:
             root_guard = dest_root or entry.get("dest_root")
             if root_guard:
@@ -124,6 +131,6 @@ def execute_organize_fb2_plan(plan, copy_mode=True, dest_root=None):
             succeeded += 1
             path_map[src] = final_dst
         except Exception as e:
-            errors.append((entry.get("display_name") or os.path.basename(src), str(e)))
+            errors.append((label, str(e)))
     return succeeded, errors, path_map
 

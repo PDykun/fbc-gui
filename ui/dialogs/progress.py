@@ -181,14 +181,25 @@ class ConversionProgressDialog(QDialog):
 
 
 class ImportProgressDialog(QDialog):
-    """Тематическое окно прогресса фонового импорта книг и архивов."""
+    """Тематическое окно прогресса фонового импорта книг, генерации обложек и пакетных операций."""
 
     cancel_requested = pyqtSignal()
 
-    def __init__(self, parent):
+    def __init__(
+        self,
+        parent,
+        *,
+        title=None,
+        initial_status=None,
+        cancelling_text=None,
+        progress_key="converter.import_progress",
+        icon="📚",
+    ):
         super().__init__(parent)
-        title = tr("converter.import_title")
-        self.setWindowTitle(title)
+        resolved_title = title or tr("converter.import_title")
+        self._cancelling_text = cancelling_text or tr("converter.import_cancelling")
+        self._progress_key = progress_key or "converter.import_progress"
+        self.setWindowTitle(resolved_title)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setModal(True)
         self.setMinimumWidth(520)
@@ -210,16 +221,16 @@ class ImportProgressDialog(QDialog):
 
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(10)
-        icon_lbl = QLabel("📚")
+        icon_lbl = QLabel(icon)
         icon_lbl.setStyleSheet("font-size: 20px;")
         hdr_row.addWidget(icon_lbl)
 
-        t_lbl = QLabel(title)
+        t_lbl = QLabel(resolved_title)
         t_lbl.setObjectName("RowTitle")
         hdr_row.addWidget(t_lbl, 1)
         c_layout.addLayout(hdr_row)
 
-        self.lbl_status = QLabel(tr("converter.import_scanning"))
+        self.lbl_status = QLabel(initial_status or tr("converter.import_scanning"))
         _configure_status_label(self.lbl_status)
         c_layout.addWidget(self.lbl_status)
 
@@ -244,7 +255,7 @@ class ImportProgressDialog(QDialog):
             return
         self._cancelling = True
         self.btn_cancel.setEnabled(False)
-        self.lbl_status.setText(tr("converter.import_cancelling"))
+        self.lbl_status.setText(self._cancelling_text)
         self.cancel_requested.emit()
 
     def update_progress(self, current, total, filename):
@@ -256,7 +267,7 @@ class ImportProgressDialog(QDialog):
             self.pb_import.setValue(min(current, total))
         if not self._cancelling:
             self.lbl_status.setText(
-                tr("converter.import_progress", cur=min(current, max(1, total)), total=max(1, total), name=filename)
+                tr(self._progress_key, cur=min(current, max(1, total)), total=max(1, total), name=filename)
             )
             _grow_dialog_to_fit(self)
 

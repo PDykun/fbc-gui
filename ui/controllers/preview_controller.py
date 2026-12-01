@@ -29,6 +29,7 @@ from core.i18n import (
     tr,
 )
 from core.logger import get_logger
+from core.workers import BackgroundTaskWorker
 from ui.dialogs import show_themed_message
 
 logger = get_logger("app")
@@ -171,11 +172,64 @@ class PreviewController:
         cov_mime = data.get("cover_mime") or ""
         return (source_key, file_sig, meta_sig, cov_sig, cov_mime)
 
-    def _get_cached_book_preview(self, selected_data):
+    def _start_async_book_preview_load(self, selected_data, cache_key):
+        if getattr(self, "_book_preview_inflight_key", None) == cache_key:
+            return None
+        req_id = getattr(self, "_book_preview_req_id", 0) + 1
+        self._book_preview_req_id = req_id
+        self._book_preview_inflight_key = cache_key
+        workers_set = getattr(self, "_book_preview_workers", None)
+        if workers_set is None:
+            workers_set = set()
+            self._book_preview_workers = workers_set
+
+        snap = {
+            "path": selected_data.get("path", ""),
+            "archive_entry": selected_data.get("archive_entry"),
+            "meta": dict(selected_data.get("meta") or {}),
+            "cover_bytes": selected_data.get("cover_bytes"),
+            "cover_mime": selected_data.get("cover_mime"),
+        }
+        if "xml" in selected_data:
+            snap["xml"] = selected_data["xml"]
+
+        def _load():
+            return extract_book_preview_data(
+                get_book_xml(snap),
+                meta=snap.get("meta"),
+                cover_bytes=snap.get("cover_bytes"),
+                cover_mime=snap.get("cover_mime"),
+            )
+
+        parent_obj = self if isinstance(self, QObject) else None
+        worker = BackgroundTaskWorker(_load, parent=parent_obj)
+        workers_set.add(worker)
+
+        def _on_done(book_preview, err, w=worker, rid=req_id, key=cache_key):
+            workers_set.discard(w)
+            if getattr(self, "_book_preview_inflight_key", None) == key:
+                self._book_preview_inflight_key = None
+            if getattr(self, "_closing", False) or rid != getattr(self, "_book_preview_req_id", 0):
+                return
+            if err is not None:
+                logger.warning("Ошибка асинхронной загрузки превью книги: %s", err)
+                return
+            self._book_preview_cache = (key, book_preview)
+            self.refresh_preview()
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return worker
+
+    def _get_cached_book_preview(self, selected_data, *, allow_async=False):
         key = self._compute_book_preview_cache_key(selected_data)
         cache = getattr(self, "_book_preview_cache", None)
         if cache is not None and cache[0] == key:
             return cache[1]
+        if allow_async:
+            self._start_async_book_preview_load(selected_data, key)
+            return None
         book_preview = extract_book_preview_data(
             get_book_xml(selected_data),
             meta=selected_data.get("meta"),
@@ -198,7 +252,10 @@ class PreviewController:
         book_preview = None
         selected_data = self._get_selected_book_data() if mode == "book" else None
         if selected_data:
-            book_preview = self._get_cached_book_preview(selected_data)
+            book_preview = self._get_cached_book_preview(selected_data, allow_async=(not for_browser))
+        else:
+            self._book_preview_req_id = getattr(self, "_book_preview_req_id", 0) + 1
+            self._book_preview_inflight_key = None
 
         if hasattr(self, "lbl_preview_source"):
             if mode == "book" and book_preview:

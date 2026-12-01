@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import io
+import threading
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -573,6 +574,74 @@ class CoverStudioDialog(QDialog):
         self.accept()
 
 
+class CoverStudioBatchWorker(QThread):
+    """Фоновый поток пакетной генерации обложек Cover Studio с прогрессом и отменой."""
+
+    progress = pyqtSignal(int, int, str)
+    finished_batch = pyqtSignal(list, bool, object)
+
+    def __init__(self, tasks, spec: CoverSpec, *, fonts_dir: Path | str | None = None, single_book: bool = False, parent=None):
+        super().__init__(parent)
+        self._tasks = list(tasks or [])
+        self._spec = spec
+        self._fonts_dir = fonts_dir
+        self._single_book = bool(single_book)
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
+
+    def run(self) -> None:
+        mime = "image/png" if self._spec.output_format.upper() == "PNG" else "image/jpeg"
+        eff_spec = (
+            self._spec
+            if self._single_book
+            else CoverSpec(**{**self._spec.__dict__, "custom_subtitle": ""})
+        )
+        changes = []
+        total = len(self._tasks)
+        try:
+            for idx, (item_id, label, meta, before) in enumerate(self._tasks, start=1):
+                if self.is_cancelled():
+                    self.finished_batch.emit([], True, None)
+                    return
+                self.progress.emit(idx, total, label)
+                cover_bytes = render_cover_bytes(meta, eff_spec, fonts_dir=self._fonts_dir)
+                if self.is_cancelled():
+                    self.finished_batch.emit([], True, None)
+                    return
+                after = {
+                    **before,
+                    "cover_bytes": cover_bytes,
+                    "cover_mime": mime,
+                    "cover_modified": True,
+                }
+                if before != after:
+                    changes.append({"item_id": item_id, "before": before, "after": after})
+            self.finished_batch.emit(changes, False, None)
+        except Exception as e:
+            self.finished_batch.emit([], self.is_cancelled(), e)
+
+
+def _prepare_cover_studio_tasks(target, item_ids, *, only_missing: bool, lang: str):
+    tasks = []
+    for item_id in item_ids:
+        data = target.files_data.get(item_id)
+        if not data:
+            continue
+        if only_missing and data.get("cover_bytes"):
+            continue
+        meta = CoverMetadata.from_book_data(data, lang=lang)
+        before = snapshot_book_state(data)
+        label = data.get("display_name") or meta.title or str(item_id)
+        tasks.append((item_id, label, meta, before))
+    return tasks
+
+
 def apply_cover_studio_to_books(
     target,
     item_ids,
@@ -581,38 +650,131 @@ def apply_cover_studio_to_books(
     only_missing: bool = False,
     fonts_dir: Path | str | None = None,
     undo_text: str | None = None,
-) -> int:
+    background: bool = False,
+    on_finished=None,
+):
     """Генерирует обложки для списка ``item_ids`` и применяет их одной командой ``UpdateBooksCommand``.
 
-    Возвращает количество обновлённых книг. Полностью совместимо с ``QUndoStack`` в ``MainWindow``.
+    При ``background=True`` запускает ``CoverStudioBatchWorker`` в фоновом потоке с индикацией прогресса
+    и возможностью отмены, возвращая экземпляр воркера (или ``None``, если задач нет).
+    При ``background=False`` выполняет синхронно и возвращает количество обновлённых книг.
     """
     lang = LOCALE.lang_code or "ru"
-    mime = "image/png" if spec.output_format.upper() == "PNG" else "image/jpeg"
-    changes = []
+    tasks = _prepare_cover_studio_tasks(target, item_ids, only_missing=only_missing, lang=lang)
 
-    for item_id in item_ids:
-        data = target.files_data.get(item_id)
-        if not data:
-            continue
-        if only_missing and data.get("cover_bytes"):
-            continue
-        meta = CoverMetadata.from_book_data(data, lang=lang)
+    if not background:
+        mime = "image/png" if spec.output_format.upper() == "PNG" else "image/jpeg"
         eff_spec = spec if len(item_ids) == 1 else CoverSpec(**{**spec.__dict__, "custom_subtitle": ""})
-        cover_bytes = render_cover_bytes(meta, eff_spec, fonts_dir=fonts_dir)
+        changes = []
+        for item_id, _label, meta, before in tasks:
+            cover_bytes = render_cover_bytes(meta, eff_spec, fonts_dir=fonts_dir)
+            after = {
+                **before,
+                "cover_bytes": cover_bytes,
+                "cover_mime": mime,
+                "cover_modified": True,
+            }
+            if before != after:
+                changes.append({"item_id": item_id, "before": before, "after": after})
+        if changes:
+            label = undo_text or tr("converter.undo_cover_studio", count=len(changes))
+            target.undo_stack.push(UpdateBooksCommand(target, changes, label))
+        if on_finished is not None:
+            on_finished(len(changes), False)
+        return len(changes)
 
-        before = snapshot_book_state(data)
-        after = {
-            **before,
-            "cover_bytes": cover_bytes,
-            "cover_mime": mime,
-            "cover_modified": True,
-        }
-        if before != after:
-            changes.append({"item_id": item_id, "before": before, "after": after})
+    if not tasks:
+        if on_finished is not None:
+            on_finished(0, False)
+        return None
 
-    if not changes:
-        return 0
+    from ui.dialogs.common import show_themed_message
+    from ui.dialogs.progress import ImportProgressDialog
 
-    label = undo_text or tr("converter.undo_cover_studio", count=len(changes))
-    target.undo_stack.push(UpdateBooksCommand(target, changes, label))
-    return len(changes)
+    existing = getattr(target, "_bg_task_worker", None)
+    if existing is not None:
+        try:
+            if existing.isRunning():
+                if isinstance(target, QWidget):
+                    show_themed_message(target, tr("common.warning"), tr("common.busy_workers_warning"), "warning")
+                return None
+        except RuntimeError:
+            pass
+
+    parent_w = target if isinstance(target, QWidget) else None
+    worker = CoverStudioBatchWorker(
+        tasks,
+        spec,
+        fonts_dir=fonts_dir,
+        single_book=(len(item_ids) == 1),
+        parent=parent_w,
+    )
+    target._bg_task_worker = worker
+
+    prog_dlg = None
+    dlg_timer = None
+    if parent_w is not None:
+        prog_dlg = ImportProgressDialog(
+            parent_w,
+            title=tr("converter.cover_studio_progress_title"),
+            initial_status=tr("converter.cover_studio_progress_running"),
+            cancelling_text=tr("converter.progress_stopping"),
+            progress_key="converter.progress_item",
+            icon="🎨",
+        )
+        target._bg_progress_dlg = prog_dlg
+        worker.progress.connect(prog_dlg.update_progress)
+        prog_dlg.cancel_requested.connect(worker.cancel)
+        dlg_timer = QTimer(parent_w)
+        dlg_timer.setSingleShot(True)
+        target._bg_progress_timer = dlg_timer
+
+        def _show_dlg(w=worker, d=prog_dlg):
+            try:
+                if w.isRunning() and not d.isVisible():
+                    d.open()
+            except RuntimeError:
+                pass
+
+        dlg_timer.timeout.connect(_show_dlg)
+        dlg_timer.start(180)
+
+    def _on_done(changes, cancelled, error, w=worker, d=prog_dlg, tm=dlg_timer):
+        if getattr(target, "_bg_task_worker", None) is w:
+            target._bg_task_worker = None
+        if tm is not None:
+            try:
+                if tm.isActive():
+                    tm.stop()
+            except RuntimeError:
+                pass
+        if d is not None:
+            if getattr(target, "_bg_progress_dlg", None) is d:
+                target._bg_progress_dlg = None
+            try:
+                d.finish_and_close()
+                d.deleteLater()
+            except RuntimeError:
+                pass
+        if getattr(target, "_closing", False):
+            return
+        if error is not None:
+            if parent_w is not None:
+                show_themed_message(parent_w, tr("common.error"), tr("converter.err_update_cover", e=error), "error")
+            if on_finished is not None:
+                on_finished(0, False)
+            return
+        applied = 0
+        if not cancelled and changes:
+            live_changes = [ch for ch in changes if ch["item_id"] in target.files_data]
+            if live_changes:
+                label = undo_text or tr("converter.undo_cover_studio", count=len(live_changes))
+                target.undo_stack.push(UpdateBooksCommand(target, live_changes, label))
+                applied = len(live_changes)
+        if on_finished is not None:
+            on_finished(applied, bool(cancelled))
+
+    worker.finished_batch.connect(_on_done)
+    worker.finished.connect(worker.deleteLater)
+    worker.start()
+    return worker

@@ -387,6 +387,7 @@ class MainWindow(
             "_settings_save_timer",
             "_import_dlg_timer",
             "_inpx_dlg_timer",
+            "_bg_progress_timer",
             "_lib_search_timer",
             "_lib_preview_timer",
         ):
@@ -398,7 +399,7 @@ class MainWindow(
                 except RuntimeError:
                     pass
 
-        for dlg_attr in ("_convert_progress_dlg", "_import_progress_dlg", "_inpx_progress_dlg", "_fbc_setup_dlg", "_device_sync_dlg", "_update_dl_dlg"):
+        for dlg_attr in ("_convert_progress_dlg", "_import_progress_dlg", "_inpx_progress_dlg", "_bg_progress_dlg", "_fbc_setup_dlg", "_device_sync_dlg", "_update_dl_dlg"):
             dlg = getattr(self, dlg_attr, None)
             if dlg is not None:
                 try:
@@ -417,6 +418,8 @@ class MainWindow(
         for set_attr, label in (
             ("_lib_preview_workers", "_lib_preview_worker"),
             ("_lib_query_workers", "_lib_query_worker"),
+            ("_inspect_workers", "_inspect_worker"),
+            ("_book_preview_workers", "_book_preview_worker"),
         ):
             for pw in list(getattr(self, set_attr, ()) or ()):
                 if pw not in seen_workers:
