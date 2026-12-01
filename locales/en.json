@@ -232,7 +232,11 @@
     "import_title": "Importing Books",
     "import_scanning": "Scanning for FB2 and ZIP files...",
     "import_progress": "Loading ({cur} of {total}): {name}",
-    "import_cancelling": "Stopping import..."
+    "import_cancelling": "Stopping import...",
+    "msg_import_skipped_header": "Some files could not be imported ({count}):",
+    "import_reason_drm": "DRM protected",
+    "import_reason_error": "read error or corrupted file",
+    "msg_import_skipped_more": "… and {count} more"
   },
   "styles": {
     "info_bar": "Configure book fonts, colors, indents, and illustrations (auto-saved on change)",

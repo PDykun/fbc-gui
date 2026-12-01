@@ -275,11 +275,12 @@ class TestInpxLibrary(unittest.TestCase):
                 existing_keys=set(),
                 explicit_entries=[{"path": zpath, "archive_entry": "555.fb2", "display_name": "fb2-01.zip / 555.fb2"}],
             )
-            worker.finished_import.connect(lambda items, cancelled: results.append((items, cancelled)))
+            worker.finished_import.connect(lambda items, cancelled, skipped: results.append((items, cancelled, skipped)))
             worker.run()
             self.assertEqual(len(results), 1)
-            items, cancelled = results[0]
+            items, cancelled, skipped = results[0]
             self.assertFalse(cancelled)
+            self.assertEqual(skipped, [])
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0]["archive_entry"], "555.fb2")
             self.assertEqual(items[0]["meta"]["title"], "Книга из библиотеки")
@@ -600,6 +601,86 @@ class TestInpxLibrary(unittest.TestCase):
             ctrl._run_library_bg_query("_lib_adv_req_id", lambda: ran.append(True), lambda r, e: None)
             mock_bg.assert_not_called()
         self.assertEqual(ran, [])
+
+    def test_like_wildcards_escaped_literally_across_queries(self):
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "wild.inpx")
+            db_path = os.path.join(td, "wild.sqlite")
+            rows = [
+                _make_default_inp_row(
+                    "Альфа_1,Тест,:", "sf:", "Скидка 100%", "Серия_50%", "1", "1", lang="ru"
+                ),
+                _make_default_inp_row(
+                    "АльфаX1,Тест,:", "sf:", "Скидка 1000", "СерияX500", "1", "2", lang="ru"
+                ),
+                _make_default_inp_row(
+                    "Путь\\Автор,:", "prose:", "Путь\\Книга", "Путь\\Серия", "1", "3", lang="ru"
+                ),
+                _make_default_inp_row(
+                    "Обычный,Автор,:", "prose:", "Обычная книга", "Обычная серия", "1", "4", lang="ru"
+                ),
+            ]
+            _build_inpx(inpx_path, {"fb2-01.inp": rows})
+
+            with InpxLibraryIndex(db_path) as idx:
+                idx.build_index(inpx_path)
+
+                # list_authors: буквальный поиск _, %, \ (без языка и с фильтром lang="ru")
+                self.assertEqual(
+                    [a["name"] for a in idx.list_authors(filter_text="альфа_1")],
+                    ["Альфа_1 Тест"],
+                )
+                self.assertEqual(
+                    [a["name"] for a in idx.list_authors(filter_text="альфа_1", lang="ru")],
+                    ["Альфа_1 Тест"],
+                )
+                self.assertEqual(idx.list_authors(filter_text="%"), [])
+                self.assertEqual(
+                    [a["name"] for a in idx.list_authors(filter_text="\\")],
+                    ["Путь\\Автор"],
+                )
+
+                # list_series: буквальный поиск % и _ (без языка и с фильтром lang="ru")
+                self.assertEqual(
+                    [s["name"] for s in idx.list_series(filter_text="50%")],
+                    ["Серия_50%"],
+                )
+                self.assertEqual(
+                    [s["name"] for s in idx.list_series(filter_text="серия_", lang="ru")],
+                    ["Серия_50%"],
+                )
+                self.assertEqual(
+                    [s["name"] for s in idx.list_series(filter_text="\\")],
+                    ["Путь\\Серия"],
+                )
+
+                # search(): %, _, \ не должны работать как wildcard
+                res_pct = idx.search(query="100%")
+                self.assertEqual([b["title"] for b in res_pct["items"]], ["Скидка 100%"])
+                res_only_pct = idx.search(query="%")
+                self.assertEqual([b["title"] for b in res_only_pct["items"]], ["Скидка 100%"])
+                res_us = idx.search(query="альфа_1", field="author")
+                self.assertEqual([b["file"] for b in res_us["items"]], ["1"])
+                res_bs = idx.search(query="путь\\книга", field="title")
+                self.assertEqual([b["file"] for b in res_bs["items"]], ["3"])
+
+                # search_advanced(): буквальный поиск %, _, \ по отдельным полям
+                adv_pct = idx.search_advanced(title="100%")
+                self.assertEqual([b["file"] for b in adv_pct["items"]], ["1"])
+                adv_us = idx.search_advanced(author="альфа_1")
+                self.assertEqual([b["file"] for b in adv_us["items"]], ["1"])
+                adv_bs = idx.search_advanced(series="путь\\серия")
+                self.assertEqual([b["file"] for b in adv_bs["items"]], ["3"])
+
+                # get_series_books(): экранирование author_hint
+                self.assertEqual(
+                    [b["file"] for b in idx.get_series_books("Серия_50%", author_hint="Альфа_1")],
+                    ["1"],
+                )
+                self.assertEqual(
+                    idx.get_series_books("СерияX500", author_hint="Альфа_1"),
+                    [],
+                )
 
 
 if __name__ == "__main__":

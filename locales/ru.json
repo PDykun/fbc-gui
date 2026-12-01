@@ -232,7 +232,11 @@
     "import_title": "Загрузка книг",
     "import_scanning": "Поиск файлов FB2 и ZIP...",
     "import_progress": "Загрузка ({cur} из {total}): {name}",
-    "import_cancelling": "Остановка загрузки..."
+    "import_cancelling": "Остановка загрузки...",
+    "msg_import_skipped_header": "Не удалось импортировать часть файлов ({count}):",
+    "import_reason_drm": "защита DRM",
+    "import_reason_error": "ошибка чтения или повреждённый файл",
+    "msg_import_skipped_more": "… и ещё {count}"
   },
   "styles": {
     "info_bar": "Настройка шрифтов, цветов, отступов и иллюстраций книги (автосохранение при изменении)",

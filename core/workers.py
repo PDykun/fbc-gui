@@ -98,13 +98,14 @@ class FileImportWorker(QThread):
     """Фоновый поток сканирования папок/архивов и разбора метаданных FB2 без хранения сырого XML в памяти."""
 
     progress = pyqtSignal(int, int, str)
-    finished_import = pyqtSignal(list, bool)
+    finished_import = pyqtSignal(list, bool, list)
 
     def __init__(self, filepaths, existing_keys=None, parent=None, explicit_entries=None):
         super().__init__(parent)
         self.filepaths = list(filepaths or [])
         self.explicit_entries = list(explicit_entries or [])
         self.existing_keys = set(existing_keys or ())
+        self.skipped_files = []
 
     def _build_book_entry(self, path, archive_entry, source_key, display_name, xml_bytes, from_library=False):
         from core.fb2.xml_io import _parse_fb2_root_with_validity
@@ -137,6 +138,7 @@ class FileImportWorker(QThread):
 
     def run(self):
         imported = []
+        skipped = []
         cancelled = False
         seen_keys = set(self.existing_keys)
 
@@ -160,6 +162,7 @@ class FileImportWorker(QThread):
                     if source_key in seen_keys:
                         continue
                     xml_bytes = None
+                    err_detail = ""
                     if archive_entry is not None and path and os.path.isfile(path):
                         try:
                             zf = open_zips.get(path)
@@ -170,9 +173,11 @@ class FileImportWorker(QThread):
                         except Exception as e:
                             logger.warning("Не удалось прочитать исходный FB2 %s (%s): %s", path, archive_entry, e)
                             xml_bytes = None
+                            err_detail = str(e)
                     else:
                         xml_bytes = load_book_xml(path, archive_entry)
                     if not xml_bytes:
+                        skipped.append({"name": display_name, "reason": "parse_error", "detail": err_detail})
                         continue
                     seen_keys.add(source_key)
                     imported.append(
@@ -191,7 +196,8 @@ class FileImportWorker(QThread):
                         zf.close()
                     except Exception:
                         pass
-            self.finished_import.emit(imported, cancelled)
+            self.skipped_files = list(skipped)
+            self.finished_import.emit(imported, cancelled, skipped)
             return
 
         from core.epub_importer import EpubDrmError
@@ -203,22 +209,47 @@ class FileImportWorker(QThread):
             if self.isInterruptionRequested():
                 cancelled = True
                 break
-            self.progress.emit(idx, total, os.path.basename(path))
+            base_name = os.path.basename(path)
+            self.progress.emit(idx, total, base_name)
+            yielded_any = False
+            had_error = False
+
+            def _on_item_error(name, code, detail, _base=base_name):
+                nonlocal had_error
+                had_error = True
+                skipped.append({
+                    "name": name or _base,
+                    "reason": code or "parse_error",
+                    "detail": str(detail or ""),
+                })
+
             try:
-                for source_key, archive_entry, display_name, xml_bytes in iter_fb2_from_file(path):
+                for source_key, archive_entry, display_name, xml_bytes in iter_fb2_from_file(
+                    path, on_error=_on_item_error
+                ):
                     if self.isInterruptionRequested():
                         cancelled = True
                         break
+                    yielded_any = True
                     if source_key in seen_keys or not xml_bytes:
                         continue
                     seen_keys.add(source_key)
                     imported.append(self._build_book_entry(path, archive_entry, source_key, display_name, xml_bytes))
             except (EpubDrmError, MobiDrmError) as e:
-                logger.warning("Пропущена DRM-защищённая книга %s: %s", os.path.basename(path), e)
+                had_error = True
+                logger.warning("Пропущена DRM-защищённая книга %s: %s", base_name, e)
+                skipped.append({"name": base_name, "reason": "drm", "detail": str(e)})
+            except Exception as e:
+                had_error = True
+                logger.warning("Не удалось импортировать файл %s: %s", base_name, e)
+                skipped.append({"name": base_name, "reason": "parse_error", "detail": str(e)})
             if cancelled:
                 break
+            if not yielded_any and not had_error:
+                skipped.append({"name": base_name, "reason": "parse_error", "detail": ""})
 
-        self.finished_import.emit(imported, cancelled)
+        self.skipped_files = list(skipped)
+        self.finished_import.emit(imported, cancelled, skipped)
 
 
 class InpxIndexWorker(QThread):

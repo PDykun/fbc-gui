@@ -330,6 +330,17 @@ def _has_fts5_support(conn):
         return False
 
 
+def _escape_like_pattern(text):
+    """Экранирует спецсимволы SQLite LIKE (\\, %, _) для буквального поиска подстроки."""
+    return str(text or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _has_like_wildcards(text):
+    """Возвращает True, если строка содержит %, _ или \\ (для точного LIKE-поиска без FTS5)."""
+    s = str(text or "")
+    return ("%" in s) or ("_" in s) or ("\\" in s)
+
+
 def _build_fts_match_expr(query, field="all"):
     tokens = [t for t in _FTS_TOKEN_RE.findall(str(query or "").strip()) if t]
     if not tokens:
@@ -950,8 +961,8 @@ class InpxLibraryIndex:
             _prefix_range_clause("name_low", prefix, where, params)
             ft = str(filter_text or "").strip().lower()
             if ft:
-                where.append("name_low LIKE ?")
-                params.append(f"%{ft}%")
+                where.append("name_low LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like_pattern(ft)}%")
             sql = (
                 f"SELECT id, name, {cnt_col} AS cnt FROM authors "
                 f"WHERE {' AND '.join(where)} "
@@ -967,8 +978,8 @@ class InpxLibraryIndex:
         _prefix_range_clause("a.name_low", prefix, where_a, params)
         ft = str(filter_text or "").strip().lower()
         if ft:
-            where_a.append("a.name_low LIKE ?")
-            params.append(f"%{ft}%")
+            where_a.append("a.name_low LIKE ? ESCAPE '\\'")
+            params.append(f"%{_escape_like_pattern(ft)}%")
         del_cond = "AND b.deleted = 0" if hide_deleted else ""
         where_a_sql = ("WHERE " + " AND ".join(where_a)) if where_a else ""
         sql = (
@@ -998,8 +1009,8 @@ class InpxLibraryIndex:
             _prefix_range_clause("series_low", prefix, where, params)
             ft = str(filter_text or "").strip().lower()
             if ft:
-                where.append("series_low LIKE ?")
-                params.append(f"%{ft}%")
+                where.append("series_low LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like_pattern(ft)}%")
             sql = (
                 f"SELECT name, {cnt_col} AS cnt FROM series_summary "
                 f"WHERE {' AND '.join(where)} "
@@ -1016,8 +1027,8 @@ class InpxLibraryIndex:
         _prefix_range_clause("b.series_low", prefix, where, params)
         ft = str(filter_text or "").strip().lower()
         if ft:
-            where.append("b.series_low LIKE ?")
-            params.append(f"%{ft}%")
+            where.append("b.series_low LIKE ? ESCAPE '\\'")
+            params.append(f"%{_escape_like_pattern(ft)}%")
         sql = (
             f"SELECT MIN(b.series) AS name, COUNT(*) AS cnt "
             f"FROM books b "
@@ -1157,8 +1168,9 @@ class InpxLibraryIndex:
             where_clauses.append("b.lang = ?")
             params.append(lang_f)
 
+        has_wildcards = any(_has_like_wildcards(v) for v in (q_title, q_author, q_series, q_genre) if v)
         fts_parts = []
-        if has_fts5:
+        if has_fts5 and not has_wildcards:
             for val, col in ((q_title, "title"), (q_author, "author"), (q_series, "series"), (q_genre, "genres")):
                 if val:
                     expr = _build_fts_match_expr(val, field=col)
@@ -1166,7 +1178,7 @@ class InpxLibraryIndex:
                         fts_parts.append(f"({expr})")
 
         with self._open_readonly() as conn:
-            if has_fts5 and fts_parts:
+            if has_fts5 and not has_wildcards and fts_parts:
                 fts_query = " AND ".join(fts_parts)
                 where_sql = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
                 total = conn.execute(
@@ -1183,17 +1195,17 @@ class InpxLibraryIndex:
                 return {"items": [dict(r) for r in rows], "total": int(total), "truncated": int(total) > len(rows)}
 
             if q_title:
-                where_clauses.append("b.title_low LIKE ?")
-                params.append(f"%{q_title.lower()}%")
+                where_clauses.append("b.title_low LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like_pattern(q_title.lower())}%")
             if q_author:
-                where_clauses.append("b.author_low LIKE ?")
-                params.append(f"%{q_author.lower()}%")
+                where_clauses.append("b.author_low LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like_pattern(q_author.lower())}%")
             if q_series:
-                where_clauses.append("b.series_low LIKE ?")
-                params.append(f"%{q_series.lower()}%")
+                where_clauses.append("b.series_low LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like_pattern(q_series.lower())}%")
             if q_genre:
-                where_clauses.append("b.genres LIKE ?")
-                params.append(f"%{q_genre.lower()}%")
+                where_clauses.append("b.genres LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like_pattern(q_genre.lower())}%")
 
             where_sql = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
             total = conn.execute(f"SELECT COUNT(*) AS cnt FROM books b{where_sql}", params).fetchone()["cnt"]
@@ -1213,6 +1225,7 @@ class InpxLibraryIndex:
         lang_f = str(lang or "all").strip().lower()
         meta = self.get_meta()
         has_fts5 = meta.get("has_fts5") == "1"
+        has_wildcards = _has_like_wildcards(q)
 
         where_clauses = []
         params = []
@@ -1223,7 +1236,7 @@ class InpxLibraryIndex:
             params.append(lang_f)
 
         with self._open_readonly() as conn:
-            if q and has_fts5:
+            if q and has_fts5 and not has_wildcards:
                 fts_expr = _build_fts_match_expr(q, field=field)
                 if fts_expr:
                     where_sql = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
@@ -1248,23 +1261,23 @@ class InpxLibraryIndex:
                     }
 
             if q:
-                like_val = f"%{q.lower()}%"
+                like_val = f"%{_escape_like_pattern(q.lower())}%"
                 if field == "author":
-                    where_clauses.append("b.author_low LIKE ?")
+                    where_clauses.append("b.author_low LIKE ? ESCAPE '\\'")
                     params.append(like_val)
                 elif field == "title":
-                    where_clauses.append("b.title_low LIKE ?")
+                    where_clauses.append("b.title_low LIKE ? ESCAPE '\\'")
                     params.append(like_val)
                 elif field == "series":
-                    where_clauses.append("b.series_low LIKE ?")
+                    where_clauses.append("b.series_low LIKE ? ESCAPE '\\'")
                     params.append(like_val)
                 elif field == "genres":
-                    where_clauses.append("b.genres LIKE ?")
+                    where_clauses.append("b.genres LIKE ? ESCAPE '\\'")
                     params.append(like_val)
                 else:
                     where_clauses.append(
-                        "(b.author_low LIKE ? OR b.title_low LIKE ? "
-                        "OR b.series_low LIKE ? OR b.genres LIKE ?)"
+                        "(b.author_low LIKE ? ESCAPE '\\' OR b.title_low LIKE ? ESCAPE '\\' "
+                        "OR b.series_low LIKE ? ESCAPE '\\' OR b.genres LIKE ? ESCAPE '\\')"
                     )
                     params.extend([like_val, like_val, like_val, like_val])
 
@@ -1294,8 +1307,8 @@ class InpxLibraryIndex:
         if author_hint:
             first_last = str(author_hint).split(",")[0].strip().split()[0].strip().lower() if str(author_hint).strip() else ""
             if first_last:
-                where.append("author_low LIKE ?")
-                params.append(f"%{first_last}%")
+                where.append("author_low LIKE ? ESCAPE '\\'")
+                params.append(f"%{_escape_like_pattern(first_last)}%")
         with self._open_readonly() as conn:
             rows = conn.execute(
                 f"SELECT * FROM books WHERE {' AND '.join(where)} "

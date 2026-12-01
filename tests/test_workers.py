@@ -111,21 +111,23 @@ class TestWorkers(unittest.TestCase):
 
             worker = workers.FileImportWorker([fp], existing_keys=set())
             results = []
-            worker.finished_import.connect(lambda items, cancelled: results.append((items, cancelled)))
+            worker.finished_import.connect(lambda items, cancelled, skipped: results.append((items, cancelled, skipped)))
             worker.run()
 
             self.assertEqual(len(results), 1)
-            items, cancelled = results[0]
+            items, cancelled, skipped = results[0]
             self.assertFalse(cancelled)
+            self.assertEqual(skipped, [])
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0]["meta"]["title"], "Война и мир")
 
-            # Повторный импорт с тем же source_key пропускает дубликат
+            # Повторный импорт с тем же source_key пропускает дубликат без пометки как ошибки
             worker2 = workers.FileImportWorker([fp], existing_keys={items[0]["source_key"]})
             results2 = []
-            worker2.finished_import.connect(lambda itms, canc: results2.append((itms, canc)))
+            worker2.finished_import.connect(lambda itms, canc, skp: results2.append((itms, canc, skp)))
             worker2.run()
             self.assertEqual(results2[0][0], [])
+            self.assertEqual(results2[0][2], [])
 
     def test_conversion_worker_resolve_count_and_empty_items(self):
         w_auto = workers.ConversionWorker(
@@ -338,6 +340,53 @@ class TestWorkers(unittest.TestCase):
         self.assertEqual(len(err_results), 1)
         self.assertIsNone(err_results[0][0])
         self.assertIsInstance(err_results[0][1], ValueError)
+
+    def test_file_import_worker_reports_drm_and_corrupt_files_in_batch(self):
+        from core.epub_importer import EpubDrmError
+        from core.mobi_importer import MobiDrmError
+
+        fb2_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            '<description><title-info>'
+            '<author><first-name>Иван</first-name><last-name>Иванов</last-name></author>'
+            '<book-title>Валидная книга</book-title>'
+            '</title-info></description><body><section><p>Текст</p></section></body>'
+            '</FictionBook>'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            good_fb2 = os.path.join(td, "good.fb2")
+            drm_epub = os.path.join(td, "locked.epub")
+            drm_mobi = os.path.join(td, "locked.azw3")
+            bad_zip = os.path.join(td, "broken.zip")
+
+            with open(good_fb2, "w", encoding="utf-8") as f:
+                f.write(fb2_xml)
+            for p in (drm_epub, drm_mobi, bad_zip):
+                with open(p, "wb") as f:
+                    f.write(b"NOT_A_VALID_BOOK")
+
+            worker = workers.FileImportWorker([good_fb2, drm_epub, drm_mobi, bad_zip], existing_keys=set())
+            results = []
+            worker.finished_import.connect(lambda items, cancelled, skipped: results.append((items, cancelled, skipped)))
+
+            with (
+                mock.patch("core.epub_importer.epub_to_fb2_bytes", side_effect=EpubDrmError("Adobe DRM")),
+                mock.patch("core.mobi_importer.mobi_to_fb2_bytes", side_effect=MobiDrmError("Kindle DRM")),
+            ):
+                worker.run()
+
+            self.assertEqual(len(results), 1)
+            items, cancelled, skipped = results[0]
+            self.assertFalse(cancelled)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["meta"]["title"], "Валидная книга")
+
+            by_name = {entry["name"]: entry["reason"] for entry in skipped}
+            self.assertEqual(by_name.get("locked.epub"), "drm")
+            self.assertEqual(by_name.get("locked.azw3"), "drm")
+            self.assertEqual(by_name.get("broken.zip"), "parse_error")
+            self.assertEqual(len(skipped), 3)
 
 
 if __name__ == "__main__":

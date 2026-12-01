@@ -1475,7 +1475,7 @@ class QueueController:
         if worker is not None and worker.isRunning() and dlg is not None and not dlg.isVisible():
             dlg.open()
 
-    def _on_import_finished(self, imported_items, cancelled):
+    def _on_import_finished(self, imported_items, cancelled, skipped_items=None):
         self._import_worker = None
         if getattr(self, "_closing", False):
             return
@@ -1543,7 +1543,29 @@ class QueueController:
         self.apply_table_filter()
         self.update_header_status()
         self._refresh_filename_builder_preview()
-        logger.info("Импорт книг завершён: добавлено=%d, отменено=%s", len(imported_items), cancelled)
+        skipped = list(skipped_items or [])
+        logger.info(
+            "Импорт книг завершён: добавлено=%d, пропущено=%d, отменено=%s",
+            len(imported_items),
+            len(skipped),
+            cancelled,
+        )
+
+        if skipped and not cancelled:
+            max_shown = 10
+            lines = [tr("converter.msg_import_skipped_header", count=len(skipped)), ""]
+            for item in skipped[:max_shown]:
+                name = (item.get("name") if isinstance(item, dict) else str(item)) or "?"
+                reason_code = item.get("reason") if isinstance(item, dict) else "parse_error"
+                reason_label = (
+                    tr("converter.import_reason_drm")
+                    if reason_code == "drm"
+                    else tr("converter.import_reason_error")
+                )
+                lines.append(f"• {name} — {reason_label}")
+            if len(skipped) > max_shown:
+                lines.append(tr("converter.msg_import_skipped_more", count=len(skipped) - max_shown))
+            show_themed_message(self, tr("common.warning"), "\n".join(lines), "warning")
 
         queued = getattr(self, "_queued_import_paths", None)
         if queued:

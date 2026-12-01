@@ -1192,6 +1192,57 @@ class TestControllers(unittest.TestCase):
             worker_cls.assert_not_called()
         self.assertIsNone(host._reader_scan_worker)
 
+    def test_queue_controller_on_import_finished_shows_skipped_summary(self):
+        import os
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication, QTableWidget
+
+        _app = QApplication.instance() or QApplication([])
+
+        class _FakeImportHost(QueueController):
+            def __init__(self):
+                self.files_data = {}
+                self._next_item_id = 0
+                self._import_worker = None
+                self._import_dlg_timer = None
+                self._import_progress_dlg = None
+                self._import_had_rows = False
+                self._queued_import_paths = []
+                self.table = QTableWidget(0, 9)
+
+            def _refresh_duplicates_state(self):
+                pass
+
+            def apply_table_filter(self):
+                pass
+
+            def update_header_status(self):
+                pass
+
+            def _refresh_filename_builder_preview(self):
+                pass
+
+        host = _FakeImportHost()
+        skipped = [
+            {"name": "locked.epub", "reason": "drm", "detail": "DRM"},
+            {"name": "corrupt.zip", "reason": "parse_error", "detail": "BadZipFile"},
+        ]
+
+        with patch("ui.controllers.queue_controller.show_themed_message") as mock_msg:
+            host._on_import_finished([], False, skipped)
+            mock_msg.assert_called_once()
+            _parent, _title, text, kind = mock_msg.call_args[0]
+            self.assertEqual(kind, "warning")
+            self.assertIn("locked.epub", text)
+            self.assertIn("corrupt.zip", text)
+
+        # При отмене импорта сводка пропущенных файлов не показывается
+        with patch("ui.controllers.queue_controller.show_themed_message") as mock_msg_cancel:
+            host._on_import_finished([], True, skipped)
+            mock_msg_cancel.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

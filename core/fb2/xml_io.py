@@ -192,11 +192,15 @@ def book_matches_filter(data, query="", status_filter="all", target_name=""):
     return all(token in haystack for token in q.split())
 
 
-def iter_fb2_from_file(filepath):
+def iter_fb2_from_file(filepath, *, on_error=None):
     """Генерирует кортежи (source_key, archive_entry, display_name, xml_bytes) для FB2, ZIP и EPUB."""
     abs_path = os.path.abspath(filepath)
     base_name = os.path.basename(filepath)
     low = filepath.lower()
+
+    def _report_error(name, code, exc_or_msg):
+        if on_error is not None:
+            on_error(name, code, str(exc_or_msg or ""))
 
     if low.endswith('.epub'):
         from core.epub_importer import EpubDrmError, epub_to_fb2_bytes
@@ -209,6 +213,7 @@ def iter_fb2_from_file(filepath):
             raise
         except Exception as e:
             logger.warning("Не удалось импортировать EPUB %s: %s", filepath, e)
+            _report_error(base_name, "parse_error", e)
         return
 
     if low.endswith(('.mobi', '.prc', '.azw', '.azw3')):
@@ -222,6 +227,7 @@ def iter_fb2_from_file(filepath):
             raise
         except Exception as e:
             logger.warning("Не удалось импортировать MOBI/PRC/AZW %s: %s", filepath, e)
+            _report_error(base_name, "parse_error", e)
         return
 
     if low.endswith(('.docx', '.txt', '.md')):
@@ -238,6 +244,7 @@ def iter_fb2_from_file(filepath):
                 yield (abs_path, None, base_name, xml_bytes)
         except Exception as e:
             logger.warning("Не удалось импортировать документ %s: %s", filepath, e)
+            _report_error(base_name, "parse_error", e)
         return
 
     if low.endswith('.zip'):
@@ -261,27 +268,34 @@ def iter_fb2_from_file(filepath):
                     max_entry_bytes=MAX_FB2_XML_BYTES,
                 )
                 for entry_name in fb2_names:
+                    inner_base = os.path.basename(entry_name.replace('\\', '/'))
+                    display_name = f"{base_name} / {inner_base}" if multi else base_name
                     try:
                         xml_bytes = _read_zip_entry_limited(z, entry_name, budget=budget)
                     except ZipSecurityError as sec_err:
                         logger.warning("ZIP-архив %s отклонён по лимиту безопасности: %s", filepath, sec_err)
+                        _report_error(base_name, "parse_error", sec_err)
                         break
-                    except Exception:
+                    except Exception as e:
+                        logger.warning("Не удалось прочитать запись %s из ZIP %s: %s", entry_name, filepath, e)
+                        _report_error(display_name, "parse_error", e)
                         continue
                     if not xml_bytes:
                         continue
-                    inner_base = os.path.basename(entry_name.replace('\\', '/'))
-                    display_name = f"{base_name} / {inner_base}" if multi else base_name
                     source_key = f"{abs_path}::{entry_name}"
                     yield (source_key, entry_name, display_name, xml_bytes)
-        except Exception:
+        except Exception as e:
+            logger.warning("Не удалось открыть ZIP-архив %s: %s", filepath, e)
+            _report_error(base_name, "parse_error", e)
             return
     else:
         try:
             xml_bytes = _read_plain_file_limited(filepath)
             if xml_bytes:
                 yield (abs_path, None, base_name, xml_bytes)
-        except Exception:
+        except Exception as e:
+            logger.warning("Не удалось прочитать файл %s: %s", filepath, e)
+            _report_error(base_name, "parse_error", e)
             return
 
 
