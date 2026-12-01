@@ -41,6 +41,7 @@ from core.fb2_processor import (
     LEGACY_DEFAULT_FILENAME_TOKENS,
     build_fbc_output_name_template,
 )
+from core.fs_utils import atomic_replace as atomic_replace
 from core.i18n import LOCALE, get_theme_choices
 from core.logger import get_logger
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
@@ -425,7 +426,7 @@ def atomic_write_text(filepath, text, encoding="utf-8"):
                 os.chmod(tmp_path, target_mode)
             except OSError:
                 pass
-        os.replace(tmp_path, abs_path)
+        atomic_replace(tmp_path, abs_path)
     except Exception:
         try:
             if os.path.exists(tmp_path):

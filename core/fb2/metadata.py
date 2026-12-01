@@ -32,6 +32,7 @@ from core.fb2.xml_io import (
     get_book_xml,
 )
 from core.fb2_genres import normalize_genre_list
+from core.fs_utils import atomic_replace
 from core.zip_security import ZipReadBudget
 
 _TITLE_INFO_RE = re.compile(r'<title-info\b[^>]*>.*?</title-info>', re.IGNORECASE | re.DOTALL)
@@ -648,7 +649,7 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
                     os.chmod(tmp_zip, orig_mode)
                 except OSError:
                     pass
-            os.replace(tmp_zip, src_path)
+            atomic_replace(tmp_zip, src_path)
         except Exception:
             if os.path.exists(tmp_zip):
                 os.remove(tmp_zip)
@@ -665,7 +666,7 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
                     os.chmod(tmp_fb2, orig_mode)
                 except OSError:
                     pass
-            os.replace(tmp_fb2, src_path)
+            atomic_replace(tmp_fb2, src_path)
         except Exception:
             if os.path.exists(tmp_fb2):
                 os.remove(tmp_fb2)

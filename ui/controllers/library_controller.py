@@ -176,16 +176,33 @@ class LibraryController:
             return
         self._start_library_indexing(inpx_path)
 
-    def _start_library_indexing(self, inpx_path):
-        existing = getattr(self, "_inpx_index_worker", None)
-        if existing is not None:
+    def _is_library_indexing_running(self):
+        worker = getattr(self, "_inpx_index_worker", None)
+        if worker is None:
+            return False
+        try:
+            return bool(worker.isRunning())
+        except RuntimeError:
+            return False
+
+    def _wait_for_library_query_workers(self, timeout_ms=2500):
+        """Инвалидирует и дожидается завершения активных фоновых SQLite-запросов перед переиндексацией."""
+        for attr in ("_lib_left_req_id", "_lib_books_req_id", "_lib_adv_req_id", "_lib_resolve_req_id"):
+            setattr(self, attr, getattr(self, attr, 0) + 1)
+        workers = list(getattr(self, "_lib_query_workers", None) or ())
+        for worker in workers:
             try:
-                if existing.isRunning():
-                    return
+                if worker.isRunning():
+                    worker.wait(int(timeout_ms))
             except RuntimeError:
                 pass
 
-        # Освобождаем кэшированное read-only соединение перед пересборкой и os.replace (важно для Windows)
+    def _start_library_indexing(self, inpx_path):
+        if self._is_library_indexing_running():
+            return
+
+        # Дожидаемся завершения активных SQLite-запросов и освобождаем кэшированное соединение перед пересборкой
+        self._wait_for_library_query_workers()
         self._close_library_index()
         self._set_library_status(tr("library.status_indexing", name=os.path.basename(inpx_path)))
         dlg = ImportProgressDialog(self)
@@ -330,6 +347,8 @@ class LibraryController:
 
     def _run_library_bg_query(self, req_attr, task_fn, on_done):
         """Выполняет потенциально тяжёлый SQLite-запрос в BackgroundTaskWorker с защитой от устаревших ответов."""
+        if self._is_library_indexing_running():
+            return
         req_id = getattr(self, req_attr, 0) + 1
         setattr(self, req_attr, req_id)
         workers = getattr(self, "_lib_query_workers", None)

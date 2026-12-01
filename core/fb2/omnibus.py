@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 
 from core.fb2.common import FB2_NS, MAX_FB2_XML_BYTES, XLINK_NS, logger
 from core.fb2.xml_io import _find_title_info, _local_tag, _parse_fb2_root, _qtag, get_book_xml
+from core.fs_utils import atomic_replace
 
 
 def _normalize_element_tree(el, prefix, target_ns=FB2_NS):
@@ -43,7 +44,7 @@ def _atomic_write_bytes(filepath, data):
                 os.fsync(fh.fileno())
             except OSError:
                 pass
-        os.replace(tmp_path, abs_path)
+        atomic_replace(tmp_path, abs_path)
     except Exception:
         if os.path.exists(tmp_path):
             try:

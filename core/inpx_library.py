@@ -4,10 +4,12 @@ import os
 import re
 import sqlite3
 import threading
+import weakref
 import zipfile
 from contextlib import contextmanager
 
 from core.fb2_processor import extract_cover_from_fb2, load_book_xml, parse_metadata
+from core.fs_utils import atomic_replace
 from core.logger import get_logger
 from core.zip_security import (
     ZipReadBudget,
@@ -365,6 +367,62 @@ def _prefix_range_clause(col_name, prefix_low, where_list, params_list):
     params_list.extend([p, hi])
 
 
+class _DbSwapCoordinator:
+    """Координирует read-only чтения и атомарную подмену одного и того же файла SQLite."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._active_readers = 0
+        self._swapping = False
+        self._instances = weakref.WeakSet()
+
+    def register(self, index_obj):
+        with self._lock:
+            self._instances.add(index_obj)
+
+    def acquire_reader(self, timeout=5.0):
+        with self._cond:
+            self._cond.wait_for(lambda: not self._swapping, timeout=timeout)
+            self._active_readers += 1
+
+    def release_reader(self):
+        with self._cond:
+            self._active_readers = max(0, self._active_readers - 1)
+            if self._active_readers == 0:
+                self._cond.notify_all()
+
+    @contextmanager
+    def exclusive_swap(self, timeout=5.0):
+        with self._cond:
+            self._cond.wait_for(lambda: not self._swapping, timeout=timeout)
+            self._swapping = True
+            self._cond.wait_for(lambda: self._active_readers == 0, timeout=timeout)
+            instances = list(self._instances)
+        try:
+            for inst in instances:
+                inst.close()
+            yield
+        finally:
+            with self._cond:
+                self._swapping = False
+                self._cond.notify_all()
+
+
+_DB_COORDINATORS_LOCK = threading.Lock()
+_DB_COORDINATORS = {}
+
+
+def _get_db_coordinator(db_path):
+    key = os.path.normcase(os.path.abspath(db_path))
+    with _DB_COORDINATORS_LOCK:
+        coord = _DB_COORDINATORS.get(key)
+        if coord is None:
+            coord = _DbSwapCoordinator()
+            _DB_COORDINATORS[key] = coord
+        return coord
+
+
 class InpxLibraryIndex:
     """Управляет SQLite FTS5 кэш-индексом для локального INPX-файла."""
 
@@ -374,6 +432,8 @@ class InpxLibraryIndex:
         self._ro_cond = threading.Condition(self._ro_lock)
         self._active_readers = 0
         self._ro_conns = {}  # thread_ident -> (sqlite3.Connection, (mtime_ns, size) | None)
+        self._swap_coord = _get_db_coordinator(self.db_path)
+        self._swap_coord.register(self)
 
     def __enter__(self):
         return self
@@ -420,6 +480,7 @@ class InpxLibraryIndex:
     def _open_readonly(self):
         """Выдаёт read-only соединение без утечек в короткоживущих потоках и без гонки с close()."""
         is_main = threading.current_thread() is threading.main_thread()
+        self._swap_coord.acquire_reader()
         with self._ro_cond:
             self._active_readers += 1
         conn = None
@@ -440,6 +501,7 @@ class InpxLibraryIndex:
                 self._active_readers = max(0, self._active_readers - 1)
                 if self._active_readers == 0:
                     self._ro_cond.notify_all()
+            self._swap_coord.release_reader()
 
     def _connect(self, readonly=False):
         if readonly and os.path.isfile(self.db_path):
@@ -838,8 +900,9 @@ class InpxLibraryIndex:
                 finally:
                     conn.close()
 
-            self.close()
-            os.replace(tmp_db, self.db_path)
+            with self._swap_coord.exclusive_swap():
+                self.close()
+                atomic_replace(tmp_db, self.db_path)
             logger.info(
                 "Индекс INPX построен: %s (книг FB2: %d, авторов: %d, серий: %d, FTS5=%s)",
                 abs_inpx, total_books, len(author_map), len(series_map), use_fts5,

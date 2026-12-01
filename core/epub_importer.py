@@ -17,6 +17,7 @@ import zipfile
 
 from core.fb2.common import FB2_NS, HAS_PIL, XLINK_NS, Image, logger, normalize_isbn
 from core.fb2_genres import normalize_genre_list
+from core.fs_utils import atomic_replace
 from core.zip_security import (
     DEFAULT_MAX_ENTRY_BYTES,
     DEFAULT_MAX_TOTAL_BYTES,
@@ -1467,7 +1468,7 @@ def save_epub_metadata_to_source(
                 os.chmod(tmp_epub, orig_mode)
             except OSError:
                 pass
-        os.replace(tmp_epub, epub_path)
+        atomic_replace(tmp_epub, epub_path)
         logger.info("Метаданные/обложка сохранены в исходный EPUB: %s", epub_path)
         return epub_path
     except Exception:

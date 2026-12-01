@@ -15,6 +15,7 @@ import urllib.request
 import zipfile
 
 from core.config import atomic_write_text
+from core.fs_utils import atomic_replace
 from core.logger import get_logger
 from core.updater import (
     DEFAULT_ALLOWED_UPDATE_HOSTS,
@@ -780,7 +781,7 @@ def download_and_install_fbc(
                     raise RuntimeError("Downloaded fbc binary SHA256 mismatch")
 
             final_path = os.path.join(user_data_dir, bin_name)
-            os.replace(extracted_tmp, final_path)
+            atomic_replace(extracted_tmp, final_path)
             if os.name != "nt":
                 os.chmod(final_path, 0o755)
         except Exception:

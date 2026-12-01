@@ -19,6 +19,7 @@ from core.fb2.common import (
 from core.fb2.metadata import apply_updates_to_fb2_root, update_fb2_xml
 from core.fb2.organizer import _sanitize_fs_component
 from core.fb2.xml_io import MAX_FB2_ARCHIVE_TOTAL_BYTES, _parse_fb2_root, _read_zip_entry_limited, get_book_xml
+from core.fs_utils import atomic_replace
 from core.zip_security import ZipReadBudget
 
 
@@ -126,7 +127,7 @@ def patch_epub_title_classes(epub_path, style_params, meta=None):
                     except Exception as e:
                         logger.debug("Пропущен патч HTML-заголовков для %s: %s", item.filename, e)
                 zout.writestr(item, content, compress_type=zipfile.ZIP_DEFLATED)
-        os.replace(temp_epub, epub_path)
+        atomic_replace(temp_epub, epub_path)
         return True
     except Exception:
         if os.path.exists(temp_epub):
@@ -552,7 +553,7 @@ def convert_book_file(
                         os.close(fd_tmp)
                         try:
                             shutil.copy2(src_fp, tmp_dst)
-                            os.replace(tmp_dst, dst_fp)
+                            atomic_replace(tmp_dst, dst_fp)
                         except Exception:
                             if os.path.exists(tmp_dst):
                                 try:

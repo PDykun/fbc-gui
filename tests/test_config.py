@@ -539,6 +539,76 @@ class TestConfig(unittest.TestCase):
             self.assertTrue(os.path.isdir(fresh_prev))
             self.assertTrue(os.path.isdir(other_dir))
 
+    def test_atomic_replace_retries_transient_permission_error_and_winerror_32(self):
+        from core.fs_utils import atomic_replace
+
+        real_replace = os.replace
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Транзиентный PermissionError -> ретрай с backoff и успех
+            src1 = os.path.join(td, "src1.tmp")
+            dst1 = os.path.join(td, "dst1.txt")
+            with open(src1, "w", encoding="utf-8") as fh:
+                fh.write("v2")
+            with open(dst1, "w", encoding="utf-8") as fh:
+                fh.write("v1")
+
+            calls = {"n": 0}
+            sleeps = []
+
+            def _flaky_perm(s, d):
+                calls["n"] += 1
+                if calls["n"] <= 2:
+                    raise PermissionError(13, "Access is denied")
+                return real_replace(s, d)
+
+            with patch("core.fs_utils.os.replace", side_effect=_flaky_perm), patch(
+                "core.fs_utils.time.sleep", side_effect=sleeps.append
+            ):
+                atomic_replace(src1, dst1, max_attempts=5, base_delay=0.01, max_delay=0.05)
+
+            self.assertEqual(calls["n"], 3)
+            self.assertEqual(sleeps, [0.01, 0.02])
+            with open(dst1, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "v2")
+
+            # 2. OSError с winerror=32 (sharing violation) -> ретрай и успех
+            src2 = os.path.join(td, "src2.tmp")
+            dst2 = os.path.join(td, "dst2.txt")
+            with open(src2, "w", encoding="utf-8") as fh:
+                fh.write("ok")
+            calls2 = {"n": 0}
+
+            def _flaky_win32(s, d):
+                calls2["n"] += 1
+                if calls2["n"] == 1:
+                    err = OSError("sharing violation")
+                    err.winerror = 32
+                    raise err
+                return real_replace(s, d)
+
+            with patch("core.fs_utils.os.replace", side_effect=_flaky_win32), patch(
+                "core.fs_utils.time.sleep"
+            ) as mock_sleep2:
+                atomic_replace(src2, dst2, max_attempts=3, base_delay=0.01)
+            self.assertEqual(calls2["n"], 2)
+            mock_sleep2.assert_called_once_with(0.01)
+
+            # 3. Постоянный PermissionError -> проброс после исчерпания попыток
+            with patch("core.fs_utils.os.replace", side_effect=PermissionError("locked")), patch(
+                "core.fs_utils.time.sleep"
+            ) as mock_sleep3:
+                with self.assertRaises(PermissionError):
+                    atomic_replace("a", "b", max_attempts=3, base_delay=0.01)
+            self.assertEqual(mock_sleep3.call_count, 2)
+
+            # 4. Не-PermissionError (FileNotFoundError) -> немедленный проброс без ретраев
+            with patch("core.fs_utils.os.replace", side_effect=FileNotFoundError("missing")), patch(
+                "core.fs_utils.time.sleep"
+            ) as mock_sleep4:
+                with self.assertRaises(FileNotFoundError):
+                    atomic_replace("missing", "b", max_attempts=4, base_delay=0.01)
+            mock_sleep4.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

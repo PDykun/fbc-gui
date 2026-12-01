@@ -30,6 +30,7 @@ from core.epub_importer import (
 )
 from core.fb2.common import FB2_NS, XLINK_NS, logger
 from core.fb2_genres import normalize_genre_list
+from core.fs_utils import atomic_replace
 from core.zip_security import ZipReadBudget, ZipSecurityError, read_zip_entry_streaming
 
 _MAX_TEXT_FILE_BYTES = 50 * 1024 * 1024
@@ -640,7 +641,7 @@ def save_docx_metadata_to_source(docx_path: str, meta: dict) -> str:
                 os.chmod(tmp_docx, orig_mode)
             except OSError:
                 pass
-        os.replace(tmp_docx, docx_path)
+        atomic_replace(tmp_docx, docx_path)
         logger.info("Метаданные сохранены в исходный DOCX: %s", docx_path)
         return docx_path
     except Exception:
@@ -973,7 +974,7 @@ def save_md_metadata_to_source(md_path: str, meta: dict) -> str:
                 os.chmod(tmp_md, orig_mode)
             except OSError:
                 pass
-        os.replace(tmp_md, md_path)
+        atomic_replace(tmp_md, md_path)
         logger.info("Метаданные сохранены в YAML frontmatter Markdown: %s", md_path)
         return md_path
     except Exception:

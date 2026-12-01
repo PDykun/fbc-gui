@@ -28,6 +28,7 @@ from core.fb2.xml_io import (
     extract_cover_from_fb2,
     get_book_xml,
 )
+from core.fs_utils import atomic_replace
 from core.image_optimizer import open_raster_image_safely
 from core.zip_security import ZipReadBudget
 
@@ -572,7 +573,7 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES, *, mutate
                     os.chmod(tmp_zip, orig_mode)
                 except OSError:
                     pass
-            os.replace(tmp_zip, src_path)
+            atomic_replace(tmp_zip, src_path)
         except Exception:
             if os.path.exists(tmp_zip):
                 os.remove(tmp_zip)
@@ -589,7 +590,7 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES, *, mutate
                     os.chmod(tmp_fb2, orig_mode)
                 except OSError:
                     pass
-            os.replace(tmp_fb2, src_path)
+            atomic_replace(tmp_fb2, src_path)
         except Exception:
             if os.path.exists(tmp_fb2):
                 os.remove(tmp_fb2)

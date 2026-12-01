@@ -476,6 +476,131 @@ class TestInpxLibrary(unittest.TestCase):
                     idx.build_index(inpx_path, cancel_event=ev)
                 self.assertFalse(os.path.exists(db_path))
 
+    def test_reindex_coordinates_with_active_reader_and_closes_cached_connections_before_swap(self):
+        import threading
+        import time
+
+        from core.fs_utils import atomic_replace as real_atomic_replace
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_v1 = os.path.join(td, "lib_v1.inpx")
+            inpx_v2 = os.path.join(td, "lib_v2.inpx")
+            db_path = os.path.join(td, "cache.sqlite")
+            _build_inpx(inpx_v1, {"fb2-01.inp": [_make_default_inp_row("Автор,Один,:", "sf:", "Старая книга", "", "", "1")]})
+            _build_inpx(inpx_v2, {"fb2-01.inp": [_make_default_inp_row("Автор,Два,:", "sf:", "Новая книга", "", "", "2")]})
+
+            reader_idx = InpxLibraryIndex(db_path)
+            indexer_idx = InpxLibraryIndex(db_path)
+            try:
+                indexer_idx.build_index(inpx_v1)
+                # Прогреваем кэшированное read-only соединение главного потока в reader_idx
+                self.assertEqual(reader_idx.get_meta().get("total_books"), "1")
+                self.assertEqual(len(reader_idx._ro_conns), 1)
+
+                reader_inside = threading.Event()
+                allow_reader_exit = threading.Event()
+                reader_exited = threading.Event()
+                swap_observations = {}
+                indexer_errors = []
+
+                def _active_reader():
+                    with reader_idx._open_readonly() as conn:
+                        conn.execute("SELECT COUNT(*) FROM books").fetchone()
+                        reader_inside.set()
+                        allow_reader_exit.wait(timeout=3.0)
+                    reader_exited.set()
+
+                def _checked_replace(src, dst, **kwargs):
+                    swap_observations["reader_exited_before_swap"] = reader_exited.is_set()
+                    swap_observations["cached_conns_at_swap"] = len(reader_idx._ro_conns)
+                    return real_atomic_replace(src, dst, **kwargs)
+
+                def _run_reindex():
+                    try:
+                        with patch("core.inpx_library.atomic_replace", side_effect=_checked_replace):
+                            indexer_idx.build_index(inpx_v2)
+                    except Exception as exc:
+                        indexer_errors.append(exc)
+
+                t_read = threading.Thread(target=_active_reader)
+                t_read.start()
+                self.assertTrue(reader_inside.wait(timeout=3.0))
+
+                t_idx = threading.Thread(target=_run_reindex)
+                t_idx.start()
+                time.sleep(0.08)
+                # Пока активное чтение не завершилось, swap должен ждать
+                self.assertEqual(swap_observations, {})
+
+                allow_reader_exit.set()
+                t_read.join(timeout=3.0)
+                t_idx.join(timeout=5.0)
+
+                self.assertEqual(indexer_errors, [])
+                self.assertTrue(swap_observations.get("reader_exited_before_swap"))
+                self.assertEqual(swap_observations.get("cached_conns_at_swap"), 0)
+
+                res = reader_idx.search("Новая")
+                self.assertEqual(res["total"], 1)
+                self.assertEqual(res["items"][0]["title"], "Новая книга")
+            finally:
+                reader_idx.close()
+                indexer_idx.close()
+
+    def test_library_controller_drains_query_workers_and_blocks_queries_during_indexing(self):
+        from ui.controllers.library_controller import LibraryController
+
+        events = []
+
+        class _FakeQueryWorker:
+            def __init__(self):
+                self._running = True
+
+            def isRunning(self):
+                return self._running
+
+            def wait(self, timeout_ms):
+                events.append(("wait_query", timeout_ms))
+                self._running = False
+                return True
+
+        class _FakeIndexWorker:
+            def __init__(self, running):
+                self._running = running
+
+            def isRunning(self):
+                return self._running
+
+        class _DummyController(LibraryController):
+            def __init__(self):
+                self._lib_left_req_id = 1
+                self._lib_books_req_id = 2
+                self._lib_adv_req_id = 3
+                self._lib_resolve_req_id = 4
+                self._lib_query_workers = {_FakeQueryWorker()}
+                self._inpx_index_worker = None
+
+            def _close_library_index(self):
+                events.append(("close_index", None))
+
+        ctrl = _DummyController()
+        ctrl._wait_for_library_query_workers(timeout_ms=1200)
+        ctrl._close_library_index()
+
+        self.assertEqual(events, [("wait_query", 1200), ("close_index", None)])
+        self.assertEqual(ctrl._lib_left_req_id, 2)
+        self.assertEqual(ctrl._lib_books_req_id, 3)
+        self.assertEqual(ctrl._lib_adv_req_id, 4)
+        self.assertEqual(ctrl._lib_resolve_req_id, 5)
+
+        # Пока идёт индексация, _run_library_bg_query не запускает новые SQLite-воркеры
+        ctrl._inpx_index_worker = _FakeIndexWorker(running=True)
+        ran = []
+        with patch("ui.controllers.library_controller.BackgroundTaskWorker") as mock_bg:
+            ctrl._run_library_bg_query("_lib_adv_req_id", lambda: ran.append(True), lambda r, e: None)
+            mock_bg.assert_not_called()
+        self.assertEqual(ran, [])
+
 
 if __name__ == "__main__":
     unittest.main()

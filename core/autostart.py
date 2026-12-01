@@ -5,6 +5,7 @@ import plistlib
 import sys
 import tempfile
 
+from core.fs_utils import atomic_replace
 from core.logger import get_logger
 
 logger = get_logger("autostart")
@@ -77,7 +78,7 @@ def _atomic_write_bytes(filepath, data):
                 os.fsync(fh.fileno())
             except OSError:
                 pass
-        os.replace(tmp_path, abs_path)
+        atomic_replace(tmp_path, abs_path)
     except Exception:
         try:
             if os.path.exists(tmp_path):
