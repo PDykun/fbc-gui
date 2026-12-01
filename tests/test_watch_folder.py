@@ -681,6 +681,197 @@ class TestWatchFolderAndTray(unittest.TestCase):
             self.assertTrue(os.path.isfile(good_epub))
             self.assertFalse(os.path.exists(os.path.join(watch_dir, "Processed", "book.epub")))
 
+    def test_watch_output_dir_equals_watch_root_does_not_reprocess_generated_file(self):
+        import core.watch_folder as wf_mod
+        from core.watch_folder import WatchJobWorker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            watch_dir = os.path.join(tmp, "inbox")
+            os.makedirs(watch_dir)
+            fake_fbc = os.path.join(tmp, "fbc")
+            with open(fake_fbc, "wb") as fh:
+                fh.write(b"fake")
+
+            src_fb2 = os.path.join(watch_dir, "book.fb2")
+            with open(src_fb2, "w", encoding="utf-8") as fh:
+                fh.write(
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    "<FictionBook><description><title-info>"
+                    "<author><first-name>Ivan</first-name><last-name>Petrov</last-name></author>"
+                    "<book-title>Orbit</book-title><lang>ru</lang>"
+                    "</title-info></description><body><section><p>Hello</p></section></body></FictionBook>"
+                )
+
+            settings = get_default_app_settings()
+            settings["output_format"] = "epub"
+
+            mgr = WatchFolderManager(
+                base_dir=tmp,
+                get_fbc_cmd=lambda: fake_fbc,
+                get_app_settings=lambda: settings,
+                fbc_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+            )
+            rule = {
+                "id": "r_same_dir",
+                "enabled": True,
+                "folder": watch_dir,
+                "delivery_mode": "folder",
+                "output_dir": watch_dir,
+                "post_action": "keep",
+            }
+            mgr.set_rules([rule])
+            mgr._running = True
+            mgr._pending_files.clear()
+            mgr._in_flight_files.add(("r_same_dir", os.path.normcase(os.path.abspath(src_fb2))))
+
+            created_path_box = []
+            mid_scan_pending = []
+
+            def _fake_convert(_fbc, _cfg, _base, _item, dest_dir, _fmt, *_a, **_kw):
+                out_epub = os.path.join(dest_dir, "Petrov - Orbit.epub")
+                with zipfile.ZipFile(out_epub, "w") as zf:
+                    zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                created_path_box.append(out_epub)
+                # Имитируем событие QFileSystemWatcher во время работы воркера (до job_finished)
+                mgr._scan_rule(mgr.rules[0])
+                mid_scan_pending.append(dict(mgr._pending_files))
+                return [out_epub]
+
+            summaries = []
+            worker = WatchJobWorker(
+                mgr.rules[0],
+                [src_fb2],
+                fbc_cmd=fake_fbc,
+                base_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                base_css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+                base_dir=tmp,
+                base_app_settings=settings,
+                on_output_path=mgr._register_in_flight_output,
+            )
+            worker.job_finished.connect(summaries.append)
+            with patch.object(wf_mod, "convert_book_file", side_effect=_fake_convert):
+                worker.run()
+
+            self.assertEqual(len(created_path_box), 1)
+            out_epub = created_path_box[0]
+            # Во время записи выходного файла он уже должен быть в _ignored_outputs и не попадать в pending
+            self.assertEqual(mid_scan_pending[0], {})
+
+            # Даже если out_epub попал в очередь до _on_job_finished, _start_next_job обязан отфильтровать его по state_store
+            mgr._job_queue.append((mgr.rules[0], [out_epub]))
+            mgr._in_flight_files.add(("r_same_dir", os.path.normcase(os.path.abspath(out_epub))))
+            with patch.object(wf_mod, "WatchJobWorker") as worker_cls:
+                mgr._on_job_finished(summaries[0])
+                worker_cls.assert_not_called()
+
+            self.assertEqual(len(mgr._job_queue), 0)
+            mgr._pending_files.clear()
+            mgr._scan_rule(mgr.rules[0])
+            self.assertEqual(mgr._pending_files, {})
+            mgr.stop()
+
+    def test_watch_keep_with_write_back_source_records_updated_stat_and_prevents_loop(self):
+        import core.watch_folder as wf_mod
+        from core.watch_folder import WatchJobWorker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            watch_dir = os.path.join(tmp, "inbox")
+            os.makedirs(watch_dir)
+            fake_fbc = os.path.join(tmp, "fbc")
+            with open(fake_fbc, "wb") as fh:
+                fh.write(b"fake")
+
+            src_fb2 = os.path.join(watch_dir, "book.fb2")
+            orig_xml = (
+                '<?xml version="1.0" encoding="utf-8"?>'
+                "<FictionBook><description><title-info>"
+                "<author><first-name>Ivan</first-name><last-name>Petrov</last-name></author>"
+                "<book-title>KeepTest</book-title><lang>ru</lang>"
+                "</title-info></description><body><section><p>Short</p></section></body></FictionBook>"
+            )
+            with open(src_fb2, "w", encoding="utf-8") as fh:
+                fh.write(orig_xml)
+            st_before = os.stat(src_fb2)
+
+            def _fake_prepare(item_data, _xml_bytes, _rule, *_a, **_kw):
+                # Имитируем write_back_source=True: исходник перезаписан с новым размером и mtime
+                updated_xml = orig_xml.replace("Short", "Short — enriched metadata and cover payload")
+                with open(item_data["path"], "w", encoding="utf-8") as fh:
+                    fh.write(updated_xml)
+                os.utime(item_data["path"], (st_before.st_atime + 10, st_before.st_mtime + 10))
+                return {
+                    "repaired": False,
+                    "enriched": True,
+                    "cover_generated": False,
+                    "matched_score": 0.99,
+                    "written_back": True,
+                }
+
+            def _fake_convert(_fbc, _cfg, _base, _item, dest_dir, _fmt, *_a, **_kw):
+                out_kfx = os.path.join(dest_dir, "KeepTest.kfx")
+                with open(out_kfx, "wb") as fh:
+                    fh.write(b"KFX")
+                return [out_kfx]
+
+            mgr = WatchFolderManager(
+                base_dir=tmp,
+                get_fbc_cmd=lambda: fake_fbc,
+                get_app_settings=get_default_app_settings,
+                fbc_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+            )
+            rule = {
+                "id": "r_wb_keep",
+                "enabled": True,
+                "folder": watch_dir,
+                "delivery_mode": "folder",
+                "post_action": "keep",
+                "write_back_source": True,
+            }
+            mgr.set_rules([rule])
+            mgr._running = True
+            mgr._pending_files.clear()
+
+            summaries = []
+            worker = WatchJobWorker(
+                mgr.rules[0],
+                [src_fb2],
+                fbc_cmd=fake_fbc,
+                base_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                base_css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+                base_dir=tmp,
+                base_app_settings=get_default_app_settings(),
+            )
+            worker.job_finished.connect(summaries.append)
+            with (
+                patch.object(wf_mod, "prepare_watch_book_item", side_effect=_fake_prepare),
+                patch.object(wf_mod, "convert_book_file", side_effect=_fake_convert),
+            ):
+                worker.run()
+
+            st_after = os.stat(src_fb2)
+            self.assertNotEqual(st_before.st_size, st_after.st_size)
+            self.assertEqual(len(summaries), 1)
+            rec = summaries[0]["processed_sources"][0]
+            self.assertEqual(rec["size"], st_after.st_size)
+            self.assertAlmostEqual(rec["mtime"], st_after.st_mtime, places=2)
+
+            mgr._on_job_finished(summaries[0])
+            self.assertTrue(mgr.state_store.is_processed("r_wb_keep", src_fb2, st_after.st_size, st_after.st_mtime))
+            mgr._pending_files.clear()
+            mgr._scan_rule(mgr.rules[0])
+            self.assertEqual(mgr._pending_files, {})
+            mgr.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

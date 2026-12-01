@@ -29,6 +29,7 @@ from core.fb2_processor import (
     extract_cover_from_fb2,
     iter_fb2_from_file,
     parse_metadata,
+    simulate_fbc_target,
 )
 from core.logger import get_logger
 from core.metadata_lookup import (
@@ -508,6 +509,7 @@ class WatchJobWorker(QThread):
         base_app_settings,
         app_name="FBC GUI",
         app_version="",
+        on_output_path=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -522,6 +524,7 @@ class WatchJobWorker(QThread):
         self.base_app_settings = copy.deepcopy(base_app_settings or {})
         self.app_name = app_name
         self.app_version = app_version
+        self._on_output_path = on_output_path
         self._cancel_event = threading.Event()
 
     def cancel(self):
@@ -590,6 +593,7 @@ class WatchJobWorker(QThread):
 
             src_created = []
             src_err = ""
+            src_written_back = False
             try:
                 entries = list(iter_fb2_from_file(src_path))
                 if not entries:
@@ -627,6 +631,20 @@ class WatchJobWorker(QThread):
                         summary["enriched_count"] += 1
                     if prep_stats.get("cover_generated"):
                         summary["covers_generated_count"] += 1
+                    if prep_stats.get("written_back"):
+                        src_written_back = True
+                    if self._on_output_path is not None and self.rule.get("delivery_mode") == "folder":
+                        try:
+                            predicted_name = simulate_fbc_target(
+                                item_data["meta"],
+                                selected_format,
+                                merged_settings.get("filename_mode", "default"),
+                                merged_settings.get("filename_tokens"),
+                            )
+                            if predicted_name:
+                                self._on_output_path(self.rule["id"], os.path.join(dest_dir, predicted_name))
+                        except Exception:
+                            pass
                     try:
                         wf_jpeg_q = int(merged_settings.get("jpeg_quality_level", "95"))
                     except (TypeError, ValueError):
@@ -648,6 +666,9 @@ class WatchJobWorker(QThread):
                         jpeg_quality=wf_jpeg_q,
                         image_color_profile_custom=merged_settings.get("image_color_profile_custom"),
                     )
+                    if self._on_output_path is not None:
+                        for out_fp in created:
+                            self._on_output_path(self.rule["id"], out_fp)
                     src_created.extend(created)
             except ConversionCancelledError:
                 summary["cancelled"] = True
@@ -656,7 +677,7 @@ class WatchJobWorker(QThread):
                 src_err = str(e)
                 logger.error("Watch Folder ошибка конвертации %s: %s", os.path.basename(src_path), e)
 
-            source_outcomes.append((src_path, src_size, src_mtime, src_created, src_err))
+            source_outcomes.append((src_path, src_size, src_mtime, src_created, src_err, src_written_back))
         return source_outcomes
 
     def _deliver_watch_outputs(self, all_created, delivery_mode, dest_dir):
@@ -686,7 +707,11 @@ class WatchJobWorker(QThread):
         return ""
 
     def _finalize_watch_outcomes(self, summary, source_outcomes, delivery_mode, delivery_err):
-        for src_path, src_size, src_mtime, src_created, src_err in source_outcomes:
+        post_action = self.rule.get("post_action", "move_processed")
+        rule_write_back = bool(self.rule.get("write_back_source", False))
+        for outcome in source_outcomes:
+            src_path, src_size, src_mtime, src_created, src_err = outcome[:5]
+            written_back = bool(outcome[5]) if len(outcome) > 5 else False
             final_err = src_err or (delivery_err if src_created else "")
             ok = (not final_err) and bool(src_created)
             if ok:
@@ -708,7 +733,7 @@ class WatchJobWorker(QThread):
                     moved_to = apply_post_action(
                         src_path,
                         self.rule["folder"],
-                        self.rule.get("post_action", "move_processed"),
+                        post_action,
                         success=ok,
                     )
             except Exception as post_err:
@@ -716,7 +741,8 @@ class WatchJobWorker(QThread):
                 moved_to = src_path
 
             rec_size, rec_mtime = src_size, src_mtime
-            if overwritten_in_place and os.path.isfile(src_path):
+            should_restat = overwritten_in_place or written_back or (post_action == "keep" and rule_write_back)
+            if should_restat and os.path.isfile(src_path):
                 try:
                     st_new = os.stat(src_path)
                     rec_size, rec_mtime = st_new.st_size, st_new.st_mtime
@@ -803,7 +829,7 @@ class WatchJobWorker(QThread):
                 self.job_finished.emit(summary)
                 return
 
-            all_created = [fp for _, _, _, created, err in source_outcomes if not err for fp in created]
+            all_created = [fp for outcome in source_outcomes if not outcome[4] for fp in outcome[3]]
             delivery_err = self._deliver_watch_outputs(all_created, delivery_mode, dest_dir)
             self._finalize_watch_outcomes(summary, source_outcomes, delivery_mode, delivery_err)
 
@@ -898,6 +924,8 @@ class WatchFolderManager(QObject):
         self._rule_statuses = {}
         self._pending_files = {}  # (rule_id, norm_path) -> {"path": str, "size": int, "mtime": float, "stable": int}
         self._in_flight_files = set()  # {(rule_id, norm_path)} файлов в очереди или обработке
+        self._ignored_outputs_lock = threading.Lock()
+        self._ignored_outputs = set()  # {(rule_id, norm_path)} создаваемых выходных файлов (output_dir == watch_root)
         self._retry_backoff = {}  # (rule_id, norm_path) -> {"attempts": int, "next_retry_at": float}
         self._job_queue = deque()
         self._active_worker = None
@@ -974,6 +1002,8 @@ class WatchFolderManager(QObject):
         self._job_queue.clear()
         self._pending_files.clear()
         self._in_flight_files.clear()
+        with self._ignored_outputs_lock:
+            self._ignored_outputs.clear()
         self._retry_backoff.clear()
         scan_worker = self._scan_worker
         self._scan_worker = None
@@ -1148,11 +1178,25 @@ class WatchFolderManager(QObject):
         out_dir = rule.get("output_dir", "") if rule.get("delivery_mode") == "folder" else ""
         self._ingest_rule_candidates(rid, folder, candidates, output_dir=out_dir)
 
+    def _register_in_flight_output(self, rule_id, filepath):
+        if not rule_id or not filepath:
+            return
+        key = (rule_id, os.path.normcase(os.path.abspath(filepath)))
+        with self._ignored_outputs_lock:
+            self._ignored_outputs.add(key)
+
+    def _is_ignored_output(self, rule_id, filepath):
+        key = (rule_id, os.path.normcase(os.path.abspath(filepath)))
+        with self._ignored_outputs_lock:
+            return key in self._ignored_outputs
+
     def _ingest_rule_candidates(self, rid, folder, candidates, output_dir=""):
         self._rule_statuses[rid] = "paused" if self._paused else "active"
         found_new = False
         for fp in candidates:
             if is_ignored_watch_path(fp, folder, output_dir=output_dir) or not is_supported_watch_book(fp):
+                continue
+            if self._is_ignored_output(rid, fp):
                 continue
             try:
                 st = os.stat(fp)
@@ -1191,12 +1235,15 @@ class WatchFolderManager(QObject):
         for key, info in list(self._pending_files.items()):
             rid, _ = key
             fp = info["path"]
-            if not os.path.isfile(fp):
+            if not os.path.isfile(fp) or self._is_ignored_output(rid, fp):
                 to_remove.append(key)
                 continue
             try:
                 st = os.stat(fp)
             except OSError:
+                to_remove.append(key)
+                continue
+            if self.state_store.is_processed(rid, fp, st.st_size, st.st_mtime):
                 to_remove.append(key)
                 continue
 
@@ -1249,13 +1296,37 @@ class WatchFolderManager(QObject):
             return
         if self._active_worker is not None and self._active_worker.isRunning():
             return
-        if not self._job_queue:
+
+        next_job = None
+        while self._job_queue:
+            rule, filepaths = self._job_queue.popleft()
+            rid = rule["id"]
+            filtered = []
+            for fp in filepaths:
+                norm_key = (rid, os.path.normcase(os.path.abspath(fp)))
+                if not os.path.isfile(fp) or self._is_ignored_output(rid, fp):
+                    self._in_flight_files.discard(norm_key)
+                    continue
+                try:
+                    st = os.stat(fp)
+                except OSError:
+                    self._in_flight_files.discard(norm_key)
+                    continue
+                if self.state_store.is_processed(rid, fp, st.st_size, st.st_mtime):
+                    self._in_flight_files.discard(norm_key)
+                    continue
+                filtered.append(fp)
+            if filtered:
+                next_job = (rule, filtered)
+                break
+
+        if next_job is None:
             self._active_label = ""
             self.activity_changed.emit(False, "")
             self.status_changed.emit()
             return
 
-        rule, filepaths = self._job_queue.popleft()
+        rule, filepaths = next_job
         self._active_label = rule.get("name") or os.path.basename(rule["folder"])
         worker = WatchJobWorker(
             rule,
@@ -1269,6 +1340,7 @@ class WatchFolderManager(QObject):
             base_app_settings=self._get_app_settings(),
             app_name=self.app_name,
             app_version=self.app_version,
+            on_output_path=self._register_in_flight_output,
             parent=self,
         )
         self._active_worker = worker
@@ -1346,6 +1418,10 @@ class WatchFolderManager(QObject):
 
         if batch_state_entries:
             self.state_store.mark_processed_batch(rule_id, batch_state_entries)
+        for norm_p in recorded_paths:
+            self._pending_files.pop((rule_id, norm_p), None)
+        with self._ignored_outputs_lock:
+            self._ignored_outputs = {k for k in self._ignored_outputs if k[0] != rule_id}
 
         if not summary.get("cancelled"):
             self.batch_completed.emit(summary)
