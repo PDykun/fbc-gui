@@ -17,6 +17,8 @@ from core.mobi_importer import (
     MobiDrmError,
     MobiError,
     _decompress_palmdoc,
+    _HuffCdicDecoder,
+    _parse_mobi_header,
     _strip_trailing_entries,
     mobi_to_fb2_bytes,
 )
@@ -296,6 +298,189 @@ class MobiImporterTests(unittest.TestCase):
             self.assertFalse(is_file_readable_and_ready(app_prc))
             with self.assertRaises(MobiError):
                 mobi_to_fb2_bytes(app_prc)
+
+    @staticmethod
+    def _build_two_bit_huff_cdic(phrases: list[tuple[bytes, bool]], *, code_len: int = 2) -> tuple[bytes, bytes]:
+        """Строит валидную пару записей HUFF + CDIC с 2-битными кодами (r = 3 - sym)."""
+        off1 = 24
+        off2 = off1 + 1024
+        huff = bytearray(off2 + 256)
+        huff[0:4] = b"HUFF"
+        struct.pack_into(">IIIII", huff, 4, 24, off1, off2, 0, 0)
+        # dict1: все 256 записей -> codelen=2, term=0, maxcode=3
+        entry_val = (3 << 8) | 2
+        for i in range(256):
+            struct.pack_into(">I", huff, off1 + i * 4, entry_val)
+        # dict2: для codelen=2 (idx=1) mincode=0, maxcode=3
+        struct.pack_into(">II", huff, off2 + 1 * 8, 0, 3)
+
+        n = len(phrases)
+        offsets_table = bytearray(n * 2)
+        blob = bytearray()
+        base_rel = n * 2
+        for idx, (text_bytes, is_leaf) in enumerate(phrases):
+            struct.pack_into(">H", offsets_table, idx * 2, base_rel + len(blob))
+            blen = len(text_bytes) | (0x8000 if is_leaf else 0)
+            blob.extend(struct.pack(">H", blen))
+            blob.extend(text_bytes)
+
+        cdic = b"CDIC" + struct.pack(">III", 16, n, code_len) + bytes(offsets_table) + bytes(blob)
+        return bytes(huff), cdic
+
+    def test_huff_cdic_decoder_valid_leaf_and_recursive_phrases(self):
+        # 2-битный код s -> индекс словаря r = 3 - s:
+        # s=3 (11) -> r=0 ("Hello "), s=2 (10) -> r=1 ("HUFF"), s=1 (01) -> r=2 ("!"), s=0 (00) -> r=3 (составная)
+        # Составная фраза r=3: s=3,2,1,2 => 0b11_10_01_10 = 0xE6 -> "Hello HUFF!HUFF"
+        huff_rec, cdic_rec = self._build_two_bit_huff_cdic([
+            (b"Hello ", True),
+            (b"HUFF", True),
+            (b"!", True),
+            (bytes([0b11100110]), False),
+        ])
+        dec = _HuffCdicDecoder(huff_rec, [cdic_rec])
+        # Декодируем: r=0 ("Hello "), r=1 ("HUFF"), r=2 ("!"), r=3 ("Hello HUFF!HUFF")
+        # s = 3, 2, 1, 0 => 0b11_10_01_00 = 0xE4
+        self.assertEqual(dec.unpack(bytes([0b11100100])), b"Hello HUFF!Hello HUFF!HUFF")
+
+    def test_huff_cdic_decoder_bounds_and_recursion_guards(self):
+        huff_rec, _ = self._build_two_bit_huff_cdic([(b"A", True)])
+
+        # Невалидный заголовок HUFF / усечённые таблицы
+        with self.assertRaises(MobiError):
+            _HuffCdicDecoder(b"BAD!" + b"\x00" * 30, [])
+        with self.assertRaises(MobiError):
+            _HuffCdicDecoder(b"HUFF" + struct.pack(">III", 24, 24, 2000) + b"\x00" * 16, [])
+
+        # Граничные code_len: 0 и > 16 отклоняются; 16 допустим
+        for bad_len in (0, 17, 31, 0xFFFFFFFF):
+            bad_cdic = b"CDIC" + struct.pack(">III", 16, 1, bad_len) + b"\x00" * 16
+            with self.assertRaises(MobiError, msg=f"code_len={bad_len}"):
+                _HuffCdicDecoder(huff_rec, [bad_cdic])
+
+        ok_cdic_16 = b"CDIC" + struct.pack(">III", 16, 1, 16) + struct.pack(">HH", 2, 0x8001) + b"Z"
+        dec_16 = _HuffCdicDecoder(huff_rec, [ok_cdic_16])
+        self.assertEqual(dec_16.dictionary, [(b"Z", 0x8000)])
+
+        # Бесконечная рекурсия в словаре (r=3 ссылается на саму себя: s=0 => 0b00000000) останавливается по _MAX_HUFF_DEPTH
+        huff_loop, cdic_loop = self._build_two_bit_huff_cdic([
+            (b"A", True),
+            (b"B", True),
+            (b"C", True),
+            (bytes([0b00000000]), False),
+        ])
+        dec_loop = _HuffCdicDecoder(huff_loop, [cdic_loop])
+        with self.assertRaises(MobiError):
+            dec_loop.unpack(bytes([0b00000000]))
+
+        # Ограничение max_out при распаковке
+        huff_big, cdic_big = self._build_two_bit_huff_cdic([
+            (b"X" * 100, True),
+            (b"Y", True),
+            (b"Z", True),
+            (b"W", True),
+        ])
+        dec_big = _HuffCdicDecoder(huff_big, [cdic_big])
+        with self.assertRaises(MobiError):
+            dec_big.unpack(bytes([0b11111111]), max_out=150)
+
+    def test_kf8_fdst_extracts_flow_zero_and_handles_invalid_fdst_and_kf8_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            html_flow = b"<html><body><h1>KF8 Chapter</h1><p>Primary HTML flow.</p></body></html>"
+            css_flow = b"body { color: red; font-family: serif; } /* CSS_FLOW_MARKER */"
+            combined = html_flow + css_flow
+
+            def _write_kf8_with_fdst(
+                path: str,
+                *,
+                fdst_record: bytes,
+                kf8_boundary: int | None = None,
+                extra_records: list[bytes] | None = None,
+            ) -> None:
+                exth_entries = [
+                    (100, b"Author KF8"),
+                    (503, b"KF8 FDST Book"),
+                    (524, b"en"),
+                ]
+                if kf8_boundary is not None:
+                    exth_entries.append((121, struct.pack(">I", kf8_boundary)))
+                exth_body = b"".join(struct.pack(">II", t, 8 + len(v)) + v for t, v in exth_entries)
+                exth_total = 12 + len(exth_body)
+                exth_pad = (4 - (exth_total % 4)) % 4
+                exth_bytes = (
+                    b"EXTH" + struct.pack(">II", exth_total + exth_pad, len(exth_entries))
+                    + exth_body + (b"\x00" * exth_pad)
+                )
+
+                text_rec = combined
+                fdst_idx = 2  # rec0=0, text=1, fdst=2
+                palmdoc_hdr = struct.pack(">HHIHHHH", 1, 0, len(text_rec), 1, 4096, 0, 0)
+                mobi_len = 232
+                mobi_hdr = bytearray(mobi_len)
+                mobi_hdr[0:4] = b"MOBI"
+                struct.pack_into(">I", mobi_hdr, 4, mobi_len)
+                struct.pack_into(">I", mobi_hdr, 8, 2)
+                struct.pack_into(">I", mobi_hdr, 12, 65001)
+                struct.pack_into(">I", mobi_hdr, 20, 8)  # KF8
+                struct.pack_into(">I", mobi_hdr, 92, 2)  # first_image_index points at FDST/extra to verify magic skip
+                struct.pack_into(">I", mobi_hdr, 112, 0x40)  # EXTH
+                struct.pack_into(">I", mobi_hdr, 176, fdst_idx)  # rec0[192:196] -> fdst_index
+                rec0 = palmdoc_hdr + bytes(mobi_hdr) + exth_bytes
+
+                records = [rec0, text_rec, fdst_record] + list(extra_records or [])
+                pdb_hdr = bytearray(78)
+                pdb_hdr[0:32] = b"KF8Test".ljust(32, b"\x00")
+                pdb_hdr[60:64] = b"BOOK"
+                pdb_hdr[64:68] = b"MOBI"
+                struct.pack_into(">H", pdb_hdr, 76, len(records))
+
+                cur_off = 78 + len(records) * 8 + 2
+                rec_table = bytearray()
+                for idx, rec in enumerate(records):
+                    rec_table.extend(struct.pack(">IBBBB", cur_off, 0, (idx >> 16) & 0xFF, (idx >> 8) & 0xFF, idx & 0xFF))
+                    cur_off += len(rec)
+                with open(path, "wb") as fh:
+                    fh.write(pdb_hdr)
+                    fh.write(rec_table)
+                    fh.write(b"\x00\x00")
+                    for rec in records:
+                        fh.write(rec)
+
+            # 1. Валидный FDST (2 потока: HTML + CSS) + EXTH 121 (kf8_boundary) + запись BOUNDARY
+            valid_fdst = (
+                b"FDST"
+                + struct.pack(">II", 12, 2)
+                + struct.pack(">II", 0, len(html_flow))
+                + struct.pack(">II", len(html_flow), len(combined))
+            )
+            kf8_ok = os.path.join(tmp, "valid_kf8.azw3")
+            _write_kf8_with_fdst(kf8_ok, fdst_record=valid_fdst, kf8_boundary=3, extra_records=[b"BOUNDARY", _TINY_PNG])
+
+            with open(kf8_ok, "rb") as fh:
+                raw_data = fh.read()
+            rec0_off = struct.unpack(">I", raw_data[78:82])[0]
+            rec1_off = struct.unpack(">I", raw_data[86:90])[0]
+            hdr = _parse_mobi_header(raw_data[rec0_off:rec1_off])
+            self.assertEqual(hdr["fdst_index"], 2)
+            self.assertEqual(hdr["exth"]["kf8_boundary"], 3)
+
+            fb2_bytes = mobi_to_fb2_bytes(kf8_ok)
+            self.assertIn(b"Primary HTML flow.", fb2_bytes)
+            self.assertNotIn(b"CSS_FLOW_MARKER", fb2_bytes)
+
+            # 2. Невалидный FDST (выход за пределы raw_text) и EXTH 121 == 0xFFFFFFFF -> безопасный fallback
+            oob_fdst = b"FDST" + struct.pack(">II", 12, 1) + struct.pack(">II", 0, len(combined) + 500)
+            kf8_oob = os.path.join(tmp, "oob_kf8.azw3")
+            _write_kf8_with_fdst(kf8_oob, fdst_record=oob_fdst, kf8_boundary=0xFFFFFFFF)
+
+            with open(kf8_oob, "rb") as fh:
+                raw_oob = fh.read()
+            rec0_o = struct.unpack(">I", raw_oob[78:82])[0]
+            rec1_o = struct.unpack(">I", raw_oob[86:90])[0]
+            hdr_oob = _parse_mobi_header(raw_oob[rec0_o:rec1_o])
+            self.assertIsNone(hdr_oob["exth"]["kf8_boundary"])
+
+            fb2_oob = mobi_to_fb2_bytes(kf8_oob)
+            self.assertIn(b"Primary HTML flow.", fb2_oob)
 
 
 if __name__ == "__main__":
