@@ -132,6 +132,55 @@ class TestUiDialogsSmoke(unittest.TestCase):
             imp.deleteLater()
             self._app.processEvents()
 
+    def test_windows_webview2_falls_back_to_qtextedit_when_js_cannot_be_disabled(self):
+        import sys
+        import types
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QWidget
+
+        from ui.native_webview import (
+            FallbackTextPreviewWidget,
+            WindowsWebView2Widget,
+            create_preview_widget,
+        )
+
+        rendered_in_wv = []
+
+        class _NoJsApiWebView(QWidget):
+            def setHtml(self, text):
+                rendered_in_wv.append(text)
+
+        fake_mod = types.SimpleNamespace(QtWebView=_NoJsApiWebView)
+        with patch.dict(sys.modules, {"qtwebview2": fake_mod}):
+            with self.assertLogs("fbc_gui.native_webview", level="WARNING") as cm:
+                wv = WindowsWebView2Widget(None)
+            try:
+                self.assertTrue(any("JavaScript" in line for line in cm.output))
+                self.assertTrue(wv.using_fallback)
+                self.assertIsNone(wv._wv)
+                self.assertIsInstance(wv._fallback_view, FallbackTextPreviewWidget)
+
+                wv.set_preview_html("<p>Safe fallback content</p>")
+                self.assertEqual(rendered_in_wv, [])
+                self.assertIn("Safe fallback content", wv._fallback_view.toPlainText())
+            finally:
+                wv.close()
+                wv.deleteLater()
+                self._app.processEvents()
+
+            with patch("ui.native_webview.sys.platform", "win32"), self.assertLogs(
+                "fbc_gui.native_webview", level="WARNING"
+            ):
+                widget, kind = create_preview_widget(None)
+            try:
+                self.assertEqual(kind, "fallback")
+                self.assertIsInstance(widget, FallbackTextPreviewWidget)
+            finally:
+                widget.close()
+                widget.deleteLater()
+                self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

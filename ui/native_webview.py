@@ -224,12 +224,39 @@ class WindowsWebView2Widget(QWidget):
         super().__init__(parent)
         self._render_path = None
         self._preview_temp_dir = None
+        self._fallback_view = None
+        self.using_fallback = False
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(0)
         self._wv = widget_cls(self)
-        self._disable_javascript()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self._wv)
+        if self._disable_javascript():
+            self._layout.addWidget(self._wv)
+        else:
+            self._activate_fallback()
+
+    def _activate_fallback(self):
+        """Переключает виджет предпросмотра на безопасный FallbackTextPreviewWidget (QTextEdit)."""
+        wv = getattr(self, "_wv", None)
+        if wv is not None:
+            try:
+                self._layout.removeWidget(wv)
+            except Exception:
+                pass
+            try:
+                if hasattr(wv, "hide"):
+                    wv.hide()
+                if hasattr(wv, "close"):
+                    wv.close()
+                if hasattr(wv, "deleteLater"):
+                    wv.deleteLater()
+            except Exception as e:
+                logger.debug("Ошибка освобождения WebView2 при переходе на fallback: %s", e)
+            self._wv = None
+        if self._fallback_view is None:
+            self._fallback_view = FallbackTextPreviewWidget(self)
+            self._layout.addWidget(self._fallback_view)
+        self.using_fallback = True
 
     def _detach_native_view(self, *args):
         wv = getattr(self, "_wv", None)
@@ -248,27 +275,45 @@ class WindowsWebView2Widget(QWidget):
         super().closeEvent(event)
 
     def _disable_javascript(self):
-        """Отключает выполнение JavaScript в WebView2, если обёртка qtwebview2 поддерживает настройку."""
+        """Отключает выполнение JavaScript в WebView2; возвращает False и логирует WARNING, если API недоступен."""
+        if self._wv is None:
+            return False
         try:
             if hasattr(self._wv, "set_script_enabled"):
                 self._wv.set_script_enabled(False)
-                return
+                return True
             if hasattr(self._wv, "setJavascriptEnabled"):
                 self._wv.setJavascriptEnabled(False)
-                return
+                return True
             settings = self._wv.settings() if callable(getattr(self._wv, "settings", None)) else getattr(self._wv, "settings", None)
             if settings is not None:
                 if hasattr(settings, "IsScriptEnabled"):
                     settings.IsScriptEnabled = False
-                elif hasattr(settings, "set_is_script_enabled"):
+                    return True
+                if hasattr(settings, "set_is_script_enabled"):
                     settings.set_is_script_enabled(False)
-                elif hasattr(settings, "setJavascriptEnabled"):
+                    return True
+                if hasattr(settings, "setJavascriptEnabled"):
                     settings.setJavascriptEnabled(False)
+                    return True
+            logger.warning(
+                "API отключения JavaScript в WebView2 (%s) не найден; переключение на безопасный fallback (QTextEdit)",
+                type(self._wv).__name__,
+            )
+            return False
         except Exception as e:
-            logger.debug("Не удалось отключить JS в WebView2: %s", e)
+            logger.warning(
+                "Не удалось отключить JavaScript в WebView2 (%s); переключение на безопасный fallback (QTextEdit)",
+                e,
+            )
+            return False
 
     def set_preview_html(self, html_text, base_dir=""):
-        self._disable_javascript()
+        if self.using_fallback or not self._disable_javascript():
+            if not self.using_fallback:
+                self._activate_fallback()
+            self._fallback_view.set_preview_html(html_text, base_dir)
+            return
         try:
             if not self._preview_temp_dir or not os.path.isdir(self._preview_temp_dir):
                 self._preview_temp_dir = tempfile.mkdtemp(prefix="fbc_preview_")
@@ -354,7 +399,12 @@ def create_preview_widget(parent=None):
 
     if sys.platform == "win32":
         try:
-            return WindowsWebView2Widget(parent), "webview2"
+            wv_widget = WindowsWebView2Widget(parent)
+            if wv_widget.using_fallback:
+                wv_widget.close()
+                wv_widget.deleteLater()
+                return FallbackTextPreviewWidget(parent), "fallback"
+            return wv_widget, "webview2"
         except Exception as e:
             logger.warning("Не удалось инициализировать Windows Edge WebView2: %s", e)
 

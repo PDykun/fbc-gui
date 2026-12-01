@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import os
 import posixpath
 import re
@@ -654,27 +655,75 @@ def save_docx_metadata_to_source(docx_path: str, meta: dict) -> str:
 # TXT и Markdown (.md) -> FB2 2.1 XML + YAML frontmatter write-back для .md
 # ---------------------------------------------------------------------------
 
-def _parse_yaml_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """Разбирает простой YAML frontmatter в начале Markdown-файла."""
+def _create_frontmatter_yaml():
+    from ruamel.yaml import YAML
+
+    yaml = YAML(typ="rt")
+    yaml.preserve_quotes = True
+    yaml.allow_unicode = True
+    yaml.default_flow_style = False
+    yaml.width = 4096
+    return yaml
+
+
+def _split_yaml_frontmatter_raw(text: str) -> tuple[str | None, str]:
+    """Отделяет сырой YAML frontmatter (между ---) от тела Markdown."""
     if not text.startswith("---\n"):
-        return {}, text
+        return None, text
     end_idx = text.find("\n---\n", 4)
     if end_idx == -1:
         if text.endswith("\n---"):
-            end_idx = len(text) - 4
-            body = ""
-        else:
-            return {}, text
-    else:
-        body = text[end_idx + 5:]
-    meta: dict[str, str] = {}
-    for line in text[4:end_idx].splitlines():
+            return text[4:len(text) - 4], ""
+        return None, text
+    return text[4:end_idx], text[end_idx + 5:]
+
+
+def _load_yaml_frontmatter_mapping(raw_fm: str | None):
+    """Загружает YAML frontmatter в CommentedMap с сохранением кастомных ключей, типов и комментариев."""
+    from ruamel.yaml.comments import CommentedMap
+
+    if not raw_fm:
+        return CommentedMap()
+    try:
+        yaml = _create_frontmatter_yaml()
+        loaded = yaml.load(io.StringIO(raw_fm))
+        if isinstance(loaded, CommentedMap):
+            return loaded
+        if isinstance(loaded, dict):
+            cmap = CommentedMap()
+            for k, v in loaded.items():
+                cmap[k] = v
+            return cmap
+    except Exception as e:
+        logger.debug("Не удалось разобрать YAML frontmatter через ruamel.yaml, используется fallback: %s", e)
+    fallback = CommentedMap()
+    for line in raw_fm.splitlines():
         if ":" not in line or line.lstrip().startswith("#"):
             continue
         k, v = line.split(":", 1)
-        key = k.strip().lower()
+        key = k.strip()
         val = v.strip().strip('"').strip("'").strip()
         if key and val:
+            fallback[key] = val
+    return fallback
+
+
+def _parse_yaml_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    """Разбирает YAML frontmatter в начале Markdown-файла в плоский словарь строк."""
+    raw_fm, body = _split_yaml_frontmatter_raw(text)
+    if raw_fm is None:
+        return {}, text
+    fm_map = _load_yaml_frontmatter_mapping(raw_fm)
+    meta: dict[str, str] = {}
+    for raw_k, raw_v in fm_map.items():
+        key = str(raw_k).strip().lower()
+        if not key or raw_v is None:
+            continue
+        if isinstance(raw_v, (list, tuple)):
+            val = ", ".join(str(x).strip() for x in raw_v if str(x).strip())
+        else:
+            val = str(raw_v).strip()
+        if val:
             meta[key] = val
     return meta, body
 
@@ -921,39 +970,49 @@ def md_to_fb2_bytes(filepath: str) -> bytes:
 
 
 def save_md_metadata_to_source(md_path: str, meta: dict) -> str:
-    """Атомарно сохраняет метаданные в YAML frontmatter в начале .md файла."""
+    """Атомарно сохраняет метаданные в YAML frontmatter в начале .md файла, сохраняя неизвестные ключи."""
     if not md_path or not os.path.isfile(md_path):
         raise FileNotFoundError(f"Markdown file not found: {md_path}")
     raw_text = _read_text_file_limited(md_path)
-    _old_fm, body = _parse_yaml_frontmatter(raw_text)
+    raw_fm, body = _split_yaml_frontmatter_raw(raw_text)
+    fm_map = _load_yaml_frontmatter_mapping(raw_fm)
 
-    def _yaml_escape(val: str) -> str:
-        clean = str(val or "").replace("\r", " ").replace("\n", " ").strip()
-        if any(ch in clean for ch in (":", "#", '"', "'")):
-            escaped = clean.replace("\\", "\\\\").replace('"', '\\"')
-            return f'"{escaped}"'
-        return clean
+    def _find_key(*candidates: str) -> str:
+        low_to_orig = {str(k).strip().lower(): k for k in fm_map}
+        for cand in candidates:
+            if cand in low_to_orig:
+                return low_to_orig[cand]
+        return candidates[0]
 
-    fm_lines = ["---"]
-    if (meta.get("title") or "").strip():
-        fm_lines.append(f"title: {_yaml_escape(meta['title'])}")
+    def _set_or_pop(candidates: tuple[str, ...], value: str) -> None:
+        target_key = _find_key(*candidates)
+        clean_val = str(value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        if clean_val:
+            fm_map[target_key] = clean_val
+        else:
+            for cand in candidates:
+                for existing in list(fm_map.keys()):
+                    if str(existing).strip().lower() == cand:
+                        fm_map.pop(existing, None)
+
+    _set_or_pop(("title",), meta.get("title") or "")
     author_str = _join_person_name(meta.get("first", ""), meta.get("mid", ""), meta.get("last", ""))
-    if author_str:
-        fm_lines.append(f"author: {_yaml_escape(author_str)}")
-    if (meta.get("series") or "").strip():
-        fm_lines.append(f"series: {_yaml_escape(meta['series'])}")
-    if (meta.get("num") or "").strip():
-        fm_lines.append(f"series_index: {_yaml_escape(meta['num'])}")
-    if (meta.get("lang") or "").strip():
-        fm_lines.append(f"lang: {_yaml_escape(meta['lang'])}")
+    _set_or_pop(("author",), author_str)
+    _set_or_pop(("series",), meta.get("series") or "")
+    _set_or_pop(("series_index", "num"), meta.get("num") or "")
+    _set_or_pop(("lang", "language"), meta.get("lang") or "")
     genres = normalize_genre_list(meta.get("genres"))
-    if genres:
-        fm_lines.append(f"genres: {_yaml_escape(', '.join(genres))}")
-    if (meta.get("annotation") or "").strip():
-        fm_lines.append(f"description: {_yaml_escape(meta['annotation'])}")
-    fm_lines.append("---")
+    _set_or_pop(("genres",), ", ".join(genres) if genres else "")
+    _set_or_pop(("description", "annotation"), meta.get("annotation") or "")
 
-    new_content = "\n".join(fm_lines) + "\n\n" + body.lstrip("\n")
+    yaml = _create_frontmatter_yaml()
+    buf = io.StringIO()
+    if len(fm_map) > 0:
+        yaml.dump(fm_map, buf)
+        dumped = buf.getvalue().rstrip("\n")
+        new_content = f"---\n{dumped}\n---\n\n{body.lstrip(chr(10))}"
+    else:
+        new_content = body.lstrip("\n")
 
     orig_mode = None
     if os.name != "nt":

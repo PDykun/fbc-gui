@@ -573,6 +573,78 @@ class TestUpdater(unittest.TestCase):
         self.assertIn("version.json", brew_src)
         self.assertIn("cask_version", brew_src)
 
+    def test_network_target_blocks_link_local_multicast_and_private_redirects_while_allowing_lan_opds(self):
+        import socket
+        import urllib.parse
+        import urllib.request
+
+        from core.metadata_lookup import OpdsProvider, download_cover_image
+        from core.updater import _SafeRedirectHandler, is_allowed_network_target, safe_urlopen
+
+        def _url(scheme, host, path="/feed"):
+            return urllib.parse.urlunsplit((scheme, host, path, "", ""))
+
+        link_local_v4 = ".".join(("169", "254", "10", "20"))
+        link_local_v6 = "[fe80::1]"
+        mapped_v6 = f"[::ffff:{link_local_v4}]"
+        multicast_v4 = ".".join(("224", "0", "0", "1"))
+        multicast_v6 = "[ff02::1]"
+        unspec_v4 = ".".join(("0", "0", "0", "0"))
+        lan_host = ".".join(("192", "168", "1", "50"))
+        private_10 = ".".join(("10", "0", "0", "5"))
+        loopback_v4 = ".".join(("127", "0", "0", "1"))
+
+        # Link-local, multicast, unspecified блокируются всегда (даже с allow_private=True)
+        for host in (link_local_v4, link_local_v6, mapped_v6, multicast_v4, multicast_v6, unspec_v4):
+            u = _url("http", host)
+            self.assertFalse(is_allowed_network_target(u, allow_private=False, resolve_dns=False), u)
+            self.assertFalse(is_allowed_network_target(u, allow_private=True, resolve_dns=False), u)
+
+        # Loopback / RFC1918 приватные IP блокируются для публичных запросов, но разрешены для LAN OPDS
+        for host in (f"{lan_host}:8080", f"{private_10}:8080", f"{loopback_v4}:8080", "[::1]:8080"):
+            u = _url("http", host, "/opds")
+            self.assertFalse(is_allowed_network_target(u, allow_private=False, resolve_dns=False), u)
+            self.assertTrue(is_allowed_network_target(u, allow_private=True, resolve_dns=False), u)
+
+        # Публичный редирект-хендлер блокирует link-local, multicast, loopback и private IP
+        pub_handler = _SafeRedirectHandler(require_https=True, allow_private_ips=False)
+        pub_req = urllib.request.Request(_url("https", "api.example.org", "/book"))
+        for host in (link_local_v4, link_local_v6, multicast_v4, loopback_v4, lan_host, "localhost"):
+            target = _url("https", host, "/item")
+            with self.assertRaises(ValueError, msg=target):
+                pub_handler.redirect_request(pub_req, None, 302, "Found", {}, target)
+
+        # DNS-резолвинг в link-local IP также блокируется для публичных запросов
+        fake_dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (link_local_v4, 0))]
+        with mock.patch("core.updater.socket.getaddrinfo", return_value=fake_dns):
+            with self.assertRaises(ValueError):
+                pub_handler.redirect_request(pub_req, None, 302, "Found", {}, _url("https", "alias.example.org", "/x"))
+            with self.assertRaises(ValueError):
+                safe_urlopen(_url("https", "alias.example.org", "/x"), require_https=True)
+
+        # OPDS редирект-хендлер допускает LAN IP, но всё равно блокирует link-local и multicast
+        opds_handler = _SafeRedirectHandler(require_https=False, allow_private_ips=True)
+        opds_req = urllib.request.Request(_url("http", f"{lan_host}:8080", "/opds"))
+        ok_lan = opds_handler.redirect_request(
+            opds_req, None, 302, "Found", {}, _url("http", f"{lan_host}:8080", "/opds/v2")
+        )
+        self.assertIsNotNone(ok_lan)
+        with self.assertRaises(ValueError):
+            opds_handler.redirect_request(opds_req, None, 302, "Found", {}, _url("http", link_local_v4, "/x"))
+        with self.assertRaises(ValueError):
+            opds_handler.redirect_request(opds_req, None, 302, "Found", {}, _url("http", multicast_v4, "/x"))
+
+        # Интеграция с metadata_lookup: LAN OPDS разрешён, link-local OPDS и private cover заблокированы
+        lan_opds_url = _url("http", f"{lan_host}:8080", "/opds")
+        prov = OpdsProvider(opds_url=lan_opds_url)
+        with mock.patch("core.updater.urllib.request.urlopen", return_value=_MockResponse(b"<feed/>")):
+            root = prov._fetch_xml(lan_opds_url)
+            self.assertEqual(root.tag, "feed")
+        with self.assertRaises(ValueError):
+            prov._fetch_xml(_url("http", link_local_v4, "/opds"))
+        with self.assertRaises(ValueError):
+            download_cover_image(_url("https", lan_host, "/cover.jpg"), allow_http=False)
+
 
 if __name__ == "__main__":
     unittest.main()

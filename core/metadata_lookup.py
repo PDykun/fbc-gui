@@ -331,6 +331,7 @@ def _http_get_bytes(
     headers=None,
     max_bytes=MAX_JSON_RESPONSE_BYTES,
     require_https=True,
+    allow_private_ips=None,
 ):
     if not is_safe_http_url(url, allow_relative=False, require_https=require_https):
         raise ValueError(f"Unsupported URL scheme: {url}")
@@ -343,7 +344,14 @@ def _http_get_bytes(
     req = urllib.request.Request(url, headers=req_headers)
     parsed = urllib.parse.urlsplit(url)
     ctx = _build_ssl_context() if parsed.scheme.lower() == "https" else None
-    with safe_urlopen(req, timeout=timeout, context=ctx, require_https=require_https) as resp:
+    eff_allow_private = (not require_https) if allow_private_ips is None else bool(allow_private_ips)
+    with safe_urlopen(
+        req,
+        timeout=timeout,
+        context=ctx,
+        require_https=require_https,
+        allow_private_ips=eff_allow_private,
+    ) as resp:
         data = resp.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise ValueError(f"Response exceeds size limit ({max_bytes} bytes)")
@@ -467,6 +475,7 @@ def download_cover_image(
     max_bytes=MAX_COVER_IMAGE_BYTES,
     allow_http=False,
     headers=None,
+    allow_private_ips=False,
 ):
     """Безопасно скачивает и валидирует изображение обложки; возвращает (bytes, mime, width, height)."""
     if allow_http:

@@ -250,6 +250,73 @@ description: Краткие заметки.
         with self.assertRaises(RuntimeError):
             repair_book_in_source({"path": txt_path})
 
+    def test_markdown_save_preserves_unknown_frontmatter_keys_and_escapes_special_chars(self):
+        from ruamel.yaml import YAML
+
+        from core.doc_importer import save_md_metadata_to_source
+
+        md_path = os.path.join(self.tmp.name, "custom_fm.md")
+        md_content = """---
+title: Исходное название
+author: Иван Иванов
+slug: custom-book-slug
+draft: false
+custom_tags:
+  - scifi
+  - classic
+nested:
+  edition: "2nd: revised"
+  rating: 5
+---
+
+# Глава 1
+
+Текст книги.
+"""
+        with open(md_path, "w", encoding="utf-8") as fh:
+            fh.write(md_content)
+
+        tricky_title = 'Книга: "Тень" #1 [черновик]'
+        tricky_anno = "Первая строка: с двоеточием # и 'кавычками'\nВторая строка: \"двойные\" [скобки]"
+        save_md_metadata_to_source(
+            md_path,
+            {
+                "title": tricky_title,
+                "first": "Иван",
+                "mid": "",
+                "last": "Иванов",
+                "series": "Цикл: Ночь",
+                "num": "2",
+                "lang": "ru",
+                "genres": ["sf"],
+                "annotation": tricky_anno,
+            },
+        )
+
+        with open(md_path, encoding="utf-8") as fh:
+            saved_text = fh.read()
+        self.assertTrue(saved_text.startswith("---\n"))
+        fm_block = saved_text.split("\n---\n", 1)[0][4:]
+
+        yaml = YAML(typ="rt")
+        parsed_fm = yaml.load(fm_block)
+        # Неизвестные кастомные ключи и вложенные структуры сохранились
+        self.assertEqual(parsed_fm["slug"], "custom-book-slug")
+        self.assertIs(parsed_fm["draft"], False)
+        self.assertEqual(list(parsed_fm["custom_tags"]), ["scifi", "classic"])
+        self.assertEqual(parsed_fm["nested"]["edition"], "2nd: revised")
+        self.assertEqual(parsed_fm["nested"]["rating"], 5)
+        # Обновлённые поля с переносами и спецсимволами корректно экранированы
+        self.assertEqual(parsed_fm["title"], tricky_title)
+        self.assertEqual(parsed_fm["description"], tricky_anno)
+
+        # Round-trip через md_to_fb2_bytes
+        meta_after = parse_metadata(md_to_fb2_bytes(md_path))
+        self.assertEqual(meta_after["title"], tricky_title)
+        self.assertEqual(meta_after["series"], "Цикл: Ночь")
+        self.assertIn("Первая строка: с двоеточием", meta_after["annotation"])
+        self.assertIn("Вторая строка:", meta_after["annotation"])
+
 
 if __name__ == "__main__":
     unittest.main()

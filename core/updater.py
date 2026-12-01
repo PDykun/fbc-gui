@@ -1,10 +1,12 @@
 import hashlib
+import ipaddress
 import json
 import os
 import platform as py_platform
 import plistlib
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -53,6 +55,53 @@ class UpdateCancelledError(Exception):
 
 class UpdateHashMismatchError(RuntimeError):
     """Исключение при несовпадении контрольной суммы SHA-256 скачанного обновления."""
+
+
+def _unwrap_ip_address(ip_obj):
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return ip_obj.ipv4_mapped
+    return ip_obj
+
+
+def _is_disallowed_ip_address(ip_obj, *, allow_private=False):
+    ip = _unwrap_ip_address(ip_obj)
+    # Link-local (169.254.0.0/16, fe80::/10), multicast и unspecified (0.0.0.0, ::) блокируем всегда
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return True
+    if not allow_private:
+        if ip.is_loopback or ip.is_private or ip.is_reserved:
+            return True
+    return False
+
+
+def is_allowed_network_target(url, *, allow_private=False, resolve_dns=True):
+    """Проверяет, что хост/IP назначения не относится к запрещённым диапазонам (SSRF-защита)."""
+    parsed = urllib.parse.urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    host_no_zone = host.split("%", 1)[0]
+    try:
+        ip_obj = ipaddress.ip_address(host_no_zone)
+        return not _is_disallowed_ip_address(ip_obj, allow_private=allow_private)
+    except ValueError:
+        pass
+    if not allow_private and (host == "localhost" or host.endswith(".localhost")):
+        return False
+    if resolve_dns:
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except OSError:
+            return True
+        for info in infos:
+            addr_str = str(info[4][0]).split("%", 1)[0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr_str)
+            except ValueError:
+                continue
+            if _is_disallowed_ip_address(resolved_ip, allow_private=allow_private):
+                return False
+    return True
 
 
 def is_safe_http_url(url, allow_relative=False, require_https=False):
@@ -313,13 +362,20 @@ def _build_ssl_context():
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Контролирует HTTP-редиректы: проверяет схему URL, доверенные хосты, лимит переходов и снимает секретные заголовки на чужой origin."""
+    """Контролирует HTTP-редиректы: проверяет схему URL, SSRF-диапазоны IP, доверенные хосты, лимит переходов и снимает секретные заголовки на чужой origin."""
 
-    def __init__(self, require_https=True, max_redirects=MAX_HTTP_REDIRECTS, allowed_hosts=None):
+    def __init__(
+        self,
+        require_https=True,
+        max_redirects=MAX_HTTP_REDIRECTS,
+        allowed_hosts=None,
+        allow_private_ips=False,
+    ):
         super().__init__()
         self._require_https = bool(require_https)
         self._max_redirects = max(0, int(max_redirects))
         self._allowed_hosts = tuple(allowed_hosts) if allowed_hosts is not None else None
+        self._allow_private_ips = bool(allow_private_ips)
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         count = int(getattr(req, "_fbc_redirect_count", 0))
@@ -330,6 +386,8 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         resolved = urllib.parse.urljoin(req.full_url, str(newurl or "").strip())
         if not is_safe_http_url(resolved, allow_relative=False, require_https=self._require_https):
             raise ValueError(f"Blocked unsafe redirect URL: {resolved}")
+        if not is_allowed_network_target(resolved, allow_private=self._allow_private_ips):
+            raise ValueError(f"Blocked redirect to disallowed network address: {resolved}")
         if self._allowed_hosts is not None and not is_allowed_update_host(resolved, self._allowed_hosts):
             raise ValueError(f"Blocked redirect to untrusted host: {resolved}")
         new_req = super().redirect_request(req, fp, code, msg, headers, resolved)
@@ -353,11 +411,14 @@ def safe_urlopen(
     require_https=True,
     max_redirects=MAX_HTTP_REDIRECTS,
     allowed_hosts=None,
+    allow_private_ips=False,
 ):
-    """Безопасная обёртка над urllib.request с проверкой URL, редиректов, доверенных хостов и TLS-контекста."""
+    """Безопасная обёртка над urllib.request с проверкой URL, SSRF-диапазонов IP, редиректов, доверенных хостов и TLS-контекста."""
     url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
     if not is_safe_http_url(url, allow_relative=False, require_https=require_https):
         raise ValueError(f"Unsupported URL scheme: {url}")
+    if not is_allowed_network_target(url, allow_private=allow_private_ips):
+        raise ValueError(f"Blocked disallowed network address: {url}")
     if allowed_hosts is not None and not is_allowed_update_host(url, allowed_hosts):
         raise ValueError(f"Untrusted URL host: {url}")
     if urllib.request.urlopen is not _ORIG_URLOPEN:
@@ -367,6 +428,7 @@ def safe_urlopen(
             require_https=require_https,
             max_redirects=max_redirects,
             allowed_hosts=allowed_hosts,
+            allow_private_ips=allow_private_ips,
         )
     ]
     if context is not None:
