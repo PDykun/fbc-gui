@@ -131,7 +131,7 @@ def setup_app_environment():
                     if os.path.isfile(s_fp) and (not os.path.exists(d_fp) or sub_dir in ("themes", "locales", "icons")):
                         shutil.copy2(s_fp, d_fp)
 
-    # Дистрибутив не включает сторонний бинарник fbc: ищем локально в PATH ОС и user_data_dir
+    # Дистрибутив не включает сторонний бинарник fbc: ищем локально только криптографически подтверждённый бинарник
     local_fbc = resolve_local_fbc(user_data_dir=user_data_dir)
     fbc_cmd = local_fbc["path"] if local_fbc else ""
     fbc_ver = local_fbc["version"] if local_fbc else ""

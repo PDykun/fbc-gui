@@ -199,6 +199,7 @@ class TestUpdater(unittest.TestCase):
                 lang="ru",
                 sys_platform="darwin",
                 machine="arm64",
+                allowed_hosts=("example.invalid",),
             )
             self.assertIsNone(info["error"])
             self.assertTrue(info["has_update"])
@@ -214,6 +215,7 @@ class TestUpdater(unittest.TestCase):
                     filename=info["filename"],
                     dest_dir=tmpdir,
                     status_callback=statuses.append,
+                    allowed_hosts=("example.invalid",),
                 )
                 self.assertTrue(os.path.isfile(downloaded_path))
                 self.assertEqual(compute_file_sha256(downloaded_path), good_sha)
@@ -228,6 +230,7 @@ class TestUpdater(unittest.TestCase):
                         expected_sha256=bad_sha,
                         filename="bad.dmg",
                         dest_dir=bad_dir,
+                        allowed_hosts=("example.invalid",),
                     )
                 self.assertFalse(os.path.exists(os.path.join(bad_dir, "bad.dmg")))
 
@@ -240,6 +243,7 @@ class TestUpdater(unittest.TestCase):
                         filename="cancelled.dmg",
                         dest_dir=tmpdir,
                         cancel_event=cancel_ev,
+                        allowed_hosts=("example.invalid",),
                     )
 
     def test_apply_downloaded_update_windows_installer_and_portable(self):
@@ -338,6 +342,7 @@ class TestUpdater(unittest.TestCase):
                     expected_sha256="0" * 64,
                     filename="app.dmg",
                     dest_dir=None,
+                    allowed_hosts=("example.invalid",),
                 )
 
         self.assertEqual(len(created_dirs), 1)
@@ -354,6 +359,7 @@ class TestUpdater(unittest.TestCase):
                     expected_sha256=good_sha,
                     filename="app.dmg",
                     dest_dir=td,
+                    allowed_hosts=("example.invalid",),
                 )
             self.assertTrue(os.path.isfile(path))
             self.assertEqual(compute_file_sha256(path), good_sha)
@@ -474,6 +480,7 @@ class TestUpdater(unittest.TestCase):
                 manifest_url="https://example.invalid/releases/latest/download/version.json",
                 sys_platform="darwin",
                 machine="arm64",
+                allowed_hosts=("example.invalid",),
             )
         self.assertIsNone(info["error"])
         self.assertTrue(info["has_update"])

@@ -197,7 +197,8 @@ class TestFbcManager(unittest.TestCase):
 
             progress_calls = []
 
-            with mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
+            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+                 mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=_FakeHttpResponse(zip_bytes)):
                 res = fbc_manager.download_and_install_fbc(
@@ -243,7 +244,8 @@ class TestFbcManager(unittest.TestCase):
                     }
                 ],
             }
-            with mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
+            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+                 mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=_FakeHttpResponse(b"corrupted")):
                 with self.assertRaises(RuntimeError) as ctx:
@@ -278,7 +280,7 @@ class TestFbcManager(unittest.TestCase):
                 )
             self.assertTrue(res["ok"])
             self.assertTrue(res["downloaded"])
-            self.assertEqual(res["reason"], "incompatible_version")
+            self.assertEqual(res["reason"], "unverified_binary_hash")
             mock_dl.assert_called_once()
 
     def test_copy_stream_limited_enforces_limit(self):
@@ -325,7 +327,8 @@ class TestFbcManager(unittest.TestCase):
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager, "fetch_release_checksums", return_value={}):
                 res = fbc_manager.verify_binary_against_github(info, user_data_dir=td, check_github=True)
-            self.assertTrue(res["verified"])
+            self.assertFalse(res["verified"])
+            self.assertTrue(res["unverified"])
             self.assertEqual(res["source"], "github_release_unhashed")
             self.assertFalse(os.path.exists(os.path.join(td, fbc_manager.FBC_VERIFIED_CACHE_FILE)))
 
@@ -360,7 +363,8 @@ class TestFbcManager(unittest.TestCase):
                 ],
             }
             bad_cl_big = _FakeHttpResponse(b"0123456789X", headers={"Content-Length": "invalid"})
-            with mock.patch.object(fbc_manager, "MAX_ARCHIVE_BIN_BYTES", 10), \
+            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+                 mock.patch.object(fbc_manager, "MAX_ARCHIVE_BIN_BYTES", 10), \
                  mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=bad_cl_big):
@@ -406,7 +410,8 @@ class TestFbcManager(unittest.TestCase):
                     }
                 ],
             }
-            with mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
+            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+                 mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager, "fetch_release_checksums", return_value={}), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=_FakeHttpResponse(zip_bytes)), \
@@ -435,7 +440,8 @@ class TestFbcManager(unittest.TestCase):
                     }
                 ],
             }
-            with mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
+            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+                 mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=_FakeHttpResponse(zip_bytes)), \
                  mock.patch.object(fbc_manager, "inspect_fbc_binary") as mock_inspect:

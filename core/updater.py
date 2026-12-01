@@ -385,6 +385,7 @@ def fetch_update_info(
     sys_platform=None,
     machine=None,
     allowed_hosts=None,
+    allow_untrusted_hosts=False,
 ):
     """Загружает version.json (через GitHub Releases latest/download) и проверяет наличие новой версии."""
     local_build_num = parse_build_number(local_build)
@@ -403,9 +404,12 @@ def fetch_update_info(
     try:
         if not is_safe_http_url(manifest_url, allow_relative=False, require_https=True):
             raise ValueError(f"Unsupported manifest URL scheme: {manifest_url}")
-        eff_hosts = allowed_hosts
-        if eff_hosts is None and is_allowed_update_host(manifest_url, DEFAULT_ALLOWED_UPDATE_HOSTS):
-            eff_hosts = DEFAULT_ALLOWED_UPDATE_HOSTS
+        if allow_untrusted_hosts:
+            eff_hosts = allowed_hosts
+        else:
+            eff_hosts = DEFAULT_ALLOWED_UPDATE_HOSTS if allowed_hosts is None else allowed_hosts
+        if eff_hosts is not None and not is_allowed_update_host(manifest_url, eff_hosts):
+            raise ValueError(f"Untrusted update manifest host: {manifest_url}")
         req = urllib.request.Request(
             manifest_url,
             headers={
@@ -481,6 +485,7 @@ def download_and_verify_update(
     timeout=30,
     user_agent="FBC-GUI",
     allowed_hosts=None,
+    allow_untrusted_hosts=False,
 ):
     """Скачивает файл обновления во временную папку и проверяет его SHA-256 перед установкой."""
     if cancel_event is not None and cancel_event.is_set():
@@ -488,9 +493,10 @@ def download_and_verify_update(
 
     if not is_safe_http_url(download_url, allow_relative=False, require_https=True):
         raise ValueError(f"Unsupported download URL scheme: {download_url}")
-    eff_hosts = allowed_hosts
-    if eff_hosts is None and is_allowed_update_host(download_url, DEFAULT_ALLOWED_UPDATE_HOSTS):
-        eff_hosts = DEFAULT_ALLOWED_UPDATE_HOSTS
+    if allow_untrusted_hosts:
+        eff_hosts = allowed_hosts
+    else:
+        eff_hosts = DEFAULT_ALLOWED_UPDATE_HOSTS if allowed_hosts is None else allowed_hosts
     if eff_hosts is not None and not is_allowed_update_host(download_url, eff_hosts):
         raise ValueError(f"Untrusted update download host: {download_url}")
 

@@ -209,8 +209,37 @@ def find_local_fbc_candidates(user_data_dir=None, extra_dirs=None, include_syste
     return found
 
 
-def inspect_fbc_binary(filepath, timeout=5):
-    """Идентифицирует локальный файл fbc: проверяет `--version`, совместимость версии и вычисляет MD5/SHA256."""
+def _match_trusted_binary_hash(md5_hex, sha256_hex, user_data_dir=None):
+    """Проверяет SHA-256 (и MD5) бинарника по KNOWN_FBC_HASHES и локальному кэшу fbc_verified.json до запуска."""
+    sha_low = str(sha256_hex or "").strip().lower()
+    md5_low = str(md5_hex or "").strip().lower()
+    if not sha_low:
+        return None
+
+    os_name, arch = normalize_platform_arch()
+    plat_key = f"{os_name}-{arch}"
+    for (ver, pkey), known in KNOWN_FBC_HASHES.items():
+        if pkey != plat_key:
+            continue
+        k_sha = str(known.get("sha256") or "").strip().lower()
+        k_md5 = str(known.get("md5") or "").strip().lower()
+        if k_sha and k_sha == sha_low and (not k_md5 or not md5_low or k_md5 == md5_low):
+            return {"version": ver, "source": "known_md5"}
+
+    cache = _load_verified_cache(user_data_dir)
+    for item in cache.get("verified") or []:
+        if not isinstance(item, dict):
+            continue
+        c_sha = str(item.get("sha256") or "").strip().lower()
+        c_md5 = str(item.get("md5") or "").strip().lower()
+        if c_sha and c_sha == sha_low and (not c_md5 or not md5_low or c_md5 == md5_low):
+            return {"version": str(item.get("version") or ""), "source": "verified_cache"}
+
+    return None
+
+
+def inspect_fbc_binary(filepath, timeout=5, *, user_data_dir=None, require_trusted_hash=True):
+    """Идентифицирует локальный файл fbc: проверяет SHA-256 по доверенным хэшам ДО запуска `--version`."""
     result = {
         "path": filepath,
         "exists": False,
@@ -221,6 +250,8 @@ def inspect_fbc_binary(filepath, timeout=5):
         "compatible": False,
         "md5": "",
         "sha256": "",
+        "hash_trusted": False,
+        "trust_source": "",
         "error": "",
     }
     if not filepath or not os.path.isfile(filepath):
@@ -234,6 +265,14 @@ def inspect_fbc_binary(filepath, timeout=5):
         result["sha256"] = hashes["sha256"]
     except Exception as e:
         result["error"] = f"hash_error: {e}"
+        return result
+
+    trusted = _match_trusted_binary_hash(result["md5"], result["sha256"], user_data_dir=user_data_dir)
+    if trusted is not None:
+        result["hash_trusted"] = True
+        result["trust_source"] = trusted["source"]
+    elif require_trusted_hash:
+        result["error"] = "unverified_binary_hash"
         return result
 
     if os.name != "nt" and not os.access(filepath, os.X_OK):
@@ -275,7 +314,14 @@ def inspect_fbc_binary(filepath, timeout=5):
         return result
 
 
-def _http_get_bytes(url, timeout=10, headers=None, max_bytes=MAX_HTTP_META_BYTES, allowed_hosts=None):
+def _http_get_bytes(
+    url,
+    timeout=10,
+    headers=None,
+    max_bytes=MAX_HTTP_META_BYTES,
+    allowed_hosts=None,
+    allow_untrusted_hosts=False,
+):
     if not is_safe_http_url(url, allow_relative=False, require_https=True):
         raise ValueError(f"Unsupported URL scheme: {url}")
     req_headers = {
@@ -286,9 +332,12 @@ def _http_get_bytes(url, timeout=10, headers=None, max_bytes=MAX_HTTP_META_BYTES
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers)
     ctx = _build_ssl_context()
-    eff_hosts = allowed_hosts
-    if eff_hosts is None and is_allowed_update_host(url, DEFAULT_ALLOWED_UPDATE_HOSTS):
-        eff_hosts = DEFAULT_ALLOWED_UPDATE_HOSTS
+    if allow_untrusted_hosts:
+        eff_hosts = allowed_hosts
+    else:
+        eff_hosts = DEFAULT_ALLOWED_UPDATE_HOSTS if allowed_hosts is None else allowed_hosts
+    if eff_hosts is not None and not is_allowed_update_host(url, eff_hosts):
+        raise ValueError(f"Untrusted URL host: {url}")
     with safe_urlopen(req, timeout=timeout, context=ctx, require_https=True, allowed_hosts=eff_hosts) as resp:
         data = resp.read(max_bytes + 1)
     if len(data) > max_bytes:
@@ -362,7 +411,11 @@ def fetch_release_checksums(release_data, timeout=10):
             dl_url = asset.get("browser_download_url")
             if dl_url and int(asset.get("size") or 0) <= 512 * 1024:
                 try:
-                    txt = _http_get_bytes(dl_url, timeout=timeout).decode("utf-8", errors="replace")
+                    txt = _http_get_bytes(
+                        dl_url,
+                        timeout=timeout,
+                        allowed_hosts=DEFAULT_ALLOWED_UPDATE_HOSTS,
+                    ).decode("utf-8", errors="replace")
                     for fn, algos in parse_checksums_text(txt).items():
                         checksums.setdefault(fn, {}).update(algos)
                 except Exception as e:
@@ -491,7 +544,7 @@ def verify_binary_against_github(info, user_data_dir=None, check_github=True, ti
 
     # 3. Онлайн-проверка против релиза rupor-github/fb2cng на GitHub
     if not check_github:
-        return {"verified": True, "source": "local_version_only", "reason": ""}
+        return {"verified": False, "unverified": True, "source": "local_version_only", "reason": "unverified_offline"}
 
     try:
         release = fetch_github_release(version=version, timeout=timeout)
@@ -524,9 +577,9 @@ def verify_binary_against_github(info, user_data_dir=None, check_github=True, ti
         return {"verified": True, "unverified": False, "source": "github_checksum", "reason": ""}
 
     # Релиз v{version} существует на GitHub, но публикует только архивы без отдельного хэша бинарника:
-    # допускаем запуск, но помечаем как unverified и НЕ кэшируем хэш как криптографически подтверждённый.
+    # НЕ помечаем его как verified и НЕ кэшируем хэш.
     if select_release_asset(release, os_name=os_name, arch=arch) is not None:
-        return {"verified": True, "unverified": True, "source": "github_release_unhashed", "reason": "no_binary_checksum"}
+        return {"verified": False, "unverified": True, "source": "github_release_unhashed", "reason": "no_binary_checksum"}
 
     return {"verified": False, "source": "github", "reason": "no_matching_asset"}
 
@@ -635,8 +688,13 @@ def download_and_install_fbc(
         ctx = _build_ssl_context()
 
         downloaded = 0
-        eff_hosts = DEFAULT_ALLOWED_UPDATE_HOSTS if is_allowed_update_host(dl_url, DEFAULT_ALLOWED_UPDATE_HOSTS) else None
-        with safe_urlopen(req, timeout=timeout, context=ctx, require_https=True, allowed_hosts=eff_hosts) as resp, open(archive_path, "wb") as out_fh:
+        with safe_urlopen(
+            req,
+            timeout=timeout,
+            context=ctx,
+            require_https=True,
+            allowed_hosts=DEFAULT_ALLOWED_UPDATE_HOSTS,
+        ) as resp, open(archive_path, "wb") as out_fh:
             try:
                 total = max(0, int(resp.headers.get("Content-Length") or expected_size or 0))
             except (TypeError, ValueError):
@@ -706,7 +764,8 @@ def download_and_install_fbc(
             if os.name != "nt":
                 os.chmod(extracted_tmp, 0o755)
 
-            info = inspect_fbc_binary(extracted_tmp)
+            # Архив/бинарник уже криптографически проверен по SHA256/MD5 выше
+            info = inspect_fbc_binary(extracted_tmp, user_data_dir=user_data_dir, require_trusted_hash=False)
             if not info.get("is_fb2cng") or not info.get("compatible"):
                 raise RuntimeError(
                     f"Downloaded binary failed verification: {info.get('error') or info.get('version')}"
@@ -760,13 +819,13 @@ def download_and_install_fbc(
 
 
 def resolve_local_fbc(user_data_dir=None, extra_dirs=None, include_system_path=True):
-    """Быстрый оффлайн-поиск совместимого локального fbc для первичной инициализации."""
+    """Быстрый оффлайн-поиск криптографически подтверждённого локального fbc без запуска недоверенных бинарников."""
     for cand in find_local_fbc_candidates(
         user_data_dir=user_data_dir,
         extra_dirs=extra_dirs,
         include_system_path=include_system_path,
     ):
-        info = inspect_fbc_binary(cand)
+        info = inspect_fbc_binary(cand, user_data_dir=user_data_dir, require_trusted_hash=True)
         if info.get("is_fb2cng") and info.get("compatible"):
             ver_res = verify_binary_against_github(info, user_data_dir=user_data_dir, check_github=False)
             if ver_res.get("verified"):
@@ -790,8 +849,9 @@ def ensure_fbc_available(
     progress_callback=None,
     status_callback=None,
     cancel_event=None,
+    allow_unverified=False,
 ):
-    """Ищет fbc в системе, проверяет версию и MD5/SHA256 с GitHub, а при отсутствии или несоответствии — скачивает."""
+    """Ищет fbc в системе, проверяет SHA-256 до запуска и сверяет с GitHub, а при отсутствии/несоответствии — скачивает."""
     if status_callback:
         status_callback("searching")
 
@@ -806,7 +866,11 @@ def ensure_fbc_available(
     for cand in candidates:
         if cancel_event is not None and cancel_event.is_set():
             raise FbcDownloadCancelledError("Cancelled")
-        info = inspect_fbc_binary(cand)
+        info = inspect_fbc_binary(
+            cand,
+            user_data_dir=user_data_dir,
+            require_trusted_hash=not allow_unverified,
+        )
         if not info.get("is_fb2cng"):
             last_reason = info.get("error") or "not_fb2cng"
             rejected_details.append((cand, last_reason))
@@ -822,7 +886,7 @@ def ensure_fbc_available(
             status_callback("verifying")
 
         ver_res = verify_binary_against_github(info, user_data_dir=user_data_dir, check_github=check_github)
-        if ver_res.get("verified") or ver_res.get("unverified"):
+        if ver_res.get("verified") or (allow_unverified and ver_res.get("unverified")):
             is_unverified = bool(ver_res.get("unverified"))
             if is_unverified:
                 logger.warning(
