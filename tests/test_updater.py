@@ -260,6 +260,8 @@ class TestUpdater(unittest.TestCase):
                 args = popen_mock.call_args[0][0]
                 self.assertEqual(args[0], setup_exe)
                 self.assertIn("/SILENT", args)
+                self.assertIn("/CLOSEAPPLICATIONS", args)
+                self.assertNotIn("/RESTARTAPPLICATIONS", args)
                 self.assertIn("/AUTORESTART=1", args)
 
             with mock.patch("core.updater.subprocess.Popen") as popen_mock:
@@ -542,6 +544,9 @@ class TestUpdater(unittest.TestCase):
         self.assertIn("AUTORESTART", release_src)
         self.assertIn("MyAppBuild", release_src)
         self.assertIn("MyAppFullVersion", release_src)
+        self.assertNotIn("PyQt6~=", release_src)
+        self.assertNotIn("Pillow~=", release_src)
+        self.assertIn("PyQt6>=6.8,<7", release_src)
 
         iss_path = os.path.join(repo_root, "installer.iss")
         if os.path.isfile(iss_path):
