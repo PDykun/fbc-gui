@@ -352,8 +352,15 @@ python3 fbc_gui.py
 ### Running Unit Tests & Linter
 ```bash
 ./test.sh
-# or directly:
+# or directly (CI suite, zero skipped tests):
 python3 -m unittest discover -s tests -v
+# or with pytest:
+pytest -m "not local_release"
+
+# Local-only checks for gitignored release scripts (update_version_json.py, installer.iss):
+python3 -m unittest tests/local_release_checks.py -v
+# or with pytest:
+pytest -m local_release
 ```
 
 ---

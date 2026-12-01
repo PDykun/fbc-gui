@@ -8,3 +8,10 @@ select = ["E9", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["core", "ui", "fbc_gui", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py", "local_release_*.py"]
+markers = [
+    "local_release: tests verifying gitignored local release files (update_version_json.py, installer.iss)",
+]

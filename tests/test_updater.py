@@ -366,37 +366,6 @@ class TestUpdater(unittest.TestCase):
             self.assertTrue(os.path.isfile(path))
             self.assertEqual(compute_file_sha256(path), good_sha)
 
-    def test_update_manifest_resets_stale_assets_on_version_change(self):
-        try:
-            from update_version_json import update_manifest
-        except ImportError:
-            self.skipTest("update_version_json.py is not present in this checkout")
-
-        with tempfile.TemporaryDirectory() as td:
-            manifest_path = os.path.join(td, "version.json")
-            with open(manifest_path, "w", encoding="utf-8") as fh:
-                json.dump(
-                    {
-                        "version": "2.9",
-                        "build": 69,
-                        "assets": {"macos-arm64": {"filename": "old.dmg", "sha256": "a" * 64}},
-                        "downloads": {"macos-arm64": "https://example.invalid/old.dmg", "darwin": "https://example.invalid/old.dmg"},
-                    },
-                    fh,
-                )
-
-            import contextlib
-
-            with contextlib.redirect_stdout(io.StringIO()):
-                update_manifest(manifest_path, td, "2.9.1", 75)
-            with open(manifest_path, encoding="utf-8") as fh:
-                updated = json.load(fh)
-
-            self.assertEqual(updated["version"], "2.9.1")
-            self.assertEqual(updated["build"], 75)
-            self.assertEqual(updated["assets"], {})
-            self.assertEqual(updated["downloads"], {})
-
 
     def test_safe_redirect_handler_blocks_downgrade_and_strips_headers_cross_origin(self):
         import urllib.error
@@ -439,9 +408,7 @@ class TestUpdater(unittest.TestCase):
             handler.redirect_request(req2, None, 302, "Found", {}, _u("https", "api.example.org", "/v4/books"))
         cm.exception.close()
 
-    def test_build_only_update_detection_and_manifest_reset(self):
-        import contextlib
-
+    def test_build_only_update_detection(self):
         from core.updater import parse_build_number
 
         self.assertEqual(parse_build_number(115), 115)
@@ -490,31 +457,6 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(info["build"], 115)
         self.assertEqual(seen_headers.get("cache-control"), "no-cache")
 
-        try:
-            from update_version_json import update_manifest
-        except ImportError:
-            return
-
-        with tempfile.TemporaryDirectory() as td:
-            manifest_path = os.path.join(td, "version.json")
-            with open(manifest_path, "w", encoding="utf-8") as fh:
-                json.dump(
-                    {
-                        "version": "2.11",
-                        "build": 114,
-                        "assets": {"macos-arm64": {"filename": "old.dmg", "sha256": "a" * 64}},
-                        "downloads": {"macos-arm64": "https://example.invalid/old.dmg"},
-                    },
-                    fh,
-                )
-            with contextlib.redirect_stdout(io.StringIO()):
-                update_manifest(manifest_path, td, "2.11", 115)
-            with open(manifest_path, encoding="utf-8") as fh:
-                updated = json.load(fh)
-            self.assertEqual(updated["version"], "2.11")
-            self.assertEqual(updated["build"], 115)
-            self.assertEqual(updated["assets"], {})
-            self.assertEqual(updated["downloads"], {})
 
     def test_safe_redirect_handler_blocks_untrusted_host(self):
         import urllib.request
@@ -547,15 +489,6 @@ class TestUpdater(unittest.TestCase):
         self.assertNotIn("PyQt6~=", release_src)
         self.assertNotIn("Pillow~=", release_src)
         self.assertIn("PyQt6>=6.8,<7", release_src)
-
-        iss_path = os.path.join(repo_root, "installer.iss")
-        if os.path.isfile(iss_path):
-            with open(iss_path, encoding="utf-8") as fh:
-                iss_src = fh.read()
-            self.assertIn("Check: ShouldAutoLaunchSilent", iss_src)
-            self.assertIn("AUTORESTART", iss_src)
-            self.assertIn("MyAppBuild", iss_src)
-            self.assertIn("MyAppFullVersion", iss_src)
 
         with open(os.path.join(repo_root, ".github", "workflows", "winget.yml"), encoding="utf-8") as fh:
             winget_src = fh.read()
