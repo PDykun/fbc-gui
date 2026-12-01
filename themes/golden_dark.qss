@@ -560,6 +560,10 @@ QFrame#TokenSepChip {
     border-radius: 15px;
 }
 
+QFrame#TokenSepChip QLabel#TokenTagLabel {
+    color: #f2f3f8;
+}
+
 QLineEdit#TokenSepEdit {
     background: transparent;
     border: none;

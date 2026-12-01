@@ -170,6 +170,43 @@ class TestTextWrappingAndRendering(unittest.TestCase):
         names = cs.discover_available_fonts(fonts_dir)
         self.assertTrue(any("Astra" in n for n in names))
 
+    def test_default_fonts_dir_frozen_resolves_meipass_and_user_data_dir(self) -> None:
+        import sys
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_home = Path(td) / "home"
+            meipass_dir = Path(td) / "meipass"
+            meipass_fonts = meipass_dir / "fonts"
+            meipass_fonts.mkdir(parents=True)
+
+            # 1. В frozen-режиме без user_data_dir/fonts используется sys._MEIPASS/fonts
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "_MEIPASS", str(meipass_dir), create=True
+            ), patch("core.cover_studio.Path.home", return_value=fake_home), patch.dict(
+                os.environ, {"APPDATA": str(fake_home / "AppData")}, clear=False
+            ):
+                resolved = cs._default_fonts_dir()
+            self.assertEqual(resolved, meipass_fonts)
+
+            # 2. Если user_data_dir/fonts уже создан (с пользовательскими шрифтами), он имеет приоритет
+            if sys.platform == "darwin":
+                user_fonts = fake_home / "Library" / "Application Support" / "FBC_GUI" / "fonts"
+            elif os.name == "nt":
+                user_fonts = fake_home / "AppData" / "FBC_GUI" / "fonts"
+            else:
+                user_fonts = fake_home / ".config" / "FBC_GUI" / "fonts"
+            user_fonts.mkdir(parents=True)
+
+            with patch.object(sys, "frozen", True, create=True), patch.object(
+                sys, "_MEIPASS", str(meipass_dir), create=True
+            ), patch("core.cover_studio.Path.home", return_value=fake_home), patch.dict(
+                os.environ, {"APPDATA": str(fake_home / "AppData")}, clear=False
+            ):
+                resolved_user = cs._default_fonts_dir()
+            self.assertEqual(resolved_user, user_fonts)
+
 
 @unittest.skipUnless(HAS_QT, "PyQt6 not available")
 class TestCoverStudioDialogAndUndo(unittest.TestCase):

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -429,6 +431,26 @@ def resolve_palette(spec: CoverSpec, series: str = "") -> CoverPalette:
 
 
 def _default_fonts_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        candidates: list[Path] = []
+        if sys.platform == "darwin":
+            user_data_dir = Path.home() / "Library" / "Application Support" / "FBC_GUI"
+        elif os.name == "nt":
+            appdata = os.environ.get("APPDATA") or str(Path.home())
+            user_data_dir = Path(appdata) / "FBC_GUI"
+        else:
+            user_data_dir = Path.home() / ".config" / "FBC_GUI"
+        candidates.append(user_data_dir / "fonts")
+
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "fonts")
+        candidates.append(Path(sys.executable).resolve().parent / "fonts")
+
+        for cand in candidates:
+            if cand.is_dir():
+                return cand
+        return candidates[0]
     return Path(__file__).resolve().parent.parent / "fonts"
 
 

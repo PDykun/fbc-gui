@@ -146,6 +146,15 @@ class TestThemeRegistry(unittest.TestCase):
         hand_pix = _make_closed_hand_cursor_pixmap()
         self.assertFalse(hand_pix.isNull())
 
+    def test_golden_dark_separator_chip_label_has_light_contrast_rule(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        qss_path = os.path.join(repo_root, "themes", "golden_dark.qss")
+        with open(qss_path, encoding="utf-8") as fh:
+            qss = fh.read()
+        self.assertIn("QFrame#TokenSepChip QLabel#TokenTagLabel", qss)
+        block = qss.split("QFrame#TokenSepChip QLabel#TokenTagLabel", 1)[1].split("}", 1)[0]
+        self.assertIn("#f2f3f8", block.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
