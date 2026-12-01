@@ -359,13 +359,8 @@ class ReaderController:
         if not force and getattr(self, "_reader_loaded_signature", None) == sig and self._reader_books is not None:
             return
 
-        existing = getattr(self, "_reader_scan_worker", None)
-        if existing is not None:
-            try:
-                if existing.isRunning():
-                    return
-            except RuntimeError:
-                pass
+        if self._is_reader_op_running():
+            return
 
         cancel_ev = threading.Event()
         self._reader_scan_cancel = cancel_ev

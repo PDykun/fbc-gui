@@ -615,7 +615,11 @@ class ReaderDeviceMonitor(QObject):
                 logger.debug("Ошибка фонового сканирования ридеров: %s", e)
                 found = []
             if not self._stopped:
-                self._scan_completed.emit(found)
+                try:
+                    self._scan_completed.emit(found)
+                except RuntimeError:
+                    # Qt-объект ReaderDeviceMonitor уже уничтожен при выходе из приложения
+                    pass
 
         threading.Thread(target=_worker, name="ReaderPassiveScan", daemon=True).start()
 

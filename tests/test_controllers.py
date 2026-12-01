@@ -1165,5 +1165,33 @@ class TestControllers(unittest.TestCase):
                 done_fn(res, None)
 
 
+    def test_refresh_reader_books_skips_when_delete_or_download_op_running(self):
+        from unittest.mock import patch
+
+        from core.reader_monitor import ReaderConnectionInfo
+        from ui.controllers.reader_controller import ReaderController
+
+        class _RunningWorker:
+            def isRunning(self):
+                return True
+
+        class _DummyReaderHost(ReaderController):
+            def __init__(self):
+                self.app_settings = {"device_sync_target": "documents/books"}
+                self._connected_readers = [
+                    ReaderConnectionInfo(kind="mtp", name="Kindle Scribe", device_id="wpd:kindle-1")
+                ]
+                self._reader_books = []
+                self._reader_loaded_signature = None
+                self._reader_scan_worker = None
+                self._reader_op_worker = _RunningWorker()
+
+        host = _DummyReaderHost()
+        with patch("ui.controllers.reader_controller.BackgroundTaskWorker") as worker_cls:
+            host.refresh_reader_books(force=True)
+            worker_cls.assert_not_called()
+        self.assertIsNone(host._reader_scan_worker)
+
+
 if __name__ == "__main__":
     unittest.main()
