@@ -550,6 +550,8 @@ class TestUpdater(unittest.TestCase):
         self.assertIn("PDykun.FBCGUI", winget_src)
         self.assertIn("version.json", winget_src)
         self.assertIn("winget-releaser", winget_src)
+        self.assertNotIn("vedantmgoyal9/winget-releaser@main", winget_src)
+        self.assertRegex(winget_src, r"vedantmgoyal9/winget-releaser@[0-9a-f]{40}\b")
         self.assertIn("workflow_dispatch", winget_src)
 
         with open(os.path.join(repo_root, ".github", "workflows", "homebrew-tap.yml"), encoding="utf-8") as fh:
@@ -557,6 +559,12 @@ class TestUpdater(unittest.TestCase):
         self.assertIn('arch arm: "arm64", intel: "x64"', brew_src)
         self.assertIn('depends_on formula: "libmtp"', brew_src)
         self.assertIn("git diff --cached --quiet", brew_src)
+        self.assertIn("TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}", brew_src)
+        self.assertNotIn('TAG="${{ github.event.inputs.tag', brew_src)
+        self.assertIn(r"^v[0-9]+\.[0-9]+", brew_src)
+        self.assertGreaterEqual(brew_src.count("persist-credentials: false"), 2)
+        self.assertIn("version.json", brew_src)
+        self.assertIn("cask_version", brew_src)
 
 
 if __name__ == "__main__":

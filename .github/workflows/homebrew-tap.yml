@@ -18,23 +18,57 @@ jobs:
     name: Update PDykun/homebrew-tap Cask
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
       - name: Resolve release version
         id: meta
+        env:
+          TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.event.release.tag_name }}"
+          set -euo pipefail
           if [ -z "$TAG" ]; then
             echo "ERROR: Release tag is empty" >&2
             exit 1
           fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "ERROR: Invalid release tag format: '$TAG' (expected ^v[0-9]+\\.[0-9]+)" >&2
+            exit 1
+          fi
           VER="${TAG#v}"
-          VER="${VER#V}"
+          CASK_VER="${VER}"
+          if curl -fsSL "https://github.com/${REPO}/releases/download/${TAG}/version.json" -o version.json; then
+            CASK_VER="$(VER="$VER" python3 - << 'EOF'
+          import json, os, pathlib, re
+
+          ver = os.environ["VER"]
+          cask_ver = ver
+          p = pathlib.Path("version.json")
+          if p.is_file():
+              manifest = json.loads(p.read_text(encoding="utf-8"))
+              m_ver = str(manifest.get("version") or "").strip()
+              if m_ver and re.fullmatch(r"[0-9]+\.[0-9]+(\.[0-9]+)*", m_ver):
+                  ver = m_ver
+              m_build = manifest.get("build")
+              if m_build is not None and re.fullmatch(r"[0-9]+", str(m_build).strip()):
+                  cask_ver = f"{ver}.{str(m_build).strip()}"
+              else:
+                  cask_ver = ver
+          print(f"{ver}|{cask_ver}")
+          EOF
+            )"
+            VER="${CASK_VER%%|*}"
+            CASK_VER="${CASK_VER#*|}"
+          else
+            rm -f version.json
+          fi
+          echo "Resolved tag=${TAG}, version=${VER}, cask_version=${CASK_VER}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "cask_version=${CASK_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Check HOMEBREW_TAP_TOKEN secret
         id: check_secret
@@ -55,12 +89,14 @@ jobs:
           repository: PDykun/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: tap_repo
+          persist-credentials: false
 
       - name: Download SHA256SUMS.txt and render Cask
         if: steps.check_secret.outputs.enabled == 'true'
         env:
           TAG: ${{ steps.meta.outputs.tag }}
           VER: ${{ steps.meta.outputs.version }}
+          CASK_VER: ${{ steps.meta.outputs.cask_version }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -68,7 +104,9 @@ jobs:
           python3 - << 'EOF'
           import os, pathlib, re
 
+          tag = os.environ["TAG"]
           ver = os.environ["VER"]
+          cask_ver = os.environ["CASK_VER"]
           sums_text = pathlib.Path("SHA256SUMS.txt").read_text(encoding="utf-8")
           sha_map = {}
           for line in sums_text.splitlines():
@@ -88,11 +126,11 @@ jobs:
               'cask "fbc-gui" do',
               '  arch arm: "arm64", intel: "x64"',
               "",
-              f'  version "{ver}"',
+              f'  version "{cask_ver}"',
               f'  sha256 arm:   "{sha_arm}",',
               f'         intel: "{sha_x64}"',
               "",
-              f'  url "https://github.com/{repo}/releases/download/v#{{version}}/FBC_GUI_v#{{version}}_macos_#{{arch}}.dmg",',
+              f'  url "https://github.com/{repo}/releases/download/{tag}/FBC_GUI_v{ver}_macos_#{{arch}}.dmg",',
               f'      verified: "github.com/{repo}/"',
               '  name "FBC GUI"',
               '  desc "Desktop FB2/EPUB/MOBI converter, visual CSS & E Ink studio, INPX library and e-reader hub"',
@@ -111,14 +149,14 @@ jobs:
               "",
           ]
           pathlib.Path("rendered_fbc_gui.rb").write_text("\n".join(lines), encoding="utf-8")
-          print(f"Rendered Cask for v{ver}: arm64={sha_arm[:12]}... x64={sha_x64[:12]}...")
+          print(f"Rendered Cask for v{cask_ver} (tag {tag}): arm64={sha_arm[:12]}... x64={sha_x64[:12]}...")
           EOF
 
       - name: Push updated Cask to PDykun/homebrew-tap
         if: steps.check_secret.outputs.enabled == 'true'
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          VER: ${{ steps.meta.outputs.version }}
+          CASK_VER: ${{ steps.meta.outputs.cask_version }}
           TAP_REPO: PDykun/homebrew-tap
         run: |
           set -euo pipefail
@@ -149,8 +187,12 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Casks/fbc-gui.rb
           if git diff --cached --quiet; then
-            echo "Cask is already up to date for v${VER}."
+            echo "Cask is already up to date for v${CASK_VER}."
             exit 0
           fi
-          git commit -m "chore(cask): update fbc-gui to v${VER}"
+          git commit -m "chore(cask): update fbc-gui to v${CASK_VER}"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w 0)"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="$AUTH_HEADER" \
           git push origin HEAD
