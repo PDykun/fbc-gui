@@ -13,6 +13,8 @@ import zipfile
 
 from core.epub_importer import (
     _IMAGE_MIMES,
+    _MAX_SINGLE_ENTRY_BYTES,
+    _MAX_TOTAL_UNCOMPRESSED_BYTES,
     _SAFE_ID_RE,
     _XML_INVALID_CHARS_RE,
     _build_zip_index,
@@ -28,6 +30,7 @@ from core.epub_importer import (
 )
 from core.fb2.common import FB2_NS, XLINK_NS, logger
 from core.fb2_genres import normalize_genre_list
+from core.zip_security import ZipReadBudget, ZipSecurityError, read_zip_entry_streaming
 
 _MAX_TEXT_FILE_BYTES = 50 * 1024 * 1024
 
@@ -181,10 +184,15 @@ def _w_attr(el: ET.Element, name: str, default: str = "") -> str:
     return el.attrib.get(name, default)
 
 
-def _parse_docx_styles_heading_levels(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo]) -> dict[str, int]:
+def _parse_docx_styles_heading_levels(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    *,
+    budget: ZipReadBudget | None = None,
+) -> dict[str, int]:
     """Строит карту styleId -> уровень заголовка (1..6, 0 для Title)."""
     levels: dict[str, int] = {}
-    raw = _read_zip_member(zf, index, "word/styles.xml")
+    raw = _read_zip_member(zf, index, "word/styles.xml", budget=budget)
     if not raw:
         return levels
     try:
@@ -210,9 +218,15 @@ def _parse_docx_styles_heading_levels(zf: zipfile.ZipFile, index: dict[str, zipf
     return levels
 
 
-def _parse_docx_rels(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], rels_path: str) -> dict[str, str]:
+def _parse_docx_rels(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    rels_path: str,
+    *,
+    budget: ZipReadBudget | None = None,
+) -> dict[str, str]:
     rels: dict[str, str] = {}
-    raw = _read_zip_member(zf, index, rels_path)
+    raw = _read_zip_member(zf, index, rels_path, budget=budget)
     if not raw:
         return rels
     try:
@@ -232,9 +246,16 @@ def _parse_docx_rels(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], rel
     return rels
 
 
-def _parse_docx_notes(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], member_path: str, prefix: str) -> dict[str, list[str]]:
+def _parse_docx_notes(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    member_path: str,
+    prefix: str,
+    *,
+    budget: ZipReadBudget | None = None,
+) -> dict[str, list[str]]:
     notes: dict[str, list[str]] = {}
-    raw = _read_zip_member(zf, index, member_path)
+    raw = _read_zip_member(zf, index, member_path, budget=budget)
     if not raw:
         return notes
     try:
@@ -259,9 +280,14 @@ def _parse_docx_notes(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], me
     return notes
 
 
-def _parse_docx_core_meta(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo]) -> dict:
+def _parse_docx_core_meta(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    *,
+    budget: ZipReadBudget | None = None,
+) -> dict:
     info = {"title": "", "authors": [], "annotation": "", "genres": [], "lang": "ru", "publisher": ""}
-    core_raw = _read_zip_member(zf, index, "docProps/core.xml")
+    core_raw = _read_zip_member(zf, index, "docProps/core.xml", budget=budget)
     if core_raw:
         try:
             root = _safe_parse_xml(core_raw)
@@ -285,7 +311,7 @@ def _parse_docx_core_meta(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo]
         except Exception as e:
             logger.debug("Не удалось разобрать docProps/core.xml: %s", e)
 
-    app_raw = _read_zip_member(zf, index, "docProps/app.xml")
+    app_raw = _read_zip_member(zf, index, "docProps/app.xml", budget=budget)
     if app_raw:
         try:
             aroot = _safe_parse_xml(app_raw)
@@ -358,17 +384,21 @@ def docx_to_fb2_bytes(filepath: str) -> bytes:
         raise DocImportError(f"DOCX file not found: {filepath}")
     try:
         with zipfile.ZipFile(filepath, "r") as zf:
+            budget = ZipReadBudget(
+                max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                max_entry_bytes=_MAX_SINGLE_ENTRY_BYTES,
+            )
             index = _build_zip_index(zf)
-            doc_raw = _read_zip_member(zf, index, "word/document.xml")
+            doc_raw = _read_zip_member(zf, index, "word/document.xml", budget=budget)
             if not doc_raw:
                 raise DocImportError("word/document.xml not found in DOCX")
             doc_root = _safe_parse_xml(doc_raw)
-            style_levels = _parse_docx_styles_heading_levels(zf, index)
-            rels = _parse_docx_rels(zf, index, "word/_rels/document.xml.rels")
+            style_levels = _parse_docx_styles_heading_levels(zf, index, budget=budget)
+            rels = _parse_docx_rels(zf, index, "word/_rels/document.xml.rels", budget=budget)
             raw_notes: dict[str, list[str]] = {}
-            raw_notes.update(_parse_docx_notes(zf, index, "word/footnotes.xml", "fn"))
-            raw_notes.update(_parse_docx_notes(zf, index, "word/endnotes.xml", "en"))
-            core = _parse_docx_core_meta(zf, index)
+            raw_notes.update(_parse_docx_notes(zf, index, "word/footnotes.xml", "fn", budget=budget))
+            raw_notes.update(_parse_docx_notes(zf, index, "word/endnotes.xml", "en", budget=budget))
+            core = _parse_docx_core_meta(zf, index, budget=budget)
 
             fallback_authors, fallback_title = _infer_author_title_from_filename(filepath)
             title = core["title"] or fallback_title
@@ -392,7 +422,7 @@ def docx_to_fb2_bytes(filepath: str) -> bytes:
             def _reg_media(zip_path: str) -> str:
                 if zip_path in path_to_bin:
                     return path_to_bin[zip_path]
-                raw_img = _read_zip_member(zf, index, zip_path)
+                raw_img = _read_zip_member(zf, index, zip_path, budget=budget)
                 if not raw_img:
                     return ""
                 ext = posixpath.splitext(zip_path)[1].lower()
@@ -550,8 +580,12 @@ def save_docx_metadata_to_source(docx_path: str, meta: dict) -> str:
         ET.register_namespace("dcterms", _DCTERMS_NS)
 
         with zipfile.ZipFile(docx_path, "r") as zin:
+            budget = ZipReadBudget(
+                max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                max_entry_bytes=_MAX_SINGLE_ENTRY_BYTES,
+            )
             index = _build_zip_index(zin)
-            core_raw = _read_zip_member(zin, index, "docProps/core.xml")
+            core_raw = _read_zip_member(zin, index, "docProps/core.xml", budget=budget)
             if core_raw:
                 core_root = _safe_parse_xml(core_raw)
             else:
@@ -586,7 +620,13 @@ def save_docx_metadata_to_source(docx_path: str, meta: dict) -> str:
                         zout.writestr(info.filename, new_core_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         wrote_core = True
                     else:
-                        zout.writestr(info, zin.read(info))
+                        try:
+                            raw_entry = read_zip_entry_streaming(
+                                zin, info, max_bytes=_MAX_SINGLE_ENTRY_BYTES, budget=budget
+                            )
+                        except ZipSecurityError as exc:
+                            raise DocImportError(str(exc)) from exc
+                        zout.writestr(info, raw_entry)
                 if not wrote_core:
                     zout.writestr("docProps/core.xml", new_core_bytes, compress_type=zipfile.ZIP_DEFLATED)
 

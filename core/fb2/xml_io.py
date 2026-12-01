@@ -20,6 +20,13 @@ from core.fb2.common import (
     logger,
     normalize_isbn,
 )
+from core.zip_security import (
+    ZipReadBudget,
+    ZipSecurityError,
+    read_zip_entry_streaming,
+)
+
+MAX_FB2_ARCHIVE_TOTAL_BYTES = 500 * 1024 * 1024
 
 _XML_ILLEGAL_CHARS_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 _XML_ENCODING_RE = re.compile(rb'encoding\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
@@ -33,16 +40,9 @@ _ATTR_ID_RE = re.compile(r'\bid\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
 _ATTR_CTYPE_RE = re.compile(r'content-type\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
 
 
-def _read_zip_entry_limited(zf, member_name, max_bytes=MAX_FB2_XML_BYTES):
-    """Безопасно читает запись из ZIP-архива с защитой от zip-бомб."""
-    info = zf.getinfo(member_name)
-    if info.file_size > max_bytes:
-        raise ValueError(f"FB2 entry exceeds size limit ({max_bytes} bytes): {member_name}")
-    with zf.open(info, "r") as fh:
-        data = fh.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError(f"FB2 entry exceeds size limit ({max_bytes} bytes): {member_name}")
-    return data
+def _read_zip_entry_limited(zf, member_name, max_bytes=MAX_FB2_XML_BYTES, budget=None):
+    """Безопасно потоково читает запись из ZIP-архива с защитой от zip-бомб и поддельных заголовков."""
+    return read_zip_entry_streaming(zf, member_name, max_bytes=max_bytes, budget=budget)
 
 
 def _read_plain_file_limited(filepath, max_bytes=MAX_FB2_XML_BYTES):
@@ -256,9 +256,16 @@ def iter_fb2_from_file(filepath):
 
                 fb2_names.sort()
                 multi = len(fb2_names) > 1
+                budget = ZipReadBudget(
+                    max_total_bytes=MAX_FB2_ARCHIVE_TOTAL_BYTES,
+                    max_entry_bytes=MAX_FB2_XML_BYTES,
+                )
                 for entry_name in fb2_names:
                     try:
-                        xml_bytes = _read_zip_entry_limited(z, entry_name)
+                        xml_bytes = _read_zip_entry_limited(z, entry_name, budget=budget)
+                    except ZipSecurityError as sec_err:
+                        logger.warning("ZIP-архив %s отклонён по лимиту безопасности: %s", filepath, sec_err)
+                        break
                     except Exception:
                         continue
                     if not xml_bytes:

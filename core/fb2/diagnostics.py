@@ -9,6 +9,7 @@ import zipfile
 
 from core.fb2.common import (
     HAS_PIL,
+    MAX_FB2_XML_BYTES,
     Image,
     get_facade_attr,
     logger,
@@ -16,6 +17,7 @@ from core.fb2.common import (
 from core.fb2.metadata import _empty_meta, parse_metadata
 from core.fb2.xml_io import (
     _XML_ENCODING_RE,
+    MAX_FB2_ARCHIVE_TOTAL_BYTES,
     _find_title_info,
     _get_root_ns_uri,
     _has_disallowed_xml_declarations,
@@ -27,6 +29,7 @@ from core.fb2.xml_io import (
     get_book_xml,
 )
 from core.image_optimizer import open_raster_image_safely
+from core.zip_security import ZipReadBudget
 
 OVERSIZED_IMAGE_BYTES = 2 * 1024 * 1024
 _NOTES_BODY_NAMES = frozenset({"notes", "comments", "примечания", "комментарии"})
@@ -550,12 +553,16 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES):
                     target_entry = next((n for n in names if n.lower().endswith(".fb2")), None)
                 if not target_entry or target_entry not in names:
                     raise RuntimeError(f"В архиве {os.path.basename(src_path)} не найден исходный FB2")
+                budget = ZipReadBudget(
+                    max_total_bytes=MAX_FB2_ARCHIVE_TOTAL_BYTES,
+                    max_entry_bytes=MAX_FB2_XML_BYTES,
+                )
                 with zipfile.ZipFile(tmp_zip, "w") as zout:
                     for info in zin.infolist():
                         if info.filename == target_entry:
                             zout.writestr(info, repaired_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         else:
-                            zout.writestr(info, _read_zip_entry_limited(zin, info.filename))
+                            zout.writestr(info, _read_zip_entry_limited(zin, info.filename, budget=budget))
             with zipfile.ZipFile(tmp_zip, "r") as zchk:
                 bad_member = zchk.testzip()
                 if bad_member is not None:

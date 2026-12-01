@@ -17,11 +17,19 @@ import zipfile
 
 from core.fb2.common import FB2_NS, HAS_PIL, XLINK_NS, Image, logger, normalize_isbn
 from core.fb2_genres import normalize_genre_list
+from core.zip_security import (
+    DEFAULT_MAX_ENTRY_BYTES,
+    DEFAULT_MAX_TOTAL_BYTES,
+    DEFAULT_MAX_ZIP_ENTRIES,
+    ZipReadBudget,
+    ZipSecurityError,
+    read_zip_entry_streaming,
+)
 
 # Ограничения безопасности при распаковке EPUB (защита от zip-бомб)
-_MAX_ZIP_ENTRIES = 10000
-_MAX_SINGLE_ENTRY_BYTES = 50 * 1024 * 1024
-_MAX_TOTAL_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
+_MAX_ZIP_ENTRIES = DEFAULT_MAX_ZIP_ENTRIES
+_MAX_SINGLE_ENTRY_BYTES = DEFAULT_MAX_ENTRY_BYTES
+_MAX_TOTAL_UNCOMPRESSED_BYTES = DEFAULT_MAX_TOTAL_BYTES
 
 _FONT_EXTS = (".ttf", ".otf", ".woff", ".woff2", ".eot")
 _IMAGE_MIMES = {
@@ -124,14 +132,23 @@ def _build_zip_index(zf: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
     return index
 
 
-def _read_zip_member(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], path: str) -> bytes | None:
+def _read_zip_member(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    path: str,
+    *,
+    budget: ZipReadBudget | None = None,
+) -> bytes | None:
     norm = _norm_zip_path(path)
     if not norm:
         return None
     info = index.get(norm) or index.get(norm.lower())
     if info is None:
         return None
-    return zf.read(info)
+    try:
+        return read_zip_entry_streaming(zf, info, max_bytes=_MAX_SINGLE_ENTRY_BYTES, budget=budget)
+    except ZipSecurityError as exc:
+        raise EpubError(str(exc)) from exc
 
 
 def _replace_html_entities(text: str) -> str:
@@ -164,10 +181,15 @@ def _safe_parse_xml(raw_bytes: bytes, *, html_entities: bool = False) -> ET.Elem
     return ET.fromstring(cleaned)
 
 
-def _check_epub_drm(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo]) -> None:
-    if _read_zip_member(zf, index, "META-INF/rights.xml") is not None:
+def _check_epub_drm(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    *,
+    budget: ZipReadBudget | None = None,
+) -> None:
+    if _read_zip_member(zf, index, "META-INF/rights.xml", budget=budget) is not None:
         raise EpubDrmError("EPUB is protected with DRM (META-INF/rights.xml)")
-    enc_bytes = _read_zip_member(zf, index, "META-INF/encryption.xml")
+    enc_bytes = _read_zip_member(zf, index, "META-INF/encryption.xml", budget=budget)
     if not enc_bytes:
         return
     try:
@@ -191,8 +213,13 @@ def _check_epub_drm(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo]) -> N
                 raise EpubDrmError(f"EPUB content is protected with DRM ({uri})")
 
 
-def _find_opf_path(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo]) -> str:
-    cont_bytes = _read_zip_member(zf, index, "META-INF/container.xml")
+def _find_opf_path(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    *,
+    budget: ZipReadBudget | None = None,
+) -> str:
+    cont_bytes = _read_zip_member(zf, index, "META-INF/container.xml", budget=budget)
     if cont_bytes:
         root = _safe_parse_xml(cont_bytes)
         for elem in root.iter():
@@ -262,8 +289,14 @@ def _get_opf_role(elem: ET.Element, refines_map: dict[str, dict[str, str]]) -> s
     return ""
 
 
-def _parse_opf_package(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], opf_path: str) -> dict:
-    opf_bytes = _read_zip_member(zf, index, opf_path)
+def _parse_opf_package(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    opf_path: str,
+    *,
+    budget: ZipReadBudget | None = None,
+) -> dict:
+    opf_bytes = _read_zip_member(zf, index, opf_path, budget=budget)
     if not opf_bytes:
         raise EpubError(f"OPF file not found in archive: {opf_path}")
     root = _safe_parse_xml(opf_bytes)
@@ -464,12 +497,18 @@ def _parse_opf_package(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], o
     }
 
 
-def _parse_toc_titles(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], pkg: dict) -> dict[str, str]:
+def _parse_toc_titles(
+    zf: zipfile.ZipFile,
+    index: dict[str, zipfile.ZipInfo],
+    pkg: dict,
+    *,
+    budget: ZipReadBudget | None = None,
+) -> dict[str, str]:
     """Возвращает карту path -> заголовок главы из EPUB 3 nav.xhtml или EPUB 2 toc.ncx."""
     titles: dict[str, str] = {}
     nav_path = pkg.get("nav_path", "")
     if nav_path:
-        raw = _read_zip_member(zf, index, nav_path)
+        raw = _read_zip_member(zf, index, nav_path, budget=budget)
         if raw:
             try:
                 root = _safe_parse_xml(raw, html_entities=True)
@@ -498,7 +537,7 @@ def _parse_toc_titles(zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], pk
 
     ncx_path = pkg.get("ncx_path", "")
     if not titles and ncx_path:
-        raw = _read_zip_member(zf, index, ncx_path)
+        raw = _read_zip_member(zf, index, ncx_path, budget=budget)
         if raw:
             try:
                 root = _safe_parse_xml(raw, html_entities=True)
@@ -551,10 +590,18 @@ def _convert_image_for_fb2(raw_bytes: bytes, mime: str) -> tuple[bytes, str]:
 class _EpubToFb2Builder:
     """Конвертер содержимого EPUB 2/3 в дерево FB2 2.1 XML."""
 
-    def __init__(self, zf: zipfile.ZipFile, index: dict[str, zipfile.ZipInfo], pkg: dict):
+    def __init__(
+        self,
+        zf: zipfile.ZipFile,
+        index: dict[str, zipfile.ZipInfo],
+        pkg: dict,
+        *,
+        budget: ZipReadBudget | None = None,
+    ):
         self.zf = zf
         self.index = index
         self.pkg = pkg
+        self.budget = budget
         self.binaries: dict[str, tuple[str, bytes]] = {}
         self._path_to_bin_id: dict[str, str] = {}
         self.footnotes: dict[str, tuple[str, list[str]]] = {}
@@ -568,7 +615,7 @@ class _EpubToFb2Builder:
             return ""
         if norm in self._path_to_bin_id:
             return self._path_to_bin_id[norm]
-        raw = _read_zip_member(self.zf, self.index, norm)
+        raw = _read_zip_member(self.zf, self.index, norm, budget=self.budget)
         if not raw:
             return ""
         ext = posixpath.splitext(norm)[1].lower()
@@ -917,7 +964,7 @@ class _EpubToFb2Builder:
         skip_first_cover_doc = False
 
         if not cover_path and spine_paths:
-            first_raw = _read_zip_member(self.zf, self.index, spine_paths[0])
+            first_raw = _read_zip_member(self.zf, self.index, spine_paths[0], budget=self.budget)
             if first_raw:
                 try:
                     froot = _safe_parse_xml(first_raw, html_entities=True)
@@ -967,7 +1014,7 @@ class _EpubToFb2Builder:
                 continue
             if nav_path and doc_path == nav_path and len(spine_paths) > 1:
                 continue
-            raw_doc = _read_zip_member(self.zf, self.index, doc_path)
+            raw_doc = _read_zip_member(self.zf, self.index, doc_path, budget=self.budget)
             if not raw_doc:
                 continue
             try:
@@ -1016,9 +1063,13 @@ def detect_epub_format_badge(filepath: str) -> str:
         return "EPUB"
     try:
         with zipfile.ZipFile(filepath, "r") as zf:
+            budget = ZipReadBudget(
+                max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                max_entry_bytes=_MAX_SINGLE_ENTRY_BYTES,
+            )
             index = _build_zip_index(zf)
-            opf_path = _find_opf_path(zf, index)
-            opf_bytes = _read_zip_member(zf, index, opf_path)
+            opf_path = _find_opf_path(zf, index, budget=budget)
+            opf_bytes = _read_zip_member(zf, index, opf_path, budget=budget)
             if not opf_bytes:
                 return "EPUB"
             root = _safe_parse_xml(opf_bytes)
@@ -1036,12 +1087,16 @@ def epub_to_fb2_bytes(filepath: str) -> bytes:
         raise EpubError(f"EPUB file not found: {filepath}")
     try:
         with zipfile.ZipFile(filepath, "r") as zf:
+            budget = ZipReadBudget(
+                max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                max_entry_bytes=_MAX_SINGLE_ENTRY_BYTES,
+            )
             index = _build_zip_index(zf)
-            _check_epub_drm(zf, index)
-            opf_path = _find_opf_path(zf, index)
-            pkg = _parse_opf_package(zf, index, opf_path)
-            toc_titles = _parse_toc_titles(zf, index, pkg)
-            builder = _EpubToFb2Builder(zf, index, pkg)
+            _check_epub_drm(zf, index, budget=budget)
+            opf_path = _find_opf_path(zf, index, budget=budget)
+            pkg = _parse_opf_package(zf, index, opf_path, budget=budget)
+            toc_titles = _parse_toc_titles(zf, index, pkg, budget=budget)
+            builder = _EpubToFb2Builder(zf, index, pkg, budget=budget)
             return builder.build_fb2_bytes(toc_titles)
     except EpubError:
         raise
@@ -1345,10 +1400,14 @@ def save_epub_metadata_to_source(
 
     try:
         with zipfile.ZipFile(epub_path, "r") as zin:
+            budget = ZipReadBudget(
+                max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                max_entry_bytes=_MAX_SINGLE_ENTRY_BYTES,
+            )
             index = _build_zip_index(zin)
-            _check_epub_drm(zin, index)
-            opf_path = _find_opf_path(zin, index)
-            opf_bytes = _read_zip_member(zin, index, opf_path)
+            _check_epub_drm(zin, index, budget=budget)
+            opf_path = _find_opf_path(zin, index, budget=budget)
+            opf_bytes = _read_zip_member(zin, index, opf_path, budget=budget)
             if not opf_bytes:
                 raise EpubError(f"OPF not found in EPUB: {opf_path}")
             opf_root = _safe_parse_xml(opf_bytes)
@@ -1365,7 +1424,7 @@ def save_epub_metadata_to_source(
             )
             replacements[_norm_zip_path(opf_path)] = new_opf_bytes
 
-            mimetype_bytes = _read_zip_member(zin, index, "mimetype") or b"application/epub+zip"
+            mimetype_bytes = _read_zip_member(zin, index, "mimetype", budget=budget) or b"application/epub+zip"
             written_paths: set[str] = set()
 
             with zipfile.ZipFile(tmp_epub, "w") as zout:
@@ -1384,7 +1443,13 @@ def save_epub_metadata_to_source(
                     if norm_name in replacements:
                         zout.writestr(info.filename, replacements[norm_name], compress_type=zipfile.ZIP_DEFLATED)
                     else:
-                        zout.writestr(info, zin.read(info))
+                        try:
+                            raw_entry = read_zip_entry_streaming(
+                                zin, info, max_bytes=_MAX_SINGLE_ENTRY_BYTES, budget=budget
+                            )
+                        except ZipSecurityError as exc:
+                            raise EpubError(str(exc)) from exc
+                        zout.writestr(info, raw_entry)
                     written_paths.add(norm_name)
 
                 for new_path, new_data in replacements.items():

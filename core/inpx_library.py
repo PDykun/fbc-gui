@@ -9,11 +9,17 @@ from contextlib import contextmanager
 
 from core.fb2_processor import extract_cover_from_fb2, load_book_xml, parse_metadata
 from core.logger import get_logger
+from core.zip_security import (
+    ZipReadBudget,
+    iter_zip_entry_lines_streaming,
+    read_zip_entry_streaming,
+)
 
 logger = get_logger("inpx_library")
 
 INPX_CACHE_SCHEMA_VERSION = "4"
 MAX_INPX_ENTRY_BYTES = 128 * 1024 * 1024  # 128 МБ лимит на один .inp-файл (защита от zip-bomb)
+MAX_INPX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024  # 1 ГБ кумулятивный лимит на весь INPX-архив
 MAX_INPX_SEARCH_LIMIT = 500
 MAX_INPX_LANGUAGES = 100
 
@@ -105,33 +111,20 @@ def _parse_size_int(size_str):
     return _parse_int_clamped(size_str, min_val=0)
 
 
-def _read_zip_entry_text(zf, info, max_bytes=MAX_INPX_ENTRY_BYTES):
-    if info.file_size > max_bytes:
-        raise ValueError(f"INPX entry {info.filename} exceeds size limit ({max_bytes} bytes)")
-    with zf.open(info, "r") as fh:
-        data = fh.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError(f"INPX entry {info.filename} exceeds decompressed size limit")
+def _read_zip_entry_text(zf, info, max_bytes=MAX_INPX_ENTRY_BYTES, budget=None):
+    data = read_zip_entry_streaming(zf, info, max_bytes=max_bytes, budget=budget)
     return data.decode("utf-8", errors="replace")
 
 
-def _iter_zip_entry_lines(zf, info, max_bytes=MAX_INPX_ENTRY_BYTES):
-    """Потоково читает строки из записи .inp без загрузки всего файла в память, соблюдая лимит байт."""
-    if info.file_size > max_bytes:
-        raise ValueError(f"INPX entry {info.filename} exceeds size limit ({max_bytes} bytes)")
-    bytes_read = 0
-    with zf.open(info, "r") as raw_fh:
-        for raw_line in raw_fh:
-            bytes_read += len(raw_line)
-            if bytes_read > max_bytes:
-                raise ValueError(f"INPX entry {info.filename} exceeds decompressed size limit")
-            yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+def _iter_zip_entry_lines(zf, info, max_bytes=MAX_INPX_ENTRY_BYTES, budget=None):
+    """Потоково читает строки из записи .inp чанками с контролем фактического размера и бюджета архива."""
+    yield from iter_zip_entry_lines_streaming(zf, info, max_bytes=max_bytes, budget=budget)
 
 
-def _parse_structure_info(zf):
+def _parse_structure_info(zf, budget=None):
     for info in zf.infolist():
         if info.filename.lower() == "structure.info":
-            text = _read_zip_entry_text(zf, info, max_bytes=65536).strip()
+            text = _read_zip_entry_text(zf, info, max_bytes=65536, budget=budget).strip()
             if text:
                 sep = ";" if ";" in text else ","
                 cols = [c.strip().upper() for c in text.split(sep) if c.strip()]
@@ -140,18 +133,18 @@ def _parse_structure_info(zf):
     return DEFAULT_INP_FIELDS
 
 
-def _parse_collection_and_version(zf):
+def _parse_collection_and_version(zf, budget=None):
     collection_name = ""
     version_str = ""
     for info in zf.infolist():
         low = info.filename.lower()
         if low == "collection.info":
-            text = _read_zip_entry_text(zf, info, max_bytes=65536)
+            text = _read_zip_entry_text(zf, info, max_bytes=65536, budget=budget)
             lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
             if lines:
                 collection_name = lines[0]
         elif low == "version.info":
-            text = _read_zip_entry_text(zf, info, max_bytes=4096).strip()
+            text = _read_zip_entry_text(zf, info, max_bytes=4096, budget=budget).strip()
             if text:
                 version_str = text.splitlines()[0].strip()
     return collection_name, version_str
@@ -540,9 +533,13 @@ class InpxLibraryIndex:
 
         try:
             with zipfile.ZipFile(abs_inpx, "r") as zf:
-                fields = _parse_structure_info(zf)
+                budget = ZipReadBudget(
+                    max_total_bytes=MAX_INPX_TOTAL_UNCOMPRESSED_BYTES,
+                    max_entry_bytes=MAX_INPX_ENTRY_BYTES,
+                )
+                fields = _parse_structure_info(zf, budget=budget)
                 field_idx = {name: i for i, name in enumerate(fields)}
-                collection_name, version_str = _parse_collection_and_version(zf)
+                collection_name, version_str = _parse_collection_and_version(zf, budget=budget)
                 if not collection_name:
                     collection_name = os.path.splitext(os.path.basename(abs_inpx))[0]
 
@@ -694,7 +691,7 @@ class InpxLibraryIndex:
                         if progress_callback:
                             progress_callback(inp_pos, max(1, total_inps), info.filename)
 
-                        for line_no, raw_line in enumerate(_iter_zip_entry_lines(zf, info), start=1):
+                        for line_no, raw_line in enumerate(_iter_zip_entry_lines(zf, info, budget=budget), start=1):
                             if cancel_event is not None and (line_no & 2047) == 0 and cancel_event.is_set():
                                 raise InterruptedError("INPX indexing cancelled")
                             if not raw_line:

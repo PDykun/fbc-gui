@@ -13,11 +13,13 @@ from core.fb2.common import (
     _HTML_TAG_RE,
     _PUBLISH_INFO_XSD_ORDER,
     _TITLE_INFO_XSD_ORDER,
+    MAX_FB2_XML_BYTES,
     XLINK_NS,
     copy_meta_dict,
     logger,
 )
 from core.fb2.xml_io import (
+    MAX_FB2_ARCHIVE_TOTAL_BYTES,
     _decode_fb2_text,
     _find_title_info,
     _get_root_ns_uri,
@@ -30,6 +32,7 @@ from core.fb2.xml_io import (
     get_book_xml,
 )
 from core.fb2_genres import normalize_genre_list
+from core.zip_security import ZipReadBudget
 
 _TITLE_INFO_RE = re.compile(r'<title-info\b[^>]*>.*?</title-info>', re.IGNORECASE | re.DOTALL)
 _PUBLISH_INFO_RE = re.compile(r'<publish-info\b[^>]*>.*?</publish-info>', re.IGNORECASE | re.DOTALL)
@@ -614,12 +617,16 @@ def save_book_changes_to_source(data):
                 if not target_entry or target_entry not in names:
                     raise RuntimeError(f"В архиве {os.path.basename(src_path)} не найден исходный FB2")
 
+                budget = ZipReadBudget(
+                    max_total_bytes=MAX_FB2_ARCHIVE_TOTAL_BYTES,
+                    max_entry_bytes=MAX_FB2_XML_BYTES,
+                )
                 with zipfile.ZipFile(tmp_zip, "w") as zout:
                     for info in zin.infolist():
                         if info.filename == target_entry:
                             zout.writestr(info, new_xml_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         else:
-                            zout.writestr(info, _read_zip_entry_limited(zin, info.filename))
+                            zout.writestr(info, _read_zip_entry_limited(zin, info.filename, budget=budget))
             with zipfile.ZipFile(tmp_zip, "r") as zchk:
                 bad_member = zchk.testzip()
                 if bad_member is not None:

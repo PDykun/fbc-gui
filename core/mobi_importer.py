@@ -30,6 +30,9 @@ _MAX_MOBI_FILE_BYTES = 150 * 1024 * 1024
 _MAX_TEXT_DECOMPRESSED_BYTES = 64 * 1024 * 1024
 _MAX_IMAGES_TOTAL_BYTES = 80 * 1024 * 1024
 _MAX_HUFF_DEPTH = 32
+_MAX_CDIC_CODE_LEN = 16
+_MAX_HUFF_DICTIONARY_ENTRIES = 65536
+_MAX_HUFF_DICTIONARY_BYTES = 16 * 1024 * 1024
 
 _VALID_PDB_TYPES = frozenset({
     (b"BOOK", b"MOBI"),
@@ -259,13 +262,25 @@ class _HuffCdicDecoder:
 
         self.dictionary: list[tuple[bytes, int]] = []
         self.code_length = 0
+        dict_total_bytes = 0
         for cdic in cdic_recs:
             if len(cdic) < 16 or cdic[:4] != b"CDIC":
                 raise MobiError("Invalid CDIC header")
             phrases_count, code_len = struct.unpack(">II", cdic[8:16])
+            if not (0 < code_len <= _MAX_CDIC_CODE_LEN):
+                raise MobiError(
+                    f"Invalid CDIC code_len: {code_len} (expected 1..{_MAX_CDIC_CODE_LEN})"
+                )
+            if phrases_count > _MAX_HUFF_DICTIONARY_ENTRIES:
+                raise MobiError(
+                    f"CDIC phrases_count exceeds safety limit ({_MAX_HUFF_DICTIONARY_ENTRIES}): {phrases_count}"
+                )
             if not self.code_length:
                 self.code_length = code_len
-            n_entries = min(1 << code_len, max(0, phrases_count - len(self.dictionary)))
+            remaining_slots = _MAX_HUFF_DICTIONARY_ENTRIES - len(self.dictionary)
+            if remaining_slots <= 0:
+                raise MobiError("HUFF/CDIC dictionary entry limit exceeded")
+            n_entries = min(1 << code_len, max(0, phrases_count - len(self.dictionary)), remaining_slots)
             for j in range(n_entries):
                 pos = 16 + j * 2
                 if pos + 2 > len(cdic):
@@ -279,6 +294,9 @@ class _HuffCdicDecoder:
                 length = blen & 0x7FFF
                 flag = blen & 0x8000
                 slice_bytes = cdic[entry_pos + 2 : entry_pos + 2 + length]
+                dict_total_bytes += len(slice_bytes)
+                if dict_total_bytes > _MAX_HUFF_DICTIONARY_BYTES:
+                    raise MobiError("HUFF/CDIC dictionary byte size limit exceeded")
                 self.dictionary.append((slice_bytes, flag))
 
     def unpack(self, data: bytes, *, depth: int = 0, max_out: int = _MAX_TEXT_DECOMPRESSED_BYTES) -> bytes:
