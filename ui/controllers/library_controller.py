@@ -1037,7 +1037,7 @@ class LibraryController:
         worker.progress.connect(self._import_progress_dlg.update_progress)
         self._import_progress_dlg.cancel_requested.connect(self._cancel_import_worker)
 
-        def _on_loaded(imported_items, cancelled):
+        def _on_loaded(imported_items, cancelled, skipped_items=None):
             self._import_worker = None
             if getattr(self, "_closing", False):
                 return
@@ -1052,6 +1052,22 @@ class LibraryController:
                     dlg.deleteLater()
                 except RuntimeError:
                     pass
+            skipped = list(skipped_items or [])
+            if skipped and not cancelled:
+                max_shown = 10
+                lines = [tr("converter.msg_import_skipped_header", count=len(skipped)), ""]
+                for item in skipped[:max_shown]:
+                    name = (item.get("name") if isinstance(item, dict) else str(item)) or "?"
+                    reason_code = item.get("reason") if isinstance(item, dict) else "parse_error"
+                    reason_label = (
+                        tr("converter.import_reason_drm")
+                        if reason_code == "drm"
+                        else tr("converter.import_reason_error")
+                    )
+                    lines.append(f"• {name} — {reason_label}")
+                if len(skipped) > max_shown:
+                    lines.append(tr("converter.msg_import_skipped_more", count=len(skipped) - max_shown))
+                show_themed_message(self, tr("common.warning"), "\n".join(lines), "warning")
             if cancelled or not imported_items:
                 return
             self.send_to_reader_clicked(target_items=imported_items)

@@ -1470,6 +1470,90 @@ class TestControllers(unittest.TestCase):
                 win.deleteLater()
                 app.processEvents()
 
+    def test_library_books_to_reader_handles_three_arg_finished_import_and_skipped(self):
+        import os
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication, QWidget
+
+        from core.workers import FileImportWorker
+        from ui.controllers.library_controller import LibraryController
+
+        app = QApplication.instance() or QApplication([])
+
+        class _FakeLibraryReaderHost(QWidget, LibraryController):
+            def __init__(self):
+                super().__init__()
+                self._closing = False
+                self._import_worker = None
+                self._import_progress_dlg = None
+                self._import_dlg_timer = None
+                self.sent_batches = []
+
+            def _has_blocking_workers(self):
+                return False
+
+            def _cancel_import_worker(self):
+                pass
+
+            def _show_import_progress_dialog(self):
+                pass
+
+            def send_to_reader_clicked(self, target_items=None):
+                self.sent_batches.append(list(target_items or []))
+
+        host = _FakeLibraryReaderHost()
+        resolved = [{"path": "/tmp/archive.zip", "archive_entry": "book.fb2", "display_name": "book.fb2"}]
+        imported = [{"path": "/tmp/archive.zip", "archive_entry": "book.fb2", "meta": {"title": "Дюна"}}]
+        skipped = [
+            {"name": "locked.epub", "reason": "drm", "detail": "DRM"},
+            {"name": "broken.fb2", "reason": "parse_error", "detail": "EOF"},
+        ]
+
+        try:
+            # 1. Нормальное завершение с 3-аргументным сигналом finished_import(imported, False, skipped)
+            with patch.object(FileImportWorker, "start", lambda self: None), \
+                 patch("ui.controllers.library_controller.show_themed_message") as mock_msg:
+                host._start_library_books_to_reader(resolved, [])
+                worker = host._import_worker
+                self.assertIsInstance(worker, FileImportWorker)
+                self.assertIsNotNone(host._import_progress_dlg)
+
+                worker.finished_import.emit(imported, False, skipped)
+                app.processEvents()
+
+                self.assertIsNone(host._import_worker)
+                self.assertIsNone(host._import_progress_dlg)
+                self.assertEqual(host.sent_batches, [imported])
+                mock_msg.assert_called_once()
+                _parent, _title, text, kind = mock_msg.call_args[0]
+                self.assertEqual(kind, "warning")
+                self.assertIn("locked.epub", text)
+                self.assertIn("broken.fb2", text)
+                worker.deleteLater()
+                app.processEvents()
+
+            # 2. При отмене (cancelled=True) предупреждение не показывается и отправка не запускается
+            host.sent_batches.clear()
+            with patch.object(FileImportWorker, "start", lambda self: None), \
+                 patch("ui.controllers.library_controller.show_themed_message") as mock_msg_cancel:
+                host._start_library_books_to_reader(resolved, [])
+                worker2 = host._import_worker
+                worker2.finished_import.emit(imported, True, skipped)
+                app.processEvents()
+
+                self.assertIsNone(host._import_worker)
+                self.assertIsNone(host._import_progress_dlg)
+                self.assertEqual(host.sent_batches, [])
+                mock_msg_cancel.assert_not_called()
+                worker2.deleteLater()
+                app.processEvents()
+        finally:
+            host.close()
+            host.deleteLater()
+            app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
