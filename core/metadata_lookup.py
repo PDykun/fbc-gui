@@ -22,7 +22,7 @@ from core.fb2_genres import KNOWN_GENRE_CODES, normalize_genre_list
 from core.fb2_processor import COVER_TARGET_SIZE, HAS_PIL, normalize_isbn
 from core.image_optimizer import open_raster_image_safely
 from core.logger import get_logger
-from core.updater import _build_ssl_context, is_safe_http_url, safe_urlopen
+from core.updater import _build_ssl_context, is_allowed_network_target, is_safe_http_url, safe_urlopen
 
 if HAS_PIL:
     from PIL import Image, ImageOps
@@ -331,7 +331,7 @@ def _http_get_bytes(
     headers=None,
     max_bytes=MAX_JSON_RESPONSE_BYTES,
     require_https=True,
-    allow_private_ips=None,
+    allow_private_ips=False,
 ):
     if not is_safe_http_url(url, allow_relative=False, require_https=require_https):
         raise ValueError(f"Unsupported URL scheme: {url}")
@@ -344,13 +344,12 @@ def _http_get_bytes(
     req = urllib.request.Request(url, headers=req_headers)
     parsed = urllib.parse.urlsplit(url)
     ctx = _build_ssl_context() if parsed.scheme.lower() == "https" else None
-    eff_allow_private = (not require_https) if allow_private_ips is None else bool(allow_private_ips)
     with safe_urlopen(
         req,
         timeout=timeout,
         context=ctx,
         require_https=require_https,
-        allow_private_ips=eff_allow_private,
+        allow_private_ips=bool(allow_private_ips),
     ) as resp:
         data = resp.read(max_bytes + 1)
     if len(data) > max_bytes:
@@ -389,6 +388,17 @@ def _same_origin(url_a, url_b):
         return pa.scheme.lower() == pb.scheme.lower() and pa.netloc.lower() == pb.netloc.lower()
     except Exception:
         return False
+
+
+def _is_private_opds_url(url):
+    """Возвращает True, если исходный OPDS URL указывает на приватный/loopback-хост (не link-local/multicast)."""
+    raw = str(url or "").strip()
+    if not raw or not is_safe_http_url(raw, allow_relative=False, require_https=False):
+        return False
+    return (
+        not is_allowed_network_target(raw, allow_private=False)
+        and is_allowed_network_target(raw, allow_private=True)
+    )
 
 
 def _safe_parse_xml(raw_bytes):
@@ -495,6 +505,7 @@ def download_cover_image(
         headers=req_headers,
         max_bytes=max_bytes,
         require_https=not allow_http,
+        allow_private_ips=bool(allow_private_ips),
     )
     if len(raw) < 128:
         raise ValueError("Downloaded cover is too small or placeholder")
@@ -550,6 +561,7 @@ def fetch_candidate_covers(
                 break
 
     opds_auth = _basic_auth_header(opds_username, opds_password)
+    opds_is_private = None
     results = []
     seen_hashes = set()
     for provider, url in url_queue:
@@ -559,12 +571,19 @@ def fetch_candidate_covers(
             break
         try:
             allow_http = (provider == "opds")
-            extra_headers = opds_auth if (allow_http and opds_auth and _same_origin(url, opds_url)) else None
+            same_opds_origin = allow_http and _same_origin(url, opds_url)
+            extra_headers = opds_auth if (same_opds_origin and opds_auth) else None
+            allow_private = False
+            if same_opds_origin:
+                if opds_is_private is None:
+                    opds_is_private = _is_private_opds_url(opds_url)
+                allow_private = opds_is_private
             raw, mime, w, h = download_cover_image(
                 url,
                 timeout=timeout,
                 allow_http=allow_http,
                 headers=extra_headers,
+                allow_private_ips=allow_private,
             )
             digest = hashlib.sha256(raw).hexdigest()
             if digest in seen_hashes:
@@ -1042,6 +1061,14 @@ class OpdsProvider:
         self.password = str(password or "")
         self._search_template = None
         self._warned_insecure_http_auth = False
+        self._opds_is_private = None
+
+    def _allow_private_for(self, url):
+        if not _same_origin(url, self.opds_url):
+            return False
+        if self._opds_is_private is None:
+            self._opds_is_private = _is_private_opds_url(self.opds_url)
+        return self._opds_is_private
 
     def _headers_for(self, url):
         hdrs = {"Accept": "application/atom+xml, application/opensearchdescription+xml, application/xml, text/xml, */*;q=0.5"}
@@ -1063,6 +1090,7 @@ class OpdsProvider:
             headers=self._headers_for(url),
             max_bytes=MAX_JSON_RESPONSE_BYTES,
             require_https=False,
+            allow_private_ips=self._allow_private_for(url),
         )
         return _safe_parse_xml(raw)
 

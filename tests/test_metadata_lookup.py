@@ -244,7 +244,7 @@ class TestMetadataLookup(unittest.TestCase):
 
         mapping = {u1: png_a, u2: png_a, u3: png_b}
 
-        def _fake_bytes(url, timeout=10.0, headers=None, max_bytes=0, require_https=True):
+        def _fake_bytes(url, timeout=10.0, headers=None, max_bytes=0, require_https=True, allow_private_ips=False):
             return mapping[url]
 
         with patch("core.metadata_lookup._http_get_bytes", side_effect=_fake_bytes):
@@ -418,7 +418,7 @@ class TestMetadataLookup(unittest.TestCase):
 
         seen_headers = {}
 
-        def _fake_bytes(url, timeout=8.0, headers=None, max_bytes=0, require_https=True):
+        def _fake_bytes(url, timeout=8.0, headers=None, max_bytes=0, require_https=True, allow_private_ips=False):
             seen_headers[url] = dict(headers or {})
             if url == root_url:
                 return root_feed
@@ -634,6 +634,127 @@ class TestMetadataLookup(unittest.TestCase):
             release_ev.set()
             self.assertTrue(cov_worker.wait(2000))
             app.processEvents()
+
+
+    def test_opds_and_cover_ssrf_blocks_private_targets_for_public_opds_and_allows_same_origin_local(self):
+        import socket
+        import urllib.request
+
+        from core.metadata_lookup import _http_get_bytes
+        from core.updater import _SafeRedirectHandler
+
+        public_dns = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (".".join(("93", "184", "216", "34")), 0))]
+        loopback_v4 = ".".join(("127", "0", "0", "1"))
+        private_10 = ".".join(("10", "0", "0", "1"))
+        lan_host = ".".join(("192", "168", "1", "50"))
+        png_bytes = _make_png_bytes(120, 180)
+
+        class _FakeResp:
+            def __init__(self, data):
+                self._data = data
+
+            def read(self, n=-1):
+                return self._data[:n] if n >= 0 else self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def _u(scheme, host, path):
+            return urllib.parse.urlunsplit((scheme, host, path, "", ""))
+
+        # 1. _http_get_bytes и download_cover_image по умолчанию блокируют private/loopback даже при require_https=False / allow_http=True
+        for host in (loopback_v4, "[::1]", private_10):
+            u = _u("http", host, "/cover.png")
+            with self.assertRaises(ValueError, msg=u):
+                _http_get_bytes(u, require_https=False)
+            with self.assertRaises(ValueError, msg=u):
+                download_cover_image(u, allow_http=True)
+
+        # Явный allow_private_ips=True в download_cover_image пробрасывается в _http_get_bytes
+        local_cover_url = _u("http", f"{lan_host}:8080", "/cover.png")
+        with patch("core.updater.urllib.request.urlopen", return_value=_FakeResp(png_bytes)):
+            raw, mime, w, h = download_cover_image(local_cover_url, allow_http=True, allow_private_ips=True)
+            self.assertEqual(raw, png_bytes)
+            self.assertEqual(mime, "image/png")
+            self.assertEqual((w, h), (120, 180))
+
+        # 2. Публичный OPDS: блокируются прямые обращения, обложки и редиректы на 127.0.0.1, ::1, 10.0.0.1
+        public_opds = _u("https", "catalog.example.org", "/opds")
+        with patch("core.updater.socket.getaddrinfo", return_value=public_dns):
+            pub_prov = OpdsProvider(opds_url=public_opds)
+            for host in (loopback_v4, "[::1]", private_10):
+                with self.assertRaises(ValueError, msg=host):
+                    pub_prov._fetch_xml(_u("http", host, "/feed"))
+
+            # Редирект с публичного OPDS на 127.0.0.1 / ::1 / 10.0.0.1 блокируется (allow_private_ips=False)
+            captured_allow = []
+            orig_safe_urlopen = __import__("core.updater", fromlist=["safe_urlopen"]).safe_urlopen
+
+            def _spy_safe_urlopen(req, **kwargs):
+                captured_allow.append(kwargs.get("allow_private_ips"))
+                handler = _SafeRedirectHandler(
+                    require_https=kwargs.get("require_https", True),
+                    allow_private_ips=kwargs.get("allow_private_ips", False),
+                )
+                for host in (loopback_v4, "[::1]", private_10):
+                    with self.assertRaises(ValueError, msg=f"redirect->{host}"):
+                        handler.redirect_request(req, None, 302, "Found", {}, _u("http", host, "/secret"))
+                return _FakeResp(b"<feed/>")
+
+            with patch("core.metadata_lookup.safe_urlopen", side_effect=_spy_safe_urlopen):
+                root = pub_prov._fetch_xml(public_opds)
+                self.assertEqual(root.tag, "feed")
+            self.assertEqual(captured_allow, [False])
+            self.assertIsNotNone(orig_safe_urlopen)
+
+            # Обложки из публичного OPDS на 127.0.0.1, ::1, 10.0.0.1 отбрасываются и не доходят до urlopen
+            evil_cand = BookMetadataCandidate(
+                provider="opds",
+                cover_urls=[
+                    _u("http", loopback_v4, "/c1.png"),
+                    _u("http", "[::1]", "/c2.png"),
+                    _u("http", private_10, "/c3.png"),
+                ],
+            )
+            with patch("core.updater.urllib.request.urlopen", side_effect=AssertionError("must not open private IP")):
+                covers = fetch_candidate_covers([evil_cand], max_covers=5, opds_url=public_opds)
+            self.assertEqual(covers, [])
+
+        # 3. Локальный OPDS: same-origin разрешён, cross-origin private IP заблокирован
+        local_opds = _u("http", f"{lan_host}:8080", "/opds")
+        local_prov = OpdsProvider(opds_url=local_opds)
+        with patch("core.updater.urllib.request.urlopen", return_value=_FakeResp(b"<feed/>")):
+            root_ok = local_prov._fetch_xml(_u("http", f"{lan_host}:8080", "/opds/search?q=dune"))
+            self.assertEqual(root_ok.tag, "feed")
+        for host in (loopback_v4, "[::1]", private_10):
+            with self.assertRaises(ValueError, msg=host):
+                local_prov._fetch_xml(_u("http", host, "/opds"))
+
+        same_origin_cover = _u("http", f"{lan_host}:8080", "/covers/1.png")
+        mixed_cand = BookMetadataCandidate(
+            provider="opds",
+            cover_urls=[
+                _u("http", loopback_v4, "/blocked1.png"),
+                _u("http", "[::1]", "/blocked2.png"),
+                _u("http", private_10, "/blocked3.png"),
+                same_origin_cover,
+            ],
+        )
+        requested_urls = []
+
+        def _fake_local_urlopen(req, timeout=10, context=None):
+            u = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+            requested_urls.append(u)
+            return _FakeResp(png_bytes)
+
+        with patch("core.updater.urllib.request.urlopen", side_effect=_fake_local_urlopen):
+            local_covers = fetch_candidate_covers([mixed_cand], max_covers=5, opds_url=local_opds)
+        self.assertEqual(len(local_covers), 1)
+        self.assertEqual(local_covers[0]["url"], same_origin_cover)
+        self.assertEqual(requested_urls, [same_origin_cover])
 
 
 if __name__ == "__main__":

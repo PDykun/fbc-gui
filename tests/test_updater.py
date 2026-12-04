@@ -3,6 +3,7 @@ import io
 import json
 import os
 import plistlib
+import socket
 import tempfile
 import threading
 import unittest
@@ -26,6 +27,8 @@ from core.updater import (
     select_update_asset,
     verify_file_sha256,
 )
+
+_FAKE_PUBLIC_DNS = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (".".join(("93", "184", "216", "34")), 0))]
 
 
 class _MockResponse:
@@ -191,7 +194,8 @@ class TestUpdater(unittest.TestCase):
                 return _MockResponse(manifest_bytes)
             return _MockResponse(payload)
 
-        with mock.patch("core.updater.urllib.request.urlopen", side_effect=_fake_urlopen):
+        with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+             mock.patch("core.updater.urllib.request.urlopen", side_effect=_fake_urlopen):
             info = fetch_update_info(
                 "2.8.3",
                 67,
@@ -336,7 +340,8 @@ class TestUpdater(unittest.TestCase):
             created_dirs.append(path)
             return path
 
-        with mock.patch("core.updater.tempfile.mkdtemp", side_effect=_tracking_mkdtemp), \
+        with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+             mock.patch("core.updater.tempfile.mkdtemp", side_effect=_tracking_mkdtemp), \
              mock.patch("core.updater.urllib.request.urlopen", return_value=_MockResponse(b"corrupted")):
             with self.assertRaises(UpdateHashMismatchError):
                 download_and_verify_update(
@@ -355,7 +360,8 @@ class TestUpdater(unittest.TestCase):
         good_sha = hashlib.sha256(payload).hexdigest()
         resp = _MockResponse(payload, headers={"Content-Length": "not-a-number"})
         with tempfile.TemporaryDirectory() as td:
-            with mock.patch("core.updater.urllib.request.urlopen", return_value=resp):
+            with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+                 mock.patch("core.updater.urllib.request.urlopen", return_value=resp):
                 path = download_and_verify_update(
                     download_url="https://example.invalid/releases/download/v2.9.1/app.dmg",
                     expected_sha256=good_sha,
@@ -373,6 +379,10 @@ class TestUpdater(unittest.TestCase):
         import urllib.request
 
         from core.updater import _SafeRedirectHandler
+
+        dns_patcher = mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS)
+        dns_patcher.start()
+        self.addCleanup(dns_patcher.stop)
 
         def _u(scheme, host, path):
             return urllib.parse.urlunsplit((scheme, host, path, "", ""))
@@ -442,7 +452,8 @@ class TestUpdater(unittest.TestCase):
             seen_headers.update({k.lower(): v for k, v in req.header_items()})
             return _MockResponse(manifest_bytes)
 
-        with mock.patch("core.updater.urllib.request.urlopen", side_effect=_fake_urlopen):
+        with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+             mock.patch("core.updater.urllib.request.urlopen", side_effect=_fake_urlopen):
             info = fetch_update_info(
                 "2.11",
                 114,
@@ -457,7 +468,6 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(info["build"], 115)
         self.assertEqual(seen_headers.get("cache-control"), "no-cache")
 
-
     def test_safe_redirect_handler_blocks_untrusted_host(self):
         import urllib.request
 
@@ -466,10 +476,11 @@ class TestUpdater(unittest.TestCase):
         handler = _SafeRedirectHandler(require_https=True, allowed_hosts=("allowed.example",))
         req = urllib.request.Request("https://allowed.example/release/pkg")
 
-        ok_req = handler.redirect_request(
-            req, None, 302, "Found", {},
-            "https://cdn.allowed.example/asset/pkg",
-        )
+        with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS):
+            ok_req = handler.redirect_request(
+                req, None, 302, "Found", {},
+                "https://cdn.allowed.example/asset/pkg",
+            )
         self.assertIsNotNone(ok_req)
 
         with self.assertRaises(ValueError):
@@ -582,6 +593,24 @@ class TestUpdater(unittest.TestCase):
             prov._fetch_xml(_url("http", link_local_v4, "/opds"))
         with self.assertRaises(ValueError):
             download_cover_image(_url("https", lan_host, "/cover.jpg"), allow_http=False)
+
+    def test_network_target_fails_closed_on_dns_oserror(self):
+        import urllib.parse
+        import urllib.request
+
+        from core.updater import _SafeRedirectHandler, is_allowed_network_target, safe_urlopen
+
+        target_url = urllib.parse.urlunsplit(("https", "dns-fail.invalid", "/feed", "", ""))
+        start_url = urllib.parse.urlunsplit(("https", "start.invalid", "/start", "", ""))
+        with mock.patch("core.updater.socket.getaddrinfo", side_effect=socket.gaierror("DNS failure")):
+            self.assertFalse(is_allowed_network_target(target_url, allow_private=False))
+            self.assertFalse(is_allowed_network_target(target_url, allow_private=True))
+            with self.assertRaises(ValueError):
+                safe_urlopen(target_url, require_https=True)
+            handler = _SafeRedirectHandler(require_https=True, allow_private_ips=False)
+            req = urllib.request.Request(start_url)
+            with self.assertRaises(ValueError):
+                handler.redirect_request(req, None, 302, "Found", {}, target_url)
 
 
 if __name__ == "__main__":

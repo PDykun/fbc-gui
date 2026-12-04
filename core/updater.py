@@ -92,7 +92,7 @@ def is_allowed_network_target(url, *, allow_private=False, resolve_dns=True):
         try:
             infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
         except OSError:
-            return True
+            return False
         for info in infos:
             addr_str = str(info[4][0]).split("%", 1)[0]
             try:
@@ -386,10 +386,10 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         resolved = urllib.parse.urljoin(req.full_url, str(newurl or "").strip())
         if not is_safe_http_url(resolved, allow_relative=False, require_https=self._require_https):
             raise ValueError(f"Blocked unsafe redirect URL: {resolved}")
-        if not is_allowed_network_target(resolved, allow_private=self._allow_private_ips):
-            raise ValueError(f"Blocked redirect to disallowed network address: {resolved}")
         if self._allowed_hosts is not None and not is_allowed_update_host(resolved, self._allowed_hosts):
             raise ValueError(f"Blocked redirect to untrusted host: {resolved}")
+        if not is_allowed_network_target(resolved, allow_private=self._allow_private_ips):
+            raise ValueError(f"Blocked redirect to disallowed network address: {resolved}")
         new_req = super().redirect_request(req, fp, code, msg, headers, resolved)
         if new_req is None:
             return None
@@ -417,10 +417,10 @@ def safe_urlopen(
     url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
     if not is_safe_http_url(url, allow_relative=False, require_https=require_https):
         raise ValueError(f"Unsupported URL scheme: {url}")
-    if not is_allowed_network_target(url, allow_private=allow_private_ips):
-        raise ValueError(f"Blocked disallowed network address: {url}")
     if allowed_hosts is not None and not is_allowed_update_host(url, allowed_hosts):
         raise ValueError(f"Untrusted URL host: {url}")
+    if not is_allowed_network_target(url, allow_private=allow_private_ips):
+        raise ValueError(f"Blocked disallowed network address: {url}")
     if urllib.request.urlopen is not _ORIG_URLOPEN:
         return urllib.request.urlopen(req, timeout=timeout, context=context)
     handlers = [

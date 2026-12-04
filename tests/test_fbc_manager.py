@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import socket
 import tempfile
 import unittest
 import urllib.error
@@ -21,6 +22,9 @@ def _make_fake_fbc_script(path, output_line, exit_code=0):
     if os.name != "nt":
         os.chmod(path, 0o755)
     return path
+
+
+_FAKE_PUBLIC_DNS = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (".".join(("93", "184", "216", "34")), 0))]
 
 
 class _FakeHttpResponse:
@@ -197,7 +201,8 @@ class TestFbcManager(unittest.TestCase):
 
             progress_calls = []
 
-            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+            with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+                 mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
                  mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=_FakeHttpResponse(zip_bytes)):
@@ -244,7 +249,8 @@ class TestFbcManager(unittest.TestCase):
                     }
                 ],
             }
-            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+            with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+                 mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
                  mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=_FakeHttpResponse(b"corrupted")):
@@ -363,7 +369,8 @@ class TestFbcManager(unittest.TestCase):
                 ],
             }
             bad_cl_big = _FakeHttpResponse(b"0123456789X", headers={"Content-Length": "invalid"})
-            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+            with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+                 mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
                  mock.patch.object(fbc_manager, "MAX_ARCHIVE_BIN_BYTES", 10), \
                  mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
@@ -410,7 +417,8 @@ class TestFbcManager(unittest.TestCase):
                     }
                 ],
             }
-            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+            with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+                 mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
                  mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager, "fetch_release_checksums", return_value={}), \
@@ -440,7 +448,8 @@ class TestFbcManager(unittest.TestCase):
                     }
                 ],
             }
-            with mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
+            with mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS), \
+                 mock.patch.object(fbc_manager, "DEFAULT_ALLOWED_UPDATE_HOSTS", ("example.invalid",)), \
                  mock.patch.object(fbc_manager, "normalize_platform_arch", return_value=("darwin", "arm64")), \
                  mock.patch.object(fbc_manager, "fetch_github_release", return_value=release_payload), \
                  mock.patch.object(fbc_manager.urllib.request, "urlopen", return_value=_FakeHttpResponse(zip_bytes)), \
