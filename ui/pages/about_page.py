@@ -18,6 +18,7 @@ def build_about_page(
     third_party_name,
     third_party_version,
     third_party_url,
+    build_number=None,
 ):
     layout = QVBoxLayout(parent)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -26,7 +27,13 @@ def build_about_page(
     card, c_layout = create_section_card(tr("about.sec_about"))
 
     add_setting_row(c_layout, tr("about.lbl_name"), tr("about.desc_name"), QLabel(f"<b>{app_name}</b>"))
-    add_setting_row(c_layout, tr("about.lbl_version"), tr("about.desc_version"), QLabel(f"<b>{app_version}</b>"))
+    version_text = (
+        tr("about.version_with_build", ver=app_version, build=build_number)
+        if build_number is not None
+        else str(app_version)
+    )
+    win.lbl_app_version = QLabel(f"<b>{version_text}</b>")
+    add_setting_row(c_layout, tr("about.lbl_version"), tr("about.desc_version"), win.lbl_app_version)
 
     win.btn_open_docs = QPushButton(tr("about.btn_open_docs"))
     win.btn_open_docs.setObjectName("SecondaryButton")

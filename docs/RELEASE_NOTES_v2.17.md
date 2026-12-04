@@ -1,6 +1,9 @@
-# FBC GUI v2.17 (build 207)
+# FBC GUI v2.17 (build 208)
 
 ## 🇷🇺 Что нового (Русский)
+
+**✨ Новые возможности**
+- **Номер сборки на вкладке «О программе»** (`ui/pages/about_page.py`, `fbc_gui.py`, `locales/ru.json`, `locales/en.json`): в строке «Версия сборки» теперь отображается не только версия приложения, но и номер билда (`2.17 (сборка 208)` / `2.17 (build 208)`).
 
 *_Исправления ошибок и техническое обслуживание_*
 - *Усиление безопасности CI (`.github/workflows/homebrew-tap.yml`, `.github/workflows/winget.yml`): устранена инъекция скрипта через передачу тега в `env:` и строгую валидацию формата (`^v[0-9]+\.[0-9]+`), добавлено `persist-credentials: false` для `PDykun/homebrew-tap` с эфемерной авторизацией `git push`, версия Homebrew Cask формируется с номером билда из `version.json` по аналогии с WinGet, а `vedantmgoyal9/winget-releaser` зафиксирован на полный 40-символьный commit SHA.*
@@ -33,6 +36,9 @@
 ---
 
 ## 🇬🇧 What's New (English)
+
+**✨ New Features**
+- **Build number on the About page** (`ui/pages/about_page.py`, `fbc_gui.py`, `locales/ru.json`, `locales/en.json`): the Version row now displays both the application version and build number (`2.17 (build 208)`).
 
 *_Bug Fixes & Maintenance_*
 - *Hardened CI workflows (`.github/workflows/homebrew-tap.yml`, `.github/workflows/winget.yml`): eliminated script injection by passing the release tag via `env:` with strict regex validation (`^v[0-9]+\.[0-9]+`), added `persist-credentials: false` on the `PDykun/homebrew-tap` checkout with ephemeral `git push` auth, derived build-versioned Homebrew Cask versions from `version.json` matching WinGet, and pinned `vedantmgoyal9/winget-releaser` to a full 40-character commit SHA.*

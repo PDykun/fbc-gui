@@ -711,6 +711,7 @@
     "desc_name": "Graphical studio for fb2cng book conversion and styling",
     "lbl_version": "Version",
     "desc_version": "Current application version",
+    "version_with_build": "{ver} (build {build})",
     "lbl_author": "Author",
     "desc_author": "Development and design",
     "lbl_email": "Email address",

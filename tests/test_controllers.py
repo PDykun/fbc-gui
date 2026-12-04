@@ -142,6 +142,8 @@ class TestControllers(unittest.TestCase):
                 from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
                 self.assertEqual(win.pages.count(), 7)
                 self.assertTrue(win.nav_buttons[PAGE_LIBRARY_INDEX].isHidden())
+                self.assertIn(fbc_gui.APP_VERSION, win.lbl_app_version.text())
+                self.assertIn(str(fbc_gui.BUILD_NUMBER), win.lbl_app_version.text())
                 for idx in range(5):
                     win.switch_page(idx)
                     self.assertEqual(win.pages.currentIndex(), idx)

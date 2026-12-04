@@ -711,6 +711,7 @@
     "desc_name": "Графическая студия конвертации и стилизации книг fb2cng",
     "lbl_version": "Версия сборки",
     "desc_version": "Текущая версия программы",
+    "version_with_build": "{ver} (сборка {build})",
     "lbl_author": "Автор",
     "desc_author": "Разработка и дизайн",
     "lbl_email": "Адрес эл. почты",

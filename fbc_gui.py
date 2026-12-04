@@ -834,6 +834,7 @@ class MainWindow(
             parent,
             APP_NAME, APP_VERSION, APP_AUTHOR, APP_EMAIL, APP_URL,
             THIRD_PARTY_NAME, getattr(self, "fbc_version", THIRD_PARTY_VERSION) or THIRD_PARTY_VERSION, THIRD_PARTY_URL,
+            build_number=BUILD_NUMBER,
         )
 
     def eventFilter(self, obj, event):
