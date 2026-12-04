@@ -36,6 +36,7 @@ __all__ = [
     "fit_text_block",
     "render_cover_bytes",
     "render_cover_image",
+    "render_cover_preview_pair",
     "render_template_thumbnail",
     "resolve_font_path",
     "resolve_palette",
@@ -1198,6 +1199,23 @@ def render_cover_image(
     )
 
 
+def _encode_cover_image(img: Image.Image, spec: CoverSpec) -> bytes:
+    """Encode a PIL Image as Baseline JPEG or PNG bytes according to spec."""
+    buf = io.BytesIO()
+    fmt = spec.output_format.upper()
+    if fmt == "PNG":
+        img.save(buf, format="PNG", optimize=True)
+    else:
+        img.save(
+            buf,
+            format="JPEG",
+            quality=spec.jpeg_quality,
+            optimize=True,
+            progressive=False,
+        )
+    return buf.getvalue()
+
+
 def render_cover_bytes(
     meta: CoverMetadata,
     spec: CoverSpec | None = None,
@@ -1213,19 +1231,36 @@ def render_cover_bytes(
         fonts_dir=fonts_dir,
         simulate_eink_preview=simulate_eink_preview,
     )
-    buf = io.BytesIO()
-    fmt = effective_spec.output_format.upper()
-    if fmt == "PNG":
-        img.save(buf, format="PNG", optimize=True)
+    return _encode_cover_image(img, effective_spec)
+
+
+def render_cover_preview_pair(
+    meta: CoverMetadata,
+    spec: CoverSpec | None = None,
+    *,
+    fonts_dir: Path | str | None = None,
+    preview_eink_mode: str = "none",
+) -> tuple[bytes, bytes]:
+    """Render base cover once and return ``(rendered_bytes, preview_bytes)``.
+
+    When ``preview_eink_mode`` is set, applies the E Ink preview profile directly
+    to the already-rendered base image instead of rendering the cover twice.
+    """
+    effective_spec = spec or CoverSpec()
+    base_img = render_cover_image(
+        meta,
+        effective_spec,
+        fonts_dir=fonts_dir,
+        simulate_eink_preview=False,
+    )
+    rendered_bytes = _encode_cover_image(base_img, effective_spec)
+    mode = (preview_eink_mode or "none").strip().lower()
+    if mode not in ("", "none"):
+        sim_img = apply_eink_profile(base_img, mode, simulate_preview=True)
+        preview_bytes = _encode_cover_image(sim_img, effective_spec)
     else:
-        img.save(
-            buf,
-            format="JPEG",
-            quality=effective_spec.jpeg_quality,
-            optimize=True,
-            progressive=False,
-        )
-    return buf.getvalue()
+        preview_bytes = rendered_bytes
+    return rendered_bytes, preview_bytes
 
 
 def render_template_thumbnail(

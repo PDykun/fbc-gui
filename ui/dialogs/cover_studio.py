@@ -29,9 +29,13 @@ from core.cover_studio import (
     CoverSpec,
     discover_available_fonts,
     render_cover_bytes,
+    render_cover_preview_pair,
     render_template_thumbnail,
     resolve_palette,
 )
+from core.logger import get_logger
+
+logger = get_logger("cover_studio_dialog")
 from core.i18n import LOCALE, tr
 from core.undo_commands import UpdateBooksCommand, snapshot_book_state
 from ui.dialogs.common import _format_bytes_human
@@ -80,6 +84,82 @@ def _make_swatch_icon(bg_hex: str, accent_hex: str, size: int = 14) -> QIcon:
     return QIcon(pix)
 
 
+class _CoverPreviewWorker(QThread):
+    """Фоновый поток рендеринга превью обложки и симуляции E Ink."""
+
+    rendered = pyqtSignal(int, bytes, bytes, object)
+
+    def __init__(
+        self,
+        gen: int,
+        meta: CoverMetadata,
+        spec: CoverSpec,
+        preview_eink_mode: str,
+        *,
+        fonts_dir: Path | str | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._gen = gen
+        self._meta = meta
+        self._spec = spec
+        self._preview_eink_mode = preview_eink_mode
+        self._fonts_dir = fonts_dir
+
+    def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
+        try:
+            rendered_bytes, preview_bytes = render_cover_preview_pair(
+                self._meta,
+                self._spec,
+                fonts_dir=self._fonts_dir,
+                preview_eink_mode=self._preview_eink_mode,
+            )
+        except Exception as e:
+            logger.debug("Ошибка фонового рендеринга превью Cover Studio: %s", e)
+            return
+        if not self.isInterruptionRequested():
+            self.rendered.emit(self._gen, rendered_bytes, preview_bytes, self._spec)
+
+
+class _TemplateThumbnailsWorker(QThread):
+    """Фоновый поток генерации миниатюр шаблонов Cover Studio."""
+
+    thumbnail_ready = pyqtSignal(str, bytes)
+
+    def __init__(
+        self,
+        template_ids: list[str],
+        palette_id: str,
+        *,
+        fonts_dir: Path | str | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._template_ids = list(template_ids)
+        self._palette_id = palette_id
+        self._fonts_dir = fonts_dir
+
+    def run(self) -> None:
+        for tpl_id in self._template_ids:
+            if self.isInterruptionRequested():
+                return
+            try:
+                thumb = render_template_thumbnail(
+                    tpl_id,
+                    palette_id=self._palette_id,
+                    size=(128, 192),
+                    fonts_dir=self._fonts_dir,
+                )
+                buf = io.BytesIO()
+                thumb.save(buf, format="PNG")
+                if not self.isInterruptionRequested():
+                    self.thumbnail_ready.emit(tpl_id, buf.getvalue())
+            except Exception as e:
+                logger.debug("Ошибка рендеринга миниатюры %s в Cover Studio: %s", tpl_id, e)
+
+
 class CoverStudioDialog(QDialog):
     """Двухколоночный диалог генерации типографских обложек с живым превью и симуляцией E Ink."""
 
@@ -102,6 +182,10 @@ class CoverStudioDialog(QDialog):
         self._apply_mode = "all"  # "all" | "missing_only"
         self._preview_eink_mode = "none"
         self._rendered_bytes: bytes = b""
+        self._rendered_spec: CoverSpec | None = None
+        self._render_gen: int = 0
+        self._preview_workers: set[QThread] = set()
+        self._thumb_worker: _TemplateThumbnailsWorker | None = None
         self._template_buttons: dict[str, QToolButton] = {}
         self._palette_buttons: dict[str, QPushButton] = {}
         self._selected_palette_id = (
@@ -228,18 +312,12 @@ class CoverStudioDialog(QDialog):
             short_lbl = title_lbl.split()[0] if len(title_lbl) > 13 else title_lbl
             btn.setText(short_lbl)
             btn.setToolTip(title_lbl)
-            thumb = render_template_thumbnail(
-                tpl_id,
-                palette_id=self._selected_palette_id,
-                size=(128, 192),
-                fonts_dir=self._fonts_dir,
-            )
-            btn.setIcon(QIcon(_pil_to_qpixmap(thumb)))
             btn.setChecked(tpl_id == self._spec.template_id)
             btn.clicked.connect(lambda checked=False, tid=tpl_id: self._select_template(tid))
             self._template_buttons[tpl_id] = btn
             tpl_flow.addWidget(btn)
         tpl_box.addWidget(tpl_wrap)
+        self._start_thumbnails_worker()
         return tpl_card
 
     def _build_palette_card(self) -> QFrame:
@@ -487,10 +565,74 @@ class CoverStudioDialog(QDialog):
             return
         self._debounce_timer.start()
 
+    def _start_thumbnails_worker(self) -> None:
+        if self._closing:
+            return
+        worker = _TemplateThumbnailsWorker(
+            list(TEMPLATES.keys()),
+            self._selected_palette_id,
+            fonts_dir=self._fonts_dir,
+            parent=self,
+        )
+        self._thumb_worker = worker
+        worker.thumbnail_ready.connect(self._on_thumbnail_ready)
+        worker.finished.connect(self._on_thumb_worker_finished)
+        worker.start()
+
+    def _on_thumbnail_ready(self, tpl_id: str, png_bytes: bytes) -> None:
+        if self._closing:
+            return
+        btn = self._template_buttons.get(tpl_id)
+        if btn is None:
+            return
+        pix = QPixmap()
+        pix.loadFromData(png_bytes, "PNG")
+        if not pix.isNull():
+            btn.setIcon(QIcon(pix))
+
+    def _on_thumb_worker_finished(self) -> None:
+        worker = self.sender()
+        if worker is None:
+            return
+        if self._thumb_worker is worker:
+            self._thumb_worker = None
+        try:
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+
+    def _on_preview_worker_finished(self) -> None:
+        worker = self.sender()
+        if worker is None:
+            return
+        self._preview_workers.discard(worker)
+        try:
+            worker.deleteLater()
+        except RuntimeError:
+            pass
+
     def _stop_preview_timer(self) -> None:
         self._closing = True
         if self._debounce_timer.isActive():
             self._debounce_timer.stop()
+        workers: list[QThread] = list(self._preview_workers)
+        if self._thumb_worker is not None:
+            workers.append(self._thumb_worker)
+        for worker in workers:
+            try:
+                worker.blockSignals(True)
+                worker.requestInterruption()
+            except RuntimeError:
+                pass
+        for worker in workers:
+            try:
+                if worker.isRunning():
+                    worker.wait(3000)
+                worker.deleteLater()
+            except RuntimeError:
+                pass
+        self._preview_workers.clear()
+        self._thumb_worker = None
 
     def done(self, result: int) -> None:
         self._stop_preview_timer()
@@ -530,28 +672,49 @@ class CoverStudioDialog(QDialog):
     def get_rendered_cover(self) -> tuple[bytes, str]:
         """Возвращает последнюю сгенерированную обложку ``(bytes, mime_type)``."""
         spec = self.get_spec()
-        if not self._rendered_bytes:
+        if not self._rendered_bytes or self._rendered_spec != spec:
             self._rendered_bytes = render_cover_bytes(
                 self._meta, spec, fonts_dir=self._fonts_dir
             )
+            self._rendered_spec = spec
         mime = "image/png" if spec.output_format.upper() == "PNG" else "image/jpeg"
         return self._rendered_bytes, mime
 
     def _update_preview_now(self) -> None:
         if self._closing:
             return
+        self._render_gen += 1
+        gen = self._render_gen
         spec = self.get_spec()
-        self._rendered_bytes = render_cover_bytes(
-            self._meta, spec, fonts_dir=self._fonts_dir, simulate_eink_preview=False
+        for prev in list(self._preview_workers):
+            try:
+                prev.requestInterruption()
+            except RuntimeError:
+                pass
+        worker = _CoverPreviewWorker(
+            gen,
+            self._meta,
+            spec,
+            self._preview_eink_mode,
+            fonts_dir=self._fonts_dir,
+            parent=self,
         )
-        if self._preview_eink_mode != "none":
-            sim_spec = CoverSpec(**{**spec.__dict__, "eink_profile": self._preview_eink_mode})
-            preview_bytes = render_cover_bytes(
-                self._meta, sim_spec, fonts_dir=self._fonts_dir, simulate_eink_preview=True
-            )
-        else:
-            preview_bytes = self._rendered_bytes
+        self._preview_workers.add(worker)
+        worker.rendered.connect(self._on_preview_rendered)
+        worker.finished.connect(self._on_preview_worker_finished)
+        worker.start()
 
+    def _on_preview_rendered(
+        self,
+        gen: int,
+        rendered_bytes: bytes,
+        preview_bytes: bytes,
+        spec: CoverSpec,
+    ) -> None:
+        if self._closing or gen != self._render_gen:
+            return
+        self._rendered_bytes = rendered_bytes
+        self._rendered_spec = spec
         pix = QPixmap()
         pix.loadFromData(preview_bytes)
         if not pix.isNull():
@@ -570,7 +733,6 @@ class CoverStudioDialog(QDialog):
         self._apply_mode = mode
         if self._debounce_timer.isActive():
             self._debounce_timer.stop()
-            self._update_preview_now()
         self.accept()
 
 

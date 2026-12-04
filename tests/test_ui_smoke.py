@@ -181,6 +181,50 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 widget.deleteLater()
                 self._app.processEvents()
 
+    def test_cover_studio_preview_offloaded_discards_stale_gen_and_stops_cleanly(self):
+        from core.cover_studio import CoverSpec
+        from ui.dialogs.cover_studio import CoverStudioDialog
+
+        dlg = CoverStudioDialog(
+            None,
+            book_data={"meta": {"title": "Дюна", "last": "Герберт", "first": "Фрэнк"}},
+            books_count=1,
+        )
+        try:
+            # Дожидаемся завершения начальных фоновых потоков превью и миниатюр
+            for w in list(dlg._preview_workers):
+                self.assertTrue(w.wait(5000))
+            if dlg._thumb_worker is not None:
+                self.assertTrue(dlg._thumb_worker.wait(5000))
+            self._app.processEvents()
+
+            self.assertTrue(bool(dlg._rendered_bytes))
+            self.assertIsNotNone(dlg.preview_label.pixmap())
+            self.assertFalse(dlg.preview_label.pixmap().isNull())
+
+            # Устаревший результат с меньшим gen должен быть отброшен
+            prev_bytes = dlg._rendered_bytes
+            stale_gen = dlg._render_gen - 1
+            dlg._on_preview_rendered(stale_gen, b"STALE_BYTES", b"STALE_BYTES", CoverSpec())
+            self.assertEqual(dlg._rendered_bytes, prev_bytes)
+
+            # Переключение режима E Ink запускает новый асинхронный рендер с увеличенным gen
+            old_gen = dlg._render_gen
+            dlg._on_eink_sim_changed("eink_bw")
+            dlg._update_preview_now()
+            self.assertGreater(dlg._render_gen, old_gen)
+            for w in list(dlg._preview_workers):
+                self.assertTrue(w.wait(5000))
+            self._app.processEvents()
+            self.assertTrue(bool(dlg._rendered_bytes))
+        finally:
+            dlg.close()
+            self.assertTrue(dlg._closing)
+            self.assertEqual(len(dlg._preview_workers), 0)
+            self.assertIsNone(dlg._thumb_worker)
+            dlg.deleteLater()
+            self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
