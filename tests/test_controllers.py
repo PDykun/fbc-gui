@@ -1557,5 +1557,68 @@ class TestControllers(unittest.TestCase):
             app.processEvents()
 
 
+    def test_settings_controller_skip_existing_and_send_to_reader_respect_transliteration(self):
+        import os
+        import tempfile
+        import time
+
+        with tempfile.TemporaryDirectory() as td:
+            src_fb2 = os.path.join(td, "war.fb2")
+            with open(src_fb2, "wb") as fh:
+                fh.write(b"<FictionBook/>")
+            out_dir = os.path.join(td, "out")
+            os.makedirs(out_dir, exist_ok=True)
+            translit_kfx = os.path.join(out_dir, "Tolstoy - Voyna i mir.kfx")
+            with open(translit_kfx, "wb") as fh:
+                fh.write(b"KFX")
+            now = time.time()
+            os.utime(src_fb2, (now - 60, now - 60))
+            os.utime(translit_kfx, (now, now))
+
+            meta = {"last": "Толстой", "first": "Лев", "mid": "", "series": "", "num": "", "title": "Война и мир"}
+            book = {
+                "path": src_fb2,
+                "archive_entry": None,
+                "meta": dict(meta),
+                "orig_meta": dict(meta),
+                "cover_modified": False,
+            }
+
+            class _FakeTranslitSendHost(SettingsController):
+                def __init__(self):
+                    self.app_settings = {
+                        "device_sync_mode": "mtp",
+                        "output_format": "kfx",
+                        "device_profile": "kindle",
+                        "save_mode": "custom",
+                        "custom_output_dir": out_dir,
+                        "file_name_transliterate": "true",
+                    }
+                    self.files_data = {"1": book}
+                    self.converted_calls = []
+                    self.sync_calls = []
+
+                def _run_conversion(self, items, debug=False, show_summary_on_success=True, device_sync_params=None):
+                    self.converted_calls.append((list(items), device_sync_params))
+
+                def run_device_sync(self, dry_run=False, source_dir_override="", explicit_files=None, device_id=None):
+                    self.sync_calls.append((dry_run, source_dir_override, list(explicit_files or [])))
+
+            host = _FakeTranslitSendHost()
+            self.assertEqual(host._collect_unconverted_queue_items("kfx"), [])
+            self.assertEqual(host._collect_existing_queue_output_files("kfx"), [translit_kfx])
+
+            # send_to_reader_clicked с target_items отправляет уже готовый транслитерированный файл без переконвертации
+            host.send_to_reader_clicked(target_items=[book])
+            self.assertEqual(host.converted_calls, [])
+            self.assertEqual(len(host.sync_calls), 1)
+            self.assertEqual(host.sync_calls[0][2], [translit_kfx])
+
+            # При file_name_transliterate = "false" книга считается не сконвертированной
+            host.app_settings["file_name_transliterate"] = "false"
+            self.assertEqual(len(host._collect_unconverted_queue_items("kfx")), 1)
+            self.assertEqual(host._collect_existing_queue_output_files("kfx"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

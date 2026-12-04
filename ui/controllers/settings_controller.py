@@ -30,7 +30,7 @@ from core.email_sender import (
 from core.email_sender import (
     is_smtp_configured,
 )
-from core.fb2_processor import should_skip_existing_conversion, simulate_fbc_target
+from core.fb2_processor import find_existing_conversion_output, should_skip_existing_conversion, simulate_fbc_target
 from core.i18n import tr
 from core.logger import get_log_file_path, get_logger, set_debug_logging
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER
@@ -574,10 +574,14 @@ class SettingsController:
     def _is_delete_after_send_enabled(self):
         return str(self.app_settings.get("device_sync_delete_after_send", "false")).lower() == "true"
 
+    def _is_filename_transliterate_enabled(self):
+        return str(self.app_settings.get("file_name_transliterate", "false")).strip().lower() == "true"
+
     def _collect_unconverted_queue_items(self, target_format):
         """Возвращает книги из очереди, для которых ещё нет актуального сконвертированного файла."""
         pending = []
         delete_after = self._is_delete_after_send_enabled()
+        fn_translit = self._is_filename_transliterate_enabled()
         save_mode = self.app_settings.get("save_mode", "source")
         custom_dir = (self.app_settings.get("custom_output_dir") or "").strip()
         fn_mode = self.app_settings.get("filename_mode", "default")
@@ -594,7 +598,7 @@ class SettingsController:
                 dest_dir = custom_dir
             else:
                 dest_dir = os.path.dirname(os.path.abspath(data["path"]))
-            if not should_skip_existing_conversion(data, dest_dir, target_name):
+            if not should_skip_existing_conversion(data, dest_dir, target_name, transliterate=fn_translit):
                 data["item_id"] = item_id
                 pending.append(data)
         return pending
@@ -605,6 +609,7 @@ class SettingsController:
             return []
         found = []
         seen = set()
+        fn_translit = self._is_filename_transliterate_enabled()
         save_mode = self.app_settings.get("save_mode", "source")
         custom_dir = (self.app_settings.get("custom_output_dir") or "").strip()
         fn_mode = self.app_settings.get("filename_mode", "default")
@@ -619,9 +624,11 @@ class SettingsController:
                 dest_dir = custom_dir
             else:
                 dest_dir = os.path.dirname(os.path.abspath(data["path"]))
-            cand = os.path.join(dest_dir, target_name)
+            cand = find_existing_conversion_output(dest_dir, target_name, transliterate=fn_translit)
+            if not cand:
+                continue
             norm = os.path.normcase(os.path.abspath(cand))
-            if norm not in seen and os.path.isfile(cand):
+            if norm not in seen:
                 seen.add(norm)
                 found.append(cand)
         return found
@@ -684,6 +691,7 @@ class SettingsController:
             items = [d for d in target_items if isinstance(d, dict) and d.get("path")]
             if not items:
                 return
+            fn_translit = self._is_filename_transliterate_enabled()
             save_mode = self.app_settings.get("save_mode", "source")
             custom_dir = (self.app_settings.get("custom_output_dir") or "").strip()
             fn_mode = self.app_settings.get("filename_mode", "default")
@@ -700,12 +708,13 @@ class SettingsController:
                     dest_dir = custom_dir
                 else:
                     dest_dir = os.path.dirname(os.path.abspath(data["path"]))
-                if should_skip_existing_conversion(data, dest_dir, target_name):
-                    cand = os.path.join(dest_dir, target_name)
-                    norm = os.path.normcase(os.path.abspath(cand))
-                    if norm not in seen and os.path.isfile(cand):
-                        seen.add(norm)
-                        existing_files.append(cand)
+                if should_skip_existing_conversion(data, dest_dir, target_name, transliterate=fn_translit):
+                    cand = find_existing_conversion_output(dest_dir, target_name, transliterate=fn_translit)
+                    if cand:
+                        norm = os.path.normcase(os.path.abspath(cand))
+                        if norm not in seen:
+                            seen.add(norm)
+                            existing_files.append(cand)
                 else:
                     pending_items.append(data)
 

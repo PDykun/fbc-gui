@@ -373,12 +373,13 @@ class ConversionWorker(QThread):
             temp_for_all=self.temp_for_all,
         )
         use_temp_dir = bool(self.library_temp_dir and (self.temp_for_all or is_lib_book))
+        fn_translit = str(self.app_settings.get("file_name_transliterate", "false")).strip().lower() == "true"
 
         if (
             self.skip_existing
             and not self.debug
             and not use_temp_dir
-            and should_skip_existing_conversion(data, dest_dir, display_name)
+            and should_skip_existing_conversion(data, dest_dir, display_name, transliterate=fn_translit)
         ):
             logger.info("Конвертация ПРОПУЩЕНА (актуальный файл уже существует): %s", source_label)
             if item_id:

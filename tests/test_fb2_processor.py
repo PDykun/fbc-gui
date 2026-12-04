@@ -1510,5 +1510,67 @@ class TestFb2Processor(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 3.0)
 
 
+    def test_skip_existing_conversion_matches_transliterated_cyrillic_output(self):
+        from core.fb2_processor import (
+            find_existing_conversion_output,
+            should_skip_existing_conversion,
+        )
+
+        meta = {
+            "last": "Толстой",
+            "first": "Лев",
+            "mid": "",
+            "series": "",
+            "num": "",
+            "title": "Война и мир",
+        }
+        target_name = simulate_fbc_target(meta, "kepub3", "default")
+        self.assertEqual(target_name, "Толстой - Война и мир.kepub.epub")
+
+        with tempfile.TemporaryDirectory() as td:
+            src_fb2 = os.path.join(td, "war.fb2")
+            with open(src_fb2, "wb") as fh:
+                fh.write(VALID_FB2)
+            out_dir = os.path.join(td, "out")
+            os.makedirs(out_dir, exist_ok=True)
+            translit_path = os.path.join(out_dir, "Tolstoy - Voyna i mir.kepub.epub")
+            with open(translit_path, "wb") as fh:
+                fh.write(b"KEPUB")
+            now = time.time()
+            os.utime(src_fb2, (now - 60, now - 60))
+            os.utime(translit_path, (now, now))
+
+            data = {
+                "path": src_fb2,
+                "meta": dict(meta),
+                "orig_meta": dict(meta),
+                "cover_modified": False,
+            }
+            self.assertIsNone(find_existing_conversion_output(out_dir, target_name, transliterate=False))
+            self.assertFalse(should_skip_existing_conversion(data, out_dir, target_name, transliterate=False))
+
+            self.assertEqual(
+                find_existing_conversion_output(out_dir, target_name, transliterate=True),
+                translit_path,
+            )
+            self.assertTrue(should_skip_existing_conversion(data, out_dir, target_name, transliterate=True))
+
+            # Альтернативный вариант транслитерации (Tolstoi - Voina i mir)
+            os.remove(translit_path)
+            alt_path = os.path.join(out_dir, "Tolstoi - Voina i mir.kepub.epub")
+            with open(alt_path, "wb") as fh:
+                fh.write(b"KEPUB")
+            os.utime(alt_path, (now, now))
+            self.assertEqual(
+                find_existing_conversion_output(out_dir, target_name, transliterate=True),
+                alt_path,
+            )
+            self.assertTrue(should_skip_existing_conversion(data, out_dir, target_name, transliterate=True))
+
+            # Если исходник новее, конвертация не пропускается
+            os.utime(src_fb2, (now + 60, now + 60))
+            self.assertFalse(should_skip_existing_conversion(data, out_dir, target_name, transliterate=True))
+
+
 if __name__ == "__main__":
     unittest.main()

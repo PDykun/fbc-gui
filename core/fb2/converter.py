@@ -616,7 +616,38 @@ def find_duplicate_item_ids(files_data):
     return dup_ids
 
 
-def should_skip_existing_conversion(data, dest_dir, target_filename):
+def find_existing_conversion_output(dest_dir, target_filename, *, transliterate=False):
+    """Ищет существующий сконвертированный файл с учётом опциональной транслитерации имени."""
+    if not dest_dir or not target_filename:
+        return None
+    exact_path = os.path.join(dest_dir, target_filename)
+    if os.path.isfile(exact_path):
+        return exact_path
+    if not transliterate or not os.path.isdir(dest_dir):
+        return None
+
+    from core.mtp.models import transliterate_cyrillic_variants
+
+    target_stem, target_ext = _split_output_name(target_filename)
+    target_ext_low = target_ext.lower()
+    stem_variants = set(transliterate_cyrillic_variants(target_stem))
+    stem_variants.add(target_stem.lower())
+    try:
+        entries = sorted(os.listdir(dest_dir))
+    except OSError:
+        return None
+    for entry in entries:
+        entry_stem, entry_ext = _split_output_name(entry)
+        if entry_ext.lower() != target_ext_low:
+            continue
+        if entry_stem.lower() in stem_variants:
+            cand = os.path.join(dest_dir, entry)
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def should_skip_existing_conversion(data, dest_dir, target_filename, *, transliterate=False):
     """Определяет, можно ли пропустить конвертацию: выходной файл существует, не старше исходника и книга не правилась."""
     if not isinstance(data, dict) or not dest_dir or not target_filename:
         return False
@@ -628,8 +659,8 @@ def should_skip_existing_conversion(data, dest_dir, target_filename):
     src_path = data.get("path")
     if not src_path or not os.path.isfile(src_path):
         return False
-    target_path = os.path.join(dest_dir, target_filename)
-    if not os.path.isfile(target_path):
+    target_path = find_existing_conversion_output(dest_dir, target_filename, transliterate=transliterate)
+    if not target_path:
         return False
     try:
         return os.path.getmtime(target_path) >= os.path.getmtime(src_path)
