@@ -17,6 +17,21 @@ class ZipSecurityError(ValueError):
     """Нарушение лимитов безопасности при потоковом чтении ZIP-архива."""
 
 
+def validate_zip_entries_count(
+    zf: zipfile.ZipFile,
+    *,
+    max_entries: int | None = None,
+) -> list[zipfile.ZipInfo]:
+    """Проверяет лимит числа записей в ZIP-архиве и возвращает список объектов ZipInfo."""
+    infos = zf.infolist()
+    limit = DEFAULT_MAX_ZIP_ENTRIES if max_entries is None else int(max_entries)
+    if len(infos) > limit:
+        raise ZipSecurityError(
+            f"ZIP archive exceeds entry count limit ({limit} entries): {len(infos)}"
+        )
+    return infos
+
+
 class ZipReadBudget:
     """Кумулятивный бюджет распаковки для одного ZIP-архива."""
 

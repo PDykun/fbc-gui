@@ -33,7 +33,7 @@ from core.fb2.xml_io import (
 )
 from core.fb2_genres import normalize_genre_list
 from core.fs_utils import atomic_replace
-from core.zip_security import ZipReadBudget
+from core.zip_security import ZipReadBudget, validate_zip_entries_count
 
 _TITLE_INFO_RE = re.compile(r'<title-info\b[^>]*>.*?</title-info>', re.IGNORECASE | re.DOTALL)
 _PUBLISH_INFO_RE = re.compile(r'<publish-info\b[^>]*>.*?</publish-info>', re.IGNORECASE | re.DOTALL)
@@ -621,7 +621,8 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
         os.close(fd)
         try:
             with zipfile.ZipFile(src_path, "r") as zin:
-                names = zin.namelist()
+                infos = validate_zip_entries_count(zin)
+                names = [info.filename for info in infos]
                 if not target_entry:
                     for n in names:
                         if n.lower().endswith(".fb2"):
@@ -635,11 +636,11 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
                     max_entry_bytes=MAX_FB2_XML_BYTES,
                 )
                 with zipfile.ZipFile(tmp_zip, "w") as zout:
-                    for info in zin.infolist():
+                    for info in infos:
                         if info.filename == target_entry:
                             zout.writestr(info, new_xml_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         else:
-                            zout.writestr(info, _read_zip_entry_limited(zin, info.filename, budget=budget))
+                            zout.writestr(info, _read_zip_entry_limited(zin, info, budget=budget))
             with zipfile.ZipFile(tmp_zip, "r") as zchk:
                 bad_member = zchk.testzip()
                 if bad_member is not None:

@@ -15,6 +15,7 @@ from core.zip_security import (
     ZipReadBudget,
     iter_zip_entry_lines_streaming,
     read_zip_entry_streaming,
+    validate_zip_entries_count,
 )
 
 logger = get_logger("inpx_library")
@@ -606,6 +607,7 @@ class InpxLibraryIndex:
 
         try:
             with zipfile.ZipFile(abs_inpx, "r") as zf:
+                infos = validate_zip_entries_count(zf)
                 budget = ZipReadBudget(
                     max_total_bytes=MAX_INPX_TOTAL_UNCOMPRESSED_BYTES,
                     max_entry_bytes=MAX_INPX_ENTRY_BYTES,
@@ -617,7 +619,7 @@ class InpxLibraryIndex:
                     collection_name = os.path.splitext(os.path.basename(abs_inpx))[0]
 
                 inp_entries = [
-                    info for info in zf.infolist()
+                    info for info in infos
                     if not info.is_dir() and info.filename.lower().endswith(".inp")
                 ]
                 total_inps = len(inp_entries)

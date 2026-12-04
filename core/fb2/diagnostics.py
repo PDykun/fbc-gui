@@ -30,7 +30,7 @@ from core.fb2.xml_io import (
 )
 from core.fs_utils import atomic_replace
 from core.image_optimizer import open_raster_image_safely
-from core.zip_security import ZipReadBudget
+from core.zip_security import ZipReadBudget, validate_zip_entries_count
 
 OVERSIZED_IMAGE_BYTES = 2 * 1024 * 1024
 _NOTES_BODY_NAMES = frozenset({"notes", "comments", "примечания", "комментарии"})
@@ -549,7 +549,8 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES, *, mutate
         os.close(fd)
         try:
             with zipfile.ZipFile(src_path, "r") as zin:
-                names = zin.namelist()
+                infos = validate_zip_entries_count(zin)
+                names = [info.filename for info in infos]
                 if not target_entry:
                     target_entry = next((n for n in names if n.lower().endswith(".fb2")), None)
                 if not target_entry or target_entry not in names:
@@ -559,11 +560,11 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES, *, mutate
                     max_entry_bytes=MAX_FB2_XML_BYTES,
                 )
                 with zipfile.ZipFile(tmp_zip, "w") as zout:
-                    for info in zin.infolist():
+                    for info in infos:
                         if info.filename == target_entry:
                             zout.writestr(info, repaired_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         else:
-                            zout.writestr(info, _read_zip_entry_limited(zin, info.filename, budget=budget))
+                            zout.writestr(info, _read_zip_entry_limited(zin, info, budget=budget))
             with zipfile.ZipFile(tmp_zip, "r") as zchk:
                 bad_member = zchk.testzip()
                 if bad_member is not None:

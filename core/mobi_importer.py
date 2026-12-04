@@ -298,6 +298,7 @@ class _HuffCdicDecoder:
                 if dict_total_bytes > _MAX_HUFF_DICTIONARY_BYTES:
                     raise MobiError("HUFF/CDIC dictionary byte size limit exceeded")
                 self.dictionary.append((slice_bytes, flag))
+        self._dict_total_bytes = dict_total_bytes
 
     def unpack(self, data: bytes, *, depth: int = 0, max_out: int = _MAX_TEXT_DECOMPRESSED_BYTES) -> bytes:
         if depth > _MAX_HUFF_DEPTH:
@@ -337,8 +338,15 @@ class _HuffCdicDecoder:
                 break
             slice_bytes, flag = self.dictionary[r]
             if not flag:
-                slice_bytes = self.unpack(slice_bytes, depth=depth + 1, max_out=max_out)
-                self.dictionary[r] = (slice_bytes, 1)
+                remaining = max_out - len(out)
+                if remaining < 0:
+                    raise MobiError("Decompressed HUFF/CDIC text exceeds safety size limit")
+                expanded = self.unpack(slice_bytes, depth=depth + 1, max_out=remaining)
+                self._dict_total_bytes += len(expanded) - len(slice_bytes)
+                if self._dict_total_bytes > _MAX_HUFF_DICTIONARY_BYTES:
+                    raise MobiError("HUFF/CDIC dictionary byte size limit exceeded")
+                self.dictionary[r] = (expanded, 1)
+                slice_bytes = expanded
             out.extend(slice_bytes)
             if len(out) > max_out:
                 raise MobiError("Decompressed HUFF/CDIC text exceeds safety size limit")

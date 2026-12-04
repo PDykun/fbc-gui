@@ -24,6 +24,7 @@ from core.zip_security import (
     ZipReadBudget,
     ZipSecurityError,
     read_zip_entry_streaming,
+    validate_zip_entries_count,
 )
 
 MAX_FB2_ARCHIVE_TOTAL_BYTES = 500 * 1024 * 1024
@@ -59,9 +60,9 @@ def _read_plain_file_limited(filepath, max_bytes=MAX_FB2_XML_BYTES):
 def extract_fb2_xml(filepath):
     if filepath.lower().endswith('.zip'):
         with zipfile.ZipFile(filepath, 'r') as z:
-            for name in z.namelist():
-                if name.lower().endswith('.fb2'):
-                    return _read_zip_entry_limited(z, name)
+            for info in validate_zip_entries_count(z):
+                if not info.is_dir() and info.filename.lower().endswith('.fb2'):
+                    return _read_zip_entry_limited(z, info)
     else:
         return _read_plain_file_limited(filepath)
     return None
@@ -250,8 +251,8 @@ def iter_fb2_from_file(filepath, *, on_error=None):
     if low.endswith('.zip'):
         try:
             with zipfile.ZipFile(filepath, 'r') as z:
-                fb2_names = []
-                for info in z.infolist():
+                fb2_infos = []
+                for info in validate_zip_entries_count(z):
                     if info.is_dir():
                         continue
                     name = info.filename
@@ -259,19 +260,20 @@ def iter_fb2_from_file(filepath, *, on_error=None):
                     if '__MACOSX' in parts or (parts and parts[-1].startswith('._')):
                         continue
                     if name.lower().endswith('.fb2'):
-                        fb2_names.append(name)
+                        fb2_infos.append(info)
 
-                fb2_names.sort()
-                multi = len(fb2_names) > 1
+                fb2_infos.sort(key=lambda it: it.filename)
+                multi = len(fb2_infos) > 1
                 budget = ZipReadBudget(
                     max_total_bytes=MAX_FB2_ARCHIVE_TOTAL_BYTES,
                     max_entry_bytes=MAX_FB2_XML_BYTES,
                 )
-                for entry_name in fb2_names:
+                for info in fb2_infos:
+                    entry_name = info.filename
                     inner_base = os.path.basename(entry_name.replace('\\', '/'))
                     display_name = f"{base_name} / {inner_base}" if multi else base_name
                     try:
-                        xml_bytes = _read_zip_entry_limited(z, entry_name, budget=budget)
+                        xml_bytes = _read_zip_entry_limited(z, info, budget=budget)
                     except ZipSecurityError as sec_err:
                         logger.warning("ZIP-архив %s отклонён по лимиту безопасности: %s", filepath, sec_err)
                         _report_error(base_name, "parse_error", sec_err)

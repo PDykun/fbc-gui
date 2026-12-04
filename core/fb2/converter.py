@@ -20,7 +20,7 @@ from core.fb2.metadata import apply_updates_to_fb2_root, update_fb2_xml
 from core.fb2.organizer import _sanitize_fs_component
 from core.fb2.xml_io import MAX_FB2_ARCHIVE_TOTAL_BYTES, _parse_fb2_root, _read_zip_entry_limited, get_book_xml
 from core.fs_utils import atomic_replace
-from core.zip_security import ZipReadBudget
+from core.zip_security import ZipReadBudget, validate_zip_entries_count
 
 
 def patch_html_title_elements(html_text, author_css, title_css, meta=None):
@@ -103,20 +103,22 @@ def patch_epub_title_classes(epub_path, style_params, meta=None):
     os.close(fd_tmp)
     try:
         with zipfile.ZipFile(epub_path, 'r') as zin, zipfile.ZipFile(temp_epub, 'w') as zout:
+            infos = validate_zip_entries_count(zin)
             budget = ZipReadBudget(
                 max_total_bytes=MAX_FB2_ARCHIVE_TOTAL_BYTES,
                 max_entry_bytes=MAX_FB2_XML_BYTES,
             )
-            if "mimetype" in zin.namelist():
+            mimetype_info = next((item for item in infos if item.filename == "mimetype"), None)
+            if mimetype_info is not None:
                 zout.writestr(
                     "mimetype",
-                    _read_zip_entry_limited(zin, "mimetype", max_bytes=4096, budget=budget),
+                    _read_zip_entry_limited(zin, mimetype_info, max_bytes=4096, budget=budget),
                     compress_type=zipfile.ZIP_STORED,
                 )
-            for item in zin.infolist():
+            for item in infos:
                 if item.filename == "mimetype":
                     continue
-                content = _read_zip_entry_limited(zin, item.filename, budget=budget)
+                content = _read_zip_entry_limited(zin, item, budget=budget)
                 if item.filename.lower().endswith(('.xhtml', '.html', '.htm')):
                     try:
                         text = content.decode('utf-8')

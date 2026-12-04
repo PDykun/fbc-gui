@@ -207,6 +207,163 @@ class TestZipSecurityAndHuffBounds(unittest.TestCase):
         with self.assertRaises(MobiError):
             _HuffCdicDecoder(huff, [cdic_huge])
 
+    def test_huff_cdic_dag_bomb_respects_remaining_budget_and_dictionary_limit(self):
+        """DAG-бомба HUFF/CDIC останавливается по оставшемуся бюджету max_out - len(out) и лимиту кэша словаря."""
+        import core.mobi_importer as mobi_mod
+
+        def _make_dag_decoder(levels: int, leaf_size: int) -> _HuffCdicDecoder:
+            dec = _HuffCdicDecoder.__new__(_HuffCdicDecoder)
+            # Для каждого байта b: codelen=8, term=0x80, maxcode=((b * 2) << 24) | 0xFFFFFF -> r == b
+            dec.dict1 = [(8, 0x80, ((b * 2) << 24) | 0xFFFFFF) for b in range(256)]
+            dec.mincode = [0] * 33
+            dec.maxcode = [0] * 33
+            dec.code_length = 8
+            # Уровень 0: терминальный лист; уровень i: два обращения к уровню i-1 (удвоение на каждом шаге)
+            entries: list[tuple[bytes, int]] = [(b"X" * leaf_size, 1)]
+            for lvl in range(1, levels + 1):
+                entries.append((bytes([lvl - 1, lvl - 1]), 0))
+            dec.dictionary = entries
+            dec._dict_total_bytes = sum(len(s) for s, _ in entries)
+            return dec
+
+        # 1. Ограничение по оставшемуся бюджету (max_out - len(out))
+        dec_out = _make_dag_decoder(levels=10, leaf_size=64)  # 64 * 2^10 = 65536 > 1000
+        with self.assertRaises(MobiError):
+            dec_out.unpack(bytes([10]), max_out=1000)
+
+        # 2. Ограничение суммарного размера кэша self.dictionary (_MAX_HUFF_DICTIONARY_BYTES)
+        dec_dict = _make_dag_decoder(levels=8, leaf_size=64)  # сумма уровней > 2048 при большом max_out
+        with patch.object(mobi_mod, "_MAX_HUFF_DICTIONARY_BYTES", 2048):
+            with self.assertRaises(MobiError) as ctx:
+                dec_dict.unpack(bytes([8]), max_out=1024 * 1024)
+            self.assertIn("dictionary", str(ctx.exception).lower())
+
+    def test_zip_entry_count_limit_enforced_across_importers_and_writers(self):
+        """ZIP с числом записей > DEFAULT_MAX_ZIP_ENTRIES отклоняется во всех импортёрах и функциях перезаписи."""
+        import core.fb2.converter as conv_mod
+        import core.fb2.diagnostics as diag_mod
+        import core.fb2.metadata as meta_mod
+        import core.zip_security as zip_sec_mod
+
+        valid_fb2 = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            b'<description><title-info><book-title>T</book-title></title-info></description>'
+            b'<body><section><p>Hi</p></section></body></FictionBook>'
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            many_zip = os.path.join(td, "many.zip")
+            with zipfile.ZipFile(many_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("book.fb2", valid_fb2)
+                for idx in range(5):
+                    zf.writestr(f"extra_{idx}.txt", b"x")
+
+            many_inpx = os.path.join(td, "many.inpx")
+            with zipfile.ZipFile(many_inpx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for idx in range(6):
+                    zf.writestr(f"p_{idx}.inp", b"")
+
+            many_epub = os.path.join(td, "many.epub")
+            with zipfile.ZipFile(many_epub, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                for idx in range(5):
+                    zf.writestr(f"ch_{idx}.xhtml", b"<html><body><p>hi</p></body></html>")
+
+            with patch.object(zip_sec_mod, "DEFAULT_MAX_ZIP_ENTRIES", 3):
+                # 1. Прямая проверка хелпера
+                with zipfile.ZipFile(many_zip, "r") as zf:
+                    with self.assertRaises(ZipSecurityError):
+                        zip_sec_mod.validate_zip_entries_count(zf)
+
+                # 2. iter_fb2_from_file
+                errors = []
+                items = list(xml_io_mod.iter_fb2_from_file(many_zip, on_error=lambda *a: errors.append(a)))
+                self.assertEqual(items, [])
+                self.assertEqual(len(errors), 1)
+
+                # 3. InpxLibraryIndex.build_index
+                idx_obj = inpx_mod.InpxLibraryIndex(os.path.join(td, "c.sqlite"))
+                try:
+                    with self.assertRaises(ZipSecurityError):
+                        idx_obj.build_index(many_inpx)
+                finally:
+                    idx_obj.close()
+
+                # 4. patch_epub_title_classes
+                self.assertFalse(conv_mod.patch_epub_title_classes(many_epub, {}))
+
+                # 5. save_book_changes_to_source и repair_book_in_source
+                data = {
+                    "path": many_zip,
+                    "archive_entry": "book.fb2",
+                    "display_name": "many.zip",
+                    "meta": {"title": "Updated", "last": "A"},
+                    "xml": valid_fb2,
+                }
+                with self.assertRaises(ZipSecurityError):
+                    meta_mod.save_book_changes_to_source(data, mutate=False)
+                with self.assertRaises(ZipSecurityError):
+                    diag_mod.repair_book_in_source(data, mutate=False)
+
+    def test_duplicate_zip_entry_names_read_by_zipinfo_object(self):
+        """Архив с дублирующимися именами записей читается по объектам ZipInfo без подмены содержимого."""
+        import core.fb2.converter as conv_mod
+        import core.fb2.metadata as meta_mod
+
+        fb2_one = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            b'<description><title-info><book-title>First</book-title></title-info></description>'
+            b'<body><section><p>One</p></section></body></FictionBook>'
+        )
+        fb2_two = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            b'<description><title-info><book-title>Second</book-title></title-info></description>'
+            b'<body><section><p>Two</p></section></body></FictionBook>'
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. iter_fb2_from_file читает обе записи с одинаковым именем по ZipInfo (не повторяя последнюю дважды)
+            dup_fb2_zip = os.path.join(td, "dup_fb2.zip")
+            with zipfile.ZipFile(dup_fb2_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("book.fb2", fb2_one)
+                zf.writestr("book.fb2", fb2_two)
+
+            yielded = [xb for _sk, _ae, _dn, xb in xml_io_mod.iter_fb2_from_file(dup_fb2_zip)]
+            self.assertEqual(yielded, [fb2_one, fb2_two])
+
+            # 2. save_book_changes_to_source сохраняет различное содержимое дублирующихся прочих записей
+            dup_extra_zip = os.path.join(td, "dup_extra.zip")
+            with zipfile.ZipFile(dup_extra_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("book.fb2", fb2_one)
+                zf.writestr("note.txt", b"FIRST-NOTE")
+                zf.writestr("note.txt", b"SECOND-NOTE")
+
+            data = {
+                "path": dup_extra_zip,
+                "archive_entry": "book.fb2",
+                "display_name": "dup_extra.zip",
+                "meta": {"title": "Updated", "last": ""},
+                "xml": fb2_one,
+            }
+            meta_mod.save_book_changes_to_source(data, mutate=False)
+            with zipfile.ZipFile(dup_extra_zip, "r") as zf:
+                note_payloads = [zf.read(info) for info in zf.infolist() if info.filename == "note.txt"]
+            self.assertEqual(note_payloads, [b"FIRST-NOTE", b"SECOND-NOTE"])
+
+            # 3. patch_epub_title_classes читает записи EPUB по ZipInfo
+            dup_epub = os.path.join(td, "dup.epub")
+            with zipfile.ZipFile(dup_epub, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                zf.writestr("extra.txt", b"ALPHA")
+                zf.writestr("extra.txt", b"BETA")
+            self.assertTrue(conv_mod.patch_epub_title_classes(dup_epub, {}))
+            with zipfile.ZipFile(dup_epub, "r") as zf:
+                extra_payloads = [zf.read(info) for info in zf.infolist() if info.filename == "extra.txt"]
+            self.assertEqual(extra_payloads, [b"ALPHA", b"BETA"])
+
 
 if __name__ == "__main__":
     unittest.main()
