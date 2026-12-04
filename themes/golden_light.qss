@@ -83,7 +83,7 @@ QLabel#AppTitle {
     color: #1f2937;
 }
 
-QLabel#AppSubtitle, QLabel#HintLabel, QLabel#RowDesc {
+QLabel#HintLabel, QLabel#RowDesc {
     font-size: 12px;
     color: #64748b;
 }
@@ -560,19 +560,6 @@ QFrame#TokenSepChip {
     border-radius: 15px;
 }
 
-QLineEdit#TokenSepEdit {
-    background: transparent;
-    border: none;
-    color: #1f2937;
-    font-size: 12px;
-    font-weight: 500;
-    padding: 0px 2px;
-}
-
-QLineEdit#TokenSepEdit:focus {
-    background: transparent;
-    border: none;
-}
 
 QPushButton#TokenRemoveBtn {
     background-color: transparent;
@@ -697,7 +684,7 @@ QTabBar#SegmentedTabBar {
     qproperty-trackBorderColor: #cbd2e1;
 }
 
-QTabBar::tab {
+QTabBar#SegmentedTabBar::tab {
     background-color: transparent;
     color: #64748b;
     border: 1px solid transparent;
@@ -710,20 +697,20 @@ QTabBar::tab {
     font-size: 12px;
 }
 
-QTabBar::tab:first {
+QTabBar#SegmentedTabBar::tab:first {
     margin-left: 3px;
 }
 
-QTabBar::tab:last {
+QTabBar#SegmentedTabBar::tab:last {
     margin-right: 3px;
 }
 
-QTabBar::tab:hover:!selected {
+QTabBar#SegmentedTabBar::tab:hover:!selected {
     background-color: #d8dee9;
     color: #1f2937;
 }
 
-QTabBar::tab:selected {
+QTabBar#SegmentedTabBar::tab:selected {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #facc15, stop:1 #eab308);
     border: 1px solid #eab308;
     color: #1f2937;
