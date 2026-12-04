@@ -155,6 +155,38 @@ class TestThemeRegistry(unittest.TestCase):
         block = qss.split("QFrame#TokenSepChip QLabel#TokenTagLabel", 1)[1].split("}", 1)[0]
         self.assertIn("#f2f3f8", block.lower())
 
+    def test_all_four_qss_themes_consistency_and_scoped_tab_bar(self):
+        import re
+
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        theme_files = (
+            "golden_dark.qss",
+            "golden_light.qss",
+            "modern_dark.qss",
+            "modern_light.qss",
+        )
+        for fname in theme_files:
+            with self.subTest(theme=fname):
+                path = os.path.join(repo_root, "themes", fname)
+                self.assertTrue(os.path.isfile(path), f"Missing theme file: {fname}")
+                with open(path, encoding="utf-8") as fh:
+                    qss = fh.read()
+                for required in (
+                    "QDialog",
+                    "QPlainTextEdit",
+                    "QTreeWidget",
+                    "QTabBar#SegmentedTabBar",
+                    "QTabBar#SegmentedTabBar::tab",
+                    "QTabBar#SegmentedTabBar::tab:selected",
+                ):
+                    self.assertIn(required, qss, f"{fname} missing {required}")
+                self.assertIsNone(
+                    re.search(r"(?m)^\s*QTabBar::tab\b", qss),
+                    f"{fname} contains global unscoped QTabBar::tab selector",
+                )
+                self.assertNotIn("QLineEdit#TokenSepEdit", qss)
+                self.assertNotIn("QLabel#AppSubtitle", qss)
+
 
 if __name__ == "__main__":
     unittest.main()

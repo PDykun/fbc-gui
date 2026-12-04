@@ -225,6 +225,132 @@ class TestUiDialogsSmoke(unittest.TestCase):
             dlg.deleteLater()
             self._app.processEvents()
 
+    def test_rounded_row_delegate_paints_format_badges(self):
+        from PyQt6.QtCore import QRect
+        from PyQt6.QtGui import QPainter, QPixmap
+        from PyQt6.QtWidgets import QStyle, QStyleOptionViewItem, QTableWidget, QTableWidgetItem
+
+        from ui.widgets import BOOK_FORMAT_BADGE_ROLE, FORMAT_BADGE_STYLES, RoundedRowDelegate
+
+        table = QTableWidget(len(FORMAT_BADGE_STYLES), 3)
+        delegate = RoundedRowDelegate(table)
+        table.setItemDelegate(delegate)
+        try:
+            for row, fmt in enumerate(FORMAT_BADGE_STYLES):
+                item0 = QTableWidgetItem(f"book_{row}.{fmt.lower()}")
+                item0.setData(BOOK_FORMAT_BADGE_ROLE, fmt)
+                table.setItem(row, 0, item0)
+                table.setItem(row, 1, QTableWidgetItem("Автор"))
+                table.setItem(row, 2, QTableWidgetItem("Название"))
+            table.resize(640, 420)
+            table.show()
+            self._app.processEvents()
+
+            pix = QPixmap(640, 40)
+            pix.fill()
+            painter = QPainter(pix)
+            try:
+                for row in (0, 2):
+                    opt = QStyleOptionViewItem()
+                    opt.rect = QRect(0, 0, 220, 36)
+                    if row == 2:
+                        opt.state |= QStyle.StateFlag.State_Selected
+                    idx = table.model().index(row, 0)
+                    self.assertIn(idx.data(BOOK_FORMAT_BADGE_ROLE), FORMAT_BADGE_STYLES)
+                    delegate.paint(painter, opt, idx)
+            finally:
+                painter.end()
+            self.assertFalse(pix.isNull())
+        finally:
+            table.close()
+            table.deleteLater()
+            self._app.processEvents()
+
+    def test_color_picker_and_reader_palette_dialog_switching(self):
+        from core.image_optimizer import get_display_color_palette
+        from ui.widgets import ColorPickerWidget, ReaderPaletteDialog
+
+        picker = ColorPickerWidget(values=["#000000", "#112233"], default_color="#000000")
+        try:
+            picker.set_display_profile("eink_bw", grayscale=True)
+            bw_items = [picker.combo.itemText(i) for i in range(picker.combo.count())]
+            self.assertTrue(len(bw_items) >= 2)
+
+            picker.set_display_profile("eink_kaleido3", grayscale=False)
+            k3_items = [picker.combo.itemText(i) for i in range(picker.combo.count())]
+            self.assertTrue(len(k3_items) >= 2)
+
+            picker.set_display_profile("none", grayscale=False)
+            self.assertEqual(picker._display_profile, "none")
+
+            for prof_id, is_gray in (("eink_bw", True), ("eink_kaleido3", False)):
+                pal = get_display_color_palette(prof_id, grayscale=is_gray)
+                dlg = ReaderPaletteDialog("#334455", pal, None, grayscale=is_gray)
+                try:
+                    self.assertTrue(dlg.selected_hex().startswith("#"))
+                    self.assertTrue(bool(dlg.lbl_contrast.text()))
+                    if dlg._swatches:
+                        target_sw = dlg._swatches[-1]
+                        dlg._select_hex(target_sw)
+                        self.assertEqual(dlg.selected_hex(), target_sw)
+                    if dlg._slider is not None:
+                        dlg._slider.setValue(0)
+                        self.assertEqual(dlg.selected_hex(), dlg._swatches[0])
+                finally:
+                    dlg.close()
+                    dlg.deleteLater()
+                    self._app.processEvents()
+        finally:
+            picker.close()
+            picker.deleteLater()
+            self._app.processEvents()
+
+    def test_converter_page_overlay_status_filter_esc_and_banner_policy(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QKeyEvent
+        from PyQt6.QtWidgets import QSizePolicy
+
+        import fbc_gui
+
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ):
+            win = fbc_gui.MainWindow()
+        try:
+            self.assertTrue(
+                win.table_empty_overlay.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            )
+            self.assertEqual(
+                win.lbl_banner_profile_info.sizePolicy().horizontalPolicy(),
+                QSizePolicy.Policy.Ignored,
+            )
+
+            # Переключаем фильтр статуса и вводим поиск, затем сбрасываем по Esc
+            non_all_idx = next(
+                (i for i in range(win.status_filter_combo.count()) if win.status_filter_combo.itemData(i) != "all"),
+                -1,
+            )
+            self.assertGreaterEqual(non_all_idx, 0)
+            win.status_filter_combo.setCurrentIndex(non_all_idx)
+            self.assertNotEqual(win._table_status_filter, "all")
+
+            win.search_edit.setText("дюна")
+            esc_ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+            handled = win.eventFilter(win.search_edit, esc_ev)
+            self.assertTrue(handled)
+            self.assertEqual(win.search_edit.text(), "")
+            self.assertEqual(win._table_status_filter, "all")
+            self.assertEqual(win.status_filter_combo.currentData(), "all")
+        finally:
+            win._force_quit = True
+            win.close()
+            win.deleteLater()
+            self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
