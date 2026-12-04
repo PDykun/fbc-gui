@@ -683,5 +683,107 @@ class TestInpxLibrary(unittest.TestCase):
                 )
 
 
+    def test_db_swap_and_close_handle_active_reader_timeout_cleanly(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "sample.inpx")
+            db_path = os.path.join(td, "sample.sqlite")
+            with zipfile.ZipFile(inpx_path, "w") as zf:
+                zf.writestr("collection.info", "TestLib\n")
+                zf.writestr("fb2-0001.inp", "Толстой,Лев\x04prose\x04Война и мир\x04\x04\x04100\x041234\x041\x040\x04fb2\x042020-01-01\x04ru\x045\x04\n")
+
+            idx = InpxLibraryIndex(db_path)
+            idx.build_index(inpx_path)
+            # Открываем соединение в главном потоке, чтобы проверить сохранение при таймауте close()
+            self.assertEqual(idx.get_meta()["total_books"], "1")
+
+            reader_entered = threading.Event()
+            release_reader = threading.Event()
+
+            def _hold_reader():
+                with idx._open_readonly():
+                    reader_entered.set()
+                    release_reader.wait(timeout=3.0)
+
+            t = threading.Thread(target=_hold_reader)
+            t.start()
+            try:
+                self.assertTrue(reader_entered.wait(timeout=2.0))
+                with self.assertRaises(TimeoutError):
+                    with idx._swap_coord.exclusive_swap(timeout=0.05):
+                        pass
+                # После таймаута _swapping должен быть сброшен
+                self.assertFalse(idx._swap_coord._swapping)
+                # close() при активном читателе возвращает False и не рвёт кэшированное соединение
+                self.assertFalse(idx.close(timeout=0.05))
+            finally:
+                release_reader.set()
+                t.join(timeout=3.0)
+
+            self.assertTrue(idx.close(timeout=1.0))
+
+    def test_inpx_index_worker_always_closes_index_and_uses_mkstemp(self):
+        from unittest.mock import patch
+
+        from core.workers import InpxIndexWorker
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "sample.inpx")
+            db_path = os.path.join(td, "sample.sqlite")
+            with zipfile.ZipFile(inpx_path, "w") as zf:
+                zf.writestr("fb2-0001.inp", "Толстой,Лев\x04prose\x04Анна\x04\x04\x04101\x04100\x041\x040\x04fb2\x042020-01-01\x04ru\x045\x04\n")
+
+            # 1. Проверяем, что build_index использует mkstemp с prefix=".inpx_"
+            created_tmp_names = []
+            orig_mkstemp = tempfile.mkstemp
+
+            def _spy_mkstemp(*args, **kwargs):
+                fd, path = orig_mkstemp(*args, **kwargs)
+                created_tmp_names.append(os.path.basename(path))
+                return fd, path
+
+            results = []
+            close_calls = [0]
+            orig_close = InpxLibraryIndex.close
+
+            def _spy_close(self_idx, *a, **kw):
+                close_calls[0] += 1
+                return orig_close(self_idx, *a, **kw)
+
+            with (
+                patch("core.inpx_library.tempfile.mkstemp", side_effect=_spy_mkstemp),
+                patch.object(InpxLibraryIndex, "close", _spy_close),
+            ):
+                worker = InpxIndexWorker(db_path, inpx_path)
+                worker.finished_index.connect(lambda ok, info, canc: results.append((ok, info, canc)))
+                worker.run()
+
+            self.assertEqual(len(results), 1)
+            self.assertTrue(results[0][0])
+            self.assertGreaterEqual(close_calls[0], 1)
+            self.assertTrue(any(n.startswith(".inpx_") and n.endswith(".tmp") for n in created_tmp_names))
+
+            # 2. Даже при ошибке build_index() метод index.close() гарантированно вызывается
+            close_calls_err = [0]
+
+            def _spy_close_err(self_idx, *a, **kw):
+                close_calls_err[0] += 1
+                return orig_close(self_idx, *a, **kw)
+
+            err_results = []
+            with (
+                patch.object(InpxLibraryIndex, "build_index", side_effect=RuntimeError("boom")),
+                patch.object(InpxLibraryIndex, "close", _spy_close_err),
+            ):
+                worker_err = InpxIndexWorker(db_path, inpx_path)
+                worker_err.finished_index.connect(lambda ok, info, canc: err_results.append((ok, info, canc)))
+                worker_err.run()
+
+            self.assertEqual(len(err_results), 1)
+            self.assertFalse(err_results[0][0])
+            self.assertEqual(close_calls_err[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

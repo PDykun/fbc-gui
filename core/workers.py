@@ -271,6 +271,7 @@ class InpxIndexWorker(QThread):
     def run(self):
         from core.inpx_library import InpxLibraryIndex
 
+        index = None
         try:
             index = InpxLibraryIndex(self.db_path)
             info = index.build_index(
@@ -284,6 +285,9 @@ class InpxIndexWorker(QThread):
         except Exception as e:
             logger.error("Ошибка индексации INPX (%s): %s", self.inpx_path, e)
             self.finished_index.emit(False, str(e), False)
+        finally:
+            if index is not None:
+                index.close()
 
 
 class ConversionWorker(QThread):

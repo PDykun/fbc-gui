@@ -3,6 +3,7 @@
 import os
 import re
 import sqlite3
+import tempfile
 import threading
 import weakref
 import zipfile
@@ -407,13 +408,27 @@ class _DbSwapCoordinator:
     @contextmanager
     def exclusive_swap(self, timeout=5.0):
         with self._cond:
-            self._cond.wait_for(lambda: not self._swapping, timeout=timeout)
+            if not self._cond.wait_for(lambda: not self._swapping, timeout=timeout):
+                logger.warning(
+                    "Таймаут (%.1fs) ожидания завершения параллельной подмены БД INPX",
+                    float(timeout),
+                )
+                raise TimeoutError("Timed out waiting for concurrent INPX DB swap")
             self._swapping = True
-            self._cond.wait_for(lambda: self._active_readers == 0, timeout=timeout)
+            if not self._cond.wait_for(lambda: self._active_readers == 0, timeout=timeout):
+                active = self._active_readers
+                self._swapping = False
+                self._cond.notify_all()
+                logger.warning(
+                    "Таймаут (%.1fs) ожидания завершения активных читателей БД INPX (%d); подмена отменена",
+                    float(timeout),
+                    active,
+                )
+                raise TimeoutError(f"Timed out waiting for {active} active INPX DB reader(s)")
             instances = list(self._instances)
         try:
             for inst in instances:
-                inst.close()
+                inst.close(timeout=timeout)
             yield
         finally:
             with self._cond:
@@ -457,10 +472,16 @@ class InpxLibraryIndex:
     def __del__(self):
         self.close()
 
-    def close(self):
+    def close(self, timeout=5.0):
         """Закрывает все кэшированные read-only соединения SQLite после завершения активных чтений (важно для Windows)."""
         with self._ro_cond:
-            self._ro_cond.wait_for(lambda: self._active_readers == 0, timeout=5.0)
+            if not self._ro_cond.wait_for(lambda: self._active_readers == 0, timeout=timeout):
+                logger.warning(
+                    "InpxLibraryIndex.close: активные читатели (%d) не завершились за %.1fs; кэшированные соединения оставлены открытыми",
+                    self._active_readers,
+                    float(timeout),
+                )
+                return False
             conns = [entry[0] for entry in self._ro_conns.values()]
             self._ro_conns.clear()
         for conn in conns:
@@ -469,6 +490,7 @@ class InpxLibraryIndex:
                     conn.close()
                 except sqlite3.Error:
                     pass
+        return True
 
     def _create_readonly_connection(self):
         # check_same_thread=False используется исключительно для безопасного close() из другого потока,
@@ -592,13 +614,10 @@ class InpxLibraryIndex:
 
         abs_inpx = os.path.abspath(inpx_path)
         st = os.stat(abs_inpx)
-        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
-        tmp_db = f"{self.db_path}.tmp.{os.getpid()}"
-        if os.path.exists(tmp_db):
-            try:
-                os.remove(tmp_db)
-            except OSError:
-                pass
+        db_dir = os.path.dirname(self.db_path) or "."
+        os.makedirs(db_dir, exist_ok=True)
+        fd_tmp, tmp_db = tempfile.mkstemp(prefix=".inpx_", suffix=".tmp", dir=db_dir)
+        os.close(fd_tmp)
 
         total_books = 0
         collection_name = ""
