@@ -352,6 +352,7 @@ class ReaderController:
             self._set_reader_busy(False)
             if err is not None:
                 if isinstance(err, MtpCancelledError):
+                    self._reader_loaded_signature = None
                     if hasattr(self, "lbl_reader_status"):
                         self.lbl_reader_status.setText(tr("reader.status_cancelled"))
                     return

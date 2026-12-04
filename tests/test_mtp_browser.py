@@ -876,6 +876,224 @@ class TestMtpBrowser(unittest.TestCase):
             finally:
                 DEVICE_SYNC_EXEC_LOCK.release()
 
+    def test_inspect_mounted_folder_reader_raises_cancelled_and_resets_loaded_signature(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QApplication, QWidget
+
+        from core.reader_monitor import ReaderConnectionInfo, inspect_mounted_folder_reader
+        from ui.controllers.reader_controller import ReaderController
+
+        app = QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as td:
+            sub1 = os.path.join(td, "a_dir")
+            sub2 = os.path.join(td, "b_dir")
+            os.makedirs(sub1, exist_ok=True)
+            os.makedirs(sub2, exist_ok=True)
+            with open(os.path.join(sub1, "Book1.kfx"), "wb") as fh:
+                fh.write(b"1")
+            with open(os.path.join(sub2, "Book2.kfx"), "wb") as fh:
+                fh.write(b"2")
+
+            reader = ReaderConnectionInfo(kind="folder", name="Kindle USB", device_id=td, path=td)
+
+            # 1. Уже установленный cancel_event сразу поднимает MtpCancelledError
+            cancel_pre = threading.Event()
+            cancel_pre.set()
+            with self.assertRaises(MtpCancelledError):
+                inspect_mounted_folder_reader(reader, cancel_event=cancel_pre)
+
+            # 2. Отмена во время os.walk поднимает MtpCancelledError вместо возврата усечённого списка
+            cancel_mid = threading.Event()
+            real_walk = os.walk
+
+            def _cancelling_walk(top, *args, **kwargs):
+                for idx, item in enumerate(real_walk(top, *args, **kwargs)):
+                    if idx == 1:
+                        cancel_mid.set()
+                    yield item
+
+            with patch("core.reader_monitor.os.walk", side_effect=_cancelling_walk):
+                with self.assertRaises(MtpCancelledError):
+                    inspect_mounted_folder_reader(reader, cancel_event=cancel_mid)
+
+            # 3. ReaderController.refresh_reader_books сбрасывает _reader_loaded_signature при отмене
+            class _FakeFolderReaderHost(QWidget, ReaderController):
+                def __init__(self):
+                    super().__init__()
+                    self._closing = False
+                    self.app_settings = {"device_sync_target": "documents/books"}
+                    self._connected_readers = [reader]
+                    self._reader_books = []
+                    self._reader_book_match_keys = set()
+                    self._reader_loaded_signature = (reader.identity_key, reader.path)
+                    self._reader_scan_worker = None
+                    self._reader_scan_cancel = None
+                    self._reader_op_worker = None
+                    self._reader_op_cancel = None
+
+                def on_reader_selection_changed(self):
+                    pass
+
+            host = _FakeFolderReaderHost()
+            try:
+                with patch(
+                    "ui.controllers.reader_controller.inspect_mounted_folder_reader",
+                    side_effect=MtpCancelledError("cancelled"),
+                ):
+                    host.refresh_reader_books(force=True)
+                    worker = host._reader_scan_worker
+                    self.assertIsNotNone(worker)
+                    self.assertTrue(worker.wait(3000))
+                    app.processEvents()
+                self.assertIsNone(host._reader_loaded_signature)
+            finally:
+                host.close()
+                host.deleteLater()
+                app.processEvents()
+
+    def test_macos_usb_watcher_start_stop_race_retains_and_releases_runloop(self):
+        import ctypes
+        from unittest.mock import patch
+
+        import core.reader_monitor as rm
+
+        events = []
+        refcount = {"val": 0}
+        entered_loop = threading.Event()
+        rl_stopped = threading.Event()
+        rl_token = 0x12345678
+
+        class _FakeCF:
+            def __init__(self):
+                self.CFRunLoopGetCurrent = self._get_current
+                self.CFRunLoopAddSource = lambda *_a: None
+                self.CFRunLoopRunInMode = self._run_in_mode
+                self.CFRunLoopStop = self._stop_rl
+                self.CFRetain = self._retain
+                self.CFRelease = self._release
+
+            def _get_current(self):
+                return rl_token
+
+            def _retain(self, ptr):
+                self.assert_valid(ptr)
+                refcount["val"] += 1
+                events.append(("retain", refcount["val"]))
+                return ptr
+
+            def _release(self, ptr):
+                self.assert_valid(ptr)
+                refcount["val"] -= 1
+                events.append(("release", refcount["val"]))
+                if refcount["val"] < 0:
+                    raise AssertionError("Over-released CFRunLoopRef")
+
+            def _stop_rl(self, ptr):
+                self.assert_valid(ptr)
+                if refcount["val"] <= 0:
+                    raise AssertionError("Use-after-free in CFRunLoopStop")
+                events.append(("stop", refcount["val"]))
+                rl_stopped.set()
+
+            def _run_in_mode(self, _mode, _timeout, _ret_after):
+                entered_loop.set()
+                rl_stopped.wait(timeout=0.05)
+                return 0
+
+            @staticmethod
+            def assert_valid(ptr):
+                if ptr != rl_token:
+                    raise AssertionError(f"Unexpected CFRunLoopRef: {ptr!r}")
+
+        class _FakeIOKit:
+            def __init__(self):
+                self.IONotificationPortCreate = lambda _m: 0xABCD
+                self.IONotificationPortGetRunLoopSource = lambda _p: 0xBCDE
+                self.IONotificationPortDestroy = lambda _p: None
+                self.IOServiceMatching = lambda _n: 0xCDEF
+                self.IOIteratorNext = lambda _it: 0
+                self.IOObjectRelease = lambda _o: None
+                self.IOServiceAddMatchingNotification = lambda *_a: 0
+
+        fake_cf = _FakeCF()
+        fake_iokit = _FakeIOKit()
+        # Поддерживаем присвоение .argtypes/.restype на методах-заглушках
+        for obj, names in (
+            (fake_cf, ("CFRunLoopGetCurrent", "CFRunLoopAddSource", "CFRunLoopRunInMode", "CFRunLoopStop", "CFRetain", "CFRelease")),
+            (fake_iokit, ("IONotificationPortCreate", "IONotificationPortGetRunLoopSource", "IONotificationPortDestroy", "IOServiceMatching", "IOIteratorNext", "IOObjectRelease", "IOServiceAddMatchingNotification")),
+        ):
+            for nm in names:
+                fn = getattr(obj, nm)
+
+                class _FnBox:
+                    def __init__(self, f):
+                        self._f = f
+
+                    def __call__(self, *a, **kw):
+                        return self._f(*a, **kw)
+
+                setattr(obj, nm, _FnBox(fn))
+
+        def _fake_cdll(path):
+            return fake_iokit if "IOKit" in path else fake_cf
+
+        with (
+            patch.object(rm.sys, "platform", "darwin"),
+            patch.object(rm.ctypes, "CDLL", side_effect=_fake_cdll),
+            patch.object(ctypes.c_void_p, "in_dll", return_value=ctypes.c_void_p(1)),
+        ):
+            # 1. Штатный цикл start() -> вход в RunLoop -> stop()
+            watcher = rm._MacOsUsbWatcher(lambda: None)
+            self.assertTrue(watcher.start())
+            self.assertTrue(entered_loop.wait(timeout=2.0))
+            watcher.stop()
+            self.assertEqual(refcount["val"], 0)
+            self.assertIsNone(watcher._runloop_ref)
+            self.assertTrue(any(ev[0] == "stop" for ev in events))
+
+            # 2. Быстрая серия start()/stop() (гонка stop() до входа в CFRunLoopRunInMode)
+            for _ in range(5):
+                entered_loop.clear()
+                rl_stopped.clear()
+                self.assertTrue(watcher.start())
+                watcher.stop()
+                self.assertEqual(refcount["val"], 0)
+                self.assertIsNone(watcher._runloop_ref)
+
+    def test_reader_device_monitor_stop_cancels_and_joins_passive_scan_thread(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+
+        import core.reader_monitor as rm
+
+        _app = QApplication.instance() or QApplication([])
+        scan_started = threading.Event()
+        received_cancel_events = []
+
+        def _cancellable_detector(cancel_event=None):
+            received_cancel_events.append(cancel_event)
+            scan_started.set()
+            if cancel_event is not None:
+                cancel_event.wait(timeout=2.0)
+            return []
+
+        monitor = rm.ReaderDeviceMonitor(detector=_cancellable_detector)
+        monitor._start_background_scan()
+        self.assertTrue(scan_started.wait(timeout=2.0))
+        scan_th = monitor._scan_thread
+        self.assertIsNotNone(scan_th)
+        self.assertTrue(scan_th.is_alive())
+        self.assertEqual(len(received_cancel_events), 1)
+        self.assertIsNotNone(received_cancel_events[0])
+
+        monitor.stop()
+        self.assertTrue(received_cancel_events[0].is_set())
+        self.assertFalse(scan_th.is_alive())
+        self.assertIsNone(monitor._scan_thread)
+
 
 if __name__ == "__main__":
     unittest.main()

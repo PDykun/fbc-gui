@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ctypes
+import inspect
 import os
 import re
 import shutil
@@ -26,6 +27,7 @@ from core.mtp import (
     MTP_SIDECAR_DIR_EXTENSIONS,
     MTP_SIDECAR_FILE_EXTENSIONS,
     MtpBookItem,
+    MtpCancelledError,
     MtpDeviceBusyError,
     MtpDeviceInfo,
     MtpEntry,
@@ -130,8 +132,13 @@ def _detect_macos_usb_readers_via_ioreg() -> list[ReaderConnectionInfo]:
     return found
 
 
-def detect_connected_readers_passive(platform_name: str | None = None) -> list[ReaderConnectionInfo]:
+def detect_connected_readers_passive(
+    platform_name: str | None = None,
+    cancel_event: threading.Event | None = None,
+) -> list[ReaderConnectionInfo]:
     """Пассивно определяет подключённые физические ридеры (USB-тома и MTP) без захвата MTP-сессии."""
+    if cancel_event is not None and cancel_event.is_set():
+        return []
     plat = (platform_name or sys.platform).lower()
     results: list[ReaderConnectionInfo] = []
 
@@ -153,6 +160,9 @@ def detect_connected_readers_passive(platform_name: str | None = None) -> list[R
                     path=path,
                 )
             )
+
+    if cancel_event is not None and cancel_event.is_set():
+        return []
 
     # 2. MTP-ридеры (без открытия сессии)
     if plat == "darwin":
@@ -228,9 +238,12 @@ def inspect_mounted_folder_reader(
     )
     all_entries: list[MtpEntry] = []
 
+    if cancel_event is not None and cancel_event.is_set():
+        raise MtpCancelledError("Операция сканирования отменена.")
+
     for cur_root, dirs, files in os.walk(root_dir):
         if cancel_event is not None and cancel_event.is_set():
-            break
+            raise MtpCancelledError("Операция сканирования отменена.")
         rel_dir = os.path.relpath(cur_root, root_dir)
         rel_prefix = "" if rel_dir == "." else rel_dir.replace("\\", "/")
 
@@ -348,6 +361,7 @@ class _MacOsUsbWatcher:
     def __init__(self, on_usb_change: Callable[[], None]):
         self._on_usb_change = on_usb_change
         self._thread: threading.Thread | None = None
+        self._runloop_lock = threading.Lock()
         self._runloop_ref = None
         self._stop_event = threading.Event()
         self._cf = None
@@ -365,15 +379,29 @@ class _MacOsUsbWatcher:
 
     def stop(self) -> None:
         self._stop_event.set()
-        if self._cf is not None and self._runloop_ref is not None:
+        cf = None
+        rl = None
+        with self._runloop_lock:
+            if self._cf is not None and self._runloop_ref is not None:
+                cf = self._cf
+                rl = self._runloop_ref
+                try:
+                    cf.CFRetain(rl)
+                except Exception:
+                    rl = None
+        if cf is not None and rl is not None:
             try:
-                self._cf.CFRunLoopStop(self._runloop_ref)
+                cf.CFRunLoopStop(rl)
             except Exception:
                 pass
+            finally:
+                try:
+                    cf.CFRelease(rl)
+                except Exception:
+                    pass
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=1.5)
         self._thread = None
-        self._runloop_ref = None
 
     def _run(self) -> None:
         try:
@@ -383,12 +411,14 @@ class _MacOsUsbWatcher:
             logger.debug("IOKit/CoreFoundation недоступны для USB-мониторинга: %s", e)
             return
 
-        self._cf = cf
         cf.CFRunLoopGetCurrent.restype = ctypes.c_void_p
         cf.CFRunLoopAddSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
         cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
         cf.CFRunLoopRunInMode.restype = ctypes.c_int32
         cf.CFRunLoopStop.argtypes = [ctypes.c_void_p]
+        cf.CFRetain.argtypes = [ctypes.c_void_p]
+        cf.CFRetain.restype = ctypes.c_void_p
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
 
         iokit.IONotificationPortCreate.argtypes = [ctypes.c_uint32]
         iokit.IONotificationPortCreate.restype = ctypes.c_void_p
@@ -413,51 +443,57 @@ class _MacOsUsbWatcher:
         iokit.IOServiceAddMatchingNotification.restype = ctypes.c_int
 
         runloop = cf.CFRunLoopGetCurrent()
-        self._runloop_ref = runloop
-        notify_port = iokit.IONotificationPortCreate(0)
-        if not notify_port:
-            return
+        with self._runloop_lock:
+            if self._stop_event.is_set() or not runloop:
+                return
+            cf.CFRetain(runloop)
+            self._cf = cf
+            self._runloop_ref = runloop
 
-        source = iokit.IONotificationPortGetRunLoopSource(notify_port)
-        mode_sym = ctypes.c_void_p.in_dll(cf, "kCFRunLoopDefaultMode")
-        cf.CFRunLoopAddSource(runloop, source, mode_sym)
-
+        notify_port = None
         iterators: list[int] = []
-
-        def _drain(iterator_val: int) -> int:
-            cnt = 0
-            while True:
-                obj = iokit.IOIteratorNext(iterator_val)
-                if not obj:
-                    break
-                cnt += 1
-                iokit.IOObjectRelease(obj)
-            return cnt
-
-        def _on_event(_refcon, iterator_val):
-            _drain(iterator_val)
-            if not self._stop_event.is_set():
-                try:
-                    self._on_usb_change()
-                except Exception:
-                    pass
-
-        c_cb = cb_type(_on_event)
-        self._cb_refs = [c_cb]
-
-        for notif_type in (b"IOServiceFirstMatch", b"IOServiceTerminate"):
-            matching = iokit.IOServiceMatching(b"IOUSBHostDevice")
-            if not matching:
-                continue
-            it_out = ctypes.c_uint32(0)
-            kr = iokit.IOServiceAddMatchingNotification(
-                notify_port, notif_type, matching, c_cb, None, ctypes.byref(it_out)
-            )
-            if kr == 0 and it_out.value:
-                _drain(it_out.value)
-                iterators.append(it_out.value)
-
         try:
+            notify_port = iokit.IONotificationPortCreate(0)
+            if not notify_port:
+                return
+
+            source = iokit.IONotificationPortGetRunLoopSource(notify_port)
+            mode_sym = ctypes.c_void_p.in_dll(cf, "kCFRunLoopDefaultMode")
+            cf.CFRunLoopAddSource(runloop, source, mode_sym)
+
+            def _drain(iterator_val: int) -> int:
+                cnt = 0
+                while True:
+                    obj = iokit.IOIteratorNext(iterator_val)
+                    if not obj:
+                        break
+                    cnt += 1
+                    iokit.IOObjectRelease(obj)
+                return cnt
+
+            def _on_event(_refcon, iterator_val):
+                _drain(iterator_val)
+                if not self._stop_event.is_set():
+                    try:
+                        self._on_usb_change()
+                    except Exception:
+                        pass
+
+            c_cb = cb_type(_on_event)
+            self._cb_refs = [c_cb]
+
+            for notif_type in (b"IOServiceFirstMatch", b"IOServiceTerminate"):
+                matching = iokit.IOServiceMatching(b"IOUSBHostDevice")
+                if not matching:
+                    continue
+                it_out = ctypes.c_uint32(0)
+                kr = iokit.IOServiceAddMatchingNotification(
+                    notify_port, notif_type, matching, c_cb, None, ctypes.byref(it_out)
+                )
+                if kr == 0 and it_out.value:
+                    _drain(it_out.value)
+                    iterators.append(it_out.value)
+
             # Используем CFRunLoopRunInMode с коротким таймаутом (0% CPU в простое), чтобы исключить гонку CFRunLoopStop до входа в цикл
             while not self._stop_event.is_set():
                 cf.CFRunLoopRunInMode(mode_sym, 0.5, False)
@@ -467,10 +503,19 @@ class _MacOsUsbWatcher:
                     iokit.IOObjectRelease(it_v)
                 except Exception:
                     pass
-            try:
-                iokit.IONotificationPortDestroy(notify_port)
-            except Exception:
-                pass
+            if notify_port:
+                try:
+                    iokit.IONotificationPortDestroy(notify_port)
+                except Exception:
+                    pass
+            with self._runloop_lock:
+                rl_to_release = self._runloop_ref
+                self._runloop_ref = None
+            if rl_to_release is not None:
+                try:
+                    cf.CFRelease(rl_to_release)
+                except Exception:
+                    pass
 
 
 # =============================================================================
@@ -495,6 +540,8 @@ class ReaderDeviceMonitor(QObject):
         self._scan_in_progress = False
         self._rescan_requested = False
         self._stopped = False
+        self._scan_thread: threading.Thread | None = None
+        self._scan_cancel_event = threading.Event()
         self._mac_usb_watcher: _MacOsUsbWatcher | None = None
         self._vol_watcher: QFileSystemWatcher | None = None
         self._win_poll_timer: QTimer | None = None
@@ -513,6 +560,7 @@ class ReaderDeviceMonitor(QObject):
 
     def start(self, initial_scan: bool = True) -> None:
         self._stopped = False
+        self._scan_cancel_event.clear()
         if sys.platform == "darwin":
             if os.path.isdir("/Volumes") and self._vol_watcher is None:
                 self._vol_watcher = QFileSystemWatcher(["/Volumes"], self)
@@ -532,6 +580,7 @@ class ReaderDeviceMonitor(QObject):
 
     def stop(self) -> None:
         self._stopped = True
+        self._scan_cancel_event.set()
         if self._debounce_timer.isActive():
             self._debounce_timer.stop()
         if self._win_poll_timer is not None and self._win_poll_timer.isActive():
@@ -545,6 +594,10 @@ class ReaderDeviceMonitor(QObject):
             except RuntimeError:
                 pass
             self._vol_watcher = None
+        scan_th = self._scan_thread
+        if scan_th is not None and scan_th.is_alive() and scan_th is not threading.current_thread():
+            scan_th.join(timeout=1.5)
+        self._scan_thread = None
 
     def _on_external_usb_event(self) -> None:
         if not self._stopped:
@@ -559,6 +612,17 @@ class ReaderDeviceMonitor(QObject):
         if not self._stopped:
             self._start_background_scan()
 
+    def _invoke_detector(self, cancel_ev: threading.Event):
+        try:
+            params = inspect.signature(self._detector).parameters
+            if "cancel_event" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
+                return self._detector(cancel_event=cancel_ev)
+        except (TypeError, ValueError):
+            pass
+        return self._detector()
+
     def _start_background_scan(self) -> None:
         if self._stopped:
             return
@@ -567,24 +631,30 @@ class ReaderDeviceMonitor(QObject):
             return
         self._scan_in_progress = True
         self._rescan_requested = False
+        cancel_ev = self._scan_cancel_event
+        cancel_ev.clear()
 
         def _worker():
+            if self._stopped or cancel_ev.is_set():
+                return
             try:
-                found = list(self._detector() or [])
+                found = list(self._invoke_detector(cancel_ev) or [])
             except MtpDeviceBusyError as e:
                 logger.debug("Пассивное сканирование ридеров отложено: MTP занят (%s)", e)
                 found = None
             except Exception as e:
                 logger.debug("Ошибка фонового сканирования ридеров: %s", e)
                 found = []
-            if not self._stopped:
+            if not self._stopped and not cancel_ev.is_set():
                 try:
                     self._scan_completed.emit(found)
                 except RuntimeError:
                     # Qt-объект ReaderDeviceMonitor уже уничтожен при выходе из приложения
                     pass
 
-        threading.Thread(target=_worker, name="ReaderPassiveScan", daemon=True).start()
+        th = threading.Thread(target=_worker, name="ReaderPassiveScan", daemon=True)
+        self._scan_thread = th
+        th.start()
 
     def _on_scan_completed(self, found: list | None) -> None:
         self._scan_in_progress = False
