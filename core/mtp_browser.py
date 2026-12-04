@@ -8,6 +8,8 @@
 """
 
 from core.mtp import (  # noqa: F401
+    _CYR_TRANSLIT_ALT,
+    _CYR_TRANSLIT_PRIMARY,
     _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE,
     _PROPVARIANT,
     MTP_DEFAULT_BOOK_EXTENSIONS,
@@ -42,6 +44,8 @@ from core.mtp import (  # noqa: F401
     is_mtp_backend_available,
     list_mtp_devices,
     logger,
+    matches_reader_keys,
     normalize_book_match_key,
     normalize_mtp_path,
+    transliterate_cyrillic_variants,
 )

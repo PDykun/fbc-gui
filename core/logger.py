@@ -308,6 +308,36 @@ def _enable_faulthandler():
         get_logger("app").debug("Не удалось включить faulthandler: %s", e)
 
 
+def read_masked_crash_log(crash_log_path=None):
+    """Читает fbc_gui_crash.log и маскирует пути домашнего каталога для безопасного экспорта диагностики."""
+    path = crash_log_path or get_crash_log_file_path()
+    if not path or not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return _mask_home_paths(fh.read())
+    except OSError:
+        return ""
+
+
+def mask_crash_log_file(crash_log_path=None):
+    """Перезаписывает fbc_gui_crash.log с маскированием путей домашнего каталога, если файл непуст."""
+    path = crash_log_path or get_crash_log_file_path()
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+        masked = _mask_home_paths(raw)
+        if masked != raw:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(masked)
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def _disable_faulthandler():
     global _FAULTHANDLER_FILE
     try:
@@ -323,6 +353,7 @@ def _disable_faulthandler():
             fh.close()
         except Exception:
             pass
+    mask_crash_log_file()
 
 
 def shutdown_debug_logging():

@@ -239,6 +239,7 @@ def build_fbc_output_name_template(tokens, for_metadata_title=False):
     lines.extend([
         '{{- $out = regexReplaceAll " {2,}" (trim $out) " " -}}',
         '{{- if not $out -}}{{- $out = $title -}}{{- end -}}',
+        '{{- if not $out -}}{{- $out = "book" -}}{{- end -}}',
     ])
     if not for_metadata_title:
         lines.extend([

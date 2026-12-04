@@ -1571,6 +1571,26 @@ class TestFb2Processor(unittest.TestCase):
             os.utime(src_fb2, (now + 60, now + 60))
             self.assertFalse(should_skip_existing_conversion(data, out_dir, target_name, transliterate=True))
 
+    def test_mtp_browser_facade_reexports_and_go_template_empty_title_fallback(self):
+        from core.fb2.templates import build_fbc_output_name_template, render_filename_from_tokens
+        from core.mtp_browser import (
+            _CYR_TRANSLIT_ALT,
+            _CYR_TRANSLIT_PRIMARY,
+            matches_reader_keys,
+            transliterate_cyrillic_variants,
+        )
+
+        self.assertIsInstance(_CYR_TRANSLIT_PRIMARY, dict)
+        self.assertIsInstance(_CYR_TRANSLIT_ALT, dict)
+        self.assertTrue(callable(matches_reader_keys))
+        self.assertTrue(callable(transliterate_cyrillic_variants))
+        self.assertTrue(matches_reader_keys("война", {"voina"}, transliterate=True))
+
+        tpl = build_fbc_output_name_template([{"type": "tag", "id": "title"}])
+        self.assertIn('{{- if not $out -}}{{- $out = $title -}}{{- end -}}', tpl)
+        self.assertIn('{{- if not $out -}}{{- $out = "book" -}}{{- end -}}', tpl)
+        self.assertEqual(render_filename_from_tokens([{"type": "tag", "id": "title"}], {"title": ""}), "book")
+
 
 if __name__ == "__main__":
     unittest.main()

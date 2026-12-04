@@ -158,6 +158,26 @@ class TestDebugLogging(unittest.TestCase):
         self.assertNotIn(home, rendered)
         self.assertIn("~/private_books/secret.fb2".replace("/", os.sep), rendered)
 
+    def test_crash_log_masking_for_diagnostic_export(self):
+        home = os.path.expanduser("~")
+        if not home or len(home) <= 3:
+            self.skipTest("Home path too short to mask")
+        with tempfile.TemporaryDirectory() as tmp:
+            crash_path = os.path.join(tmp, "fbc_gui_crash.log")
+            raw_content = f"Fatal error in {os.path.join(home, 'Books', 'test.fb2')}\n"
+            with open(crash_path, "w", encoding="utf-8") as fh:
+                fh.write(raw_content)
+
+            exported = log_mod.read_masked_crash_log(crash_path)
+            self.assertNotIn(home, exported)
+            self.assertIn("~", exported)
+
+            self.assertTrue(log_mod.mask_crash_log_file(crash_path))
+            with open(crash_path, encoding="utf-8") as fh:
+                on_disk = fh.read()
+            self.assertNotIn(home, on_disk)
+            self.assertIn("~", on_disk)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -287,7 +287,11 @@ def _run_cancellable_process(cmd, cwd, cancel_event=None, on_output_line=None, t
 
 
 def _save_debug_report_if_present(tmp_work_dir, dest_dir, data):
-    """Сохраняет сформированный fbc-report.zip рядом с итоговым файлом при запуске с --debug."""
+    """Сохраняет сформированный fbc-report.zip рядом с итоговым файлом при запуске с --debug.
+
+    Примечание о приватности: архив fbc-report.zip формируется внешним бинарником fb2cng
+    и может содержать немаскированные локальные пути и исходные файлы книги.
+    """
     report_src = os.path.join(tmp_work_dir, "fbc-report.zip")
     if not os.path.isfile(report_src):
         return None
@@ -301,7 +305,10 @@ def _save_debug_report_if_present(tmp_work_dir, dest_dir, data):
             if os.path.exists(report_dst):
                 os.remove(report_dst)
             shutil.move(report_src, report_dst)
-        logger.info("Сохранён отладочный отчёт fbc: %s", report_dst)
+        logger.warning(
+            "Сохранён отладочный отчёт fbc: %s (архив может содержать немаскированные локальные пути)",
+            report_dst,
+        )
         return report_dst
     except Exception as e:
         logger.warning("Не удалось сохранить fbc-report.zip: %s", e)

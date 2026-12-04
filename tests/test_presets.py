@@ -414,6 +414,22 @@ class TestPresets(unittest.TestCase):
         # Легитимный локальный @font-face сохранён
         self.assertIn('url("fonts/PT-Astra-Serif_Regular.ttf")', cleaned)
 
+    def test_sanitize_preset_css_allows_only_safe_fonts_urls(self):
+        from core.presets import sanitize_preset_css
+
+        css = (
+            '@font-face { src: url("fonts/safe_Font-1.ttf"); }\n'
+            'a { background: url("../secret.png"); }\n'
+            'b { background: url("/etc/passwd"); }\n'
+            'c { background: url("fonts/../escape.ttf"); }\n'
+            'd { background: url("fonts\\\\backslash.ttf"); }\n'
+            'e { background: url("data:image/svg+xml,<svg/>"); }\n'
+        )
+        cleaned = sanitize_preset_css(css)
+        self.assertIn('url("fonts/safe_Font-1.ttf")', cleaned)
+        for blocked in ("../", "/etc/passwd", "escape.ttf", "backslash.ttf", "data:image"):
+            self.assertNotIn(blocked, cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()

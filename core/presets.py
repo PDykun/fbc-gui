@@ -17,14 +17,28 @@ MAX_PRESET_FILE_BYTES = 2 * 1024 * 1024  # 2 MB
 _DANGEROUS_CSS_IMPORT_RE = re.compile(r"@import\b[^;{}]*(?:;|$)", re.IGNORECASE)
 _DANGEROUS_CSS_EXPR_RE = re.compile(r"expression\s*\([^)]*\)", re.IGNORECASE)
 _DANGEROUS_CSS_BEHAVIOR_RE = re.compile(r"(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)", re.IGNORECASE)
-_DANGEROUS_CSS_REMOTE_URL_RE = re.compile(
-    r"url\s*\(\s*['\"]?\s*(?:https?:|file:|//|javascript:|vbscript:)[^)]*\)",
-    re.IGNORECASE,
-)
+_CSS_URL_CALL_RE = re.compile(r"(?<![a-zA-Z0-9_-])url\s*\(([^)]*)\)", re.IGNORECASE)
+_SAFE_PRESET_FONT_URL_RE = re.compile(r"^fonts/([A-Za-z0-9._ -]+)$")
 _DANGEROUS_CSS_IMAGE_SET_START_RE = re.compile(
     r"(?<![a-zA-Z0-9_-])(?:-webkit-)?image-set\s*\(",
     re.IGNORECASE,
 )
+
+
+def _sanitize_css_url_match(match):
+    """Разрешает только локальные шрифты вида url("fonts/<safe_basename>") без .., / и \\."""
+    inner = (match.group(1) or "").strip()
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("'", '"'):
+        inner = inner[1:-1].strip()
+    if not inner or "\\" in inner or ".." in inner or inner.startswith("/"):
+        return "none"
+    m = _SAFE_PRESET_FONT_URL_RE.fullmatch(inner)
+    if not m:
+        return "none"
+    basename = m.group(1)
+    if basename.startswith(".") or ".." in basename:
+        return "none"
+    return f'url("fonts/{basename}")'
 
 
 def _strip_css_function_calls(css_text, start_re, replacement="none"):
@@ -59,7 +73,7 @@ def _strip_css_function_calls(css_text, start_re, replacement="none"):
 
 
 def sanitize_preset_css(css_text):
-    """Удаляет потенциально опасные директивы (@import, expression, image-set, remote/script url) из CSS пресета."""
+    """Удаляет потенциально опасные директивы (@import, expression, image-set, небезопасные url) из CSS пресета."""
     raw = str(css_text or "")
     if not raw:
         return ""
@@ -68,7 +82,7 @@ def sanitize_preset_css(css_text):
     cleaned = _DANGEROUS_CSS_EXPR_RE.sub("", cleaned)
     cleaned = _DANGEROUS_CSS_BEHAVIOR_RE.sub("", cleaned)
     cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_IMAGE_SET_START_RE, "none")
-    cleaned = _DANGEROUS_CSS_REMOTE_URL_RE.sub("none", cleaned)
+    cleaned = _CSS_URL_CALL_RE.sub(_sanitize_css_url_match, cleaned)
     return cleaned
 
 
