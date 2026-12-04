@@ -448,6 +448,7 @@
     "opt_profile_remarkable": "reMarkable Paper Pro (2024)",
     "opt_profile_pdf": "PDF A5",
     "lbl_screen_size": "Screen / page dimensions",
+    "lbl_screen_px_dpi": "px   DPI:",
     "desc_screen_size": "Resolution (width × height in px) and DPI — used for covers, image scaling, and PDF page size",
     "lbl_footnotes_mode": "Footnotes mode",
     "desc_footnotes_mode": "Linked sections, popup footnotes (Kindle / Kobo / EPUB3), or renumbered popups (best for PDF)",

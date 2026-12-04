@@ -766,7 +766,6 @@ class TestMtpBrowser(unittest.TestCase):
                 self.app_settings = {
                     "device_sync_mode": "mtp",
                     "device_sync_target": "documents/books",
-                    "device_sync_ignore_removals": "true",
                     "save_mode": "custom",
                     "custom_output_dir": tmp_dir,
                 }
@@ -825,7 +824,6 @@ class TestMtpBrowser(unittest.TestCase):
                     mode="folder",
                     source_dir=src_dir,
                     target_dir=dst_dir,
-                    user_data_dir=src_dir,
                     dry_run=False,
                     explicit_files=[book_fp],
                 )
@@ -841,7 +839,6 @@ class TestMtpBrowser(unittest.TestCase):
                     mode="folder",
                     source_dir=src_dir,
                     target_dir=dst_dir,
-                    user_data_dir=src_dir,
                     dry_run=False,
                     explicit_files=[book_fp],
                 )

@@ -455,10 +455,6 @@ class SettingsController:
         self.app_settings["device_sync_target"] = str(val or "").strip()
         self._schedule_settings_save(update_fbc_config=False)
 
-    def on_device_sync_ignore_removals_changed(self, val):
-        self.app_settings["device_sync_ignore_removals"] = "true" if str(val).lower() == "true" else "false"
-        self.save_app_settings()
-
     def on_device_sync_delete_after_changed(self, val):
         self.app_settings["device_sync_delete_after_send"] = "true" if str(val).lower() == "true" else "false"
         self.save_app_settings()
@@ -679,7 +675,6 @@ class SettingsController:
                 self._show_sync_permission_dialog(target_dir, dry_run=False)
                 return
 
-        ignore_del = str(self.app_settings.get("device_sync_ignore_removals", "true")).lower() == "true"
         delete_after = self._is_delete_after_send_enabled()
         selected_device_id = (
             self._get_selected_mtp_device_id()
@@ -730,7 +725,6 @@ class SettingsController:
                     device_sync_params={
                         "mode": mode,
                         "target_dir": target_dir,
-                        "ignore_device_removals": ignore_del,
                         "delete_after_send": delete_after,
                         "dry_run": False,
                         "existing_files": existing_files,
@@ -757,7 +751,6 @@ class SettingsController:
                     device_sync_params={
                         "mode": mode,
                         "target_dir": target_dir,
-                        "ignore_device_removals": ignore_del,
                         "delete_after_send": delete_after,
                         "dry_run": False,
                         "existing_files": existing_files,
@@ -826,7 +819,6 @@ class SettingsController:
                 return
         if device_id is None and mode == "mtp" and hasattr(self, "_get_selected_mtp_device_id"):
             device_id = self._get_selected_mtp_device_id()
-        ignore_del = str(self.app_settings.get("device_sync_ignore_removals", "true")).lower() == "true"
         self._set_sync_buttons_enabled(False)
         self._device_sync_dlg = None
         self._device_sync_cancelled = False
@@ -843,9 +835,7 @@ class SettingsController:
             mode=mode,
             source_dir=source_dir,
             target_dir=target_dir,
-            user_data_dir=self.base_dir,
             dry_run=dry_run,
-            ignore_device_removals=ignore_del,
             explicit_files=explicit_files,
             device_id=device_id,
             parent=self,

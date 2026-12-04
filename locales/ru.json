@@ -448,6 +448,7 @@
     "opt_profile_remarkable": "reMarkable Paper Pro (2024)",
     "opt_profile_pdf": "PDF A5",
     "lbl_screen_size": "Параметры экрана / страницы",
+    "lbl_screen_px_dpi": "пкс   DPI:",
     "desc_screen_size": "Разрешение (ширина × высота в px) и DPI — используется для обложек, масштабирования и страниц PDF",
     "lbl_footnotes_mode": "Режим сносок",
     "desc_footnotes_mode": "Обычные ссылки, всплывающие сноски (Kindle / Kobo / EPUB3) или с перенумерацией (рекомендуется для PDF)",

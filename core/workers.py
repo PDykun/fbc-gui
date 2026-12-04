@@ -744,7 +744,6 @@ class DeviceSyncWorker(QThread):
     """Фоновый поток доставки книг на ридер через встроенный MTP-бэкенд или смонтированную USB-папку."""
 
     status_changed = pyqtSignal(str)
-    download_progress = pyqtSignal(object, object, str)
     sync_progress = pyqtSignal(int, str)
     finished_sync = pyqtSignal(bool, str, bool)
 
@@ -753,9 +752,7 @@ class DeviceSyncWorker(QThread):
         mode,
         source_dir,
         target_dir,
-        user_data_dir,
         dry_run=False,
-        ignore_device_removals=True,
         explicit_files=None,
         device_id=None,
         parent=None,
@@ -764,9 +761,7 @@ class DeviceSyncWorker(QThread):
         self.mode = str(mode or "mtp").strip().lower()
         self.source_dir = source_dir
         self.target_dir = target_dir
-        self.user_data_dir = user_data_dir
         self.dry_run = bool(dry_run)
-        self.ignore_device_removals = bool(ignore_device_removals)
         self.explicit_files = list(explicit_files or [])
         self.device_id = device_id
         self.sent_count = 0

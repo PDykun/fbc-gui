@@ -148,7 +148,6 @@ class TestDeviceSync(unittest.TestCase):
                 mode="folder",
                 source_dir=src,
                 target_dir=dst,
-                user_data_dir=td,
                 dry_run=False,
             )
             results = []
@@ -168,7 +167,6 @@ class TestDeviceSync(unittest.TestCase):
                 mode="mtp",
                 source_dir=kfx_src,
                 target_dir="documents/books",
-                user_data_dir=td,
                 dry_run=True,
             )
             mtp_res = []
@@ -191,7 +189,6 @@ class TestDeviceSync(unittest.TestCase):
                 mode="mtp",
                 source_dir=only_fb2,
                 target_dir="documents/books",
-                user_data_dir=td,
                 dry_run=True,
             )
             empty_res = []
@@ -208,7 +205,6 @@ class TestDeviceSync(unittest.TestCase):
                 mode="usb",
                 source_dir=kfx_src,
                 target_dir="documents/books",
-                user_data_dir=td,
                 dry_run=False,
             )
             usb_res = []

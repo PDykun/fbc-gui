@@ -163,10 +163,12 @@ jobs:
 
       - name: Install dependencies
         shell: pwsh
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           python -m pip install --upgrade pip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ("${{ matrix.arch }}" -eq "arm64") {
+          if ($env:TARGET_ARCH -eq "arm64") {
             pip install -r requirements.txt
             if ($LASTEXITCODE -ne 0) {
               Write-Host "Pinned wheel unavailable on win_arm64, installing compatible version ranges..."
@@ -250,6 +252,8 @@ jobs:
 
       - name: Build Windows Setup EXE with Inno Setup (${{ matrix.arch }})
         shell: pwsh
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           $ErrorActionPreference = "Stop"
           if (-not (Test-Path "installer.iss")) {
@@ -358,7 +362,7 @@ jobs:
           if (-not $iscc) {
             throw "ISCC.exe (Inno Setup 6) not found"
           }
-          & $iscc "/DMyAppVersion=${env:APP_VER}" "/DMyAppBuild=${env:APP_BUILD}" "/DMyAppArch=${{ matrix.arch }}" "installer.iss"
+          & $iscc "/DMyAppVersion=${env:APP_VER}" "/DMyAppBuild=${env:APP_BUILD}" "/DMyAppArch=${env:TARGET_ARCH}" "installer.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem installer\*.exe
 

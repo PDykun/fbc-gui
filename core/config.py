@@ -299,7 +299,6 @@ def get_default_app_settings():
         "email_to": "",
         "device_sync_mode": "mtp",
         "device_sync_target": "documents/books",
-        "device_sync_ignore_removals": "true",
         "device_sync_delete_after_send": "false",
         "reader_highlight_existing": "true",
         "metadata_providers": list(DEFAULT_ENABLED_PROVIDERS),

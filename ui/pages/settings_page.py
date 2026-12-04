@@ -155,7 +155,7 @@ def _build_format_section(win, s_layout):
     win.screen_h_edit.textEdited.connect(lambda v: win.on_screen_param_changed("screen_height", v))
     scr_layout.addWidget(win.screen_h_edit)
 
-    scr_layout.addWidget(QLabel("px   DPI:"))
+    scr_layout.addWidget(QLabel(tr("settings.lbl_screen_px_dpi")))
 
     win.screen_dpi_edit = QLineEdit(str(win.app_settings.get("screen_dpi", "300")))
     win.screen_dpi_edit.setFixedWidth(56)
