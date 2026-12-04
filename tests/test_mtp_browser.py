@@ -1095,5 +1095,166 @@ class TestMtpBrowser(unittest.TestCase):
         self.assertIsNone(monitor._scan_thread)
 
 
+    def test_libmtp_disambiguates_same_vid_pid_by_serial(self):
+        from core.mtp.macos_libmtp import _LibMtpBackend, _LibMtpRawDevice
+
+        arr = (_LibMtpRawDevice * 2)()
+        for idx, devnum in enumerate((4, 9)):
+            arr[idx].device_entry.vendor_id = 0x1949
+            arr[idx].device_entry.product_id = 0x9981
+            arr[idx].bus_location = 1
+            arr[idx].devnum = devnum
+
+        serials = {0: "G001AAAA", 1: "G002BBBB"}
+        idx_match = _LibMtpBackend._match_raw_device_index(
+            arr, 2, "usb:1949:9981:G002BBBB", serial_probe=lambda i: serials[i]
+        )
+        self.assertEqual(idx_match, 1)
+
+        idx_miss = _LibMtpBackend._match_raw_device_index(
+            arr, 2, "usb:1949:9981:UNKNOWN", serial_probe=lambda i: serials[i]
+        )
+        self.assertIsNone(idx_miss)
+
+    def test_libmtp_clear_force_reset_respects_version_and_env_opt_out(self):
+        import ctypes
+        from unittest.mock import patch
+
+        from core.mtp.macos_libmtp import (
+            _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE,
+            _LibMtpBackend,
+            _LibMtpDevice,
+            _LibMtpRawDevice,
+        )
+
+        if ctypes.sizeof(ctypes.c_void_p) != 8:
+            self.skipTest("64-bit pointer ABI required")
+
+        buf = ctypes.create_string_buffer(0x120)
+        raw = _LibMtpRawDevice.from_buffer(buf, 0x58)
+        raw.device_entry.vendor_id = 0x1949
+        raw.device_entry.product_id = 0x9981
+        raw.device_entry.device_flags = _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE
+        raw.bus_location = 1
+        raw.devnum = 3
+        dev = _LibMtpDevice()
+        dev.usbinfo = ctypes.addressof(buf)
+        dev_ptr = ctypes.pointer(dev)
+
+        # Opt-out через переменную окружения
+        with patch.dict(os.environ, {"FBC_DISABLE_LIBMTP_RESET_PATCH": "1"}):
+            self.assertFalse(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1949, 0x9981, 1, 3))
+        self.assertNotEqual(raw.device_entry.device_flags & _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE, 0)
+
+        # Версия вне диапазона 1.1.x
+        self.assertFalse(
+            _LibMtpBackend._clear_force_reset_on_close(
+                dev_ptr, 0x1949, 0x9981, 1, 3, libmtp_version=(1, 2, 0)
+            )
+        )
+        self.assertNotEqual(raw.device_entry.device_flags & _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE, 0)
+
+        # Поддерживаемая версия 1.1.22 -> флаг снимается
+        self.assertTrue(
+            _LibMtpBackend._clear_force_reset_on_close(
+                dev_ptr, 0x1949, 0x9981, 1, 3, libmtp_version=(1, 1, 22)
+            )
+        )
+        self.assertEqual(raw.device_entry.device_flags & _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE, 0)
+
+    def test_libmtp_iter_children_frees_remaining_file_t_tail_on_exception(self):
+        import ctypes
+        from unittest.mock import patch
+
+        from core.mtp.macos_libmtp import _LibMtpBackend, _LibMtpFile
+
+        n3 = _LibMtpFile(item_id=3, parent_id=0, storage_id=1, filename=b"c.kfx", filesize=30, filetype=44)
+        n2 = _LibMtpFile(
+            item_id=2, parent_id=0, storage_id=1, filename=b"b.kfx", filesize=20, filetype=44, next=ctypes.pointer(n3)
+        )
+        n1 = _LibMtpFile(
+            item_id=1, parent_id=0, storage_id=1, filename=b"a.kfx", filesize=10, filetype=44, next=ctypes.pointer(n2)
+        )
+
+        destroyed_ids = []
+
+        class _FakeLib:
+            def LIBMTP_Clear_Errorstack(self, _dev):
+                pass
+
+            def LIBMTP_Get_Files_And_Folders(self, _dev, _st, _par):
+                return ctypes.pointer(n1)
+
+            def LIBMTP_destroy_file_t(self, ptr):
+                destroyed_ids.append(int(ptr.contents.item_id))
+
+        be = _LibMtpBackend()
+        be._lib = _FakeLib()
+        be._dev_ptr = object()
+        be._has_get_children = False
+
+        call_count = [0]
+        orig_convert = _LibMtpBackend._file_struct_to_entry
+
+        def _boom_on_second(f):
+            call_count[0] += 1
+            if call_count[0] == 2:
+                raise RuntimeError("decode boom")
+            return orig_convert(f)
+
+        with patch.object(_LibMtpBackend, "_file_struct_to_entry", side_effect=_boom_on_second):
+            with self.assertRaises(RuntimeError):
+                be.iter_children("1", None)
+
+        # Все 3 узла списка (включая непрочитанный хвост n3) должны быть освобождены
+        self.assertEqual(destroyed_ids, [1, 2, 3])
+
+    def test_mtp_session_non_atomic_overwrite_logs_warning_and_error_on_upload_failure(self):
+        from core.mtp.models import MtpDeviceInfo, MtpEntry, MtpOperationError, MtpStorageInfo
+        from core.mtp.session import MtpSession
+
+        class _FailUploadBackend:
+            def __init__(self):
+                self.deleted = []
+
+            def open(self, device_id=None):
+                return MtpDeviceInfo(
+                    device_id="fake:1",
+                    storages=(MtpStorageInfo("1", "Internal", max_capacity=10_000, free_space=5_000),),
+                )
+
+            def close(self):
+                pass
+
+            def get_device_info(self):
+                return self.open()
+
+            def iter_children(self, storage_id, parent_id):
+                if parent_id is None:
+                    return [MtpEntry("10", "", storage_id, "books", "books", True)]
+                return [MtpEntry("20", "10", storage_id, "book.kfx", "books/book.kfx", False, size=100)]
+
+            def delete_object(self, object_id, recursive=False, storage_id=None):
+                self.deleted.append(object_id)
+
+            def upload_file(self, local_path, filename, parent_id, storage_id, progress_cb=None):
+                raise MtpOperationError("USB disconnect mid-transfer")
+
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "book.kfx")
+            with open(src, "wb") as fh:
+                fh.write(b"KFXDATA")
+            be = _FailUploadBackend()
+            with self.assertLogs("fbc_gui.mtp_browser", level="WARNING") as cm:
+                with MtpSession(backend=be) as mtp:
+                    with self.assertRaises(MtpOperationError):
+                        mtp.upload_file(src, target_folder_path="books", overwrite=True)
+
+            self.assertEqual(be.deleted, ["20"])
+            joined = "\n".join(cm.output)
+            self.assertIn("Неатомарная перезапись", joined)
+            self.assertIn("Сбой загрузки", joined)
+
+
 if __name__ == "__main__":
     unittest.main()

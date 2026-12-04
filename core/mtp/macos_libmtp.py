@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import os
+import re
 import sys
 import threading
 from collections.abc import Callable
@@ -37,6 +38,9 @@ _LIBMTP_ERROR_NO_DEVICE_ATTACHED = 5
 # вызывает libusb_reset_device() при LIBMTP_Release_Device(), что принудительно сбрасывает
 # USB-порт и выводит Kindle Scribe / новые Kindle из режима MTP.
 _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE = 0x10000000
+_LIBMTP_PATCH_MIN_VERSION = (1, 1, 0)
+_LIBMTP_PATCH_MAX_VERSION = (1, 1, 99)
+_LIBMTP_VERSION_PATH_RE = re.compile(r"libmtp[/\\](\d+)\.(\d+)\.(\d+)")
 
 
 class _LibMtpDeviceEntry(ctypes.Structure):
@@ -167,11 +171,22 @@ class _LibMtpBackend(_BaseMtpBackend):
         self._lib_path = lib_path
         self._lib = None
         self._libc = None
+        self._libmtp_version: tuple[int, int, int] | None = None
         self._has_get_children = False
         self._has_free_memory = False
         self._dev_ptr = None
         self._device_id = ""
         self._opened_raw_meta: tuple[int, int, int, int] | None = None
+
+    @staticmethod
+    def _detect_libmtp_version(lib_path: str | None) -> tuple[int, int, int] | None:
+        if not lib_path:
+            return None
+        for candidate in (lib_path, os.path.realpath(lib_path)):
+            m = _LIBMTP_VERSION_PATH_RE.search(str(candidate))
+            if m:
+                return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        return None
 
     def _ensure_loaded(self):
         if self._lib is not None:
@@ -295,6 +310,7 @@ class _LibMtpBackend(_BaseMtpBackend):
         self._lib = lib
         self._libc = libc
         self._lib_path = lib_path
+        self._libmtp_version = self._detect_libmtp_version(lib_path)
         return lib
 
     def _free_mem(self, ptr) -> None:
@@ -390,10 +406,38 @@ class _LibMtpBackend(_BaseMtpBackend):
                 self._free_mem(raw_ptr)
             raise MtpOperationError(f"Ошибка обнаружения MTP-устройств (libmtp code={err})")
 
+        def _probe_serial(idx: int) -> str:
+            cand = raw_ptr[idx]
+            c_vid = int(cand.device_entry.vendor_id)
+            c_pid = int(cand.device_entry.product_id)
+            c_bus = int(cand.bus_location)
+            c_devnum = int(cand.devnum)
+            cand.device_entry.device_flags &= ~_LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE
+            probe_dev = lib.LIBMTP_Open_Raw_Device_Uncached(ctypes.byref(cand))
+            if not probe_dev:
+                return ""
+            try:
+                self._clear_force_reset_on_close(
+                    probe_dev, c_vid, c_pid, c_bus, c_devnum, libmtp_version=self._libmtp_version
+                )
+                return self._take_c_string(lib.LIBMTP_Get_Serialnumber(probe_dev))
+            except Exception:
+                return ""
+            finally:
+                try:
+                    self._clear_force_reset_on_close(
+                        probe_dev, c_vid, c_pid, c_bus, c_devnum, libmtp_version=self._libmtp_version
+                    )
+                    lib.LIBMTP_Release_Device(probe_dev)
+                except Exception:
+                    pass
+
         target_idx = 0
         try:
             if device_id:
-                found_idx = self._match_raw_device_index(raw_ptr, count.value, device_id)
+                found_idx = self._match_raw_device_index(
+                    raw_ptr, count.value, device_id, serial_probe=_probe_serial
+                )
                 if found_idx is None:
                     raise MtpNoDeviceError(f"MTP-устройство {device_id} не найдено.")
                 target_idx = found_idx
@@ -417,7 +461,9 @@ class _LibMtpBackend(_BaseMtpBackend):
             try:
                 # LIBMTP_Open_Raw_Device_Uncached может повторно выставить DEVICE_FLAGS_ANDROID_BUGS
                 # (включая FORCE_RESET_ON_CLOSE) при обнаружении расширения android.com — снимаем его в PTP_USB.
-                self._clear_force_reset_on_close(dev_ptr, vid, pid, bus, devnum)
+                self._clear_force_reset_on_close(
+                    dev_ptr, vid, pid, bus, devnum, libmtp_version=self._libmtp_version
+                )
                 lib.LIBMTP_Clear_Errorstack(self._dev_ptr)
                 info = self.get_device_info()
                 logger.info("MTP-сессия открыта: %s (%s)", sel_id, info.display_name)
@@ -430,8 +476,14 @@ class _LibMtpBackend(_BaseMtpBackend):
                 self._free_mem(raw_ptr)
 
     @classmethod
-    def _match_raw_device_index(cls, raw_ptr, count: int, device_id: str) -> int | None:
-        """Находит индекс устройства по точному libmtp-ID или по VID:PID из macOS ioreg-ID (usb:<vid>:<pid>:...)."""
+    def _match_raw_device_index(
+        cls,
+        raw_ptr,
+        count: int,
+        device_id: str,
+        serial_probe: Callable[[int], str] | None = None,
+    ) -> int | None:
+        """Находит индекс устройства по точному libmtp-ID или по VID:PID[:serial] из macOS ioreg-ID."""
         for idx in range(count):
             if cls._raw_device_id(raw_ptr[idx]) == device_id:
                 return idx
@@ -443,15 +495,58 @@ class _LibMtpBackend(_BaseMtpBackend):
                     req_pid = int(parts[2], 16)
                 except ValueError:
                     return None
-                for idx in range(count):
-                    de = raw_ptr[idx].device_entry
-                    if int(de.vendor_id) == req_vid and int(de.product_id) == req_pid:
-                        return idx
+                candidates = [
+                    idx
+                    for idx in range(count)
+                    if int(raw_ptr[idx].device_entry.vendor_id) == req_vid
+                    and int(raw_ptr[idx].device_entry.product_id) == req_pid
+                ]
+                if not candidates:
+                    return None
+                if len(candidates) == 1:
+                    return candidates[0]
+                req_hint = ":".join(parts[3:]).strip()
+                if req_hint and serial_probe is not None:
+                    req_low = req_hint.lower()
+                    for idx in candidates:
+                        probed = str(serial_probe(idx) or "").strip()
+                        if probed and probed.lower() == req_low:
+                            return idx
+                    logger.warning(
+                        "Обнаружено %d устройств с VID:PID %04x:%04x, но ни одно не совпало по serial '%s'",
+                        len(candidates),
+                        req_vid,
+                        req_pid,
+                        req_hint,
+                    )
+                    return None
+                return candidates[0]
         return None
 
     @staticmethod
-    def _clear_force_reset_on_close(dev_ptr, vid: int, pid: int, bus: int, devnum: int) -> bool:
+    def _clear_force_reset_on_close(
+        dev_ptr,
+        vid: int,
+        pid: int,
+        bus: int,
+        devnum: int,
+        *,
+        libmtp_version: tuple[int, int, int] | None = None,
+    ) -> bool:
         """Снимает бит DEVICE_FLAG_FORCE_RESET_ON_CLOSE в PTP_USB.rawdevice, чтобы закрытие не делало USB reset."""
+        if os.environ.get("FBC_DISABLE_LIBMTP_RESET_PATCH", "").strip().lower() in ("1", "true", "yes", "on"):
+            logger.debug("Патч PTP_USB FORCE_RESET_ON_CLOSE отключён через FBC_DISABLE_LIBMTP_RESET_PATCH")
+            return False
+        if libmtp_version is not None and not (
+            _LIBMTP_PATCH_MIN_VERSION <= libmtp_version <= _LIBMTP_PATCH_MAX_VERSION
+        ):
+            logger.warning(
+                "Версия libmtp %s вне проверенного диапазона %s..%s; пропуск патча PTP_USB (0x58)",
+                ".".join(str(x) for x in libmtp_version),
+                ".".join(str(x) for x in _LIBMTP_PATCH_MIN_VERSION),
+                ".".join(str(x) for x in _LIBMTP_PATCH_MAX_VERSION),
+            )
+            return False
         if not dev_ptr or ctypes.sizeof(ctypes.c_void_p) != 8 or vid <= 0 or pid <= 0:
             return False
         try:
@@ -497,7 +592,9 @@ class _LibMtpBackend(_BaseMtpBackend):
         dev_id = self._device_id
         if self._dev_ptr and self._lib is not None:
             if self._opened_raw_meta is not None:
-                self._clear_force_reset_on_close(self._dev_ptr, *self._opened_raw_meta)
+                self._clear_force_reset_on_close(
+                    self._dev_ptr, *self._opened_raw_meta, libmtp_version=self._libmtp_version
+                )
             try:
                 self._lib.LIBMTP_Release_Device(self._dev_ptr)
                 if dev_id:
@@ -603,14 +700,19 @@ class _LibMtpBackend(_BaseMtpBackend):
                 raise MtpOperationError(f"Ошибка чтения каталога MTP (parent={parent_id or 'root'}): {'; '.join(errs)}")
             return []
         entries = []
-        while node:
-            cur = node
-            nxt = cur.contents.next
-            try:
-                entries.append(self._file_struct_to_entry(cur.contents))
-            finally:
+        try:
+            while node:
+                cur = node
+                node = cur.contents.next
+                try:
+                    entries.append(self._file_struct_to_entry(cur.contents))
+                finally:
+                    lib.LIBMTP_destroy_file_t(cur)
+        finally:
+            while node:
+                cur = node
+                node = cur.contents.next
                 lib.LIBMTP_destroy_file_t(cur)
-            node = nxt
         return entries
 
     _MAX_DELETE_DEPTH = 16

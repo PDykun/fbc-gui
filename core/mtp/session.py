@@ -489,6 +489,7 @@ class MtpSession:
 
         wrapped = _wrapped_prog if (progress_cb is not None or cancel_event is not None) else None
 
+        deleted_existing_non_atomic = False
         if existing_entry is not None:
             _check_cancel(cancel_event)
             rename_fn = getattr(self._backend, "rename_object", None)
@@ -506,18 +507,45 @@ class MtpSession:
                     storage_id=st_id,
                     progress_cb=wrapped,
                 )
-                self._backend.delete_object(existing_entry.object_id, recursive=False, storage_id=st_id)
+                try:
+                    self._backend.delete_object(existing_entry.object_id, recursive=False, storage_id=st_id)
+                except Exception:
+                    try:
+                        self._backend.delete_object(new_obj_id, recursive=False, storage_id=st_id)
+                    except Exception:
+                        pass
+                    raise
                 rename_fn(new_obj_id, target_name, storage_id=st_id)
                 return new_obj_id
 
             # Бэкенд/устройство не поддерживает переименование (или не хватает места на две копии одновременно):
-            # свободное место и отмена уже проверены выше до удаления старого объекта.
+            # свободное место и отмена уже проверены выше до удаления старого объекта, но перезапись неатомарна.
+            reason = (
+                "бэкенд не поддерживает rename_object"
+                if not callable(rename_fn)
+                else "недостаточно свободного места для временной копии"
+            )
+            logger.warning(
+                "Неатомарная перезапись '%s' на MTP-устройстве (%s): старый объект будет удалён до загрузки нового",
+                target_name,
+                reason,
+            )
             self._backend.delete_object(existing_entry.object_id, recursive=False, storage_id=st_id)
+            deleted_existing_non_atomic = True
 
-        return self._backend.upload_file(
-            abs_src,
-            target_name,
-            parent_id=parent_id,
-            storage_id=st_id,
-            progress_cb=wrapped,
-        )
+        try:
+            return self._backend.upload_file(
+                abs_src,
+                target_name,
+                parent_id=parent_id,
+                storage_id=st_id,
+                progress_cb=wrapped,
+            )
+        except Exception as exc:
+            if deleted_existing_non_atomic:
+                logger.error(
+                    "Сбой загрузки '%s' после удаления прежней версии при неатомарной перезаписи на MTP-устройстве: %s",
+                    target_name,
+                    exc,
+                )
+            raise
