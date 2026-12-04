@@ -34,18 +34,29 @@ jobs:
           } elseif (-not [string]::IsNullOrWhiteSpace($env:EVENT_TAG)) {
             $env:EVENT_TAG.Trim()
           } else {
-            (gh release view --repo $env:REPO --json tagName -q '.tagName').Trim()
+            $resolvedTag = gh release view --repo $env:REPO --json tagName -q '.tagName'
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to resolve latest release tag via gh release view (exit code $LASTEXITCODE)"
+            }
+            ($resolvedTag | Out-String).Trim()
           }
           if (-not $tag) { throw "Release tag is empty" }
 
           $ver = $tag.TrimStart("v", "V")
-          $wingetVer = $ver
           gh release download $tag --repo $env:REPO --pattern "version.json" --clobber
-          if (Test-Path "version.json") {
-            $manifest = Get-Content "version.json" -Raw -Encoding utf8 | ConvertFrom-Json
-            if ($manifest.version) { $ver = [string]$manifest.version }
-            if ($manifest.build) { $wingetVer = "$ver.$($manifest.build)" }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download version.json for release $tag (exit code $LASTEXITCODE)"
           }
+          if (-not (Test-Path "version.json")) {
+            throw "version.json not found after downloading release $tag"
+          }
+          $manifest = Get-Content "version.json" -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($manifest.version) { $ver = ([string]$manifest.version).Trim() }
+          $buildStr = if ($null -ne $manifest.build) { ([string]$manifest.build).Trim() } else { "" }
+          if (-not ($buildStr -match '^[0-9]+$')) {
+            throw "Missing or invalid numeric 'build' field in version.json for release $tag"
+          }
+          $wingetVer = "$ver.$buildStr"
 
           Write-Host "Resolved release tag=$tag, version=$ver, winget_version=$wingetVer"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

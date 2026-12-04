@@ -34,32 +34,32 @@ jobs:
             exit 1
           fi
           VER="${TAG#v}"
-          CASK_VER="${VER}"
-          if curl -fsSL "https://github.com/${REPO}/releases/download/${TAG}/version.json" -o version.json; then
-            CASK_VER="$(VER="$VER" python3 - << 'EOF'
+          if ! curl -fsSL "https://github.com/${REPO}/releases/download/${TAG}/version.json" -o version.json; then
+            rm -f version.json
+            echo "ERROR: Failed to download version.json for release ${TAG}" >&2
+            exit 1
+          fi
+          RESOLVED="$(VER="$VER" python3 - << 'EOF'
           import json, os, pathlib, re
 
           ver = os.environ["VER"]
-          cask_ver = ver
           p = pathlib.Path("version.json")
-          if p.is_file():
-              manifest = json.loads(p.read_text(encoding="utf-8"))
-              m_ver = str(manifest.get("version") or "").strip()
-              if m_ver and re.fullmatch(r"[0-9]+\.[0-9]+(\.[0-9]+)*", m_ver):
-                  ver = m_ver
-              m_build = manifest.get("build")
-              if m_build is not None and re.fullmatch(r"[0-9]+", str(m_build).strip()):
-                  cask_ver = f"{ver}.{str(m_build).strip()}"
-              else:
-                  cask_ver = ver
+          if not p.is_file():
+              raise SystemExit("ERROR: version.json is missing")
+          manifest = json.loads(p.read_text(encoding="utf-8"))
+          m_ver = str(manifest.get("version") or "").strip()
+          if m_ver and re.fullmatch(r"[0-9]+\.[0-9]+(\.[0-9]+)*", m_ver):
+              ver = m_ver
+          m_build = manifest.get("build")
+          build_str = str(m_build).strip() if m_build is not None else ""
+          if not re.fullmatch(r"[0-9]+", build_str):
+              raise SystemExit(f"ERROR: Missing or invalid numeric 'build' field in version.json: {m_build!r}")
+          cask_ver = f"{ver}.{build_str}"
           print(f"{ver}|{cask_ver}")
           EOF
-            )"
-            VER="${CASK_VER%%|*}"
-            CASK_VER="${CASK_VER#*|}"
-          else
-            rm -f version.json
-          fi
+          )"
+          VER="${RESOLVED%%|*}"
+          CASK_VER="${RESOLVED#*|}"
           echo "Resolved tag=${TAG}, version=${VER}, cask_version=${CASK_VER}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
@@ -137,8 +137,12 @@ jobs:
               '  homepage "https://pashka.eu/fbc_gui/"',
               "",
               "  livecheck do",
-              "    url :url",
-              "    strategy :github_latest",
+              f'    url "https://github.com/{repo}/releases/latest/download/version.json"',
+              "    strategy :json do |json|",
+              '      next if json["version"].blank? || json["build"].blank?',
+              "",
+              '      "#{json["version"]}.#{json["build"]}"',
+              "    end",
               "  end",
               "",
               '  depends_on formula: "libmtp"',

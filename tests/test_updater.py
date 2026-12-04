@@ -505,6 +505,8 @@ class TestUpdater(unittest.TestCase):
             winget_src = fh.read()
         self.assertIn("PDykun.FBCGUI", winget_src)
         self.assertIn("version.json", winget_src)
+        self.assertIn("$LASTEXITCODE -ne 0", winget_src)
+        self.assertIn("Missing or invalid numeric 'build' field", winget_src)
         self.assertIn("winget-releaser", winget_src)
         self.assertNotIn("vedantmgoyal9/winget-releaser@main", winget_src)
         self.assertRegex(winget_src, r"vedantmgoyal9/winget-releaser@[0-9a-f]{40}\b")
@@ -521,6 +523,9 @@ class TestUpdater(unittest.TestCase):
         self.assertGreaterEqual(brew_src.count("persist-credentials: false"), 2)
         self.assertIn("version.json", brew_src)
         self.assertIn("cask_version", brew_src)
+        self.assertIn("Failed to download version.json", brew_src)
+        self.assertIn("strategy :json do |json|", brew_src)
+        self.assertNotIn("strategy :github_latest", brew_src)
 
     def test_network_target_blocks_link_local_multicast_and_private_redirects_while_allowing_lan_opds(self):
         import socket
