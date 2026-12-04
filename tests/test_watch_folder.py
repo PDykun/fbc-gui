@@ -873,5 +873,225 @@ class TestWatchFolderAndTray(unittest.TestCase):
             mgr.stop()
 
 
+    def test_watch_cancel_records_already_written_outputs_as_generated(self):
+        import core.watch_folder as wf_mod
+        from core.fb2_processor import ConversionCancelledError
+        from core.watch_folder import WatchJobWorker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            watch_dir = os.path.join(tmp, "inbox")
+            os.makedirs(watch_dir)
+            fake_fbc = os.path.join(tmp, "fbc")
+            with open(fake_fbc, "wb") as fh:
+                fh.write(b"fake")
+
+            fb2_template = (
+                '<?xml version="1.0" encoding="utf-8"?>'
+                "<FictionBook><description><title-info>"
+                "<author><first-name>Ivan</first-name><last-name>Petrov</last-name></author>"
+                "<book-title>{title}</book-title><lang>ru</lang>"
+                "</title-info></description><body><section><p>Text</p></section></body></FictionBook>"
+            )
+            src1 = os.path.join(watch_dir, "b1.fb2")
+            src2 = os.path.join(watch_dir, "b2.fb2")
+            with open(src1, "w", encoding="utf-8") as fh:
+                fh.write(fb2_template.format(title="Book1"))
+            with open(src2, "w", encoding="utf-8") as fh:
+                fh.write(fb2_template.format(title="Book2"))
+
+            settings = get_default_app_settings()
+            settings["output_format"] = "epub"
+
+            mgr = WatchFolderManager(
+                base_dir=tmp,
+                get_fbc_cmd=lambda: fake_fbc,
+                get_app_settings=lambda: settings,
+                fbc_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+            )
+            rule = {
+                "id": "r_cancel_gen",
+                "enabled": True,
+                "folder": watch_dir,
+                "delivery_mode": "folder",
+                "output_dir": watch_dir,
+                "post_action": "keep",
+            }
+            mgr.set_rules([rule])
+            mgr._running = True
+
+            calls = [0]
+            written_out = []
+
+            def _convert_then_cancel(_fbc, _cfg, _base, _item, dest_dir, _fmt, *_a, **_kw):
+                calls[0] += 1
+                if calls[0] == 1:
+                    out_fp = os.path.join(dest_dir, "Petrov - Book1.epub")
+                    with zipfile.ZipFile(out_fp, "w") as zf:
+                        zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+                    written_out.append(out_fp)
+                    return [out_fp]
+                raise ConversionCancelledError("Cancelled mid-batch")
+
+            summaries = []
+            worker = WatchJobWorker(
+                mgr.rules[0],
+                [src1, src2],
+                fbc_cmd=fake_fbc,
+                base_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                base_css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+                base_dir=tmp,
+                base_app_settings=settings,
+                on_output_path=mgr._register_in_flight_output,
+            )
+            worker.job_finished.connect(summaries.append)
+            with patch.object(wf_mod, "convert_book_file", side_effect=_convert_then_cancel):
+                worker.run()
+
+            self.assertEqual(len(summaries), 1)
+            self.assertTrue(summaries[0]["cancelled"])
+            self.assertEqual(summaries[0]["converted_files"], written_out)
+
+            mgr._on_job_finished(summaries[0])
+            st_out = os.stat(written_out[0])
+            self.assertTrue(
+                mgr.state_store.is_processed("r_cancel_gen", written_out[0], st_out.st_size, st_out.st_mtime)
+            )
+            mgr.stop()
+
+    def test_watch_device_sync_splits_convert_and_delivery_error_stages(self):
+        from core.watch_folder import WatchJobWorker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            watch_dir = os.path.join(tmp, "inbox")
+            os.makedirs(watch_dir)
+            bad_fb2 = os.path.join(watch_dir, "corrupt.fb2")
+            good_fb2 = os.path.join(watch_dir, "good.fb2")
+            for fp in (bad_fb2, good_fb2):
+                with open(fp, "wb") as fh:
+                    fh.write(b"<FictionBook/>")
+            st_bad = os.stat(bad_fb2)
+            st_good = os.stat(good_fb2)
+
+            rule = {
+                "id": "r_dev_split",
+                "enabled": True,
+                "folder": watch_dir,
+                "delivery_mode": "device_sync",
+                "post_action": "keep",
+            }
+            worker = WatchJobWorker(
+                rule,
+                [bad_fb2, good_fb2],
+                fbc_cmd="",
+                base_config_path="",
+                base_css_path="",
+                fonts_dir="",
+                presets_dir="",
+                base_dir=tmp,
+                base_app_settings={},
+            )
+            summary = {
+                "rule_id": "r_dev_split",
+                "rule_name": "inbox",
+                "delivery_mode": "device_sync",
+                "cancelled": False,
+                "success_count": 0,
+                "error_count": 0,
+                "converted_files": [],
+                "errors": [],
+                "processed_sources": [],
+            }
+            worker._finalize_watch_outcomes(
+                summary,
+                [
+                    (bad_fb2, st_bad.st_size, st_bad.st_mtime, [], "XML syntax error", False),
+                    (good_fb2, st_good.st_size, st_good.st_mtime, [os.path.join(tmp, "good.kfx")], "", False),
+                ],
+                "device_sync",
+                "Reader not connected",
+            )
+            by_path = {rec["path"]: rec for rec in summary["processed_sources"]}
+            self.assertEqual(by_path[bad_fb2]["error_stage"], "convert")
+            self.assertEqual(by_path[good_fb2]["error_stage"], "delivery")
+
+            mgr = WatchFolderManager(
+                base_dir=tmp,
+                get_fbc_cmd=lambda: "",
+                get_app_settings=get_default_app_settings,
+                fbc_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+            )
+            mgr.set_rules([rule])
+            mgr._on_job_finished(summary)
+
+            bad_key = ("r_dev_split", os.path.normcase(os.path.abspath(bad_fb2)))
+            good_key = ("r_dev_split", os.path.normcase(os.path.abspath(good_fb2)))
+            # Ошибка конвертации -> фиксируется в watch_state.json как error, БЕЗ retry_backoff
+            self.assertNotIn(bad_key, mgr._retry_backoff)
+            self.assertTrue(mgr.state_store.is_processed("r_dev_split", bad_fb2, st_bad.st_size, st_bad.st_mtime))
+            # Ошибка доставки -> попадает в retry_backoff, НЕ помечается обработанной
+            self.assertIn(good_key, mgr._retry_backoff)
+            self.assertFalse(mgr.state_store.is_processed("r_dev_split", good_fb2, st_good.st_size, st_good.st_mtime))
+            mgr.stop()
+
+    def test_watch_manager_offloads_rewatch_and_non_recursive_scans_to_worker(self):
+        import core.watch_folder as wf_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            watch_dir = os.path.join(tmp, "inbox")
+            sub_dir = os.path.join(watch_dir, "sub")
+            os.makedirs(sub_dir)
+            book = os.path.join(watch_dir, "book.fb2")
+            with open(book, "wb") as fh:
+                fh.write(b"<FictionBook/>")
+
+            mgr = WatchFolderManager(
+                base_dir=tmp,
+                get_fbc_cmd=lambda: "",
+                get_app_settings=get_default_app_settings,
+                fbc_config_path=os.path.join(REPO_ROOT, "config.yaml"),
+                css_path=os.path.join(REPO_ROOT, "ebook_styles.css"),
+                fonts_dir=os.path.join(REPO_ROOT, "fonts"),
+                presets_dir=os.path.join(tmp, "presets"),
+            )
+            rule = {"id": "r_async", "enabled": True, "folder": watch_dir, "recursive": False}
+            mgr.set_rules([rule])
+
+            with (
+                patch.object(wf_mod.os, "listdir", side_effect=AssertionError("os.listdir must not run on UI thread")),
+                patch.object(wf_mod.os, "walk", side_effect=AssertionError("os.walk must not run on UI thread")),
+                patch.object(mgr, "_start_background_scan") as bg_mock,
+            ):
+                mgr._running = True
+                mgr._rewatch_directories()
+                mgr.scan_all_rules()
+
+            self.assertEqual(bg_mock.call_count, 2)
+            self.assertTrue(bg_mock.call_args_list[0].kwargs.get("collect_watch_dirs"))
+            self.assertFalse(bg_mock.call_args_list[1].kwargs.get("collect_watch_dirs", False))
+
+            # Проверяем доставку результатов фонового сканирования в UI-поток
+            mgr._on_background_scan_finished([
+                {
+                    "rule_id": "r_async",
+                    "folder": watch_dir,
+                    "status": "ok",
+                    "files": [book],
+                    "watch_dirs": [watch_dir, sub_dir],
+                }
+            ])
+            key = ("r_async", os.path.normcase(os.path.abspath(book)))
+            self.assertIn(key, mgr._pending_files)
+            self.assertIn(watch_dir, mgr._fs_watcher.directories())
+            mgr.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

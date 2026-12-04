@@ -672,6 +672,8 @@ class WatchJobWorker(QThread):
                     src_created.extend(created)
             except ConversionCancelledError:
                 summary["cancelled"] = True
+                if src_created:
+                    source_outcomes.append((src_path, src_size, src_mtime, src_created, "", src_written_back))
                 break
             except Exception as e:
                 src_err = str(e)
@@ -712,8 +714,19 @@ class WatchJobWorker(QThread):
         for outcome in source_outcomes:
             src_path, src_size, src_mtime, src_created, src_err = outcome[:5]
             written_back = bool(outcome[5]) if len(outcome) > 5 else False
-            final_err = src_err or (delivery_err if src_created else "")
-            ok = (not final_err) and bool(src_created)
+            if src_err:
+                error_stage = "convert"
+                final_err = src_err
+            elif delivery_err and src_created:
+                error_stage = "delivery"
+                final_err = delivery_err
+            elif not src_created:
+                error_stage = "convert"
+                final_err = "Conversion failed"
+            else:
+                error_stage = ""
+                final_err = ""
+            ok = (not error_stage) and bool(src_created)
             if ok:
                 summary["success_count"] += len(src_created)
                 summary["converted_files"].extend(src_created)
@@ -727,7 +740,7 @@ class WatchJobWorker(QThread):
 
             try:
                 # При ошибке доставки на ридер или перезаписи выходного файла поверх исходника оставляем файл на месте
-                if (delivery_err and delivery_mode == "device_sync") or overwritten_in_place:
+                if (error_stage == "delivery" and delivery_mode == "device_sync") or overwritten_in_place:
                     moved_to = src_path
                 else:
                     moved_to = apply_post_action(
@@ -755,6 +768,7 @@ class WatchJobWorker(QThread):
                 "mtime": rec_mtime,
                 "ok": ok,
                 "error": final_err,
+                "error_stage": error_stage,
                 "moved_to": moved_to,
             })
 
@@ -826,6 +840,15 @@ class WatchJobWorker(QThread):
                 no_cover,
             )
             if summary["cancelled"]:
+                seen_out = set()
+                for outcome in source_outcomes:
+                    for out_fp in (outcome[3] or []):
+                        if not out_fp or not os.path.isfile(out_fp):
+                            continue
+                        norm_out = os.path.normcase(os.path.abspath(out_fp))
+                        if norm_out not in seen_out:
+                            seen_out.add(norm_out)
+                            summary["converted_files"].append(out_fp)
                 self.job_finished.emit(summary)
                 return
 
@@ -840,13 +863,14 @@ MAX_WATCHED_SUBDIRS = 256
 
 
 class WatchScanWorker(QThread):
-    """Фоновый поток рекурсивного сканирования папок Watch Folder без блокировки GUI-потока."""
+    """Фоновый поток сканирования папок Watch Folder (файлы и подпапки) без блокировки GUI-потока."""
 
-    scan_finished = pyqtSignal(list)  # list of dicts: {rule_id, folder, status, files}
+    scan_finished = pyqtSignal(list)  # list of dicts: {rule_id, folder, status, files, watch_dirs}
 
-    def __init__(self, rules, parent=None):
+    def __init__(self, rules, *, collect_watch_dirs=False, parent=None):
         super().__init__(parent)
         self._rules = [copy.deepcopy(r) for r in (rules or [])]
+        self._collect_watch_dirs = bool(collect_watch_dirs)
 
     def run(self):
         results = []
@@ -856,11 +880,14 @@ class WatchScanWorker(QThread):
             rid = rule["id"]
             folder = rule.get("folder", "")
             if not folder or not os.path.isdir(folder):
-                results.append({"rule_id": rid, "folder": folder, "status": "missing", "files": []})
+                results.append({"rule_id": rid, "folder": folder, "status": "missing", "files": [], "watch_dirs": []})
                 continue
             try:
                 files = []
+                watch_dirs = [folder] if self._collect_watch_dirs else []
                 if rule.get("recursive"):
+                    added_subdirs = 0
+                    warned_limit = False
                     for cur_dir, subdirs, fnames in os.walk(folder):
                         if self.isInterruptionRequested():
                             break
@@ -868,16 +895,35 @@ class WatchScanWorker(QThread):
                             d for d in subdirs
                             if not d.startswith(".") and d not in WATCH_INTERNAL_SUBDIRS
                         ]
+                        if self._collect_watch_dirs:
+                            for sd in subdirs:
+                                if added_subdirs >= MAX_WATCHED_SUBDIRS:
+                                    if not warned_limit:
+                                        warned_limit = True
+                                        logger.warning(
+                                            "Превышен лимит отслеживаемых подпапок (%d) для '%s'; остальное покроет фоновый опрос",
+                                            MAX_WATCHED_SUBDIRS,
+                                            folder,
+                                        )
+                                    break
+                                watch_dirs.append(os.path.join(cur_dir, sd))
+                                added_subdirs += 1
                         for fname in sorted(fnames):
                             files.append(os.path.join(cur_dir, fname))
                 else:
                     for fname in sorted(os.listdir(folder)):
                         files.append(os.path.join(folder, fname))
-                results.append({"rule_id": rid, "folder": folder, "status": "ok", "files": files})
+                results.append({
+                    "rule_id": rid,
+                    "folder": folder,
+                    "status": "ok",
+                    "files": files,
+                    "watch_dirs": watch_dirs,
+                })
             except PermissionError:
-                results.append({"rule_id": rid, "folder": folder, "status": "permission_error", "files": []})
+                results.append({"rule_id": rid, "folder": folder, "status": "permission_error", "files": [], "watch_dirs": []})
             except OSError:
-                results.append({"rule_id": rid, "folder": folder, "status": "error", "files": []})
+                results.append({"rule_id": rid, "folder": folder, "status": "error", "files": [], "watch_dirs": []})
         if not self.isInterruptionRequested():
             self.scan_finished.emit(results)
 
@@ -930,6 +976,8 @@ class WatchFolderManager(QObject):
         self._job_queue = deque()
         self._active_worker = None
         self._scan_worker = None
+        self._pending_scan_rules = []
+        self._pending_scan_collect_watch_dirs = False
         self._active_label = ""
         self.recent_history = deque(maxlen=10)
 
@@ -1005,6 +1053,8 @@ class WatchFolderManager(QObject):
         with self._ignored_outputs_lock:
             self._ignored_outputs.clear()
         self._retry_backoff.clear()
+        self._pending_scan_rules = []
+        self._pending_scan_collect_watch_dirs = False
         scan_worker = self._scan_worker
         self._scan_worker = None
         if scan_worker is not None:
@@ -1021,7 +1071,7 @@ class WatchFolderManager(QObject):
             self._fs_watcher.removePaths(current)
         self._rule_statuses.clear()
 
-        watch_dirs = []
+        active_rules = []
         for rule in self._rules:
             rid = rule["id"]
             if not rule.get("enabled"):
@@ -1031,47 +1081,17 @@ class WatchFolderManager(QObject):
             if not folder or not os.path.isdir(folder):
                 self._rule_statuses[rid] = "missing"
                 continue
-            try:
-                os.listdir(folder)
-            except PermissionError:
-                self._rule_statuses[rid] = "permission_error"
-                self.folder_error.emit(rid, folder)
-                continue
-            except OSError:
-                self._rule_statuses[rid] = "missing"
-                continue
-
             self._rule_statuses[rid] = "paused" if self._paused else "active"
-            watch_dirs.append(folder)
-            if rule.get("recursive"):
-                added_subdirs = 0
-                for root_d, subdirs, _ in os.walk(folder):
-                    subdirs[:] = [
-                        d for d in subdirs
-                        if not d.startswith(".") and d not in WATCH_INTERNAL_SUBDIRS
-                    ]
-                    for sd in subdirs:
-                        if added_subdirs >= MAX_WATCHED_SUBDIRS:
-                            subdirs[:] = []
-                            logger.warning(
-                                "Превышен лимит отслеживаемых подпапок (%d) для '%s'; остальное покроет фоновый опрос",
-                                MAX_WATCHED_SUBDIRS,
-                                folder,
-                            )
-                            break
-                        watch_dirs.append(os.path.join(root_d, sd))
-                        added_subdirs += 1
-                    if added_subdirs >= MAX_WATCHED_SUBDIRS:
-                        break
+            active_rules.append(rule)
 
-        if watch_dirs and self._running:
-            self._fs_watcher.addPaths(list(dict.fromkeys(watch_dirs)))
+        if active_rules and self._running:
+            self._start_background_scan(active_rules, collect_watch_dirs=True)
 
     def _on_directory_changed(self, changed_dir):
         if not self._running or self._paused:
             return
         norm_changed = os.path.normcase(os.path.abspath(changed_dir))
-        matched_recursive = []
+        matched_rules = []
         for rule in self._rules:
             if not rule.get("enabled"):
                 continue
@@ -1080,33 +1100,32 @@ class WatchFolderManager(QObject):
                 continue
             norm_root = os.path.normcase(os.path.abspath(rfolder))
             if norm_changed == norm_root or (rule.get("recursive") and norm_changed.startswith(norm_root + os.sep)):
-                if rule.get("recursive"):
-                    matched_recursive.append(rule)
-                else:
-                    self._scan_rule(rule)
-        if matched_recursive:
-            self._start_background_scan(matched_recursive)
+                matched_rules.append(rule)
+        if matched_rules:
+            self._start_background_scan(matched_rules)
 
     def scan_all_rules(self):
         if not self._running or self._paused:
             return
-        recursive_rules = []
-        for rule in self._rules:
-            if not rule.get("enabled"):
-                continue
-            if rule.get("recursive"):
-                recursive_rules.append(rule)
-            else:
-                self._scan_rule(rule)
-        if recursive_rules:
-            self._start_background_scan(recursive_rules)
+        enabled_rules = [rule for rule in self._rules if rule.get("enabled")]
+        if enabled_rules:
+            self._start_background_scan(enabled_rules)
 
-    def _start_background_scan(self, rules):
-        if not rules or not self._running or self._paused:
+    def _start_background_scan(self, rules, *, collect_watch_dirs=False):
+        if not rules or not self._running:
+            return
+        if self._paused and not collect_watch_dirs:
             return
         if self._scan_worker is not None and self._scan_worker.isRunning():
+            seen = {r["id"] for r in self._pending_scan_rules}
+            for r in rules:
+                if r["id"] not in seen:
+                    self._pending_scan_rules.append(r)
+                    seen.add(r["id"])
+            if collect_watch_dirs:
+                self._pending_scan_collect_watch_dirs = True
             return
-        worker = WatchScanWorker(rules, parent=self)
+        worker = WatchScanWorker(rules, collect_watch_dirs=collect_watch_dirs, parent=self)
         self._scan_worker = worker
         worker.scan_finished.connect(self._on_background_scan_finished)
         worker.start()
@@ -1128,8 +1147,9 @@ class WatchFolderManager(QObject):
                 worker.deleteLater()
             except RuntimeError:
                 pass
-        if not self._running or self._paused:
+        if not self._running:
             return
+        watch_dirs = []
         for res in (results or []):
             rid = res.get("rule_id", "")
             folder = res.get("folder", "")
@@ -1144,7 +1164,22 @@ class WatchFolderManager(QObject):
                 continue
             if status != "ok":
                 continue
-            self._ingest_rule_candidates(rid, folder, res.get("files") or [], output_dir=self._rule_output_dir(rid))
+            res_watch_dirs = res.get("watch_dirs") or []
+            if res_watch_dirs:
+                watch_dirs.extend(res_watch_dirs)
+            if not self._paused:
+                self._ingest_rule_candidates(rid, folder, res.get("files") or [], output_dir=self._rule_output_dir(rid))
+        if watch_dirs:
+            existing = set(self._fs_watcher.directories())
+            to_add = [d for d in dict.fromkeys(watch_dirs) if d not in existing and os.path.isdir(d)]
+            if to_add:
+                self._fs_watcher.addPaths(to_add)
+        if self._pending_scan_rules:
+            queued = self._pending_scan_rules
+            collect = self._pending_scan_collect_watch_dirs
+            self._pending_scan_rules = []
+            self._pending_scan_collect_watch_dirs = False
+            self._start_background_scan(queued, collect_watch_dirs=collect)
 
     def _iter_rule_files(self, rule):
         root = rule["folder"]
@@ -1371,8 +1406,9 @@ class WatchFolderManager(QObject):
         now_ts = int(time.time())
         for rec in summary.get("processed_sources") or []:
             bkey = (rule_id, os.path.normcase(os.path.abspath(rec["path"])))
-            # Если доставка на ридер не удалась (например, ридер не подключён), применяем экспоненциальный backoff
-            if not rec.get("ok") and summary.get("delivery_mode") == "device_sync":
+            err_stage = rec.get("error_stage")
+            # Применяем retry_backoff только для ошибок доставки (delivery), но не для ошибок конвертации (convert)
+            if not rec.get("ok") and summary.get("delivery_mode") == "device_sync" and err_stage != "convert":
                 prev = self._retry_backoff.get(bkey) or {}
                 attempts = int(prev.get("attempts", 0)) + 1
                 delay = min(WATCH_RETRY_MAX_SEC, WATCH_RETRY_BASE_SEC * (2 ** (attempts - 1)))
