@@ -20,6 +20,7 @@ from core.fb2.common import (
     logger,
     normalize_isbn,
 )
+from core.fs_utils import decode_bytes_with_fallback
 from core.zip_security import (
     ZipReadBudget,
     ZipSecurityError,
@@ -402,24 +403,16 @@ def _decode_fb2_text(xml_bytes):
             first_lt = raw.find(b'<')
             if first_lt > 0:
                 raw = raw[first_lt:]
-            encodings = []
+            declared = None
             m_enc = _XML_ENCODING_RE.search(raw[:256])
             if m_enc:
                 try:
-                    encodings.append(m_enc.group(1).decode('ascii', errors='ignore').strip())
+                    cand = m_enc.group(1).decode('ascii', errors='ignore').strip()
+                    if cand:
+                        declared = cand
                 except Exception as e:
                     logger.debug("Не удалось извлечь объявленную кодировку XML: %s", e)
-            for enc in ('utf-8', 'utf-16', 'windows-1251', 'koi8-r', 'latin1'):
-                if enc not in [e.lower() for e in encodings]:
-                    encodings.append(enc)
-            for enc in encodings:
-                try:
-                    text = raw.decode(enc)
-                    break
-                except (LookupError, UnicodeDecodeError):
-                    continue
-            if text is None:
-                text = raw.decode('utf-8', errors='replace')
+            text = decode_bytes_with_fallback(raw, declared_encoding=declared, detect_bomless_utf16=False)
     return _XML_ILLEGAL_CHARS_RE.sub('', text)
 
 

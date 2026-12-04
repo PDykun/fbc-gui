@@ -205,3 +205,113 @@ def format_bytes_human(num_bytes: int | float | None) -> str:
     if b < 1024**3:
         return f"{b / (1024 * 1024):.2f} MB"
     return f"{b / (1024**3):.2f} GB"
+
+
+_COMMON_RU_LOWER = frozenset("оеаинтсрвлкмдпуяыьгзбчйхжшюцщэфъё")
+_TOP_RU_LOWER = frozenset("оеаинтсрвл")
+
+
+def _detect_bomless_utf16(raw: bytes) -> str | None:
+    """Определяет BOM-less UTF-16LE / UTF-16BE для текстовых файлов по распределению старших байтов."""
+    if len(raw) < 4 or (len(raw) % 2) != 0:
+        return None
+    sample_len = min(len(raw), 4096) & ~1
+    sample = raw[:sample_len]
+    pairs = sample_len // 2
+    if pairs < 2:
+        return None
+    even = sample[0::2]
+    odd = sample[1::2]
+    even_nulls = even.count(0)
+    odd_nulls = odd.count(0)
+    even_cyr = even.count(0x04)
+    odd_cyr = odd.count(0x04)
+
+    le_markers = (odd_nulls + odd_cyr) / pairs
+    be_markers = (even_nulls + even_cyr) / pairs
+
+    if le_markers >= 0.6 and (even_nulls / pairs) < 0.1 and (odd_nulls > 0 or (odd_cyr / pairs) >= 0.5):
+        return "utf-16-le"
+    if be_markers >= 0.6 and (odd_nulls / pairs) < 0.1 and (even_nulls > 0 or (even_cyr / pairs) >= 0.5):
+        return "utf-16-be"
+    return None
+
+
+def _looks_like_damaged_utf8(raw: bytes) -> bool:
+    """Возвращает True, если байты являются UTF-8 с небольшим числом повреждённых байтов."""
+    sample = raw[:32768]
+    decoded = sample.decode("utf-8", errors="replace")
+    repl = decoded.count("\ufffd")
+    if repl == 0:
+        return True
+    valid_non_ascii = sum(1 for ch in decoded if ord(ch) > 127 and ch != "\ufffd")
+    if valid_non_ascii < 2:
+        return False
+    return valid_non_ascii >= repl * 3
+
+
+def _score_cyrillic_decoding(text: str) -> float:
+    """Частотная эвристика качества декодирования русского текста (различает windows-1251 и koi8-r)."""
+    score = 0.0
+    sample = text[:16384]
+    for ch in sample:
+        code = ord(ch)
+        if code < 128:
+            continue
+        if ch in _COMMON_RU_LOWER:
+            score += 3.5 if ch in _TOP_RU_LOWER else 2.0
+        elif "А" <= ch <= "Я" or ch == "Ё":
+            score += 0.2
+        elif ch == "\ufffd" or (0x2500 <= code <= 0x257F) or (0x0080 <= code <= 0x00BF):
+            score -= 3.0
+        else:
+            score -= 1.5
+    return score
+
+
+def decode_bytes_with_fallback(
+    raw: bytes,
+    *,
+    declared_encoding: str | None = None,
+    detect_bomless_utf16: bool = False,
+) -> str:
+    """Декодирует байты с поддержкой BOM, BOM-less UTF-16, битого UTF-8 и эвристикой cp1251/koi8-r."""
+    if not raw:
+        return ""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return raw.decode("utf-32", errors="replace")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", errors="replace")
+    if raw.startswith((b"<\x00\x00\x00", b"\x00\x00\x00<")):
+        enc = "utf-32-le" if raw.startswith(b"<\x00\x00\x00") else "utf-32-be"
+        return raw.decode(enc, errors="replace")
+    if raw.startswith((b"<\x00", b"\x00<")):
+        enc = "utf-16-le" if raw.startswith(b"<\x00") else "utf-16-be"
+        return raw.decode(enc, errors="replace")
+
+    if detect_bomless_utf16:
+        bomless = _detect_bomless_utf16(raw)
+        if bomless is not None:
+            return raw.decode(bomless, errors="replace")
+
+    if declared_encoding:
+        try:
+            return raw.decode(declared_encoding)
+        except (LookupError, UnicodeDecodeError):
+            pass
+
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+
+    if _looks_like_damaged_utf8(raw):
+        return raw.decode("utf-8", errors="replace")
+
+    cp1251_text = raw.decode("windows-1251", errors="replace")
+    koi8_text = raw.decode("koi8-r", errors="replace")
+    if _score_cyrillic_decoding(koi8_text) > _score_cyrillic_decoding(cp1251_text):
+        return koi8_text
+    return cp1251_text

@@ -31,7 +31,7 @@ from core.epub_importer import (
 )
 from core.fb2.common import FB2_NS, XLINK_NS, logger
 from core.fb2_genres import normalize_genre_list
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_replace, decode_bytes_with_fallback, split_ebook_ext
 from core.zip_security import ZipReadBudget, ZipSecurityError, read_zip_entry_streaming
 
 _MAX_TEXT_FILE_BYTES = 50 * 1024 * 1024
@@ -67,7 +67,7 @@ class DocImportError(RuntimeError):
 
 
 def _infer_author_title_from_filename(filepath: str) -> tuple[list[tuple[str, str, str]], str]:
-    stem = os.path.splitext(os.path.basename(filepath))[0].strip()
+    stem = split_ebook_ext(os.path.basename(filepath))[0].strip()
     if " - " in stem:
         left, right = [p.strip() for p in stem.split(" - ", 1)]
         if left and right and len(left) <= 60:
@@ -76,16 +76,7 @@ def _infer_author_title_from_filename(filepath: str) -> tuple[list[tuple[str, st
 
 
 def _decode_text_bytes(raw: bytes) -> str:
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return raw[3:].decode("utf-8", errors="replace")
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw.decode("utf-16", errors="replace")
-    for enc in ("utf-8", "windows-1251", "koi8-r", "latin1"):
-        try:
-            return raw.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("utf-8", errors="replace")
+    return decode_bytes_with_fallback(raw, detect_bomless_utf16=True)
 
 
 def _read_text_file_limited(filepath: str) -> str:

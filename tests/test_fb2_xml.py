@@ -59,5 +59,30 @@ class TestFb2XmlDecodingAndSecurity(unittest.TestCase):
             self.assertIsNone(_parse_fb2_root(raw_garbage))
 
 
+    def test_fb2_and_epub_xml_decoders_handle_koi8r_and_damaged_utf8(self):
+        from core.epub_importer import _decode_xml_bytes
+        from core.fb2.xml_io import _decode_fb2_text
+
+        koi8_xml = (
+            "<FictionBook><description><title-info>"
+            "<book-title>Война и мир - роман Льва Николаевича Толстого</book-title>"
+            "</title-info></description></FictionBook>"
+        ).encode("koi8-r")
+        self.assertIn("Война и мир", _decode_fb2_text(koi8_xml))
+        self.assertIn("Война и мир", _decode_xml_bytes(koi8_xml))
+
+        damaged_utf8_xml = (
+            "<FictionBook><description><title-info><book-title>Война и мир ".encode()
+            + b"\xfe"
+            + " Лев Толстой</book-title></title-info></description></FictionBook>".encode()
+        )
+        fb2_dec = _decode_fb2_text(damaged_utf8_xml)
+        epub_dec = _decode_xml_bytes(damaged_utf8_xml)
+        self.assertIn("Война и мир", fb2_dec)
+        self.assertIn("Лев Толстой", fb2_dec)
+        self.assertIn("Война и мир", epub_dec)
+        self.assertIn("Лев Толстой", epub_dec)
+
+
 if __name__ == "__main__":
     unittest.main()

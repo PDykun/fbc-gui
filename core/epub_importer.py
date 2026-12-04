@@ -18,7 +18,7 @@ from xml.parsers import expat as _xml_expat
 
 from core.fb2.common import FB2_NS, HAS_PIL, XLINK_NS, Image, logger, normalize_isbn
 from core.fb2_genres import normalize_genre_list
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_replace, decode_bytes_with_fallback
 from core.zip_security import (
     DEFAULT_MAX_ENTRY_BYTES,
     DEFAULT_MAX_TOTAL_BYTES,
@@ -187,35 +187,14 @@ class _XmlPrologDone(Exception):
 
 
 def _decode_xml_bytes(raw_bytes: bytes) -> str:
-    """Декодирует XML-байты с учётом BOM (UTF-8/16/32) и объявления encoding="..."."""
-    if raw_bytes.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
-        return raw_bytes.decode("utf-32", errors="replace")
-    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw_bytes.decode("utf-16", errors="replace")
-    if raw_bytes.startswith(b"\xef\xbb\xbf"):
-        return raw_bytes[3:].decode("utf-8", errors="replace")
-    if raw_bytes.startswith((b"<\x00\x00\x00", b"\x00\x00\x00<")):
-        enc = "utf-32-le" if raw_bytes.startswith(b"<\x00\x00\x00") else "utf-32-be"
-        return raw_bytes.decode(enc, errors="replace")
-    if raw_bytes.startswith((b"<\x00", b"\x00<")):
-        enc = "utf-16-le" if raw_bytes.startswith(b"<\x00") else "utf-16-be"
-        return raw_bytes.decode(enc, errors="replace")
-
-    encodings: list[str] = []
+    """Декодирует XML-байты с учётом BOM (UTF-8/16/32), объявления encoding="..." и эвристики KOI8-R/CP1251/UTF-8."""
+    declared = None
     m_enc = _XML_ENCODING_RE.search(raw_bytes[:256])
     if m_enc:
-        declared = m_enc.group(1).decode("ascii", errors="ignore").strip()
-        if declared:
-            encodings.append(declared)
-    for enc in ("utf-8", "utf-16", "windows-1251", "koi8-r", "latin1"):
-        if enc not in [e.lower() for e in encodings]:
-            encodings.append(enc)
-    for enc in encodings:
-        try:
-            return raw_bytes.decode(enc)
-        except (LookupError, UnicodeDecodeError):
-            continue
-    return raw_bytes.decode("utf-8", errors="replace")
+        cand = m_enc.group(1).decode("ascii", errors="ignore").strip()
+        if cand:
+            declared = cand
+    return decode_bytes_with_fallback(raw_bytes, declared_encoding=declared, detect_bomless_utf16=False)
 
 
 def _has_unsafe_xml_prolog(raw_bytes: bytes, decoded_text: str) -> bool:

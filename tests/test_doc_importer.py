@@ -337,5 +337,33 @@ nested:
         self.assertEqual(len(bins), 2)
 
 
+    def test_decode_text_bytes_koi8r_damaged_utf8_and_bomless_utf16(self):
+        from core.doc_importer import _decode_text_bytes, _infer_author_title_from_filename
+
+        # 1. KOI8-R без объявления кодировки (не должен ложно декодироваться как windows-1251)
+        sample_ru = "Война и мир - роман-эпопея Льва Николаевича Толстого о событиях эпохи."
+        self.assertEqual(_decode_text_bytes(sample_ru.encode("koi8-r")), sample_ru)
+        self.assertEqual(_decode_text_bytes(sample_ru.encode("windows-1251")), sample_ru)
+
+        # 2. UTF-8 с единичным битым байтом -> декодируется как UTF-8 с replacement вместо кракозябр cp1251
+        damaged_utf8 = "Глава первая: Война и мир ".encode() + b"\xff" + " продолжение текста.".encode()
+        decoded_damaged = _decode_text_bytes(damaged_utf8)
+        self.assertIn("Глава первая: Война и мир", decoded_damaged)
+        self.assertIn("продолжение текста.", decoded_damaged)
+        self.assertIn("\ufffd", decoded_damaged)
+
+        # 3. BOM-less UTF-16LE и UTF-16BE для .txt/.md
+        self.assertEqual(_decode_text_bytes(sample_ru.encode("utf-16-le")), sample_ru)
+        self.assertEqual(_decode_text_bytes(sample_ru.encode("utf-16-be")), sample_ru)
+        ascii_sample = "Chapter 1\nHello world from plain text!"
+        self.assertEqual(_decode_text_bytes(ascii_sample.encode("utf-16-le")), ascii_sample)
+        self.assertEqual(_decode_text_bytes(ascii_sample.encode("utf-16-be")), ascii_sample)
+
+        # 4. Отсечение составного расширения .mobi.prc
+        authors, title = _infer_author_title_from_filename("/books/Author - Book.mobi.prc")
+        self.assertEqual(title, "Book")
+        self.assertEqual(authors[0][2], "Author")
+
+
 if __name__ == "__main__":
     unittest.main()
