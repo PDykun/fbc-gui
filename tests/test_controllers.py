@@ -1620,5 +1620,155 @@ class TestControllers(unittest.TestCase):
             self.assertEqual(host._collect_existing_queue_output_files("kfx"), [])
 
 
+    def test_reader_modal_reentrancy_language_block_format_fallback_and_disk_usage(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+
+        import fbc_gui
+        from core.fb2_processor import DEFAULT_OUTPUT_FORMAT
+        from core.mtp.models import MtpBookItem, MtpEntry
+        from core.reader_monitor import ReaderConnectionInfo
+        from ui.controllers.reader_controller import ReaderController
+
+        app = QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as td:
+            book_fp = os.path.join(td, "sample.epub")
+            with open(book_fp, "wb") as fh:
+                fh.write(b"EPUB")
+
+            reader = ReaderConnectionInfo(kind="folder", name="Kobo", device_id=td, path=td)
+            book = MtpBookItem(
+                entry=MtpEntry(
+                    object_id=book_fp,
+                    parent_id=td,
+                    storage_id=td,
+                    name="sample.epub",
+                    path="sample.epub",
+                    is_dir=False,
+                    size=4,
+                    extension=".epub",
+                ),
+                match_key="sample",
+            )
+
+            class _RunningStub:
+                def isRunning(self):
+                    return True
+
+            class _FakeReaderHost(ReaderController):
+                def __init__(self):
+                    self.app_settings = {}
+                    self._closing = False
+                    self._connected_readers = [reader]
+                    self._reader_books = [book]
+                    self._reader_book_match_keys = {"sample"}
+                    self._reader_scan_worker = None
+                    self._reader_op_worker = None
+                    self._reader_op_cancel = None
+
+                def _get_selected_reader_books(self):
+                    return [book]
+
+                def _set_reader_busy(self, _busy):
+                    pass
+
+                def on_reader_selection_changed(self):
+                    pass
+
+            # 1. Фолбэк DEFAULT_OUTPUT_FORMAT в is_library_book_on_reader
+            host = _FakeReaderHost()
+            with patch("ui.controllers.reader_controller.simulate_fbc_target", return_value="sample.epub") as mock_sim:
+                self.assertTrue(host.is_library_book_on_reader({"title": "Sample", "author": "Author"}))
+                self.assertEqual(mock_sim.call_args[0][1], DEFAULT_OUTPUT_FORMAT)
+
+            # 2. Реентрантность после модального диалога удаления: если ридер отключился во время confirm, воркер не стартует
+            def _confirm_and_disconnect(*_a, **_kw):
+                host._connected_readers = []
+                return True
+
+            with (
+                patch("ui.controllers.reader_controller.show_themed_confirm", side_effect=_confirm_and_disconnect),
+                patch("ui.controllers.reader_controller.BackgroundTaskWorker") as worker_cls,
+            ):
+                host.delete_selected_reader_books()
+                worker_cls.assert_not_called()
+
+            # 3. Реентрантность после QFileDialog при скачивании: если во время диалога запустился другой воркер
+            host._connected_readers = [reader]
+
+            def _save_and_spawn(*_a, **_kw):
+                host._reader_scan_worker = _RunningStub()
+                return (os.path.join(td, "out.epub"), "")
+
+            with (
+                patch("ui.controllers.reader_controller.QFileDialog.getSaveFileName", side_effect=_save_and_spawn),
+                patch("ui.controllers.reader_controller.BackgroundTaskWorker") as worker_cls,
+            ):
+                host.download_selected_reader_books()
+                worker_cls.assert_not_called()
+            host._reader_scan_worker = None
+
+            # 4. Удаление книги из смонтированной папки использует shutil.disk_usage вместо inspect_mounted_folder_reader
+            captured_work = []
+
+            class _ImmediateWorker:
+                def __init__(self, fn, parent=None):
+                    self._fn = fn
+                    self.finished_task = type("_Sig", (), {"connect": lambda self, cb: None})()
+                    self.finished = type("_Sig", (), {"connect": lambda self, cb: None})()
+
+                def start(self):
+                    captured_work.append(self._fn())
+
+                def deleteLater(self):
+                    pass
+
+            with (
+                patch("ui.controllers.reader_controller.show_themed_confirm", return_value=True),
+                patch("ui.controllers.reader_controller.BackgroundTaskWorker", _ImmediateWorker),
+                patch(
+                    "ui.controllers.reader_controller.inspect_mounted_folder_reader",
+                    side_effect=AssertionError("inspect_mounted_folder_reader must not be called after folder delete"),
+                ),
+            ):
+                host.delete_selected_reader_books()
+
+            self.assertEqual(len(captured_work), 1)
+            deleted_ids, dev_info = captured_work[0]
+            self.assertIn(book_fp, deleted_ids)
+            self.assertIsNotNone(dev_info)
+            self.assertGreater(dev_info.total_capacity, 0)
+
+            # 5. MainWindow._has_blocking_workers включает _reader_scan_worker и _reader_op_worker и блокирует apply_language
+            with (
+                patch.object(fbc_gui.MainWindow, "load_app_settings", lambda self: None),
+                patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup", lambda self, *a, **kw: None),
+                patch.object(fbc_gui.MainWindow, "_schedule_startup_update_check", lambda self, *a, **kw: None),
+            ):
+                win = fbc_gui.MainWindow()
+                try:
+                    win._reader_scan_worker = _RunningStub()
+                    self.assertTrue(win._has_blocking_workers())
+                    with patch("fbc_gui.show_themed_message") as mock_warn:
+                        win.apply_language("en", save=False)
+                        mock_warn.assert_called_once()
+                    win._reader_scan_worker = None
+
+                    win._reader_op_worker = _RunningStub()
+                    self.assertTrue(win._has_blocking_workers())
+                    win._reader_op_worker = None
+                    self.assertFalse(win._has_blocking_workers())
+                finally:
+                    win._force_quit = True
+                    win.close()
+                    win.deleteLater()
+                    app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()

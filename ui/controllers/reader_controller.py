@@ -9,15 +9,17 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFileDialog, QMenu, QTableWidgetItem
 
-from core.fb2_processor import simulate_fbc_target
+from core.fb2_processor import DEFAULT_OUTPUT_FORMAT, simulate_fbc_target
 from core.fs_utils import format_bytes_human as _format_bytes_human
 from core.i18n import tr
 from core.logger import get_logger
 from core.mtp import (
     MtpBookItem,
     MtpCancelledError,
+    MtpDeviceInfo,
     MtpPathNotFoundError,
     MtpSession,
+    MtpStorageInfo,
 )
 from core.mtp import (
     matches_reader_keys as _matches_reader_keys,
@@ -137,7 +139,7 @@ class ReaderController:
         }
         target_name = simulate_fbc_target(
             meta,
-            self.app_settings.get("output_format", "kfx"),
+            self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT),
             self.app_settings.get("filename_mode", "default"),
             self.app_settings.get("filename_tokens"),
         )
@@ -528,6 +530,11 @@ class ReaderController:
         msg = tr("reader.confirm_delete", count=len(books))
         if not show_themed_confirm(self, tr("common.warning"), msg):
             return
+        if getattr(self, "_closing", False) or self._is_reader_op_running():
+            return
+        active_after = self._get_active_reader()
+        if active_after is None or active_after.identity_key != reader.identity_key:
+            return
 
         cancel_ev = threading.Event()
         self._reader_op_cancel = cancel_ev
@@ -544,7 +551,25 @@ class ReaderController:
                         raise MtpCancelledError("Операция удаления отменена.")
                     delete_mounted_folder_book(bk, include_sidecars=include_sidecars)
                     deleted_ids.add(bk.entry.object_id)
-                dev_info, _ = inspect_mounted_folder_reader(reader, cancel_event=cancel_ev)
+                dev_info = None
+                usage_path = getattr(reader, "mount_path", "") or reader.path
+                if usage_path and os.path.exists(usage_path):
+                    try:
+                        du = shutil.disk_usage(usage_path)
+                        dev_info = MtpDeviceInfo(
+                            device_id=reader.device_id or usage_path,
+                            friendly_name=reader.name,
+                            storages=(
+                                MtpStorageInfo(
+                                    storage_id=usage_path,
+                                    description=os.path.basename(usage_path) or usage_path,
+                                    max_capacity=int(du.total),
+                                    free_space=int(du.free),
+                                ),
+                            ),
+                        )
+                    except OSError:
+                        dev_info = None
                 return deleted_ids, dev_info
             with MtpSession(device_id=reader.device_id) as mtp:
                 for bk in books:
@@ -612,6 +637,12 @@ class ReaderController:
             if not dest_dir:
                 return
             targets = [(bk, os.path.join(dest_dir, bk.entry.name)) for bk in books]
+
+        if getattr(self, "_closing", False) or self._is_reader_op_running():
+            return
+        active_after = self._get_active_reader()
+        if active_after is None or active_after.identity_key != reader.identity_key:
+            return
 
         cancel_ev = threading.Event()
         self._reader_op_cancel = cancel_ev

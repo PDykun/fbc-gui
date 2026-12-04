@@ -370,6 +370,8 @@ class MainWindow(
             "_inpx_index_worker",
             "_test_email_worker",
             "_device_sync_worker",
+            "_reader_scan_worker",
+            "_reader_op_worker",
             "_bg_task_worker",
         )))
 
@@ -635,8 +637,9 @@ class MainWindow(
                 self.reader_search_edit.blockSignals(True)
                 self.reader_search_edit.setText(reader_search)
                 self.reader_search_edit.blockSignals(False)
-            if getattr(self, "_reader_books", None) and hasattr(self, "_populate_reader_table"):
+            if getattr(self, "_connected_readers", None) and hasattr(self, "_sync_reader_device_selector"):
                 self._sync_reader_device_selector()
+            if getattr(self, "_reader_books", None) and hasattr(self, "_populate_reader_table"):
                 self._populate_reader_table(self._reader_books)
             self._repopulate_table_from_files_data(selected_id)
             self.load_and_parse_css_to_gui()
