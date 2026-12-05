@@ -511,6 +511,146 @@ class TestUiDialogsSmoke(unittest.TestCase):
             dlg.deleteLater()
             self._app.processEvents()
 
+    def test_settings_page_categories_search_and_contextual_visibility(self):
+        from unittest.mock import patch
+
+        import fbc_gui
+        from ui.pages.settings_page import SETTINGS_CATEGORIES
+
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                # 1. Все 7 категорий представлены в боковом меню
+                expected_cats = [k for k, _ in SETTINGS_CATEGORIES]
+                self.assertEqual(list(win.settings_cat_buttons.keys()), expected_cats)
+                self.assertEqual(win._settings_active_category, "general")
+
+                # В категории «Основные» видны только её карточки
+                for c in win._settings_cards:
+                    self.assertEqual(not c["card"].isHidden(), c["category"] == "general")
+
+                # Меню дополнительных действий пресетов «⋯»
+                menu_actions = set(win.preset_more_menu.actions())
+                for act in (
+                    win.btn_preset_delete,
+                    win.btn_preset_restore,
+                    win.btn_preset_export,
+                    win.btn_preset_import,
+                ):
+                    self.assertIn(act, menu_actions)
+
+                # Контекстное скрытие пути сохранения при save_mode == source/custom
+                custom_dir_row = win.lbl_custom_dir.parentWidget().parentWidget()
+                win.on_save_mode_changed("source")
+                self.assertTrue(custom_dir_row.isHidden())
+                win.on_save_mode_changed("custom")
+                self.assertFalse(custom_dir_row.isHidden())
+
+                # 2. Категория «Профиль и формат» и видимость опций по формату
+                win.select_settings_category("format")
+                azw3_row = win.azw3_comp_selector.parentWidget()
+                apnx_row = win.azw3_apnx_selector.parentWidget()
+                kfx_row = win.kfx_comp_selector.parentWidget()
+                md_row = win.md_images_selector.parentWidget()
+
+                win.on_format_changed("epub3")
+                self.assertTrue(azw3_row.isHidden())
+                self.assertTrue(apnx_row.isHidden())
+                self.assertTrue(kfx_row.isHidden())
+                self.assertTrue(md_row.isHidden())
+
+                win.on_format_changed("azw3")
+                self.assertFalse(azw3_row.isHidden())
+                self.assertFalse(apnx_row.isHidden())
+                self.assertTrue(kfx_row.isHidden())
+                self.assertTrue(md_row.isHidden())
+
+                win.on_format_changed("kfx")
+                self.assertTrue(azw3_row.isHidden())
+                self.assertFalse(kfx_row.isHidden())
+                self.assertTrue(md_row.isHidden())
+
+                win.on_format_changed("md")
+                self.assertTrue(kfx_row.isHidden())
+                self.assertFalse(md_row.isHidden())
+
+                # 3. Категория «Текст и структура»: аннотация и карта страниц
+                win.select_settings_category("text")
+                anno_toc_row = win.annotation_in_toc_selector.parentWidget()
+                win.on_fbc_bool_setting_changed("annotation_enable", "false")
+                self.assertTrue(anno_toc_row.isHidden())
+                win.on_fbc_bool_setting_changed("annotation_enable", "true")
+                self.assertFalse(anno_toc_row.isHidden())
+
+                win.on_fbc_bool_setting_changed("page_map_enable", "false")
+                self.assertTrue(win.page_map_size_edit.isHidden())
+                self.assertTrue(win.page_map_adobe_selector.isHidden())
+                win.on_fbc_bool_setting_changed("page_map_enable", "true")
+                self.assertFalse(win.page_map_size_edit.isHidden())
+                self.assertFalse(win.page_map_adobe_selector.isHidden())
+
+                # 4. Категория «Изображения»: качество JPEG
+                win.select_settings_category("images")
+                win.on_optimize_images_changed("false")
+                self.assertTrue(win.jpeg_qual_cb.isHidden())
+                win.on_optimize_images_changed("true")
+                self.assertFalse(win.jpeg_qual_cb.isHidden())
+
+                # 5. Категория «Автоконвертация и поиск»: трей и провайдеры
+                win.select_settings_category("automation")
+                tray_min_row = win.tray_minimize_selector.parentWidget()
+                with patch.object(win, "_sync_tray_icon_state"):
+                    win.on_tray_enabled_changed("false")
+                    self.assertTrue(tray_min_row.isHidden())
+                    win.on_tray_enabled_changed("true")
+                    self.assertFalse(tray_min_row.isHidden())
+
+                gb_row = win.google_books_key_edit.parentWidget()
+                opds_url_row = win.opds_url_edit.parentWidget()
+                win.on_metadata_provider_toggled("googlebooks", False)
+                self.assertTrue(gb_row.isHidden())
+                win.on_metadata_provider_toggled("googlebooks", True)
+                self.assertFalse(gb_row.isHidden())
+
+                win.on_metadata_provider_toggled("opds", False)
+                self.assertTrue(opds_url_row.isHidden())
+                win.on_metadata_provider_toggled("opds", True)
+                self.assertFalse(opds_url_row.isHidden())
+
+                # 6. Категория «Библиотека»: скрытие опций при выключенной библиотеке
+                win.select_settings_category("library")
+                lib_shelves_row = win.btn_manage_shelves.parentWidget()
+                win.on_library_enabled_changed("false")
+                self.assertTrue(lib_shelves_row.isHidden())
+                win.on_library_enabled_changed("true")
+                self.assertFalse(lib_shelves_row.isHidden())
+
+                # 7. Живой поиск по всем категориям + пустое состояние + сброс
+                win.settings_search_edit.setText("STARTTLS")
+                visible_cats = {c["category"] for c in win._settings_cards if not c["card"].isHidden()}
+                self.assertEqual(visible_cats, {"delivery"})
+                self.assertTrue(win.lbl_settings_search_empty.isHidden())
+
+                win.settings_search_edit.setText("zzz_nonexistent_setting_xyz")
+                self.assertFalse(any(not c["card"].isHidden() for c in win._settings_cards))
+                self.assertFalse(win.lbl_settings_search_empty.isHidden())
+
+                win.settings_search_edit.clear()
+                self.assertTrue(win.lbl_settings_search_empty.isHidden())
+                visible_after_clear = {c["category"] for c in win._settings_cards if not c["card"].isHidden()}
+                self.assertEqual(visible_after_clear, {"library"})
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

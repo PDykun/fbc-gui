@@ -43,6 +43,27 @@ logger = get_logger("app")
 class SettingsController:
     """Контроллер настроек приложения, профилей устройств, SMTP и синхронизации ридера."""
 
+    def refresh_settings_visibility(self):
+        from ui.pages.settings_page import apply_settings_filter_and_visibility
+
+        apply_settings_filter_and_visibility(self, reset_scroll=False)
+
+    def select_settings_category(self, category_key):
+        from ui.pages.settings_page import apply_settings_filter_and_visibility
+
+        self._settings_active_category = str(category_key or "general")
+        search_edit = getattr(self, "settings_search_edit", None)
+        if search_edit is not None and search_edit.text():
+            search_edit.blockSignals(True)
+            search_edit.clear()
+            search_edit.blockSignals(False)
+        apply_settings_filter_and_visibility(self, reset_scroll=True)
+
+    def on_settings_search_changed(self, _text=None):
+        from ui.pages.settings_page import apply_settings_filter_and_visibility
+
+        apply_settings_filter_and_visibility(self, reset_scroll=True)
+
     def _set_setting(self, key, value, *, update_fbc=True, refresh_preview=False, debounce=False):
         """Унифицированное обновление параметра настроек с сохранением и синхронизацией config.yaml."""
         self.app_settings[key] = value
@@ -72,6 +93,8 @@ class SettingsController:
 
     def on_fbc_bool_setting_changed(self, key, val):
         self._set_setting(key, str(val or "false"))
+        if key in ("annotation_enable", "page_map_enable"):
+            self.refresh_settings_visibility()
 
     def on_toc_placement_changed(self, val):
         v = str(val or "after")
@@ -104,6 +127,7 @@ class SettingsController:
 
     def on_optimize_images_changed(self, val):
         self._set_setting("optimize_images", val)
+        self.refresh_settings_visibility()
 
     def on_jpeg_quality_changed(self, val):
         if val:
@@ -221,6 +245,7 @@ class SettingsController:
                 self.format_combo.blockSignals(False)
         self._refresh_all_target_filenames()
         self._refresh_filename_builder_preview()
+        self.refresh_settings_visibility()
 
     def on_device_profile_changed(self, profile_key):
         key = str(profile_key or "custom").strip().lower()
@@ -294,6 +319,7 @@ class SettingsController:
             self._refresh_filename_builder_preview()
             if hasattr(self, "sync_style_color_palettes"):
                 self.sync_style_color_palettes()
+            self.refresh_settings_visibility()
             self.refresh_preview()
             logger.info("Применён профиль устройства: %s", key)
         finally:
@@ -342,6 +368,7 @@ class SettingsController:
         self.app_settings["save_mode"] = mode_val
         self.save_app_settings()
         self.btn_choose_dir.setEnabled(mode_val == "custom")
+        self.refresh_settings_visibility()
         self.update_header_status()
 
     def choose_custom_output_dir(self):
@@ -460,13 +487,15 @@ class SettingsController:
         self.save_app_settings()
 
     def on_metadata_provider_toggled(self, provider_id, checked):
-        cur = set(self.app_settings.get("metadata_providers") or DEFAULT_ENABLED_PROVIDERS)
+        raw = self.app_settings.get("metadata_providers")
+        cur = set(DEFAULT_ENABLED_PROVIDERS) if raw is None else set(raw)
         if checked:
             cur.add(provider_id)
         else:
             cur.discard(provider_id)
         self.app_settings["metadata_providers"] = [p for p in DEFAULT_PROVIDER_ORDER if p in cur]
         self.save_app_settings()
+        self.refresh_settings_visibility()
 
     def on_google_books_key_changed(self, val):
         self.app_settings["google_books_api_key"] = str(val or "").strip()

@@ -819,7 +819,8 @@ def create_section_card(title_text):
 
 
 def add_setting_row(parent_layout, title, subtitle, right_widget):
-    row = QHBoxLayout()
+    row_widget = QWidget()
+    row = QHBoxLayout(row_widget)
     row.setContentsMargins(0, 2, 0, 2)
 
     left = QVBoxLayout()
@@ -835,7 +836,8 @@ def add_setting_row(parent_layout, title, subtitle, right_widget):
 
     row.addLayout(left, 1)
     row.addWidget(right_widget, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    parent_layout.addLayout(row)
+    parent_layout.addWidget(row_widget)
+    return row_widget
 
 
 class FormatComboBox(QComboBox):

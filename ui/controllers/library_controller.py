@@ -171,6 +171,8 @@ class LibraryController:
         self.app_settings["library_enabled"] = "true" if enabled else "false"
         self.save_app_settings()
         self._update_library_nav_visibility()
+        if hasattr(self, "refresh_settings_visibility"):
+            self.refresh_settings_visibility()
 
     def on_library_page_opened(self):
         self._refresh_library_shelves_filter()

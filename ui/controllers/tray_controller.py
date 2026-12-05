@@ -215,6 +215,8 @@ class TrayWatchController:
         self.restore_from_tray()
         if hasattr(self, "switch_page"):
             self.switch_page(3)
+        if hasattr(self, "select_settings_category"):
+            self.select_settings_category("automation")
 
     def _open_local_folder(self, folder_path):
         if folder_path and os.path.isdir(folder_path):
@@ -315,6 +317,8 @@ class TrayWatchController:
         self.app_settings["tray_enabled"] = str(val)
         self.save_app_settings()
         self._sync_tray_icon_state()
+        if hasattr(self, "refresh_settings_visibility"):
+            self.refresh_settings_visibility()
 
     def on_tray_minimize_on_close_changed(self, val):
         self.app_settings["tray_minimize_on_close"] = str(val)

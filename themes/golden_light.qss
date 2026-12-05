@@ -185,6 +185,13 @@ QPushButton[nav="true"]:checked, QPushButton[nav="true"][active="true"], QPushBu
     font-size: 12px;
 }
 
+QPushButton[sidebar="true"] {
+    text-align: left;
+    min-height: 32px;
+    max-height: 32px;
+    padding: 0px 12px;
+}
+
 /* Переключатель режима темы (Авто / Светлая / Тёмная) в шапке */
 QFrame#ThemeTogglePill {
     background-color: #e2e6ef;

@@ -6,9 +6,11 @@ from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -30,16 +32,184 @@ from ui.theme import (
     create_section_card,
 )
 
+SETTINGS_CATEGORIES = (
+    ("general", "settings.cat_general"),
+    ("format", "settings.cat_format"),
+    ("text", "settings.cat_text"),
+    ("images", "settings.cat_images"),
+    ("delivery", "settings.cat_delivery"),
+    ("automation", "settings.cat_automation"),
+    ("library", "settings.cat_library"),
+)
+
+
+def _is_true(win, key, default="false"):
+    return str(win.app_settings.get(key, default)).strip().lower() == "true"
+
+
+def _cur_format(win):
+    return str(win.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT)).strip().lower()
+
+
+def _active_metadata_providers(win):
+    raw = win.app_settings.get("metadata_providers")
+    if raw is None:
+        return set(DEFAULT_ENABLED_PROVIDERS)
+    return set(raw)
+
+
+def _register_card(win, card, category, title_text):
+    win._settings_cards.append({
+        "card": card,
+        "category": category,
+        "title": str(title_text or "").lower(),
+    })
+
+
+def _register_row(win, card, category, parent_layout, title, subtitle, right_widget, *, cond=None, extra_widgets=None):
+    row_widget = add_setting_row(parent_layout, title, subtitle, right_widget)
+    win._settings_rows.append({
+        "widget": row_widget,
+        "card": card,
+        "category": category,
+        "search_text": f"{title} {subtitle}".lower(),
+        "cond": cond,
+        "extra_widgets": list(extra_widgets or ()),
+    })
+    return row_widget
+
+
+def _register_sub_cond(win, widget, cond):
+    win._settings_sub_conditions.append((widget, cond))
+
+
+def _update_sidebar_buttons(win, *, active_cat, searching):
+    buttons = getattr(win, "settings_cat_buttons", None) or {}
+    for cat_key, btn in buttons.items():
+        is_active = (not searching) and (cat_key == active_cat)
+        btn.setProperty("active", is_active)
+        btn.setObjectName("NavPillActive" if is_active else "NavPill")
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+        btn.update()
+    if hasattr(win, "_refresh_halos"):
+        win._refresh_halos()
+
+
+def apply_settings_filter_and_visibility(win, *, reset_scroll=False):
+    """Применяет активную категорию, живой поиск и контекстную видимость параметров."""
+    if not hasattr(win, "_settings_cards") or not hasattr(win, "_settings_rows"):
+        return
+
+    search_edit = getattr(win, "settings_search_edit", None)
+    query = search_edit.text().strip().lower() if search_edit is not None else ""
+    tokens = query.split() if query else []
+    active_cat = getattr(win, "_settings_active_category", "general")
+    valid_cats = {k for k, _ in SETTINGS_CATEGORIES}
+    if active_cat not in valid_cats:
+        active_cat = "general"
+        win._settings_active_category = active_cat
+
+    for sub_w, cond_fn in getattr(win, "_settings_sub_conditions", ()):
+        try:
+            sub_w.setVisible(bool(cond_fn()))
+        except RuntimeError:
+            pass
+
+    card_titles = {id(c["card"]): c["title"] for c in win._settings_cards}
+    card_has_visible = {id(c["card"]): False for c in win._settings_cards}
+
+    for entry in win._settings_rows:
+        card_id = id(entry["card"])
+        if tokens:
+            haystack = f"{entry['search_text']} {card_titles.get(card_id, '')}"
+            row_vis = all(tok in haystack for tok in tokens)
+        else:
+            in_cat = entry["category"] == active_cat
+            cond_ok = True if entry["cond"] is None else bool(entry["cond"]())
+            row_vis = in_cat and cond_ok
+
+        try:
+            entry["widget"].setVisible(row_vis)
+            for ew, ew_cond in entry["extra_widgets"]:
+                ew.setVisible(row_vis and bool(ew_cond()))
+        except RuntimeError:
+            continue
+
+        if row_vis:
+            card_has_visible[card_id] = True
+
+    any_card_visible = False
+    for c_entry in win._settings_cards:
+        vis = card_has_visible.get(id(c_entry["card"]), False)
+        try:
+            c_entry["card"].setVisible(vis)
+        except RuntimeError:
+            continue
+        if vis:
+            any_card_visible = True
+
+    empty_lbl = getattr(win, "lbl_settings_search_empty", None)
+    if empty_lbl is not None:
+        try:
+            empty_lbl.setVisible(bool(tokens) and not any_card_visible)
+        except RuntimeError:
+            pass
+
+    _update_sidebar_buttons(win, active_cat=active_cat, searching=bool(tokens))
+
+    if reset_scroll:
+        scroll = getattr(win, "settings_scroll", None)
+        if scroll is not None:
+            try:
+                scroll.verticalScrollBar().setValue(0)
+            except RuntimeError:
+                pass
+
+
+def _build_appearance_section(win, s_layout):
+    title = tr("settings.sec_appearance")
+    card_theme, l_theme = create_section_card(title)
+    _register_card(win, card_theme, "general", title)
+
+    win.theme_selector = PillSelector(
+        get_theme_choices(),
+        default=win.app_settings.get("theme", "Modern"),
+        callback=win.apply_theme,
+    )
+    _register_row(
+        win, card_theme, "general", l_theme,
+        tr("settings.lbl_theme"),
+        tr("settings.desc_theme"),
+        win.theme_selector,
+    )
+
+    win.lang_selector = PillSelector(
+        LOCALE.discover_locales(),
+        default=win.app_settings.get("language", LOCALE.lang_code),
+        callback=win.apply_language,
+    )
+    _register_row(
+        win, card_theme, "general", l_theme,
+        tr("settings.lbl_language"),
+        tr("settings.desc_language"),
+        win.lang_selector,
+    )
+    s_layout.addWidget(card_theme)
+
 
 def _build_presets_section(win, s_layout):
-    card_presets, l_presets = create_section_card(tr("settings.sec_presets"))
+    title = tr("settings.sec_presets")
+    card_presets, l_presets = create_section_card(title)
+    _register_card(win, card_presets, "general", title)
+
     preset_ctrl = QWidget()
     preset_ctrl_layout = QHBoxLayout(preset_ctrl)
     preset_ctrl_layout.setContentsMargins(0, 0, 0, 0)
     preset_ctrl_layout.setSpacing(8)
 
     win.user_preset_combo = FormatComboBox()
-    win.user_preset_combo.setMinimumWidth(200)
+    win.user_preset_combo.setMinimumWidth(220)
     preset_ctrl_layout.addWidget(win.user_preset_combo)
 
     win.btn_preset_apply = QPushButton(tr("settings.btn_preset_apply"))
@@ -56,31 +226,37 @@ def _build_presets_section(win, s_layout):
     win.btn_preset_save.clicked.connect(win.save_user_preset_clicked)
     preset_ctrl_layout.addWidget(win.btn_preset_save)
 
-    win.btn_preset_delete = QPushButton(tr("settings.btn_preset_delete"))
-    win.btn_preset_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_preset_delete.clicked.connect(win.delete_user_preset_clicked)
-    preset_ctrl_layout.addWidget(win.btn_preset_delete)
+    win.preset_more_menu = QMenu(preset_ctrl)
+    win.btn_preset_delete = win.preset_more_menu.addAction(tr("settings.btn_preset_delete"))
+    win.btn_preset_delete.triggered.connect(win.delete_user_preset_clicked)
 
-    win.btn_preset_restore = QPushButton(tr("settings.btn_preset_restore"))
-    win.btn_preset_restore.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_preset_restore.clicked.connect(win.restore_user_preset_clicked)
-    preset_ctrl_layout.addWidget(win.btn_preset_restore)
+    win.btn_preset_restore = win.preset_more_menu.addAction(tr("settings.btn_preset_restore"))
+    win.btn_preset_restore.triggered.connect(win.restore_user_preset_clicked)
 
-    win.btn_preset_export = QPushButton(tr("settings.btn_preset_export"))
-    win.btn_preset_export.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_preset_export.clicked.connect(win.export_user_preset_clicked)
-    preset_ctrl_layout.addWidget(win.btn_preset_export)
+    win.preset_more_menu.addSeparator()
 
-    win.btn_preset_import = QPushButton(tr("settings.btn_preset_import"))
-    win.btn_preset_import.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_preset_import.clicked.connect(win.import_user_preset_clicked)
-    preset_ctrl_layout.addWidget(win.btn_preset_import)
+    win.btn_preset_export = win.preset_more_menu.addAction(tr("settings.btn_preset_export"))
+    win.btn_preset_export.triggered.connect(win.export_user_preset_clicked)
 
-    add_setting_row(
-        l_presets,
+    win.btn_preset_import = win.preset_more_menu.addAction(tr("settings.btn_preset_import"))
+    win.btn_preset_import.triggered.connect(win.import_user_preset_clicked)
+
+    win.btn_preset_more = QPushButton("⋯")
+    win.btn_preset_more.setFixedWidth(36)
+    win.btn_preset_more.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_preset_more.setToolTip(tr("settings.btn_preset_more_tip"))
+    win.btn_preset_more.clicked.connect(
+        lambda: win.preset_more_menu.exec(
+            win.btn_preset_more.mapToGlobal(win.btn_preset_more.rect().bottomLeft())
+        )
+    )
+    preset_ctrl_layout.addWidget(win.btn_preset_more)
+
+    _register_row(
+        win, card_presets, "general", l_presets,
         tr("settings.lbl_user_preset"),
         tr("settings.desc_user_preset"),
-        preset_ctrl
+        preset_ctrl,
     )
     s_layout.addWidget(card_presets)
     if hasattr(win, "_update_preset_buttons_state"):
@@ -90,8 +266,57 @@ def _build_presets_section(win, s_layout):
     if hasattr(win, "refresh_user_presets_combo"):
         win.refresh_user_presets_combo()
 
+
+def _build_save_section(win, s_layout):
+    title = tr("settings.sec_save")
+    card_save, l_save = create_section_card(title)
+    _register_card(win, card_save, "general", title)
+
+    save_options = [
+        (tr("settings.opt_save_source"), "source"),
+        (tr("settings.opt_save_custom"), "custom"),
+    ]
+    win.save_mode_selector = PillSelector(
+        save_options,
+        default=win.app_settings.get("save_mode", "source"),
+        callback=win.on_save_mode_changed,
+    )
+    _register_row(
+        win, card_save, "general", l_save,
+        tr("settings.lbl_save_mode"),
+        tr("settings.desc_save_mode"),
+        win.save_mode_selector,
+    )
+
+    dir_widget = QWidget()
+    dir_layout = QHBoxLayout(dir_widget)
+    dir_layout.setContentsMargins(0, 0, 0, 0)
+    dir_layout.setSpacing(8)
+
+    win.lbl_custom_dir = QLabel(win.app_settings.get("custom_output_dir", os.path.expanduser("~")))
+    win.lbl_custom_dir.setObjectName("RowDesc")
+    dir_layout.addWidget(win.lbl_custom_dir)
+
+    win.btn_choose_dir = QPushButton(tr("settings.btn_choose_dir"))
+    win.btn_choose_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_choose_dir.clicked.connect(win.choose_custom_output_dir)
+    win.btn_choose_dir.setEnabled(win.app_settings.get("save_mode") == "custom")
+    dir_layout.addWidget(win.btn_choose_dir)
+
+    _register_row(
+        win, card_save, "general", l_save,
+        tr("settings.lbl_custom_dir"),
+        tr("settings.desc_custom_dir"),
+        dir_widget,
+        cond=lambda: win.app_settings.get("save_mode", "source") == "custom",
+    )
+    s_layout.addWidget(card_save)
+
+
 def _build_format_section(win, s_layout):
-    card_fmt, l_fmt = create_section_card(tr("settings.sec_format"))
+    title = tr("settings.sec_format")
+    card_fmt, l_fmt = create_section_card(title)
+    _register_card(win, card_fmt, "format", title)
 
     win.device_profile_combo = FormatComboBox()
     win.device_profile_combo.setMinimumWidth(220)
@@ -114,26 +339,27 @@ def _build_format_section(win, s_layout):
     win.device_profile_combo.setCurrentIndex(prof_idx if prof_idx >= 0 else 0)
     win.device_profile_combo.currentIndexChanged.connect(
         lambda idx: win.on_device_profile_changed(win.device_profile_combo.itemData(idx))
-        if idx >= 0 and win.device_profile_combo.itemData(idx) else None
+        if idx >= 0 and win.device_profile_combo.itemData(idx)
+        else None
     )
-    add_setting_row(
-        l_fmt,
+    _register_row(
+        win, card_fmt, "format", l_fmt,
         tr("settings.lbl_device_profile"),
         tr("settings.desc_device_profile"),
-        win.device_profile_combo
+        win.device_profile_combo,
     )
 
     fmt_options = [(k.upper(), k) for k in FORMAT_EXT_MAP.keys()]
     win.format_selector = PillSelector(
         fmt_options,
         default=win.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT),
-        callback=win.on_format_changed
+        callback=win.on_format_changed,
     )
-    add_setting_row(
-        l_fmt,
+    _register_row(
+        win, card_fmt, "format", l_fmt,
         tr("settings.lbl_format"),
         tr("settings.desc_format"),
-        win.format_selector
+        win.format_selector,
     )
 
     scr_widget = QWidget()
@@ -163,11 +389,11 @@ def _build_format_section(win, s_layout):
     win.screen_dpi_edit.textEdited.connect(lambda v: win.on_screen_param_changed("screen_dpi", v))
     scr_layout.addWidget(win.screen_dpi_edit)
 
-    add_setting_row(
-        l_fmt,
+    _register_row(
+        win, card_fmt, "format", l_fmt,
         tr("settings.lbl_screen_size"),
         tr("settings.desc_screen_size"),
-        scr_widget
+        scr_widget,
     )
 
     fn_mode = win.app_settings.get("filename_mode", "default")
@@ -177,13 +403,7 @@ def _build_format_section(win, s_layout):
             (tr("settings.opt_fn_custom"), "custom"),
         ],
         default=fn_mode,
-        callback=win.on_filename_mode_changed
-    )
-    add_setting_row(
-        l_fmt,
-        tr("settings.lbl_filename_mode"),
-        tr("settings.desc_filename_mode"),
-        win.filename_mode_selector
+        callback=win.on_filename_mode_changed,
     )
 
     sample_meta = next(iter(win.files_data.values()))["meta"] if getattr(win, "files_data", None) else None
@@ -194,10 +414,138 @@ def _build_format_section(win, s_layout):
     )
     win.filename_builder.tokens_changed.connect(win.on_filename_tokens_changed)
     win.filename_builder.setVisible(fn_mode == "custom")
+
+    _register_row(
+        win, card_fmt, "format", l_fmt,
+        tr("settings.lbl_filename_mode"),
+        tr("settings.desc_filename_mode"),
+        win.filename_mode_selector,
+        extra_widgets=[(win.filename_builder, lambda: win.app_settings.get("filename_mode", "default") == "custom")],
+    )
     l_fmt.addWidget(win.filename_builder)
+
+    win.fn_translit_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("file_name_transliterate", "false")),
+        callback=win.on_fn_translit_changed,
+    )
+    _register_row(
+        win, card_fmt, "format", l_fmt,
+        tr("settings.lbl_fn_translit"),
+        tr("settings.desc_fn_translit"),
+        win.fn_translit_selector,
+    )
     s_layout.addWidget(card_fmt)
 
-def _build_text_typography_rows(win, l_text):
+
+def _build_adv_convert_section(win, s_layout):
+    title = tr("settings.sec_adv_convert")
+    card_adv, l_adv = create_section_card(title)
+    _register_card(win, card_adv, "format", title)
+
+    win.azw3_comp_selector = PillSelector(
+        [
+            (tr("settings.opt_comp_none"), "none"),
+            (tr("settings.opt_comp_standard"), "standard"),
+            (tr("settings.opt_comp_huffdic"), "huffdic"),
+        ],
+        default=win.app_settings.get("azw3_compression", "standard"),
+        callback=win.on_azw3_compression_changed,
+    )
+    _register_row(
+        win, card_adv, "format", l_adv,
+        tr("settings.lbl_azw3_comp"),
+        tr("settings.desc_azw3_comp"),
+        win.azw3_comp_selector,
+        cond=lambda: _cur_format(win) == "azw3",
+    )
+
+    win.azw3_apnx_selector = PillSelector(
+        [
+            (tr("settings.opt_off"), "none"),
+            (tr("settings.opt_apnx_eink"), "eink"),
+            (tr("settings.opt_apnx_app"), "app"),
+        ],
+        default=win.app_settings.get("azw3_apnx", "none"),
+        callback=win.on_azw3_apnx_changed,
+    )
+    _register_row(
+        win, card_adv, "format", l_adv,
+        tr("settings.lbl_azw3_apnx"),
+        tr("settings.desc_azw3_apnx"),
+        win.azw3_apnx_selector,
+        cond=lambda: _cur_format(win) == "azw3",
+    )
+
+    win.kfx_comp_selector = PillSelector(
+        [
+            (tr("settings.opt_comp_none"), "none"),
+            (tr("settings.opt_comp_lzma"), "lzma"),
+        ],
+        default=win.app_settings.get("kfx_compression", "none"),
+        callback=win.on_kfx_compression_changed,
+    )
+    _register_row(
+        win, card_adv, "format", l_adv,
+        tr("settings.lbl_kfx_comp"),
+        tr("settings.desc_kfx_comp"),
+        win.kfx_comp_selector,
+        cond=lambda: _cur_format(win) == "kfx",
+    )
+
+    win.md_images_selector = PillSelector(
+        [
+            (tr("settings.opt_md_placeholder"), "placeholder"),
+            (tr("settings.opt_md_external"), "external"),
+            (tr("settings.opt_md_embedded"), "embedded"),
+        ],
+        default=win.app_settings.get("markdown_images", "placeholder"),
+        callback=win.on_markdown_images_changed,
+    )
+    _register_row(
+        win, card_adv, "format", l_adv,
+        tr("settings.lbl_md_images"),
+        tr("settings.desc_md_images"),
+        win.md_images_selector,
+        cond=lambda: _cur_format(win) == "md",
+    )
+
+    win.workers_selector = PillSelector(
+        [
+            (tr("settings.opt_workers_auto"), "auto"),
+            ("1", "1"),
+            ("2", "2"),
+            ("4", "4"),
+        ],
+        default=str(win.app_settings.get("convert_workers", "auto")),
+        callback=win.on_convert_workers_changed,
+    )
+    _register_row(
+        win, card_adv, "format", l_adv,
+        tr("settings.lbl_workers"),
+        tr("settings.desc_workers"),
+        win.workers_selector,
+    )
+
+    win.fix_zip_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("fix_zip", "false")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("fix_zip", v),
+    )
+    _register_row(
+        win, card_adv, "format", l_adv,
+        tr("settings.lbl_fix_zip"),
+        tr("settings.desc_fix_zip"),
+        win.fix_zip_selector,
+    )
+    s_layout.addWidget(card_adv)
+
+
+def _build_typography_section(win, s_layout):
+    title = tr("settings.sec_typography")
+    card_typo, l_typo = create_section_card(title)
+    _register_card(win, card_typo, "text", title)
+
     win.footnotes_mode_selector = PillSelector(
         [
             (tr("settings.opt_fn_mode_default"), "default"),
@@ -205,61 +553,180 @@ def _build_text_typography_rows(win, l_text):
             (tr("settings.opt_fn_mode_renum"), "floatRenumbered"),
         ],
         default=str(win.app_settings.get("footnotes_mode", "float")),
-        callback=win.on_footnotes_mode_changed
+        callback=win.on_footnotes_mode_changed,
     )
-    add_setting_row(
-        l_text,
+    _register_row(
+        win, card_typo, "text", l_typo,
         tr("settings.lbl_footnotes_mode"),
         tr("settings.desc_footnotes_mode"),
-        win.footnotes_mode_selector
+        win.footnotes_mode_selector,
     )
 
     win.soft_hyphen_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("insert_soft_hyphen", "false")),
-        callback=win.on_soft_hyphen_changed
+        callback=win.on_soft_hyphen_changed,
     )
-    add_setting_row(
-        l_text,
+    _register_row(
+        win, card_typo, "text", l_typo,
         tr("settings.lbl_soft_hyphen"),
         tr("settings.desc_soft_hyphen"),
-        win.soft_hyphen_selector
+        win.soft_hyphen_selector,
     )
 
     win.dropcaps_enable_selector = PillSelector(
         [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
         default=str(win.app_settings.get("dropcaps_enable", "true")),
-        callback=win.on_dropcaps_enable_changed
+        callback=win.on_dropcaps_enable_changed,
     )
-    add_setting_row(
-        l_text,
+    _register_row(
+        win, card_typo, "text", l_typo,
         tr("settings.lbl_dropcaps"),
         tr("settings.desc_dropcaps"),
-        win.dropcaps_enable_selector
+        win.dropcaps_enable_selector,
     )
 
-    win.fn_translit_selector = PillSelector(
+    win.tt_speech_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("file_name_transliterate", "false")),
-        callback=win.on_fn_translit_changed
+        default=str(win.app_settings.get("text_transform_speech", "false")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("text_transform_speech", v),
     )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_fn_translit"),
-        tr("settings.desc_fn_translit"),
-        win.fn_translit_selector
+    _register_row(
+        win, card_typo, "text", l_typo,
+        tr("settings.lbl_tt_speech"),
+        tr("settings.desc_tt_speech"),
+        win.tt_speech_selector,
     )
+
+    win.tt_dashes_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("text_transform_dashes", "false")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("text_transform_dashes", v),
+    )
+    _register_row(
+        win, card_typo, "text", l_typo,
+        tr("settings.lbl_tt_dashes"),
+        tr("settings.desc_tt_dashes"),
+        win.tt_dashes_selector,
+    )
+
+    win.tt_dialogue_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("text_transform_dialogue", "false")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("text_transform_dialogue", v),
+    )
+    _register_row(
+        win, card_typo, "text", l_typo,
+        tr("settings.lbl_tt_dialogue"),
+        tr("settings.desc_tt_dialogue"),
+        win.tt_dialogue_selector,
+    )
+    s_layout.addWidget(card_typo)
+
+
+def _build_toc_structure_section(win, s_layout):
+    title = tr("settings.sec_toc_structure")
+    card_toc, l_toc = create_section_card(title)
+    _register_card(win, card_toc, "text", title)
+
+    win.annotation_enable_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("annotation_enable", "true")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("annotation_enable", v),
+    )
+    _register_row(
+        win, card_toc, "text", l_toc,
+        tr("settings.lbl_annotation_enable"),
+        tr("settings.desc_annotation_enable"),
+        win.annotation_enable_selector,
+    )
+
+    win.annotation_in_toc_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("annotation_in_toc", "false")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("annotation_in_toc", v),
+    )
+    _register_row(
+        win, card_toc, "text", l_toc,
+        tr("settings.lbl_annotation_in_toc"),
+        tr("settings.desc_annotation_in_toc"),
+        win.annotation_in_toc_selector,
+        cond=lambda: _is_true(win, "annotation_enable", "true"),
+    )
+
+    win.toc_type_selector = PillSelector(
+        [
+            (tr("settings.opt_toc_type_normal"), "normal"),
+            (tr("settings.opt_toc_type_old_kindle"), "old_kindle"),
+            (tr("settings.opt_toc_type_flat"), "flat"),
+        ],
+        default=str(win.app_settings.get("toc_type", "normal")),
+        callback=win.on_toc_type_changed,
+    )
+    _register_row(
+        win, card_toc, "text", l_toc,
+        tr("settings.lbl_toc_type"),
+        tr("settings.desc_toc_type"),
+        win.toc_type_selector,
+    )
+
+    win.toc_placement_selector = PillSelector(
+        [
+            (tr("settings.opt_toc_none"), "none"),
+            (tr("settings.opt_toc_before"), "before"),
+            (tr("settings.opt_toc_after"), "after"),
+        ],
+        default=str(win.app_settings.get("toc_page_placement", "after")),
+        callback=win.on_toc_placement_changed,
+    )
+    _register_row(
+        win, card_toc, "text", l_toc,
+        tr("settings.lbl_toc_placement"),
+        tr("settings.desc_toc_placement"),
+        win.toc_placement_selector,
+    )
+
+    win.toc_untitled_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("toc_include_untitled", "false")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("toc_include_untitled", v),
+    )
+    _register_row(
+        win, card_toc, "text", l_toc,
+        tr("settings.lbl_toc_untitled"),
+        tr("settings.desc_toc_untitled"),
+        win.toc_untitled_selector,
+    )
+
+    win.open_from_cover_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("open_from_cover", "true")),
+        callback=lambda v: win.on_fbc_bool_setting_changed("open_from_cover", v),
+    )
+    _register_row(
+        win, card_toc, "text", l_toc,
+        tr("settings.lbl_open_from_cover"),
+        tr("settings.desc_open_from_cover"),
+        win.open_from_cover_selector,
+    )
+    s_layout.addWidget(card_toc)
+
+
+def _build_title_pagemap_section(win, s_layout):
+    title = tr("settings.sec_title_pagemap")
+    card_meta, l_meta = create_section_card(title)
+    _register_card(win, card_meta, "text", title)
 
     win.meta_translit_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("meta_transliterate", "false")),
-        callback=win.on_meta_translit_changed
+        callback=win.on_meta_translit_changed,
     )
-    add_setting_row(
-        l_text,
+    _register_row(
+        win, card_meta, "text", l_meta,
         tr("settings.lbl_meta_translit"),
         tr("settings.desc_meta_translit"),
-        win.meta_translit_selector
+        win.meta_translit_selector,
     )
 
     title_mode = win.app_settings.get("title_template_mode", "filename")
@@ -271,13 +738,7 @@ def _build_text_typography_rows(win, l_text):
             (tr("settings.opt_fn_custom"), "custom"),
         ],
         default=title_mode,
-        callback=win.on_title_template_mode_changed
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_title_mode"),
-        tr("settings.desc_title_mode"),
-        win.title_mode_selector
+        callback=win.on_title_template_mode_changed,
     )
 
     sample_meta = next(iter(win.files_data.values()))["meta"] if getattr(win, "files_data", None) else None
@@ -289,113 +750,17 @@ def _build_text_typography_rows(win, l_text):
     )
     win.title_template_builder.tokens_changed.connect(win.on_title_template_tokens_changed)
     win.title_template_builder.setVisible(title_mode == "custom")
-    l_text.addWidget(win.title_template_builder)
 
-
-def _build_text_transforms_and_toc_rows(win, l_text):
-    win.tt_speech_selector = PillSelector(
-        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("text_transform_speech", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("text_transform_speech", v)
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_tt_speech"),
-        tr("settings.desc_tt_speech"),
-        win.tt_speech_selector
-    )
-
-    win.tt_dashes_selector = PillSelector(
-        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("text_transform_dashes", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("text_transform_dashes", v)
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_tt_dashes"),
-        tr("settings.desc_tt_dashes"),
-        win.tt_dashes_selector
-    )
-
-    win.tt_dialogue_selector = PillSelector(
-        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("text_transform_dialogue", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("text_transform_dialogue", v)
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_tt_dialogue"),
-        tr("settings.desc_tt_dialogue"),
-        win.tt_dialogue_selector
-    )
-
-    win.annotation_enable_selector = PillSelector(
-        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
-        default=str(win.app_settings.get("annotation_enable", "true")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("annotation_enable", v)
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_annotation_enable"),
-        tr("settings.desc_annotation_enable"),
-        win.annotation_enable_selector
-    )
-
-    win.annotation_in_toc_selector = PillSelector(
-        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("annotation_in_toc", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("annotation_in_toc", v)
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_annotation_in_toc"),
-        tr("settings.desc_annotation_in_toc"),
-        win.annotation_in_toc_selector
-    )
-
-    win.toc_type_selector = PillSelector(
-        [
-            (tr("settings.opt_toc_type_normal"), "normal"),
-            (tr("settings.opt_toc_type_old_kindle"), "old_kindle"),
-            (tr("settings.opt_toc_type_flat"), "flat"),
+    _register_row(
+        win, card_meta, "text", l_meta,
+        tr("settings.lbl_title_mode"),
+        tr("settings.desc_title_mode"),
+        win.title_mode_selector,
+        extra_widgets=[
+            (win.title_template_builder, lambda: win.app_settings.get("title_template_mode", "filename") == "custom")
         ],
-        default=str(win.app_settings.get("toc_type", "normal")),
-        callback=win.on_toc_type_changed
     )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_toc_type"),
-        tr("settings.desc_toc_type"),
-        win.toc_type_selector
-    )
-
-    win.toc_placement_selector = PillSelector(
-        [
-            (tr("settings.opt_toc_none"), "none"),
-            (tr("settings.opt_toc_before"), "before"),
-            (tr("settings.opt_toc_after"), "after"),
-        ],
-        default=str(win.app_settings.get("toc_page_placement", "after")),
-        callback=win.on_toc_placement_changed
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_toc_placement"),
-        tr("settings.desc_toc_placement"),
-        win.toc_placement_selector
-    )
-
-    win.toc_untitled_selector = PillSelector(
-        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("toc_include_untitled", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("toc_include_untitled", v)
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_toc_untitled"),
-        tr("settings.desc_toc_untitled"),
-        win.toc_untitled_selector
-    )
+    l_meta.addWidget(win.title_template_builder)
 
     pm_widget = QWidget()
     pm_layout = QHBoxLayout(pm_widget)
@@ -404,179 +769,79 @@ def _build_text_transforms_and_toc_rows(win, l_text):
     win.page_map_enable_selector = PillSelector(
         [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
         default=str(win.app_settings.get("page_map_enable", "true")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("page_map_enable", v)
+        callback=lambda v: win.on_fbc_bool_setting_changed("page_map_enable", v),
     )
     pm_layout.addWidget(win.page_map_enable_selector)
-    pm_layout.addWidget(QLabel(tr("settings.lbl_page_map_size")))
+
+    lbl_pm_size = QLabel(tr("settings.lbl_page_map_size"))
+    pm_layout.addWidget(lbl_pm_size)
     win.page_map_size_edit = QLineEdit(str(win.app_settings.get("page_map_size", "2300")))
     win.page_map_size_edit.setFixedWidth(64)
     win.page_map_size_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.page_map_size_edit.textEdited.connect(lambda v: win.on_page_map_size_changed(v))
     pm_layout.addWidget(win.page_map_size_edit)
-    pm_layout.addWidget(QLabel(tr("settings.lbl_page_map_adobe_de")))
+
+    lbl_pm_adobe = QLabel(tr("settings.lbl_page_map_adobe_de"))
+    pm_layout.addWidget(lbl_pm_adobe)
     win.page_map_adobe_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("page_map_adobe_de", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("page_map_adobe_de", v)
+        callback=lambda v: win.on_fbc_bool_setting_changed("page_map_adobe_de", v),
     )
     pm_layout.addWidget(win.page_map_adobe_selector)
-    add_setting_row(
-        l_text,
+
+    pm_cond = lambda: _is_true(win, "page_map_enable", "true")  # noqa: E731
+    for w in (lbl_pm_size, win.page_map_size_edit, lbl_pm_adobe, win.page_map_adobe_selector):
+        _register_sub_cond(win, w, pm_cond)
+
+    _register_row(
+        win, card_meta, "text", l_meta,
         tr("settings.lbl_page_map"),
         tr("settings.desc_page_map"),
-        pm_widget
+        pm_widget,
     )
+    s_layout.addWidget(card_meta)
 
-    win.open_from_cover_selector = PillSelector(
-        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
-        default=str(win.app_settings.get("open_from_cover", "true")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("open_from_cover", v)
-    )
-    add_setting_row(
-        l_text,
-        tr("settings.lbl_open_from_cover"),
-        tr("settings.desc_open_from_cover"),
-        win.open_from_cover_selector
-    )
-
-
-def _build_text_layout_section(win, s_layout):
-    card_text, l_text = create_section_card(tr("settings.sec_text_layout"))
-    _build_text_typography_rows(win, l_text)
-    _build_text_transforms_and_toc_rows(win, l_text)
-    s_layout.addWidget(card_text)
-
-def _build_adv_convert_section(win, s_layout):
-    card_adv, l_adv = create_section_card(tr("settings.sec_adv_convert"))
-    win.azw3_comp_selector = PillSelector(
-        [
-            (tr("settings.opt_comp_none"), "none"),
-            (tr("settings.opt_comp_standard"), "standard"),
-            (tr("settings.opt_comp_huffdic"), "huffdic")
-        ],
-        default=win.app_settings.get("azw3_compression", "standard"),
-        callback=win.on_azw3_compression_changed
-    )
-    add_setting_row(
-        l_adv,
-        tr("settings.lbl_azw3_comp"),
-        tr("settings.desc_azw3_comp"),
-        win.azw3_comp_selector
-    )
-
-    win.azw3_apnx_selector = PillSelector(
-        [
-            (tr("settings.opt_off"), "none"),
-            (tr("settings.opt_apnx_eink"), "eink"),
-            (tr("settings.opt_apnx_app"), "app")
-        ],
-        default=win.app_settings.get("azw3_apnx", "none"),
-        callback=win.on_azw3_apnx_changed
-    )
-    add_setting_row(
-        l_adv,
-        tr("settings.lbl_azw3_apnx"),
-        tr("settings.desc_azw3_apnx"),
-        win.azw3_apnx_selector
-    )
-
-    win.kfx_comp_selector = PillSelector(
-        [
-            (tr("settings.opt_comp_none"), "none"),
-            (tr("settings.opt_comp_lzma"), "lzma")
-        ],
-        default=win.app_settings.get("kfx_compression", "none"),
-        callback=win.on_kfx_compression_changed
-    )
-    add_setting_row(
-        l_adv,
-        tr("settings.lbl_kfx_comp"),
-        tr("settings.desc_kfx_comp"),
-        win.kfx_comp_selector
-    )
-
-    win.md_images_selector = PillSelector(
-        [
-            (tr("settings.opt_md_placeholder"), "placeholder"),
-            (tr("settings.opt_md_external"), "external"),
-            (tr("settings.opt_md_embedded"), "embedded")
-        ],
-        default=win.app_settings.get("markdown_images", "placeholder"),
-        callback=win.on_markdown_images_changed
-    )
-    add_setting_row(
-        l_adv,
-        tr("settings.lbl_md_images"),
-        tr("settings.desc_md_images"),
-        win.md_images_selector
-    )
-
-    win.workers_selector = PillSelector(
-        [
-            (tr("settings.opt_workers_auto"), "auto"),
-            ("1", "1"),
-            ("2", "2"),
-            ("4", "4"),
-        ],
-        default=str(win.app_settings.get("convert_workers", "auto")),
-        callback=win.on_convert_workers_changed
-    )
-    add_setting_row(
-        l_adv,
-        tr("settings.lbl_workers"),
-        tr("settings.desc_workers"),
-        win.workers_selector
-    )
-
-    win.fix_zip_selector = PillSelector(
-        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("fix_zip", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("fix_zip", v)
-    )
-    add_setting_row(
-        l_adv,
-        tr("settings.lbl_fix_zip"),
-        tr("settings.desc_fix_zip"),
-        win.fix_zip_selector
-    )
-    s_layout.addWidget(card_adv)
 
 def _build_images_section(win, s_layout):
-    card_img, l_img = create_section_card(tr("settings.sec_images"))
+    title = tr("settings.sec_images")
+    card_img, l_img = create_section_card(title)
+    _register_card(win, card_img, "images", title)
+
     win.raster_fmt_selector = PillSelector(
         [(tr("settings.opt_auto"), "auto"), ("JPEG", "jpeg"), ("PNG", "png")],
         default=win.app_settings.get("raster_format", "auto"),
-        callback=win.on_raster_format_changed
+        callback=win.on_raster_format_changed,
     )
-    add_setting_row(
-        l_img,
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_raster"),
         tr("settings.desc_raster"),
-        win.raster_fmt_selector
+        win.raster_fmt_selector,
     )
 
     win.rasterize_svg_selector = PillSelector(
         [(tr("settings.opt_svg_off"), "false"), (tr("settings.opt_svg_on"), "true")],
         default=win.app_settings.get("rasterize_svg", "false"),
-        callback=win.on_rasterize_svg_changed
+        callback=win.on_rasterize_svg_changed,
     )
-    add_setting_row(
-        l_img,
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_svg"),
         tr("settings.desc_svg"),
-        win.rasterize_svg_selector
+        win.rasterize_svg_selector,
     )
 
     win.rem_trans_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=win.app_settings.get("remove_transparency", "false"),
-        callback=win.on_remove_transparency_changed
+        callback=win.on_remove_transparency_changed,
     )
-    add_setting_row(
-        l_img,
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_trans"),
         tr("settings.desc_trans"),
-        win.rem_trans_selector
+        win.rem_trans_selector,
     )
 
     opt_widget = QWidget()
@@ -587,258 +852,82 @@ def _build_images_section(win, s_layout):
     win.optimize_img_selector = PillSelector(
         [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
         default=win.app_settings.get("optimize_images", "true"),
-        callback=win.on_optimize_images_changed
+        callback=win.on_optimize_images_changed,
     )
     opt_layout.addWidget(win.optimize_img_selector)
 
-    opt_layout.addWidget(QLabel(tr("settings.lbl_jpeg_qual")))
+    lbl_jpeg_qual = QLabel(tr("settings.lbl_jpeg_qual"))
+    opt_layout.addWidget(lbl_jpeg_qual)
     win.jpeg_qual_cb = QComboBox()
     win.jpeg_qual_cb.addItems(["75", "80", "85", "90", "92", "95", "100"])
     win.jpeg_qual_cb.setCurrentText(str(win.app_settings.get("jpeg_quality_level", "95")))
     win.jpeg_qual_cb.currentTextChanged.connect(win.on_jpeg_quality_changed)
     opt_layout.addWidget(win.jpeg_qual_cb)
 
-    add_setting_row(
-        l_img,
+    opt_cond = lambda: _is_true(win, "optimize_images", "true")  # noqa: E731
+    _register_sub_cond(win, lbl_jpeg_qual, opt_cond)
+    _register_sub_cond(win, win.jpeg_qual_cb, opt_cond)
+
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_opt_img"),
         tr("settings.desc_opt_img"),
-        opt_widget
+        opt_widget,
     )
 
     win.image_scale_cb = QComboBox()
     win.image_scale_cb.addItems(["0.5", "0.75", "1.0", "1.25", "1.5", "2.0"])
     win.image_scale_cb.setCurrentText(str(win.app_settings.get("image_scale_factor", "1.0")))
     win.image_scale_cb.currentTextChanged.connect(win.on_image_scale_changed)
-    add_setting_row(
-        l_img,
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_image_scale"),
         tr("settings.desc_image_scale"),
-        win.image_scale_cb
+        win.image_scale_cb,
     )
 
     win.baseline_jpeg_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=win.app_settings.get("baseline_jpeg", "false"),
-        callback=win.on_baseline_jpeg_changed
+        callback=win.on_baseline_jpeg_changed,
     )
-    add_setting_row(
-        l_img,
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_baseline_jpeg"),
         tr("settings.desc_baseline_jpeg"),
-        win.baseline_jpeg_selector
+        win.baseline_jpeg_selector,
     )
+
     win.cover_generate_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("cover_generate", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("cover_generate", v)
+        callback=lambda v: win.on_fbc_bool_setting_changed("cover_generate", v),
     )
-    add_setting_row(
-        l_img,
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_cover_generate"),
         tr("settings.desc_cover_generate"),
-        win.cover_generate_selector
+        win.cover_generate_selector,
     )
 
     win.no_cover_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("no_cover", "false")),
-        callback=lambda v: win.on_fbc_bool_setting_changed("no_cover", v)
+        callback=lambda v: win.on_fbc_bool_setting_changed("no_cover", v),
     )
-    add_setting_row(
-        l_img,
+    _register_row(
+        win, card_img, "images", l_img,
         tr("settings.lbl_no_cover"),
         tr("settings.desc_no_cover"),
-        win.no_cover_selector
+        win.no_cover_selector,
     )
     s_layout.addWidget(card_img)
 
-def _build_save_section(win, s_layout):
-    card_save, l_save = create_section_card(tr("settings.sec_save"))
-    save_options = [
-        (tr("settings.opt_save_source"), "source"),
-        (tr("settings.opt_save_custom"), "custom")
-    ]
-    win.save_mode_selector = PillSelector(
-        save_options,
-        default=win.app_settings.get("save_mode", "source"),
-        callback=win.on_save_mode_changed
-    )
-    add_setting_row(
-        l_save,
-        tr("settings.lbl_save_mode"),
-        tr("settings.desc_save_mode"),
-        win.save_mode_selector
-    )
-
-    dir_widget = QWidget()
-    dir_layout = QHBoxLayout(dir_widget)
-    dir_layout.setContentsMargins(0, 0, 0, 0)
-    dir_layout.setSpacing(8)
-
-    win.lbl_custom_dir = QLabel(win.app_settings.get("custom_output_dir", os.path.expanduser("~")))
-    win.lbl_custom_dir.setObjectName("RowDesc")
-    dir_layout.addWidget(win.lbl_custom_dir)
-
-    win.btn_choose_dir = QPushButton(tr("settings.btn_choose_dir"))
-    win.btn_choose_dir.clicked.connect(win.choose_custom_output_dir)
-    win.btn_choose_dir.setEnabled(win.app_settings.get("save_mode") == "custom")
-    dir_layout.addWidget(win.btn_choose_dir)
-
-    add_setting_row(
-        l_save,
-        tr("settings.lbl_custom_dir"),
-        tr("settings.desc_custom_dir"),
-        dir_widget
-    )
-    s_layout.addWidget(card_save)
-
-def _build_appearance_section(win, s_layout):
-    card_theme, l_theme = create_section_card(tr("settings.sec_appearance"))
-    win.theme_selector = PillSelector(
-        get_theme_choices(),
-        default=win.app_settings.get("theme", "Modern"),
-        callback=win.apply_theme
-    )
-    add_setting_row(
-        l_theme,
-        tr("settings.lbl_theme"),
-        tr("settings.desc_theme"),
-        win.theme_selector
-    )
-
-    win.lang_selector = PillSelector(
-        LOCALE.discover_locales(),
-        default=win.app_settings.get("language", LOCALE.lang_code),
-        callback=win.apply_language
-    )
-    add_setting_row(
-        l_theme,
-        tr("settings.lbl_language"),
-        tr("settings.desc_language"),
-        win.lang_selector
-    )
-    s_layout.addWidget(card_theme)
-
-def _build_email_section(win, s_layout):
-    card_email, l_email = create_section_card(tr("settings.sec_email"))
-
-    win.email_auto_selector = PillSelector(
-        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
-        default=str(win.app_settings.get("email_auto_send", "false")),
-        callback=win.on_email_auto_changed
-    )
-    add_setting_row(
-        l_email,
-        tr("settings.lbl_email_auto"),
-        tr("settings.desc_email_auto"),
-        win.email_auto_selector
-    )
-
-    smtp_srv_widget = QWidget()
-    smtp_srv_layout = QHBoxLayout(smtp_srv_widget)
-    smtp_srv_layout.setContentsMargins(0, 0, 0, 0)
-    smtp_srv_layout.setSpacing(8)
-
-    win.smtp_host_edit = QLineEdit(win.app_settings.get("smtp_host", ""))
-    win.smtp_host_edit.setPlaceholderText("smtp.example.com")
-    win.smtp_host_edit.setFixedWidth(200)
-    win.smtp_host_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_host", v))
-    smtp_srv_layout.addWidget(win.smtp_host_edit)
-
-    smtp_srv_layout.addWidget(QLabel(tr("settings.lbl_port")))
-    win.smtp_port_edit = QLineEdit(str(win.app_settings.get("smtp_port", "465")))
-    win.smtp_port_edit.setPlaceholderText("465")
-    win.smtp_port_edit.setFixedWidth(68)
-    win.smtp_port_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_port", v))
-    smtp_srv_layout.addWidget(win.smtp_port_edit)
-
-    win.smtp_sec_selector = PillSelector(
-        [("SSL", "ssl"), ("STARTTLS", "starttls"), (tr("settings.opt_none"), "none")],
-        default=win.app_settings.get("smtp_security", "ssl"),
-        callback=lambda v: win.on_email_field_changed("smtp_security", v)
-    )
-    smtp_srv_layout.addWidget(win.smtp_sec_selector)
-
-    add_setting_row(
-        l_email,
-        tr("settings.lbl_smtp"),
-        tr("settings.desc_smtp"),
-        smtp_srv_widget
-    )
-
-    smtp_auth_widget = QWidget()
-    smtp_auth_layout = QHBoxLayout(smtp_auth_widget)
-    smtp_auth_layout.setContentsMargins(0, 0, 0, 0)
-    smtp_auth_layout.setSpacing(8)
-
-    win.smtp_user_edit = QLineEdit(win.app_settings.get("smtp_user", ""))
-    win.smtp_user_edit.setPlaceholderText("user@example.com")
-    win.smtp_user_edit.setFixedWidth(185)
-    win.smtp_user_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_user", v))
-    smtp_auth_layout.addWidget(win.smtp_user_edit)
-
-    win.smtp_pass_edit = QLineEdit(win.app_settings.get("smtp_password", ""))
-    win.smtp_pass_edit.setPlaceholderText(tr("settings.ph_password"))
-    win.smtp_pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
-    win.smtp_pass_edit.setFixedWidth(185)
-    win.smtp_pass_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_password", v))
-    smtp_auth_layout.addWidget(win.smtp_pass_edit)
-
-    add_setting_row(
-        l_email,
-        tr("settings.lbl_creds"),
-        tr("settings.desc_creds"),
-        smtp_auth_widget
-    )
-
-    if not is_secure_password_storage_available():
-        lbl_kr_warn = QLabel(tr("settings.email_keyring_warning"))
-        lbl_kr_warn.setObjectName("RowDesc")
-        lbl_kr_warn.setWordWrap(True)
-        lbl_kr_warn.setStyleSheet("color: #f59e0b;")
-        l_email.addWidget(lbl_kr_warn)
-
-    email_addr_widget = QWidget()
-    email_addr_layout = QHBoxLayout(email_addr_widget)
-    email_addr_layout.setContentsMargins(0, 0, 0, 0)
-    email_addr_layout.setSpacing(8)
-
-    win.email_from_edit = QLineEdit(win.app_settings.get("email_from", ""))
-    win.email_from_edit.setPlaceholderText(tr("settings.ph_sender"))
-    win.email_from_edit.setFixedWidth(185)
-    win.email_from_edit.textChanged.connect(lambda v: win.on_email_field_changed("email_from", v))
-    email_addr_layout.addWidget(win.email_from_edit)
-
-    email_addr_layout.addWidget(QLabel(tr("settings.lbl_to")))
-    win.email_to_edit = QLineEdit(win.app_settings.get("email_to", ""))
-    win.email_to_edit.setPlaceholderText("reader@kindle.com")
-    win.email_to_edit.setFixedWidth(185)
-    win.email_to_edit.textChanged.connect(lambda v: win.on_email_field_changed("email_to", v))
-    email_addr_layout.addWidget(win.email_to_edit)
-
-    add_setting_row(
-        l_email,
-        tr("settings.lbl_addrs"),
-        tr("settings.desc_addrs"),
-        email_addr_widget
-    )
-
-    win.btn_test_email = QPushButton(tr("settings.btn_test_email"))
-    win.btn_test_email.setObjectName("SecondaryButton")
-    win.btn_test_email.setProperty("variant", "secondary")
-    win.btn_test_email.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_test_email.clicked.connect(win.send_test_email_clicked)
-    add_setting_row(
-        l_email,
-        tr("settings.lbl_email_test"),
-        tr("settings.desc_email_test"),
-        win.btn_test_email
-    )
-
-    s_layout.addWidget(card_email)
 
 def _build_device_sync_section(win, s_layout):
-    card_sync, l_sync = create_section_card(tr("settings.sec_device_sync"))
+    title = tr("settings.sec_device_sync")
+    card_sync, l_sync = create_section_card(title)
+    _register_card(win, card_sync, "delivery", title)
 
     sync_mode = str(win.app_settings.get("device_sync_mode", "mtp"))
     win.device_sync_mode_selector = PillSelector(
@@ -850,8 +939,8 @@ def _build_device_sync_section(win, s_layout):
         default=sync_mode,
         callback=win.on_device_sync_mode_changed,
     )
-    add_setting_row(
-        l_sync,
+    _register_row(
+        win, card_sync, "delivery", l_sync,
         tr("settings.lbl_sync_mode"),
         tr("settings.desc_sync_mode"),
         win.device_sync_mode_selector,
@@ -881,8 +970,8 @@ def _build_device_sync_section(win, s_layout):
     win.btn_detect_sync_target.clicked.connect(win.detect_device_sync_target_clicked)
     sync_tgt_layout.addWidget(win.btn_detect_sync_target)
 
-    add_setting_row(
-        l_sync,
+    _register_row(
+        win, card_sync, "delivery", l_sync,
         tr("settings.lbl_sync_target"),
         tr("settings.desc_sync_target"),
         sync_tgt_widget,
@@ -893,8 +982,8 @@ def _build_device_sync_section(win, s_layout):
         default=str(win.app_settings.get("device_sync_delete_after_send", "false")),
         callback=win.on_device_sync_delete_after_changed,
     )
-    add_setting_row(
-        l_sync,
+    _register_row(
+        win, card_sync, "delivery", l_sync,
         tr("settings.lbl_sync_delete_after"),
         tr("settings.desc_sync_delete_after"),
         win.device_sync_delete_after_selector,
@@ -917,123 +1006,165 @@ def _build_device_sync_section(win, s_layout):
     win.btn_sync_now.clicked.connect(lambda: win.run_device_sync(dry_run=False))
     sync_act_layout.addWidget(win.btn_sync_now)
 
-    add_setting_row(
-        l_sync,
+    _register_row(
+        win, card_sync, "delivery", l_sync,
         tr("settings.lbl_sync_action"),
         tr("settings.desc_sync_action"),
         sync_act_widget,
     )
-
     s_layout.addWidget(card_sync)
 
-def _build_metadata_lookup_section(win, s_layout):
-    card_lookup, l_lookup = create_section_card(tr("settings.sec_metadata_lookup"))
 
-    prov_widget = QWidget()
-    prov_layout = QHBoxLayout(prov_widget)
-    prov_layout.setContentsMargins(0, 0, 0, 0)
-    prov_layout.setSpacing(12)
-    active_provs = set(win.app_settings.get("metadata_providers") or DEFAULT_ENABLED_PROVIDERS)
-    win.lookup_provider_checks = {}
-    for pid in DEFAULT_PROVIDER_ORDER:
-        label = PROVIDER_LABELS.get(pid, pid)
-        chk = QCheckBox(label)
-        chk.setChecked(pid in active_provs)
-        chk.setCursor(Qt.CursorShape.PointingHandCursor)
-        chk.toggled.connect(lambda checked, p=pid: win.on_metadata_provider_toggled(p, checked))
-        prov_layout.addWidget(chk)
-        win.lookup_provider_checks[pid] = chk
+def _build_email_section(win, s_layout):
+    title = tr("settings.sec_email")
+    card_email, l_email = create_section_card(title)
+    _register_card(win, card_email, "delivery", title)
 
-    add_setting_row(
-        l_lookup,
-        tr("settings.lbl_lookup_providers"),
-        tr("settings.desc_lookup_providers"),
-        prov_widget,
+    win.email_auto_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("email_auto_send", "false")),
+        callback=win.on_email_auto_changed,
+    )
+    _register_row(
+        win, card_email, "delivery", l_email,
+        tr("settings.lbl_email_auto"),
+        tr("settings.desc_email_auto"),
+        win.email_auto_selector,
     )
 
-    win.google_books_key_edit = QLineEdit(str(win.app_settings.get("google_books_api_key", "")))
-    win.google_books_key_edit.setPlaceholderText(tr("settings.ph_google_books_key"))
-    win.google_books_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-    win.google_books_key_edit.setMinimumWidth(260)
-    win.google_books_key_edit.textChanged.connect(win.on_google_books_key_changed)
-    add_setting_row(
-        l_lookup,
-        tr("settings.lbl_google_books_key"),
-        tr("settings.desc_google_books_key"),
-        win.google_books_key_edit,
+    smtp_srv_widget = QWidget()
+    smtp_srv_layout = QHBoxLayout(smtp_srv_widget)
+    smtp_srv_layout.setContentsMargins(0, 0, 0, 0)
+    smtp_srv_layout.setSpacing(8)
+
+    win.smtp_host_edit = QLineEdit(win.app_settings.get("smtp_host", ""))
+    win.smtp_host_edit.setPlaceholderText("smtp.example.com")
+    win.smtp_host_edit.setFixedWidth(200)
+    win.smtp_host_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_host", v))
+    smtp_srv_layout.addWidget(win.smtp_host_edit)
+
+    smtp_srv_layout.addWidget(QLabel(tr("settings.lbl_port")))
+    win.smtp_port_edit = QLineEdit(str(win.app_settings.get("smtp_port", "465")))
+    win.smtp_port_edit.setPlaceholderText("465")
+    win.smtp_port_edit.setFixedWidth(68)
+    win.smtp_port_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_port", v))
+    smtp_srv_layout.addWidget(win.smtp_port_edit)
+
+    win.smtp_sec_selector = PillSelector(
+        [("SSL", "ssl"), ("STARTTLS", "starttls"), (tr("settings.opt_none"), "none")],
+        default=win.app_settings.get("smtp_security", "ssl"),
+        callback=lambda v: win.on_email_field_changed("smtp_security", v),
+    )
+    smtp_srv_layout.addWidget(win.smtp_sec_selector)
+
+    _register_row(
+        win, card_email, "delivery", l_email,
+        tr("settings.lbl_smtp"),
+        tr("settings.desc_smtp"),
+        smtp_srv_widget,
     )
 
-    win.opds_url_edit = QLineEdit(str(win.app_settings.get("opds_url", "")))
-    win.opds_url_edit.setPlaceholderText(tr("settings.ph_opds_url"))
-    win.opds_url_edit.setMinimumWidth(280)
-    win.opds_url_edit.textChanged.connect(lambda v: win.on_opds_field_changed("opds_url", v))
-    add_setting_row(
-        l_lookup,
-        tr("settings.lbl_opds_url"),
-        tr("settings.desc_opds_url"),
-        win.opds_url_edit,
-    )
+    smtp_auth_widget = QWidget()
+    smtp_auth_layout = QHBoxLayout(smtp_auth_widget)
+    smtp_auth_layout.setContentsMargins(0, 0, 0, 0)
+    smtp_auth_layout.setSpacing(8)
 
-    opds_auth_widget = QWidget()
-    opds_auth_layout = QHBoxLayout(opds_auth_widget)
-    opds_auth_layout.setContentsMargins(0, 0, 0, 0)
-    opds_auth_layout.setSpacing(8)
+    win.smtp_user_edit = QLineEdit(win.app_settings.get("smtp_user", ""))
+    win.smtp_user_edit.setPlaceholderText("user@example.com")
+    win.smtp_user_edit.setFixedWidth(185)
+    win.smtp_user_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_user", v))
+    smtp_auth_layout.addWidget(win.smtp_user_edit)
 
-    win.opds_user_edit = QLineEdit(str(win.app_settings.get("opds_username", "")))
-    win.opds_user_edit.setPlaceholderText(tr("settings.ph_opds_user"))
-    win.opds_user_edit.setFixedWidth(160)
-    win.opds_user_edit.textChanged.connect(lambda v: win.on_opds_field_changed("opds_username", v))
-    opds_auth_layout.addWidget(win.opds_user_edit)
+    win.smtp_pass_edit = QLineEdit(win.app_settings.get("smtp_password", ""))
+    win.smtp_pass_edit.setPlaceholderText(tr("settings.ph_password"))
+    win.smtp_pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+    win.smtp_pass_edit.setFixedWidth(185)
+    win.smtp_pass_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_password", v))
+    smtp_auth_layout.addWidget(win.smtp_pass_edit)
 
-    win.opds_pass_edit = QLineEdit(str(win.app_settings.get("opds_password", "")))
-    win.opds_pass_edit.setPlaceholderText(tr("settings.ph_opds_pass"))
-    win.opds_pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
-    win.opds_pass_edit.setFixedWidth(160)
-    win.opds_pass_edit.textChanged.connect(lambda v: win.on_opds_field_changed("opds_password", v))
-    opds_auth_layout.addWidget(win.opds_pass_edit)
-
-    add_setting_row(
-        l_lookup,
-        tr("settings.lbl_opds_auth"),
-        tr("settings.desc_opds_auth"),
-        opds_auth_widget,
+    _register_row(
+        win, card_email, "delivery", l_email,
+        tr("settings.lbl_creds"),
+        tr("settings.desc_creds"),
+        smtp_auth_widget,
     )
 
     if not is_secure_password_storage_available():
-        lbl_lookup_kr_warn = QLabel(tr("settings.lookup_keyring_warning"))
-        lbl_lookup_kr_warn.setObjectName("RowDesc")
-        lbl_lookup_kr_warn.setWordWrap(True)
-        lbl_lookup_kr_warn.setStyleSheet("color: #f59e0b;")
-        l_lookup.addWidget(lbl_lookup_kr_warn)
+        lbl_kr_warn = QLabel(tr("settings.email_keyring_warning"))
+        lbl_kr_warn.setObjectName("RowDesc")
+        lbl_kr_warn.setWordWrap(True)
+        lbl_kr_warn.setStyleSheet("color: #f59e0b;")
+        l_email.addWidget(lbl_kr_warn)
 
-    s_layout.addWidget(card_lookup)
+    email_addr_widget = QWidget()
+    email_addr_layout = QHBoxLayout(email_addr_widget)
+    email_addr_layout.setContentsMargins(0, 0, 0, 0)
+    email_addr_layout.setSpacing(8)
+
+    win.email_from_edit = QLineEdit(win.app_settings.get("email_from", ""))
+    win.email_from_edit.setPlaceholderText(tr("settings.ph_sender"))
+    win.email_from_edit.setFixedWidth(185)
+    win.email_from_edit.textChanged.connect(lambda v: win.on_email_field_changed("email_from", v))
+    email_addr_layout.addWidget(win.email_from_edit)
+
+    email_addr_layout.addWidget(QLabel(tr("settings.lbl_to")))
+    win.email_to_edit = QLineEdit(win.app_settings.get("email_to", ""))
+    win.email_to_edit.setPlaceholderText("reader@kindle.com")
+    win.email_to_edit.setFixedWidth(185)
+    win.email_to_edit.textChanged.connect(lambda v: win.on_email_field_changed("email_to", v))
+    email_addr_layout.addWidget(win.email_to_edit)
+
+    _register_row(
+        win, card_email, "delivery", l_email,
+        tr("settings.lbl_addrs"),
+        tr("settings.desc_addrs"),
+        email_addr_widget,
+    )
+
+    win.btn_test_email = QPushButton(tr("settings.btn_test_email"))
+    win.btn_test_email.setObjectName("SecondaryButton")
+    win.btn_test_email.setProperty("variant", "secondary")
+    win.btn_test_email.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_test_email.clicked.connect(win.send_test_email_clicked)
+    _register_row(
+        win, card_email, "delivery", l_email,
+        tr("settings.lbl_email_test"),
+        tr("settings.desc_email_test"),
+        win.btn_test_email,
+    )
+    s_layout.addWidget(card_email)
 
 
 def _build_watch_folder_section(win, s_layout):
-    card_watch, l_watch = create_section_card(tr("watch.sec_watch_tray"))
+    title = tr("watch.sec_watch_tray")
+    card_watch, l_watch = create_section_card(title)
+    _register_card(win, card_watch, "automation", title)
 
     win.tray_enabled_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("tray_enabled", "false")),
         callback=win.on_tray_enabled_changed,
     )
-    add_setting_row(
-        l_watch,
+    _register_row(
+        win, card_watch, "automation", l_watch,
         tr("watch.lbl_tray_enabled"),
         tr("watch.desc_tray_enabled"),
         win.tray_enabled_selector,
     )
+
+    tray_cond = lambda: _is_true(win, "tray_enabled", "false")  # noqa: E731
 
     win.tray_minimize_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("tray_minimize_on_close", "false")),
         callback=win.on_tray_minimize_on_close_changed,
     )
-    add_setting_row(
-        l_watch,
+    _register_row(
+        win, card_watch, "automation", l_watch,
         tr("watch.lbl_tray_minimize"),
         tr("watch.desc_tray_minimize"),
         win.tray_minimize_selector,
+        cond=tray_cond,
     )
 
     if sys.platform == "darwin":
@@ -1042,11 +1173,12 @@ def _build_watch_folder_section(win, s_layout):
             default=str(win.app_settings.get("tray_hide_dock_macos", "false")),
             callback=win.on_tray_hide_dock_changed,
         )
-        add_setting_row(
-            l_watch,
+        _register_row(
+            win, card_watch, "automation", l_watch,
             tr("watch.lbl_hide_dock"),
             tr("watch.desc_hide_dock"),
             win.tray_hide_dock_selector,
+            cond=tray_cond,
         )
 
     if is_autostart_supported():
@@ -1055,11 +1187,12 @@ def _build_watch_folder_section(win, s_layout):
             default=str(win.app_settings.get("autostart_enabled", "false")),
             callback=win.on_autostart_changed,
         )
-        add_setting_row(
-            l_watch,
+        _register_row(
+            win, card_watch, "automation", l_watch,
             tr("watch.lbl_autostart"),
             tr("watch.desc_autostart"),
             win.autostart_selector,
+            cond=tray_cond,
         )
 
     win.watch_notify_selector = PillSelector(
@@ -1067,8 +1200,8 @@ def _build_watch_folder_section(win, s_layout):
         default=str(win.app_settings.get("watch_notifications_enabled", "true")),
         callback=win.on_watch_notifications_changed,
     )
-    add_setting_row(
-        l_watch,
+    _register_row(
+        win, card_watch, "automation", l_watch,
         tr("watch.lbl_notifications"),
         tr("watch.desc_notifications"),
         win.watch_notify_selector,
@@ -1098,13 +1231,6 @@ def _build_watch_folder_section(win, s_layout):
     win.btn_watch_delete.clicked.connect(win.delete_watch_folder_clicked)
     watch_btn_lay.addWidget(win.btn_watch_delete)
 
-    add_setting_row(
-        l_watch,
-        tr("watch.lbl_folders_list"),
-        tr("watch.desc_folders_list"),
-        watch_btn_row,
-    )
-
     win.watch_table = QTableWidget(0, 6)
     win.watch_table.setAlternatingRowColors(False)
     win.watch_table.setShowGrid(False)
@@ -1128,6 +1254,14 @@ def _build_watch_folder_section(win, s_layout):
     win.watch_table.setMinimumHeight(130)
     win.watch_table.setMaximumHeight(220)
     win.watch_table.doubleClicked.connect(lambda _idx: win.edit_watch_folder_clicked())
+
+    _register_row(
+        win, card_watch, "automation", l_watch,
+        tr("watch.lbl_folders_list"),
+        tr("watch.desc_folders_list"),
+        watch_btn_row,
+        extra_widgets=[(win.watch_table, lambda: True)],
+    )
     l_watch.addWidget(win.watch_table)
 
     s_layout.addWidget(card_watch)
@@ -1135,19 +1269,114 @@ def _build_watch_folder_section(win, s_layout):
         win.refresh_watch_folders_table()
 
 
+def _build_metadata_lookup_section(win, s_layout):
+    title = tr("settings.sec_metadata_lookup")
+    card_lookup, l_lookup = create_section_card(title)
+    _register_card(win, card_lookup, "automation", title)
+
+    prov_widget = QWidget()
+    prov_layout = QHBoxLayout(prov_widget)
+    prov_layout.setContentsMargins(0, 0, 0, 0)
+    prov_layout.setSpacing(12)
+    active_provs = _active_metadata_providers(win)
+    win.lookup_provider_checks = {}
+    for pid in DEFAULT_PROVIDER_ORDER:
+        label = PROVIDER_LABELS.get(pid, pid)
+        chk = QCheckBox(label)
+        chk.setChecked(pid in active_provs)
+        chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        chk.toggled.connect(lambda checked, p=pid: win.on_metadata_provider_toggled(p, checked))
+        prov_layout.addWidget(chk)
+        win.lookup_provider_checks[pid] = chk
+
+    _register_row(
+        win, card_lookup, "automation", l_lookup,
+        tr("settings.lbl_lookup_providers"),
+        tr("settings.desc_lookup_providers"),
+        prov_widget,
+    )
+
+    win.google_books_key_edit = QLineEdit(str(win.app_settings.get("google_books_api_key", "")))
+    win.google_books_key_edit.setPlaceholderText(tr("settings.ph_google_books_key"))
+    win.google_books_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+    win.google_books_key_edit.setMinimumWidth(260)
+    win.google_books_key_edit.textChanged.connect(win.on_google_books_key_changed)
+    _register_row(
+        win, card_lookup, "automation", l_lookup,
+        tr("settings.lbl_google_books_key"),
+        tr("settings.desc_google_books_key"),
+        win.google_books_key_edit,
+        cond=lambda: "googlebooks" in _active_metadata_providers(win),
+    )
+
+    opds_cond = lambda: "opds" in _active_metadata_providers(win)  # noqa: E731
+
+    win.opds_url_edit = QLineEdit(str(win.app_settings.get("opds_url", "")))
+    win.opds_url_edit.setPlaceholderText(tr("settings.ph_opds_url"))
+    win.opds_url_edit.setMinimumWidth(280)
+    win.opds_url_edit.textChanged.connect(lambda v: win.on_opds_field_changed("opds_url", v))
+    _register_row(
+        win, card_lookup, "automation", l_lookup,
+        tr("settings.lbl_opds_url"),
+        tr("settings.desc_opds_url"),
+        win.opds_url_edit,
+        cond=opds_cond,
+    )
+
+    opds_auth_widget = QWidget()
+    opds_auth_layout = QHBoxLayout(opds_auth_widget)
+    opds_auth_layout.setContentsMargins(0, 0, 0, 0)
+    opds_auth_layout.setSpacing(8)
+
+    win.opds_user_edit = QLineEdit(str(win.app_settings.get("opds_username", "")))
+    win.opds_user_edit.setPlaceholderText(tr("settings.ph_opds_user"))
+    win.opds_user_edit.setFixedWidth(160)
+    win.opds_user_edit.textChanged.connect(lambda v: win.on_opds_field_changed("opds_username", v))
+    opds_auth_layout.addWidget(win.opds_user_edit)
+
+    win.opds_pass_edit = QLineEdit(str(win.app_settings.get("opds_password", "")))
+    win.opds_pass_edit.setPlaceholderText(tr("settings.ph_opds_pass"))
+    win.opds_pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+    win.opds_pass_edit.setFixedWidth(160)
+    win.opds_pass_edit.textChanged.connect(lambda v: win.on_opds_field_changed("opds_password", v))
+    opds_auth_layout.addWidget(win.opds_pass_edit)
+
+    _register_row(
+        win, card_lookup, "automation", l_lookup,
+        tr("settings.lbl_opds_auth"),
+        tr("settings.desc_opds_auth"),
+        opds_auth_widget,
+        cond=opds_cond,
+    )
+
+    if not is_secure_password_storage_available():
+        lbl_lookup_kr_warn = QLabel(tr("settings.lookup_keyring_warning"))
+        lbl_lookup_kr_warn.setObjectName("RowDesc")
+        lbl_lookup_kr_warn.setWordWrap(True)
+        lbl_lookup_kr_warn.setStyleSheet("color: #f59e0b;")
+        l_lookup.addWidget(lbl_lookup_kr_warn)
+
+    s_layout.addWidget(card_lookup)
+
+
 def _build_library_toggle_section(win, s_layout):
-    card_lib, l_lib = create_section_card(tr("library.sec_settings"))
+    title = tr("library.sec_settings")
+    card_lib, l_lib = create_section_card(title)
+    _register_card(win, card_lib, "library", title)
+
     win.library_enabled_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
         default=str(win.app_settings.get("library_enabled", "false")),
         callback=win.on_library_enabled_changed,
     )
-    add_setting_row(
-        l_lib,
+    _register_row(
+        win, card_lib, "library", l_lib,
         tr("library.lbl_enable"),
         tr("library.desc_enable"),
         win.library_enabled_selector,
     )
+
+    lib_cond = lambda: _is_true(win, "library_enabled", "false")  # noqa: E731
 
     lib_out_widget = QWidget()
     lib_out_layout = QHBoxLayout(lib_out_widget)
@@ -1164,14 +1393,14 @@ def _build_library_toggle_section(win, s_layout):
     win.btn_choose_library_output_dir.clicked.connect(win.choose_library_output_dir)
     lib_out_layout.addWidget(win.btn_choose_library_output_dir)
 
-    add_setting_row(
-        l_lib,
+    _register_row(
+        win, card_lib, "library", l_lib,
         tr("library.lbl_output_dir"),
         tr("library.desc_output_dir"),
         lib_out_widget,
+        cond=lib_cond,
     )
 
-    # База трекера чтения user_state.db
     ustate_widget = QWidget()
     ustate_layout = QHBoxLayout(ustate_widget)
     ustate_layout.setContentsMargins(0, 0, 0, 0)
@@ -1193,14 +1422,14 @@ def _build_library_toggle_section(win, s_layout):
     win.btn_default_user_state_db.clicked.connect(win.reset_user_state_db_default_clicked)
     ustate_layout.addWidget(win.btn_default_user_state_db)
 
-    add_setting_row(
-        l_lib,
+    _register_row(
+        win, card_lib, "library", l_lib,
         tr("library.lbl_user_state_db"),
         tr("library.desc_user_state_db"),
         ustate_widget,
+        cond=lib_cond,
     )
 
-    # Бэкап JSON и экспорт CSV
     backup_widget = QWidget()
     backup_layout = QHBoxLayout(backup_widget)
     backup_layout.setContentsMargins(0, 0, 0, 0)
@@ -1221,36 +1450,83 @@ def _build_library_toggle_section(win, s_layout):
     win.btn_user_state_export_csv.clicked.connect(win.export_user_state_csv_clicked)
     backup_layout.addWidget(win.btn_user_state_export_csv)
 
-    add_setting_row(
-        l_lib,
+    _register_row(
+        win, card_lib, "library", l_lib,
         tr("library.lbl_user_state_backup"),
         tr("library.desc_user_state_backup"),
         backup_widget,
+        cond=lib_cond,
     )
 
-    # Управление пользовательскими полками
     win.btn_manage_shelves = QPushButton(tr("library.btn_manage_shelves"))
     win.btn_manage_shelves.setObjectName("SecondaryButton")
     win.btn_manage_shelves.setProperty("variant", "secondary")
     win.btn_manage_shelves.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_manage_shelves.clicked.connect(win.manage_shelves_clicked)
-    add_setting_row(
-        l_lib,
+    _register_row(
+        win, card_lib, "library", l_lib,
         tr("library.lbl_shelves_manage"),
         tr("library.desc_shelves_manage"),
         win.btn_manage_shelves,
+        cond=lib_cond,
     )
-
     s_layout.addWidget(card_lib)
 
 
 def build_settings_page(win, parent):
-    layout = QVBoxLayout(parent)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(12)
+    win._settings_cards = []
+    win._settings_rows = []
+    win._settings_sub_conditions = []
+    if not getattr(win, "_settings_active_category", None):
+        win._settings_active_category = "general"
 
+    root_layout = QHBoxLayout(parent)
+    root_layout.setContentsMargins(0, 0, 0, 0)
+    root_layout.setSpacing(16)
+
+    # Левая боковая панель категорий + живой поиск
+    sidebar = QFrame()
+    sidebar.setObjectName("SectionCard")
+    sidebar.setFixedWidth(232)
+    sb_layout = QVBoxLayout(sidebar)
+    sb_layout.setContentsMargins(12, 14, 12, 14)
+    sb_layout.setSpacing(6)
+
+    win.settings_search_edit = QLineEdit()
+    win.settings_search_edit.setPlaceholderText(tr("settings.ph_search"))
+    win.settings_search_edit.setClearButtonEnabled(True)
+    win.settings_search_edit.textChanged.connect(
+        lambda text: win.on_settings_search_changed(text)
+        if hasattr(win, "on_settings_search_changed")
+        else apply_settings_filter_and_visibility(win, reset_scroll=True)
+    )
+    sb_layout.addWidget(win.settings_search_edit)
+    sb_layout.addSpacing(6)
+
+    win.settings_cat_buttons = {}
+    for cat_key, i18n_key in SETTINGS_CATEGORIES:
+        btn = QPushButton(tr(i18n_key))
+        btn.setProperty("nav", True)
+        btn.setProperty("sidebar", True)
+        btn.setProperty("active", cat_key == win._settings_active_category)
+        btn.setObjectName("NavPillActive" if cat_key == win._settings_active_category else "NavPill")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(
+            lambda checked=False, k=cat_key: win.select_settings_category(k)
+            if hasattr(win, "select_settings_category")
+            else _fallback_select_category(win, k)
+        )
+        sb_layout.addWidget(btn)
+        win.settings_cat_buttons[cat_key] = btn
+
+    sb_layout.addStretch(1)
+    root_layout.addWidget(sidebar, 0)
+
+    # Правая область содержимого
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
+    win.settings_scroll = scroll
+
     scroll_content = QWidget()
     scroll_content.setObjectName("ScrollContent")
     scroll_content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -1258,19 +1534,52 @@ def build_settings_page(win, parent):
     s_layout.setContentsMargins(0, 0, 8, 0)
     s_layout.setSpacing(16)
 
-    _build_library_toggle_section(win, s_layout)
-    _build_presets_section(win, s_layout)
-    _build_format_section(win, s_layout)
-    _build_text_layout_section(win, s_layout)
-    _build_adv_convert_section(win, s_layout)
-    _build_images_section(win, s_layout)
-    _build_save_section(win, s_layout)
+    win.lbl_settings_search_empty = QLabel(tr("settings.search_empty"))
+    win.lbl_settings_search_empty.setObjectName("RowDesc")
+    win.lbl_settings_search_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.lbl_settings_search_empty.setContentsMargins(16, 40, 16, 40)
+    win.lbl_settings_search_empty.setVisible(False)
+    s_layout.addWidget(win.lbl_settings_search_empty)
+
+    # Основные
     _build_appearance_section(win, s_layout)
-    _build_email_section(win, s_layout)
+    _build_presets_section(win, s_layout)
+    _build_save_section(win, s_layout)
+
+    # Профиль и формат
+    _build_format_section(win, s_layout)
+    _build_adv_convert_section(win, s_layout)
+
+    # Текст и структура
+    _build_typography_section(win, s_layout)
+    _build_toc_structure_section(win, s_layout)
+    _build_title_pagemap_section(win, s_layout)
+
+    # Изображения и обложки
+    _build_images_section(win, s_layout)
+
+    # Доставка
     _build_device_sync_section(win, s_layout)
-    _build_metadata_lookup_section(win, s_layout)
+    _build_email_section(win, s_layout)
+
+    # Автоконвертация и поиск
     _build_watch_folder_section(win, s_layout)
+    _build_metadata_lookup_section(win, s_layout)
+
+    # Библиотека
+    _build_library_toggle_section(win, s_layout)
 
     s_layout.addStretch()
     scroll.setWidget(scroll_content)
-    layout.addWidget(scroll, 1)
+    root_layout.addWidget(scroll, 1)
+
+    apply_settings_filter_and_visibility(win, reset_scroll=False)
+
+
+def _fallback_select_category(win, cat_key):
+    win._settings_active_category = cat_key
+    if hasattr(win, "settings_search_edit") and win.settings_search_edit.text():
+        win.settings_search_edit.blockSignals(True)
+        win.settings_search_edit.clear()
+        win.settings_search_edit.blockSignals(False)
+    apply_settings_filter_and_visibility(win, reset_scroll=True)
