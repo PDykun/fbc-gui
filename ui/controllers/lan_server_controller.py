@@ -1,8 +1,12 @@
-"""Контроллер встроенного Wi-Fi / LAN-сервера («Отдать по QR-коду») для MainWindow."""
+"""Контроллер встроенного Wi-Fi / LAN-сервера («Отдать по QR-коду» + мини-OPDS 1.2) для MainWindow."""
 
 from __future__ import annotations
 
+import collections
 import os
+import threading
+
+from PyQt6.QtGui import QGuiApplication
 
 from core.config import DEFAULT_OUTPUT_FORMAT, resolve_book_output_dir
 from core.fb2.converter import find_existing_conversion_output
@@ -14,9 +18,50 @@ from ui.dialogs import LanServerDialog, show_themed_message
 
 logger = get_logger("lan_server")
 
+_MAX_TRANSFER_HISTORY = 50
+
 
 class LanServerController:
-    """Миксин MainWindow для запуска и остановки встроенного Wi-Fi / LAN-сервера."""
+    """Миксин MainWindow для одноразового и фонового Wi-Fi / LAN + OPDS-сервера."""
+
+    def _ensure_lan_state(self) -> None:
+        if not hasattr(self, "_lan_transfers_lock"):
+            self._lan_transfers_lock = threading.Lock()
+        if not hasattr(self, "_lan_transfers"):
+            self._lan_transfers = collections.deque(maxlen=_MAX_TRANSFER_HISTORY)
+        if not hasattr(self, "_lan_server_dialog"):
+            self._lan_server_dialog = None
+
+    def is_lan_server_running(self) -> bool:
+        srv = getattr(self, "_lan_server", None)
+        return bool(srv is not None and srv.is_running)
+
+    def get_lan_server_urls(self) -> tuple[str, str]:
+        """Возвращает пару (web_url, opds_url) для активного сервера или ('', ''), если сервер остановлен."""
+        srv = getattr(self, "_lan_server", None)
+        if srv is None or not srv.is_running:
+            return "", ""
+        ips = get_lan_ipv4_addresses()
+        host_ip = ips[0] if ips else "127.0.0.1"
+        web_url = srv.build_base_url(host_ip)
+        opds_url = srv.build_opds_url(host_ip) if srv.opds_enabled else ""
+        return web_url, opds_url
+
+    def _on_lan_transfer_event(self, event: dict) -> None:
+        self._ensure_lan_state()
+        with self._lan_transfers_lock:
+            self._lan_transfers.append(dict(event))
+        dlg = getattr(self, "_lan_server_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.transfer_received.emit(event)
+            except RuntimeError:
+                pass
+
+    def _get_lan_transfer_history(self) -> list[dict]:
+        self._ensure_lan_state()
+        with self._lan_transfers_lock:
+            return list(self._lan_transfers)
 
     def _build_lan_queue_snapshot(self) -> tuple[list[LanQueueBook], int]:
         """Создаёт потокобезопасный иммутабельный снимок текущей очереди конвертера (вызывается в UI-потоке)."""
@@ -88,6 +133,15 @@ class LanServerController:
             )
         return books, ready_books
 
+    def sync_lan_server_queue_snapshot(self) -> tuple[int, int]:
+        """Обновляет снимок очереди у работающего в фоне LAN-сервера (вызывается в UI-потоке)."""
+        srv = getattr(self, "_lan_server", None)
+        if srv is None or not srv.is_running:
+            return 0, 0
+        books, ready_count = self._build_lan_queue_snapshot()
+        srv.update_queue_snapshot(books)
+        return len(books), ready_count
+
     def _build_lan_convert_context(self) -> dict:
         """Снимает копию параметров конвертации для on-the-fly отдачи (вызывается в UI-потоке)."""
         selected_format = str(self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT) or DEFAULT_OUTPUT_FORMAT)
@@ -113,8 +167,9 @@ class LanServerController:
             "image_color_profile_custom": self.app_settings.get("image_color_profile_custom"),
         }
 
-    def _start_lan_server_instance(self, *, on_transfer=None) -> tuple[LanDeliveryServer, int, int]:
-        self.stop_lan_server()
+    def _start_lan_server_instance(self) -> tuple[LanDeliveryServer, int, int]:
+        self._ensure_lan_state()
+        self.stop_lan_server(refresh_ui=False)
         if hasattr(self, "save_visual_css") and hasattr(self, "update_fbc_config_file"):
             try:
                 self.save_visual_css(show_alert=False)
@@ -131,12 +186,13 @@ class LanServerController:
             port_pref = DEFAULT_LAN_PORT
         auth_mode = str(self.app_settings.get("lan_server_auth_mode", "none") or "none").strip().lower()
         lan_only = str(self.app_settings.get("lan_server_lan_only", "true")).strip().lower() != "false"
+        opds_enabled = str(self.app_settings.get("lan_server_opds_enabled", "true")).strip().lower() != "false"
         username = str(self.app_settings.get("lan_server_username", "fbc") or "fbc").strip()
         password = str(self.app_settings.get("lan_server_password", "") or "")
 
         inpx_index = None
         inpx_path = str(self.app_settings.get("library_inpx_path", "") or "").strip()
-        if inpx_path and os.path.isfile(inpx_path) and hasattr(self, "_get_library_db_path"):
+        if opds_enabled and inpx_path and os.path.isfile(inpx_path) and hasattr(self, "_get_library_db_path"):
             db_path = self._get_library_db_path()
             if os.path.isfile(db_path) and hasattr(self, "_get_library_index"):
                 try:
@@ -162,12 +218,13 @@ class LanServerController:
             inpx_index=inpx_index,
             inpx_path=inpx_path,
             user_state_store=user_state_store,
-            opds_enabled=True,
-            on_transfer=on_transfer,
+            opds_enabled=opds_enabled,
+            on_transfer=self._on_lan_transfer_event,
         )
         srv.update_queue_snapshot(books)
         srv.start(bind_host="0.0.0.0", port=port_pref, fallback_random_port=True)
         self._lan_server = srv
+        self.refresh_lan_server_ui_state()
         return srv, len(books), ready_count
 
     @staticmethod
@@ -177,43 +234,137 @@ class LanServerController:
             return tr("lan_server.opds_badge_inpx", name=col_name, count=total_books)
         return tr("lan_server.opds_badge_queue_only", count=queue_count)
 
-    def stop_lan_server(self) -> None:
+    def refresh_lan_server_ui_state(self) -> None:
+        """Синхронизирует статус LAN/OPDS-сервера в Настройках, на панелях и в системном трее."""
+        running = self.is_lan_server_running()
+        web_url, opds_url = self.get_lan_server_urls()
+
+        btn_conv = getattr(self, "btn_lan_server", None)
+        if btn_conv is not None:
+            try:
+                btn_conv.setText(
+                    tr("converter.btn_lan_server_active") if running else tr("converter.btn_lan_server")
+                )
+            except RuntimeError:
+                pass
+
+        lbl_st = getattr(self, "lbl_lan_settings_status", None)
+        if lbl_st is not None:
+            try:
+                if running:
+                    lbl_st.setText(
+                        tr("settings.lan_status_running_opds", url=opds_url)
+                        if opds_url
+                        else tr("settings.lan_status_running", url=web_url)
+                    )
+                else:
+                    lbl_st.setText(tr("settings.lan_status_stopped"))
+            except RuntimeError:
+                pass
+
+        btn_tgl = getattr(self, "btn_lan_settings_toggle", None)
+        if btn_tgl is not None:
+            try:
+                btn_tgl.setText(tr("settings.btn_lan_stop") if running else tr("settings.btn_lan_start"))
+            except RuntimeError:
+                pass
+
+        if hasattr(self, "refresh_tray_menu"):
+            try:
+                self.refresh_tray_menu()
+            except Exception as e:
+                logger.debug("Ошибка обновления меню трея после смены состояния LAN-сервера: %s", e)
+
+    def start_lan_server_background(self, *, quiet: bool = False) -> bool:
+        """Запускает Wi-Fi / LAN + OPDS-сервер в фоне без открытия диалога."""
+        if self.is_lan_server_running():
+            self.sync_lan_server_queue_snapshot()
+            self.refresh_lan_server_ui_state()
+            return True
+        try:
+            self._start_lan_server_instance()
+            return True
+        except Exception as e:
+            logger.error("Не удалось запустить Wi-Fi / LAN-сервер в фоне: %s", e)
+            if not quiet:
+                show_themed_message(self, tr("common.error"), tr("lan_server.err_start", e=e), "error")
+            self.refresh_lan_server_ui_state()
+            return False
+
+    def stop_lan_server(self, *, refresh_ui: bool = True) -> None:
         """Безопасно останавливает встроенный Wi-Fi / LAN-сервер и очищает его временный кэш."""
+        self._ensure_lan_state()
         srv = getattr(self, "_lan_server", None)
         self._lan_server = None
+        with self._lan_transfers_lock:
+            self._lan_transfers.clear()
         if srv is not None:
             try:
                 srv.stop()
             except Exception as e:
                 logger.debug("Ошибка остановки LAN-сервера: %s", e)
+        if refresh_ui:
+            self.refresh_lan_server_ui_state()
+
+    def toggle_lan_server_background(self) -> None:
+        """Переключает состояние фонового Wi-Fi / LAN-сервера (из Настроек или трея)."""
+        if self.is_lan_server_running():
+            self.stop_lan_server()
+        else:
+            self.start_lan_server_background(quiet=False)
+
+    def copy_lan_opds_url_to_clipboard(self) -> None:
+        """Копирует актуальный URL OPDS-каталога (или Web-полки) в буфер обмена."""
+        web_url, opds_url = self.get_lan_server_urls()
+        target = opds_url or web_url
+        if not target:
+            return
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(target)
+
+    def init_lan_server_autostart(self) -> None:
+        """Автоматически запускает Wi-Fi / LAN-сервер в фоне при старте, если опция включена."""
+        want = str(self.app_settings.get("lan_server_autostart", "false")).strip().lower() == "true"
+        if want:
+            self.start_lan_server_background(quiet=True)
+        else:
+            self.refresh_lan_server_ui_state()
+
+    def on_lan_server_setting_changed(self, key: str, value) -> None:
+        """Обработчик изменения настроек Wi-Fi / LAN-сервера во вкладке «Настройки»."""
+        self.app_settings[key] = str(value)
+        if hasattr(self, "save_app_settings"):
+            self.save_app_settings()
+        if hasattr(self, "refresh_settings_visibility"):
+            self.refresh_settings_visibility()
 
     def open_lan_server_dialog(self, initial_mode: str = "web") -> None:
-        """Запускает одноразовый Wi-Fi / LAN-сервер (Web + OPDS) и открывает диалог с QR-кодом."""
+        """Открывает диалог Wi-Fi / LAN-сервера (подключаясь к фоновому серверу или запуская новый)."""
+        self._ensure_lan_state()
         ips = get_lan_ipv4_addresses()
-        dlg_holder: list[LanServerDialog | None] = [None]
 
-        def _forward_transfer(event: dict) -> None:
-            dlg = dlg_holder[0]
-            if dlg is not None:
-                try:
-                    dlg.transfer_received.emit(event)
-                except RuntimeError:
-                    pass
+        if self.is_lan_server_running():
+            srv = self._lan_server
+            total_cnt, ready_cnt = self.sync_lan_server_queue_snapshot()
+        else:
+            try:
+                srv, total_cnt, ready_cnt = self._start_lan_server_instance()
+            except Exception as e:
+                logger.error("Не удалось запустить Wi-Fi / LAN-сервер: %s", e)
+                show_themed_message(self, tr("common.error"), tr("lan_server.err_start", e=e), "error")
+                return
 
-        try:
-            srv, total_cnt, ready_cnt = self._start_lan_server_instance(on_transfer=_forward_transfer)
-        except Exception as e:
-            logger.error("Не удалось запустить Wi-Fi / LAN-сервер: %s", e)
-            show_themed_message(self, tr("common.error"), tr("lan_server.err_start", e=e), "error")
-            return
+        bg_mode = str(self.app_settings.get("lan_server_background_mode", "false")).strip().lower() == "true"
+        opds_builder = srv.build_opds_url if srv.opds_enabled else None
 
         dlg = LanServerDialog(
             self,
             ips=ips,
             port=srv.port,
             url_builder=srv.build_base_url,
-            opds_url_builder=srv.build_opds_url,
-            opds_badge_text=self._format_opds_badge(srv, total_cnt),
+            opds_url_builder=opds_builder,
+            opds_badge_text=self._format_opds_badge(srv, total_cnt) if srv.opds_enabled else "",
             initial_mode=initial_mode,
             books_count=total_cnt,
             ready_count=ready_cnt,
@@ -221,8 +372,10 @@ class LanServerController:
             lan_only=srv.lan_only,
             username=srv.username,
             password=srv.password,
+            background_mode=bg_mode,
+            initial_transfers=self._get_lan_transfer_history(),
         )
-        dlg_holder[0] = dlg
+        self._lan_server_dialog = dlg
 
         def _on_apply_settings(cfg: dict) -> None:
             self.app_settings["lan_server_auth_mode"] = str(cfg.get("auth_mode") or "none")
@@ -231,13 +384,15 @@ class LanServerController:
             self.app_settings["lan_server_password"] = str(cfg.get("password") or "")
             if hasattr(self, "save_app_settings"):
                 self.save_app_settings()
+            if hasattr(self, "refresh_settings_visibility"):
+                self.refresh_settings_visibility()
             try:
-                new_srv, new_total, new_ready = self._start_lan_server_instance(on_transfer=_forward_transfer)
+                new_srv, new_total, new_ready = self._start_lan_server_instance()
                 dlg.update_server_endpoint(
                     port=new_srv.port,
                     url_builder=new_srv.build_base_url,
-                    opds_url_builder=new_srv.build_opds_url,
-                    opds_badge_text=self._format_opds_badge(new_srv, new_total),
+                    opds_url_builder=new_srv.build_opds_url if new_srv.opds_enabled else None,
+                    opds_badge_text=self._format_opds_badge(new_srv, new_total) if new_srv.opds_enabled else "",
                     books_count=new_total,
                     ready_count=new_ready,
                 )
@@ -245,10 +400,26 @@ class LanServerController:
                 logger.error("Ошибка перезапуска LAN-сервера: %s", err)
                 show_themed_message(dlg, tr("common.error"), tr("lan_server.err_start", e=err), "error")
 
+        def _on_bg_changed(keep_bg: bool) -> None:
+            val = "true" if keep_bg else "false"
+            self.app_settings["lan_server_background_mode"] = val
+            if hasattr(self, "lan_bg_mode_selector"):
+                try:
+                    self.lan_bg_mode_selector.set(val)
+                except RuntimeError:
+                    pass
+            if hasattr(self, "save_app_settings"):
+                self.save_app_settings()
+
         dlg.settings_apply_requested.connect(_on_apply_settings)
+        dlg.background_mode_changed.connect(_on_bg_changed)
         try:
             dlg.exec()
         finally:
-            dlg_holder[0] = None
-            self.stop_lan_server()
+            keep_running = dlg.keep_running_on_close
+            self._lan_server_dialog = None
+            if not keep_running:
+                self.stop_lan_server()
+            else:
+                self.refresh_lan_server_ui_state()
             dlg.deleteLater()

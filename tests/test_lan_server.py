@@ -602,7 +602,7 @@ class TestLanOpdsServer(unittest.TestCase):
 
 
 class TestLanServerDialogUI(unittest.TestCase):
-    def test_dialog_renders_qr_mode_switch_and_transfer_log(self):
+    def test_dialog_renders_qr_mode_switch_background_and_transfer_log(self):
         from PyQt6.QtWidgets import QApplication
 
         from ui.dialogs.lan_server_dialog import LanServerDialog
@@ -610,6 +610,7 @@ class TestLanServerDialogUI(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         ip_a = ".".join(("192", "168", "1", "42"))
         ip_b = ".".join(("10", "0", "0", "5"))
+        bg_events: list[bool] = []
         dlg = LanServerDialog(
             None,
             ips=[ip_a, ip_b],
@@ -622,12 +623,26 @@ class TestLanServerDialogUI(unittest.TestCase):
             ready_count=2,
             auth_mode="none",
             lan_only=True,
+            background_mode=False,
+            initial_transfers=[
+                {"timestamp": "11:55:00", "client_label": "KOReader", "filename": "prev.fb2", "size_bytes": 1024}
+            ],
         )
+        dlg.background_mode_changed.connect(bg_events.append)
         try:
             self.assertEqual(dlg.lbl_url.text(), f"http://{ip_a}:8787/")
             pm = dlg.qr_label.pixmap()
             self.assertIsNotNone(pm)
             self.assertFalse(pm.isNull())
+            self.assertIn("prev.fb2", dlg.log_view.toPlainText())
+            self.assertFalse(dlg.keep_running_on_close)
+            self.assertTrue(dlg.btn_stop_server.isHidden())
+
+            dlg.chk_keep_background.setChecked(True)
+            app.processEvents()
+            self.assertTrue(dlg.keep_running_on_close)
+            self.assertFalse(dlg.btn_stop_server.isHidden())
+            self.assertEqual(bg_events, [True])
 
             dlg.set_mode("opds")
             self.assertEqual(dlg.lbl_url.text(), f"http://{ip_a}:8787/opds")
@@ -642,9 +657,138 @@ class TestLanServerDialogUI(unittest.TestCase):
             app.processEvents()
             self.assertIn("Kobo", dlg.log_view.toPlainText())
             self.assertIn("book.kepub.epub", dlg.log_view.toPlainText())
+
+            dlg._on_stop_server_clicked()
+            self.assertFalse(dlg.keep_running_on_close)
         finally:
             dlg.close()
             dlg.deleteLater()
+            app.processEvents()
+
+    def test_lan_controller_background_mode_tray_and_settings_section(self):
+        from PyQt6.QtWidgets import QApplication, QMenu, QWidget
+
+        from ui.controllers.lan_server_controller import LanServerController
+        from ui.controllers.tray_controller import TrayWatchController
+        from ui.pages.settings_page import apply_settings_filter_and_visibility, build_settings_page
+
+        app = QApplication.instance() or QApplication([])
+
+        class _FakeTrayIcon:
+            def __init__(self):
+                self.tooltip = ""
+
+            def setToolTip(self, text: str) -> None:
+                self.tooltip = text
+
+        class _FakeRunningLanServer(LanDeliveryServer):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self._fake_running = False
+
+            @property
+            def is_running(self) -> bool:
+                return self._fake_running
+
+            def start(self, *, bind_host="0.0.0.0", port=8787, fallback_random_port=True) -> int:
+                self._port = int(port or 8787)
+                self._fake_running = True
+                return self._port
+
+            def stop(self, timeout=3.0) -> None:
+                self._fake_running = False
+                self._port = 0
+
+        class _DummyHost(LanServerController, TrayWatchController):
+            def __init__(self):
+                self.app_name = "FBC GUI"
+                self.app_version = "2.17"
+                self.base_dir = tempfile.gettempdir()
+                self.app_settings = get_default_app_settings()
+                self.files_data = {}
+                self._lan_server = None
+                self._tray_icon = _FakeTrayIcon()
+                self._tray_menu = QMenu()
+                self._watch_busy = False
+                self._watch_busy_label = ""
+                self.watch_manager = None
+                self.btn_lan_server = None
+                self.saved_count = 0
+
+            def save_app_settings(self):
+                self.saved_count += 1
+
+            def refresh_settings_visibility(self):
+                apply_settings_filter_and_visibility(self, reset_scroll=False)
+
+            def __getattr__(self, name):
+                if name.startswith("_"):
+                    raise AttributeError(name)
+                return lambda *a, **kw: None
+
+        host = _DummyHost()
+        container = QWidget()
+        try:
+            from core.i18n import tr
+
+            build_settings_page(host, container)
+            host._settings_active_category = "delivery"
+            apply_settings_filter_and_visibility(host, reset_scroll=False)
+
+            # При auth_mode="none" строка Basic Auth скрыта, при "basic" — показана
+            self.assertFalse(host.lan_user_edit.isVisibleTo(container))
+            host.on_lan_server_setting_changed("lan_server_auth_mode", "basic")
+            self.assertTrue(host.lan_user_edit.isVisibleTo(container))
+            host.on_lan_server_setting_changed("lan_server_auth_mode", "none")
+
+            # Трей при остановленном сервере содержит пункт запуска
+            host.refresh_tray_menu()
+            stopped_actions = [a.text() for a in host._tray_menu.actions() if a.text()]
+            self.assertIn(tr("lan_server.tray_start"), stopped_actions)
+
+            # Запуск в фоне без реального socket.bind()
+            with patch("ui.controllers.lan_server_controller.LanDeliveryServer", _FakeRunningLanServer):
+                self.assertTrue(host.start_lan_server_background(quiet=True))
+                self.assertTrue(host.is_lan_server_running())
+                web_url, opds_url = host.get_lan_server_urls()
+                self.assertTrue(web_url.endswith(":8787/"))
+                self.assertTrue(opds_url.endswith(":8787/opds"))
+
+                # Живая синхронизация очереди
+                host.files_data["1"] = {
+                    "path": "",
+                    "display_name": "TestBook.fb2",
+                    "source_format": "fb2",
+                    "meta": {"title": "TestBook", "first": "", "mid": "", "last": "Author"},
+                    "orig_meta": {},
+                }
+                cnt, _ready = host.sync_lan_server_queue_snapshot()
+                self.assertEqual(cnt, 1)
+                self.assertEqual(len(host._lan_server.get_queue_snapshot()), 1)
+
+                # Трей при запущенном сервере показывает URL, QR, копирование OPDS и остановку
+                host.refresh_tray_menu()
+                running_actions = [a.text() for a in host._tray_menu.actions() if a.text()]
+                self.assertTrue(any(":8787/opds" in t for t in running_actions))
+                self.assertIn(":8787/opds", host._tray_icon.tooltip)
+
+                # Остановка сервера
+                host.stop_lan_server()
+                self.assertFalse(host.is_lan_server_running())
+                self.assertEqual(host.get_lan_server_urls(), ("", ""))
+
+                # Автостарт при выключенном флаге не запускает сервер, при включённом — запускает
+                host.app_settings["lan_server_autostart"] = "false"
+                host.init_lan_server_autostart()
+                self.assertFalse(host.is_lan_server_running())
+
+                host.app_settings["lan_server_autostart"] = "true"
+                host.init_lan_server_autostart()
+                self.assertTrue(host.is_lan_server_running())
+                host.stop_lan_server()
+        finally:
+            host._tray_menu.deleteLater()
+            container.deleteLater()
             app.processEvents()
 
 

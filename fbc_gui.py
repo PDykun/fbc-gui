@@ -317,6 +317,8 @@ class MainWindow(
         self._setup_shortcuts()
         self.refresh_preview()
         self.init_tray_and_watch()
+        if hasattr(self, "init_lan_server_autostart"):
+            self.init_lan_server_autostart()
         self.init_reader_monitor()
         self._startup_fbc_timer = QTimer(self)
         self._startup_fbc_timer.setSingleShot(True)

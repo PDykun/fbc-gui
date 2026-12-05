@@ -181,6 +181,31 @@ class TrayWatchController:
                 act_r = recent_menu.addAction(f"{mark} {rec.get('filename', '')} ({rec.get('rule_name', '')})")
                 act_r.setEnabled(False)
 
+        # Встроенный Wi-Fi / OPDS-сервер
+        if hasattr(self, "is_lan_server_running"):
+            menu.addSeparator()
+            lan_running = self.is_lan_server_running()
+            if lan_running:
+                web_url, opds_url = self.get_lan_server_urls()
+                lan_lbl = tr("lan_server.tray_status_running", url=opds_url or web_url)
+                act_lan_st = QAction(lan_lbl, menu)
+                act_lan_st.setEnabled(False)
+                menu.addAction(act_lan_st)
+
+                act_lan_qr = menu.addAction(tr("lan_server.tray_show_qr"))
+                act_lan_qr.triggered.connect(lambda: self._open_lan_dialog_from_tray("web"))
+
+                if opds_url:
+                    act_lan_copy = menu.addAction(tr("lan_server.tray_copy_opds"))
+                    act_lan_copy.triggered.connect(self.copy_lan_opds_url_to_clipboard)
+
+                act_lan_stop = menu.addAction(tr("lan_server.tray_stop"))
+                act_lan_stop.triggered.connect(self.stop_lan_server)
+            else:
+                act_lan_start = menu.addAction(tr("lan_server.tray_start"))
+                act_lan_start.triggered.connect(lambda: self.start_lan_server_background(quiet=False))
+
+        menu.addSeparator()
         act_settings = menu.addAction(tr("watch.tray_settings"))
         act_settings.triggered.connect(self._open_watch_settings)
         menu.addSeparator()
@@ -188,7 +213,16 @@ class TrayWatchController:
         act_quit = menu.addAction(tr("watch.tray_quit"))
         act_quit.triggered.connect(self.quit_application)
 
-        self._tray_icon.setToolTip(f"{self.app_name} — {status_txt}")
+        tooltip = f"{self.app_name} — {status_txt}"
+        if hasattr(self, "is_lan_server_running") and self.is_lan_server_running():
+            web_url, opds_url = self.get_lan_server_urls()
+            tooltip += f"\nWi-Fi / OPDS: {opds_url or web_url}"
+        self._tray_icon.setToolTip(tooltip)
+
+    def _open_lan_dialog_from_tray(self, mode="web"):
+        self.restore_from_tray()
+        if hasattr(self, "open_lan_server_dialog"):
+            self.open_lan_server_dialog(initial_mode=mode)
 
     def _on_tray_activated(self, reason):
         if sys.platform != "darwin" and reason in (

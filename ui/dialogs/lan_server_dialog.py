@@ -57,6 +57,8 @@ class LanServerDialog(QDialog):
 
     transfer_received = pyqtSignal(dict)
     settings_apply_requested = pyqtSignal(dict)
+    stop_server_requested = pyqtSignal()
+    background_mode_changed = pyqtSignal(bool)
 
     def __init__(
         self,
@@ -74,6 +76,8 @@ class LanServerDialog(QDialog):
         lan_only: bool = True,
         username: str = "fbc",
         password: str = "",
+        background_mode: bool = False,
+        initial_transfers: list[dict] | None = None,
     ) -> None:
         super().__init__(parent)
         self._ips = list(ips or ["127.0.0.1"])
@@ -85,6 +89,7 @@ class LanServerDialog(QDialog):
         self._books_count = int(books_count or 0)
         self._ready_count = int(ready_count or 0)
         self._current_url = ""
+        self._explicit_stop = False
 
         self.setWindowTitle(tr("lan_server.dlg_title"))
         apply_themed_dialog_style(self, parent)
@@ -266,9 +271,23 @@ class LanServerDialog(QDialog):
         log_lay.addWidget(self.log_view)
         root.addWidget(log_card)
 
-        # Нижние кнопки
+        # Нижние кнопки и переключатель фонового режима
         footer = QHBoxLayout()
+        footer.setSpacing(10)
+        self.chk_keep_background = QCheckBox(tr("lan_server.chk_keep_background"))
+        self.chk_keep_background.setChecked(bool(background_mode))
+        self.chk_keep_background.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_keep_background.toggled.connect(self._on_background_mode_toggled)
+        footer.addWidget(self.chk_keep_background)
         footer.addStretch()
+
+        self.btn_stop_server = QPushButton(tr("lan_server.btn_stop_server"))
+        self.btn_stop_server.setObjectName("SecondaryButton")
+        self.btn_stop_server.setProperty("variant", "secondary")
+        self.btn_stop_server.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_stop_server.clicked.connect(self._on_stop_server_clicked)
+        footer.addWidget(self.btn_stop_server)
+
         self.btn_close = QPushButton(tr("lan_server.btn_stop_and_close"))
         self.btn_close.setObjectName("AccentButton")
         self.btn_close.setProperty("variant", "primary")
@@ -279,9 +298,30 @@ class LanServerDialog(QDialog):
         root.addLayout(footer)
 
         self.transfer_received.connect(self._append_transfer_event)
+        for ev in (initial_transfers or ()):
+            self._append_transfer_event(ev)
         self._sync_auth_fields_visibility()
+        self._sync_background_buttons()
         self._refresh_books_badge()
         self._refresh_url_and_qr()
+
+    @property
+    def keep_running_on_close(self) -> bool:
+        return (not self._explicit_stop) and self.chk_keep_background.isChecked()
+
+    def _sync_background_buttons(self) -> None:
+        keep_bg = self.chk_keep_background.isChecked()
+        self.btn_stop_server.setVisible(keep_bg)
+        self.btn_close.setText(tr("lan_server.btn_minimize_bg") if keep_bg else tr("lan_server.btn_stop_and_close"))
+
+    def _on_background_mode_toggled(self, checked: bool) -> None:
+        self._sync_background_buttons()
+        self.background_mode_changed.emit(bool(checked))
+
+    def _on_stop_server_clicked(self) -> None:
+        self._explicit_stop = True
+        self.stop_server_requested.emit()
+        self.accept()
 
     def _sync_auth_fields_visibility(self) -> None:
         mode = self.auth_combo.currentData()

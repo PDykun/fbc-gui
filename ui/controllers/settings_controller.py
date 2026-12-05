@@ -422,6 +422,8 @@ class SettingsController:
             self.btn_convert.setText(tr("converter.btn_convert_send"))
         else:
             self.btn_convert.setText(tr("converter.btn_convert"))
+        if hasattr(self, "is_lan_server_running") and self.is_lan_server_running():
+            self.sync_lan_server_queue_snapshot()
 
     def on_email_auto_changed(self, val):
         self.app_settings["email_auto_send"] = val

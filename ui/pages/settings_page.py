@@ -1346,6 +1346,162 @@ def _build_device_sync_section(win, s_layout):
     s_layout.addWidget(card_sync)
 
 
+def _build_lan_server_section(win, s_layout):
+    title = tr("settings.sec_lan_server")
+    card_lan, l_lan = create_section_card(title)
+    _register_card(win, card_lan, "delivery", title)
+
+    def _cur_lan_auth():
+        return str(win.app_settings.get("lan_server_auth_mode", "none") or "none").strip().lower()
+
+    ctrl_widget = QWidget()
+    ctrl_lay = QHBoxLayout(ctrl_widget)
+    ctrl_lay.setContentsMargins(0, 0, 0, 0)
+    ctrl_lay.setSpacing(8)
+
+    win.lbl_lan_settings_status = QLabel(tr("settings.lan_status_stopped"))
+    win.lbl_lan_settings_status.setObjectName("RowDesc")
+    ctrl_lay.addWidget(win.lbl_lan_settings_status)
+
+    win.btn_lan_settings_toggle = QPushButton(tr("settings.btn_lan_start"))
+    win.btn_lan_settings_toggle.setObjectName("AccentButton")
+    win.btn_lan_settings_toggle.setProperty("variant", "primary")
+    win.btn_lan_settings_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lan_settings_toggle.clicked.connect(win.toggle_lan_server_background)
+    ctrl_lay.addWidget(win.btn_lan_settings_toggle)
+
+    win.btn_lan_settings_qr = QPushButton(tr("settings.btn_lan_show_qr"))
+    win.btn_lan_settings_qr.setObjectName("SecondaryButton")
+    win.btn_lan_settings_qr.setProperty("variant", "secondary")
+    win.btn_lan_settings_qr.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lan_settings_qr.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="web"))
+    ctrl_lay.addWidget(win.btn_lan_settings_qr)
+
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_status"),
+        tr("settings.desc_lan_status"),
+        ctrl_widget,
+    )
+
+    win.lan_port_edit = QLineEdit(str(win.app_settings.get("lan_server_port", "8787")))
+    win.lan_port_edit.setPlaceholderText("8787")
+    win.lan_port_edit.setFixedWidth(96)
+    win.lan_port_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.lan_port_edit.textEdited.connect(
+        lambda v: win.on_lan_server_setting_changed("lan_server_port", v.strip())
+        if v.strip().isdigit()
+        else None
+    )
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_port"),
+        tr("settings.desc_lan_port"),
+        win.lan_port_edit,
+    )
+
+    win.lan_opds_enabled_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("lan_server_opds_enabled", "true")),
+        callback=lambda v: win.on_lan_server_setting_changed("lan_server_opds_enabled", v),
+    )
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_opds_enable"),
+        tr("settings.desc_lan_opds_enable"),
+        win.lan_opds_enabled_selector,
+    )
+
+    win.lan_bg_mode_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("lan_server_background_mode", "false")),
+        callback=lambda v: win.on_lan_server_setting_changed("lan_server_background_mode", v),
+    )
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_bg_mode"),
+        tr("settings.desc_lan_bg_mode"),
+        win.lan_bg_mode_selector,
+    )
+
+    win.lan_autostart_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("lan_server_autostart", "false")),
+        callback=lambda v: win.on_lan_server_setting_changed("lan_server_autostart", v),
+    )
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_autostart"),
+        tr("settings.desc_lan_autostart"),
+        win.lan_autostart_selector,
+    )
+
+    win.lan_auth_mode_combo = FormatComboBox()
+    win.lan_auth_mode_combo.setMinimumWidth(220)
+    for lbl_k, val in (
+        ("lan_server.auth_none", "none"),
+        ("lan_server.auth_token", "token"),
+        ("lan_server.auth_basic", "basic"),
+    ):
+        win.lan_auth_mode_combo.addItem(tr(lbl_k), val)
+    a_idx = win.lan_auth_mode_combo.findData(_cur_lan_auth())
+    win.lan_auth_mode_combo.setCurrentIndex(a_idx if a_idx >= 0 else 0)
+    win.lan_auth_mode_combo.currentIndexChanged.connect(
+        lambda idx: win.on_lan_server_setting_changed("lan_server_auth_mode", win.lan_auth_mode_combo.itemData(idx))
+        if idx >= 0 and win.lan_auth_mode_combo.itemData(idx)
+        else None
+    )
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_auth_mode"),
+        tr("settings.desc_lan_auth_mode"),
+        win.lan_auth_mode_combo,
+    )
+
+    lan_creds_widget = QWidget()
+    lan_creds_lay = QHBoxLayout(lan_creds_widget)
+    lan_creds_lay.setContentsMargins(0, 0, 0, 0)
+    lan_creds_lay.setSpacing(8)
+    win.lan_user_edit = QLineEdit(str(win.app_settings.get("lan_server_username", "fbc")))
+    win.lan_user_edit.setPlaceholderText(tr("lan_server.ph_username"))
+    win.lan_user_edit.setFixedWidth(150)
+    win.lan_user_edit.textChanged.connect(
+        lambda v: win.on_lan_server_setting_changed("lan_server_username", v.strip() or "fbc")
+    )
+    lan_creds_lay.addWidget(win.lan_user_edit)
+    win.lan_pass_edit = QLineEdit(str(win.app_settings.get("lan_server_password", "")))
+    win.lan_pass_edit.setPlaceholderText(tr("lan_server.ph_password"))
+    win.lan_pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+    win.lan_pass_edit.setFixedWidth(160)
+    win.lan_pass_edit.textChanged.connect(
+        lambda v: win.on_lan_server_setting_changed("lan_server_password", v)
+    )
+    lan_creds_lay.addWidget(win.lan_pass_edit)
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_creds"),
+        tr("settings.desc_lan_creds"),
+        lan_creds_widget,
+        cond=lambda: _cur_lan_auth() == "basic",
+    )
+
+    win.lan_only_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("lan_server_lan_only", "true")),
+        callback=lambda v: win.on_lan_server_setting_changed("lan_server_lan_only", v),
+    )
+    _register_row(
+        win, card_lan, "delivery", l_lan,
+        tr("settings.lbl_lan_only"),
+        tr("settings.desc_lan_only"),
+        win.lan_only_selector,
+    )
+
+    s_layout.addWidget(card_lan)
+    if hasattr(win, "refresh_lan_server_ui_state"):
+        win.refresh_lan_server_ui_state()
+
+
 def _build_email_section(win, s_layout):
     title = tr("settings.sec_email")
     card_email, l_email = create_section_card(title)
@@ -1891,6 +2047,7 @@ def build_settings_page(win, parent):
 
     # Доставка
     _build_device_sync_section(win, s_layout)
+    _build_lan_server_section(win, s_layout)
     _build_email_section(win, s_layout)
 
     # Автоконвертация и поиск

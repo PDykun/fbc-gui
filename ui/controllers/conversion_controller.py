@@ -372,6 +372,9 @@ class ConversionController:
         if getattr(self, "_closing", False):
             return None
 
+        if hasattr(self, "sync_lan_server_queue_snapshot") and hasattr(self, "is_lan_server_running") and self.is_lan_server_running():
+            self.sync_lan_server_queue_snapshot()
+
         want_retry, output_dir = self._show_conversion_outcome(
             params, items, debug, show_summary_on_success, result_box, sync_box, skipped_count, exclude_dir=lib_temp_dir
         )
