@@ -394,6 +394,7 @@ class MainWindow(
             "_bg_progress_timer",
             "_lib_search_timer",
             "_lib_preview_timer",
+            "_lib_note_timer",
         ):
             timer = getattr(self, timer_attr, None)
             if timer is not None:
@@ -467,8 +468,12 @@ class MainWindow(
         if hasattr(self, "stop_reader_monitor"):
             self.stop_reader_monitor()
         self._stop_background_workers()
+        if hasattr(self, "flush_library_card_note_save"):
+            self.flush_library_card_note_save()
         if hasattr(self, "_close_library_index"):
             self._close_library_index()
+        if hasattr(self, "_close_user_state_store"):
+            self._close_user_state_store()
         self._detach_preview_native_view()
         self.save_app_settings()
         super().closeEvent(event)

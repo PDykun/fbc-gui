@@ -21,7 +21,7 @@ from core.zip_security import (
 
 logger = get_logger("inpx_library")
 
-INPX_CACHE_SCHEMA_VERSION = "4"
+INPX_CACHE_SCHEMA_VERSION = "5"
 MAX_INPX_ENTRY_BYTES = 128 * 1024 * 1024  # 128 МБ лимит на один .inp-файл (защита от zip-bomb)
 MAX_INPX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024  # 1 ГБ кумулятивный лимит на весь INPX-архив
 MAX_INPX_SEARCH_LIMIT = 500
@@ -670,7 +670,8 @@ class InpxLibraryIndex:
                             folder TEXT NOT NULL,
                             inp_name TEXT NOT NULL,
                             deleted INTEGER NOT NULL,
-                            date TEXT NOT NULL
+                            date TEXT NOT NULL,
+                            libid TEXT NOT NULL DEFAULT ''
                         )
                         """
                     )
@@ -743,6 +744,7 @@ class InpxLibraryIndex:
                     idx_folder = field_idx.get("FOLDER")
                     idx_lang = field_idx.get("LANG")
                     idx_librate = field_idx.get("LIBRATE")
+                    idx_libid = field_idx.get("LIBID")
 
                     def _get_col(parts, col_idx):
                         if col_idx is None or col_idx >= len(parts):
@@ -751,8 +753,8 @@ class InpxLibraryIndex:
 
                     insert_book_sql = (
                         "INSERT INTO books (id, author, author_low, title, title_low, series, series_low, "
-                        "serno, serno_num, genres, lang, size, librate, file, ext, folder, inp_name, deleted, date) "
-                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                        "serno, serno_num, genres, lang, size, librate, file, ext, folder, inp_name, deleted, date, libid) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                     )
                     insert_ba_sql = "INSERT INTO book_authors (book_id, author_id) VALUES (?, ?)"
                     insert_bg_sql = "INSERT INTO book_genres (book_id, genre) VALUES (?, ?)"
@@ -818,11 +820,12 @@ class InpxLibraryIndex:
                             deleted = 1 if _get_col(parts, idx_del).strip() == "1" else 0
                             is_active = 0 if deleted else 1
                             date_str = _get_col(parts, idx_date).strip()
+                            libid_str = _get_col(parts, idx_libid).strip()
 
                             book_batch.append((
                                 book_id, author_str, author_str.lower(), title, title.lower(),
                                 series, series_low, serno, serno_num, genres_str, lang,
-                                size_b, librate, file_stem, ext, folder, inp_stem, deleted, date_str,
+                                size_b, librate, file_stem, ext, folder, inp_stem, deleted, date_str, libid_str,
                             ))
 
                             for a_name in authors_list:
@@ -892,6 +895,7 @@ class InpxLibraryIndex:
                     if cancel_event is not None and cancel_event.is_set():
                         raise InterruptedError("INPX indexing cancelled")
                     conn.execute("CREATE INDEX idx_books_series_low ON books(series_low)")
+                    conn.execute("CREATE INDEX idx_books_libid ON books(libid)")
                     conn.execute("CREATE INDEX idx_books_lang_del ON books(deleted, lang)")
                     conn.execute("CREATE INDEX idx_ba_author ON book_authors(author_id, book_id)")
                     conn.execute("CREATE INDEX idx_ba_book ON book_authors(book_id, author_id)")
@@ -1337,3 +1341,29 @@ class InpxLibraryIndex:
                 params + [int(limit or 500)],
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def get_books_by_libids(self, libids):
+        """Пакетно возвращает метаданные книг по списку LIBID (для экспорта CSV и стыковки с user_state.db)."""
+        if not os.path.isfile(self.db_path) or not libids:
+            return {}
+        clean_ids = list(dict.fromkeys(str(x).strip() for x in libids if str(x or "").strip()))
+        if not clean_ids:
+            return {}
+        result = {}
+        try:
+            with self._open_readonly() as conn:
+                for start in range(0, len(clean_ids), 400):
+                    chunk = clean_ids[start : start + 400]
+                    placeholders = ",".join("?" for _ in chunk)
+                    rows = conn.execute(
+                        f"SELECT * FROM books WHERE libid IN ({placeholders})",
+                        chunk,
+                    ).fetchall()
+                    for r in rows:
+                        d = dict(r)
+                        lid = d.get("libid") or ""
+                        if lid and lid not in result:
+                            result[lid] = d
+        except sqlite3.Error as e:
+            logger.debug("Не удалось получить книги по libid: %s", e)
+        return result

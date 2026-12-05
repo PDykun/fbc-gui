@@ -1170,6 +1170,77 @@ def _build_library_toggle_section(win, s_layout):
         tr("library.desc_output_dir"),
         lib_out_widget,
     )
+
+    # База трекера чтения user_state.db
+    ustate_widget = QWidget()
+    ustate_layout = QHBoxLayout(ustate_widget)
+    ustate_layout.setContentsMargins(0, 0, 0, 0)
+    ustate_layout.setSpacing(8)
+
+    default_ustate = os.path.join(getattr(win, "base_dir", "."), "user_state.db")
+    cur_ustate = str(win.app_settings.get("user_state_db_path") or "").strip() or default_ustate
+    win.lbl_user_state_db_path = QLabel(cur_ustate)
+    win.lbl_user_state_db_path.setObjectName("RowDesc")
+    ustate_layout.addWidget(win.lbl_user_state_db_path)
+
+    win.btn_choose_user_state_db = QPushButton(tr("library.btn_choose_db"))
+    win.btn_choose_user_state_db.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_choose_user_state_db.clicked.connect(win.choose_user_state_db_clicked)
+    ustate_layout.addWidget(win.btn_choose_user_state_db)
+
+    win.btn_default_user_state_db = QPushButton(tr("library.btn_default_db"))
+    win.btn_default_user_state_db.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_default_user_state_db.clicked.connect(win.reset_user_state_db_default_clicked)
+    ustate_layout.addWidget(win.btn_default_user_state_db)
+
+    add_setting_row(
+        l_lib,
+        tr("library.lbl_user_state_db"),
+        tr("library.desc_user_state_db"),
+        ustate_widget,
+    )
+
+    # Бэкап JSON и экспорт CSV
+    backup_widget = QWidget()
+    backup_layout = QHBoxLayout(backup_widget)
+    backup_layout.setContentsMargins(0, 0, 0, 0)
+    backup_layout.setSpacing(8)
+
+    win.btn_user_state_export_json = QPushButton(tr("library.btn_export_json"))
+    win.btn_user_state_export_json.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_user_state_export_json.clicked.connect(win.export_user_state_json_clicked)
+    backup_layout.addWidget(win.btn_user_state_export_json)
+
+    win.btn_user_state_import_json = QPushButton(tr("library.btn_import_json"))
+    win.btn_user_state_import_json.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_user_state_import_json.clicked.connect(win.import_user_state_json_clicked)
+    backup_layout.addWidget(win.btn_user_state_import_json)
+
+    win.btn_user_state_export_csv = QPushButton(tr("library.btn_export_csv"))
+    win.btn_user_state_export_csv.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_user_state_export_csv.clicked.connect(win.export_user_state_csv_clicked)
+    backup_layout.addWidget(win.btn_user_state_export_csv)
+
+    add_setting_row(
+        l_lib,
+        tr("library.lbl_user_state_backup"),
+        tr("library.desc_user_state_backup"),
+        backup_widget,
+    )
+
+    # Управление пользовательскими полками
+    win.btn_manage_shelves = QPushButton(tr("library.btn_manage_shelves"))
+    win.btn_manage_shelves.setObjectName("SecondaryButton")
+    win.btn_manage_shelves.setProperty("variant", "secondary")
+    win.btn_manage_shelves.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_manage_shelves.clicked.connect(win.manage_shelves_clicked)
+    add_setting_row(
+        l_lib,
+        tr("library.lbl_shelves_manage"),
+        tr("library.desc_shelves_manage"),
+        win.btn_manage_shelves,
+    )
+
     s_layout.addWidget(card_lib)
 
 

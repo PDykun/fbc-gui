@@ -1,6 +1,6 @@
 """Страница локальной библиотеки INPX в стиле freeLib (навигация, алфавит, дерево книг, описание и обложка)."""
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -87,6 +87,65 @@ class _LibraryCheckboxProxyStyle(QProxyStyle):
             painter.restore()
             return
         super().drawPrimitive(element, option, painter, widget)
+
+class StarRatingWidget(QWidget):
+    """Компактный интерактивный виджет оценки 1–5 звёзд (повторный клик снимает оценку)."""
+
+    rating_changed = pyqtSignal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rating = None
+        self._buttons = []
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(1)
+        self.setToolTip(tr("library.rating_tooltip"))
+        for idx in range(1, 6):
+            btn = QPushButton("☆")
+            btn.setFlat(True)
+            btn.setFixedSize(20, 22)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setStyleSheet(
+                "QPushButton { border: none; background: transparent; padding: 0; font-size: 14px; }"
+            )
+            btn.clicked.connect(lambda _chk=False, val=idx: self._on_star_clicked(val))
+            lay.addWidget(btn)
+            self._buttons.append(btn)
+        self._refresh_stars()
+
+    def rating(self):
+        return self._rating
+
+    def set_rating(self, value, emit=False):
+        norm = None
+        if value is not None:
+            try:
+                v = int(value)
+                if 1 <= v <= 5:
+                    norm = v
+            except (TypeError, ValueError):
+                norm = None
+        self._rating = norm
+        self._refresh_stars()
+        if emit:
+            self.rating_changed.emit(self._rating)
+
+    def _on_star_clicked(self, val):
+        new_val = None if self._rating == val else val
+        self.set_rating(new_val, emit=True)
+
+    def _refresh_stars(self):
+        r = self._rating or 0
+        for i, btn in enumerate(self._buttons, start=1):
+            active = i <= r
+            btn.setText("★" if active else "☆")
+            color = "#F59E0B" if active else "#94A3B8"
+            btn.setStyleSheet(
+                f"QPushButton {{ border: none; background: transparent; padding: 0; font-size: 14px; color: {color}; }}"
+            )
+
 
 _ALPHA_ROW_RU = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
 _ALPHA_ROW_EN = ["*", "#"] + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -297,6 +356,44 @@ def build_library_page(win, parent):
 
     right_lay.addLayout(top_ctrl)
 
+    # Компактная строка фильтров трекера чтения (статус + пользовательская полка)
+    tracker_flt_row = QHBoxLayout()
+    tracker_flt_row.setContentsMargins(0, 0, 0, 0)
+    tracker_flt_row.setSpacing(8)
+
+    lbl_st_flt = QLabel(tr("library.lbl_status_filter"))
+    lbl_st_flt.setObjectName("RowDesc")
+    tracker_flt_row.addWidget(lbl_st_flt)
+
+    win.lib_status_filter_combo = FormatComboBox()
+    win.lib_status_filter_combo.setMinimumWidth(145)
+    for label_key, val in (
+        ("library.filter_status_all", "all"),
+        ("library.filter_status_unread", "unread"),
+        ("library.filter_status_want", "want"),
+        ("library.filter_status_reading", "reading"),
+        ("library.filter_status_read", "read"),
+        ("library.filter_status_dropped", "dropped"),
+    ):
+        win.lib_status_filter_combo.addItem(tr(label_key), val)
+    win.lib_status_filter_combo.currentIndexChanged.connect(lambda _idx: win.on_library_tracker_filter_changed())
+    tracker_flt_row.addWidget(win.lib_status_filter_combo)
+
+    win.lbl_lib_shelf_filter = QLabel(tr("library.lbl_shelf_filter"))
+    win.lbl_lib_shelf_filter.setObjectName("RowDesc")
+    tracker_flt_row.addWidget(win.lbl_lib_shelf_filter)
+
+    win.lib_shelf_filter_combo = FormatComboBox()
+    win.lib_shelf_filter_combo.setMinimumWidth(150)
+    win.lib_shelf_filter_combo.addItem(tr("library.filter_shelf_all"), None)
+    win.lib_shelf_filter_combo.currentIndexChanged.connect(lambda _idx: win.on_library_tracker_filter_changed())
+    tracker_flt_row.addWidget(win.lib_shelf_filter_combo)
+    win.lbl_lib_shelf_filter.setVisible(False)
+    win.lib_shelf_filter_combo.setVisible(False)
+
+    tracker_flt_row.addStretch()
+    right_lay.addLayout(tracker_flt_row)
+
     # Алфавитная линейка в 2 ряда (RU + * # EN), как в freeLib
     win.lib_alpha_container = QWidget()
     alpha_v = QVBoxLayout(win.lib_alpha_container)
@@ -361,19 +458,69 @@ def build_library_page(win, parent):
 
     win.lib_right_splitter.addWidget(win.lib_book_tree)
 
-    # Нижняя панель: описание книги (слева) + обложка (справа)
+    # Нижняя панель: трекер + описание книги (слева) + обложка (справа)
     details_frame = QFrame()
     details_frame.setObjectName("SectionCard")
     details_lay = QHBoxLayout(details_frame)
     details_lay.setContentsMargins(12, 10, 12, 10)
     details_lay.setSpacing(12)
 
+    details_left = QVBoxLayout()
+    details_left.setContentsMargins(0, 0, 0, 0)
+    details_left.setSpacing(8)
+
+    # Компактная строка управления трекером чтения для выбранной книги
+    win.lib_tracker_bar = QWidget()
+    tbar_lay = QHBoxLayout(win.lib_tracker_bar)
+    tbar_lay.setContentsMargins(0, 0, 0, 0)
+    tbar_lay.setSpacing(8)
+
+    lbl_tr_st = QLabel(tr("library.lbl_tracker_status"))
+    lbl_tr_st.setObjectName("RowDesc")
+    tbar_lay.addWidget(lbl_tr_st)
+
+    win.lib_tracker_status_combo = FormatComboBox()
+    win.lib_tracker_status_combo.setMinimumWidth(140)
+    for label_key, val in (
+        ("library.status_none", ""),
+        ("library.status_want", "want"),
+        ("library.status_reading", "reading"),
+        ("library.status_read", "read"),
+        ("library.status_dropped", "dropped"),
+    ):
+        win.lib_tracker_status_combo.addItem(tr(label_key), val)
+    win.lib_tracker_status_combo.currentIndexChanged.connect(lambda _idx: win.on_library_card_status_changed())
+    tbar_lay.addWidget(win.lib_tracker_status_combo)
+
+    win.lib_tracker_rating = StarRatingWidget()
+    win.lib_tracker_rating.rating_changed.connect(win.on_library_card_rating_changed)
+    tbar_lay.addWidget(win.lib_tracker_rating)
+
+    win.btn_lib_tracker_shelves = QPushButton(tr("library.btn_shelves"))
+    win.btn_lib_tracker_shelves.setObjectName("SecondaryButton")
+    win.btn_lib_tracker_shelves.setProperty("variant", "secondary")
+    win.btn_lib_tracker_shelves.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_tracker_shelves.clicked.connect(win.on_library_card_shelves_clicked)
+    tbar_lay.addWidget(win.btn_lib_tracker_shelves)
+
+    win.lib_tracker_note_edit = QLineEdit()
+    win.lib_tracker_note_edit.setPlaceholderText(tr("library.ph_user_note"))
+    win.lib_tracker_note_edit.setClearButtonEnabled(True)
+    win.lib_tracker_note_edit.textEdited.connect(win.on_library_card_note_edited)
+    win.lib_tracker_note_edit.editingFinished.connect(win.flush_library_card_note_save)
+    tbar_lay.addWidget(win.lib_tracker_note_edit, 1)
+
+    win.lib_tracker_bar.setEnabled(False)
+    details_left.addWidget(win.lib_tracker_bar)
+
     win.lib_book_details = QTextBrowser()
     win.lib_book_details.setOpenLinks(False)
     win.lib_book_details.setReadOnly(True)
     win.lib_book_details.setFrameShape(QFrame.Shape.NoFrame)
     win.lib_book_details.anchorClicked.connect(win.on_library_detail_link_clicked)
-    details_lay.addWidget(win.lib_book_details, 1)
+    details_left.addWidget(win.lib_book_details, 1)
+
+    details_lay.addLayout(details_left, 1)
 
     win.lib_book_cover = QLabel(tr("library.cover_placeholder"))
     win.lib_book_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)

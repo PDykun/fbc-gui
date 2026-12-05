@@ -12,9 +12,10 @@
 4. [Styles Tab: Visual CSS & Font Manager](#4-styles-tab-visual-css--font-manager)
 5. [Preview Tab: Live Book Spread](#5-preview-tab-live-book-spread)
 6. [Settings Tab: Device Profiles, Presets & Template Builders](#6-settings-tab-device-profiles-presets--template-builders)
-7. [Send-to-Kindle & Email Delivery (SMTP)](#7-send-to-kindle--email-delivery-smtp)
-8. [Auto-Updates, Themes & Keyboard Shortcuts](#8-auto-updates-themes--keyboard-shortcuts)
-9. [Troubleshooting & Diagnostics](#9-troubleshooting--diagnostics)
+7. [Device Delivery (USB / MTP) & Email Delivery (SMTP)](#7-device-delivery-usb--mtp--email-delivery-smtp)
+8. [Library Tab (INPX), Reading Tracker & Custom Shelves](#8-library-tab-inpx-reading-tracker--custom-shelves)
+9. [Auto-Updates, Themes & Keyboard Shortcuts](#9-auto-updates-themes--keyboard-shortcuts)
+10. [Troubleshooting & Diagnostics](#10-troubleshooting--diagnostics)
 
 ## 1. Installation & First Launch
 
@@ -41,7 +42,7 @@ The third-party `fb2cng` (`fbc` / `fbc.exe`) converter is not bundled with insta
 2. If not found, offers to download the official GitHub release automatically with **SHA-256 / MD5** checksum verification.
 
 ### User Data Directory
-Application settings and user assets are stored in the `FBC_GUI` folder inside your OS application data directory (`settings.json`, `config.yaml`, `ebook_styles.css`, `fonts/`, `presets/`, `themes/`, `locales/`, and `fbc_gui.log`).
+Application settings and user assets are stored in the `FBC_GUI` folder inside your OS application data directory (`settings.json`, `config.yaml`, `ebook_styles.css`, the reading tracker database `user_state.db` which can be relocated to a cloud folder in Settings, the INPX cache `library_cache.sqlite`, `fonts/`, `presets/`, `themes/`, `locales/`, and `fbc_gui.log`).
 
 ## 2. Converter Tab: Queue, Metadata & Covers
 
@@ -242,7 +243,32 @@ Cover Studio preferences are stored under `cover_studio_spec` in `settings.json`
 }
 ```
 
-## 8. Auto-Updates, Themes & Keyboard Shortcuts
+## 8. Library Tab (INPX), Reading Tracker & Custom Shelves
+
+### Connecting a Local INPX Library
+1. Open **Settings → Local Library** and turn on **Library tab**.
+2. Switch to the **Library** tab, click **Choose INPX...**, and pick your `.inpx` index archive (Flibusta / Lib.rus.ec or a custom `.inpx` with `structure.info`).
+3. FBC GUI indexes the catalog into a local SQLite FTS5 cache (`library_cache.sqlite`) for instant browsing across 700,000+ books without unpacking ZIP archives.
+4. Navigate via the left panel (**Authors / Series / Genres / Search**), the two-row alphabet bar, the language selector, and **Hide deleted**. Checked or selected books can be queued in Converter or sent directly via **Send to Reader**.
+
+### Reading Tracker & Custom Shelves (`user_state.db`)
+All personal reading data is stored in an independent SQLite database **`user_state.db`** (WAL mode) completely isolated from `library_cache.sqlite` — reindexing or updating your `.inpx` catalog never overwrites statuses, ratings, notes, or shelves.
+- **Filter bar above the tree:** filter books by reading status (**All / Unread / Want to Read / Reading / Read / Dropped**) and by custom shelf, combining seamlessly with search, alphabet bar, language, and deleted-book filters.
+- **Status markers & series progress:** the book tree displays theme-aware markers (`✔` with subtle text dimming for *Read*, blue `◉` + `%` for *Reading*, amber `★` for *Want to Read*, gray `⊘` for *Dropped*) without conflicting with emerald `✓ On reader` highlights. Series nodes display a **`[read / total]`** progress badge whenever at least one book in the series is tracked.
+- **Bottom book card controls:** change status (automatically stamps start date on first *Reading* and finish date on *Read*), set an interactive **1–5 star rating** (click the active star again to clear), toggle custom **Shelves** or create a new shelf on the fly, and type a personal note with automatic debounced saving.
+- **Tree context menu (right-click):**
+  - on books: **Reading Status → …** and **Shelves → …** submenus;
+  - on series: **Mark entire series as Read** (asks for confirmation when a series has more than 20 books), **Add unread series volumes to Converter** (queues only books whose status is neither *Read* nor *Dropped*), and **Clear series statuses**.
+
+### Syncing `user_state.db`, Backups & Shelf Management
+In **Settings → Local Library**:
+- **Reading tracker database (`user_state.db`):** choose a custom file path inside iCloud Drive, Nextcloud, or Synology Drive to sync your reading tracker across macOS and Windows (your existing DB is safely copied when moving to a new path; click **Default** to restore the standard location).
+- **Backup & export:**
+  - **Export Backup (JSON) / Import Backup (JSON)** — full backup of statuses, ratings, notes, and shelves with **Merge** (resolves conflicts by `updated_at`) and **Overwrite** modes;
+  - **Export to CSV** — UTF-8 CSV (`Title, Author, Series, SeriesNum, Status, Rating, DateRead, Shelves, Note`) compatible with spreadsheets, Goodreads, and LiveLib.
+- **Manage Shelves...:** create, rename, pick custom colors, and delete shelves.
+
+## 9. Auto-Updates, Themes & Keyboard Shortcuts
 
 - **Auto-Updates:** checks GitHub Releases automatically (or via **Help → Check for Updates...** / **About**), downloads the exact build for your OS & CPU architecture, and verifies **SHA-256** before installation.
 - **Themes & Languages:** 2 theme families (**Modern** and **Golden**) with **Auto / Light / Dark** modes (header `☀ / ☾` toggle) and instant **English / Russian** switching.
@@ -260,7 +286,7 @@ Cover Studio preferences are stored under `cover_studio_spec` in `settings.json`
 | `Cmd+Enter` / `Ctrl+Enter` | Convert all books |
 | `Shift+Cmd+Enter` / `Ctrl+Shift+Enter` | Convert selected books only |
 
-## 9. Troubleshooting & Diagnostics
+## 10. Troubleshooting & Diagnostics
 
 - **Conversion failure or layout issue:** open **FB2 Inspector...** to check XML/images, then run **Convert with Debug Report (`--debug`)** to generate `*_fbc-report.zip`.
 - **Application log:** open **About → Open Log** (`fbc_gui.log`).

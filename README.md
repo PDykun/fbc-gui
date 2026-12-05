@@ -128,12 +128,14 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 - **DOCX, Markdown & TXT (`core/doc_importer.py`):** parses Word `.docx` metadata (`docProps/core.xml`, `app.xml`), heading styles, formatting, lists, tables, images, and footnotes/endnotes with **atomic write-back to `docProps/core.xml`**; Markdown YAML frontmatter, headings, code blocks, tables, footnotes (`[^1]`), and path-traversal-guarded local images with **atomic YAML frontmatter write-back**; and TXT encoding auto-detection (`UTF-8`, `UTF-16`, `Windows-1251`, `KOI8-R`) with chapter splitting.
 - **Color-coded format badges & unified UI:** compact format badges (`FB2`, `FB2.ZIP`, `EPUB`, `EPUB3`, `MOBI`, `AZW3`, `DOCX`, `MD`, `TXT`) appear in the top-right corner of the **Source File** column; context menus and dialogs are format-neutral (**Book Inspector...**, **Save Metadata to Source File**, **Organize / Rename Source Files...**), while FB2 auto-repair is safely scoped to `.fb2`/`.zip`.
 
-### 📖 Local INPX Library Browser (freeLib-Style)
+### 📖 Local INPX Library Browser (freeLib-Style), Reading Tracker & Custom Shelves
 - **Opt-in Library tab:** enable **Library tab** at the top of Settings to add a dedicated **Library** view next to Converter, with an integrated `.inpx` connection bar (**Choose INPX...**, **Reindex**, and collection status).
-- **Instant performance on 700,000+ book catalogs:** indexes standard Flibusta / Lib.rus.ec and custom `structure.info` `.inpx` archives into a local SQLite cache (`library_cache.sqlite`, schema v4) with **FTS5 full-text search**, precomputed author/series/genre/language summaries, covering indexes, and a warm memory-mapped read-only connection (`< 1 ms` tab switching).
+- **Instant performance on 700,000+ book catalogs:** indexes standard Flibusta / Lib.rus.ec and custom `structure.info` `.inpx` archives into a local SQLite cache (`library_cache.sqlite`, schema v5 with `LIBID`) with **FTS5 full-text search**, precomputed author/series/genre/language summaries, covering indexes, and a warm memory-mapped read-only connection (`< 1 ms` tab switching).
 - **Familiar two-pane navigation & alphabet bar:** browse by **Authors**, **Series**, **Genres** (with instant filtering and book counts), or **Search** (multi-field title/author/series/genre search), paired with a language filter, hide-deleted (`DEL=1`) toggle, and two-row `А–Я` / `* # A–Z` alphabet bar.
 - **Hierarchical book tree, annotation & cover preview:** `Author → Series → Books` tree with high-contrast vector cascading checkboxes, ratings, sizes, dates, and genres; bottom pane displays clickable author/series/genre links, on-demand FB2 annotation, archive metadata, and book cover.
-- **Zero-unpack transfer & one-click Send to Reader:** send checked/selected books or an **entire series** directly to the Converter queue without unpacking ZIP archives, or convert and deliver straight to your e-reader in one click via the **Send to Reader** toolbar button or right-click menu.
+- **Reading tracker & custom shelves (`user_state.db`):** independent WAL-mode SQLite database isolated from `library_cache.sqlite` rebuilds, with deterministic `inpx:{libid}` keys and NFC/NFD `fp:{sha1_16}` fallback. Filter books by status (**All / Unread / Want to Read / Reading / Read / Dropped**) and custom shelves, track series completion with `[read / total]` badges, view theme-aware status markers alongside `✓ On reader`, rate books 1–5 stars, attach debounced personal notes, and use series context-menu actions (*Mark entire series as Read*, *Add unread series volumes to Converter*, *Clear series statuses*).
+- **Syncable DB path, JSON backup & CSV export:** point `user_state.db` to an iCloud / Nextcloud / NAS folder in **Settings → Local Library**, export/import full JSON backups (**Merge** by `updated_at` or **Overwrite**), export reading lists to UTF-8 CSV (compatible with spreadsheets, Goodreads, and LiveLib), and manage custom shelves (name, color, delete).
+- **Zero-unpack transfer & one-click Send to Reader:** send checked/selected books, an **entire series**, or **unread series volumes** directly to the Converter queue without unpacking ZIP archives, or convert and deliver straight to your e-reader in one click via the **Send to Reader** toolbar button or right-click menu.
 
 ### 📱 Dynamic Reader Tab & Built-In Native MTP / USB Delivery
 - **Zero-idle hot-plug detection:** connecting a physical e-reader (Kindle Scribe / Paperwhite 12 / Colorsoft over MTP, or mounted USB Kobo / PocketBook / ONYX BOOX) automatically reveals the **Reader** tab between Library and Converter using native OS events (macOS IOKit + `/Volumes`, Windows `WM_DEVICECHANGE`) — zero background polling and automatic hiding on disconnect.
@@ -280,6 +282,7 @@ fbc-gui/
 │   ├── undo_commands.py    # QUndoStack commands for metadata, covers, removals & reordering
 │   ├── updater.py          # GitHub Releases auto-updater, semver, host allowlist, SHA-256 verify & OS installers
 │   ├── inpx_library.py     # Local INPX catalog parser, SQLite FTS5 cache & zero-unpack archive resolver
+│   ├── user_state.py       # Independent WAL SQLite user_state.db (reading tracker, shelves, JSON/CSV export)
 │   ├── i18n.py             # External JSON localization loader
 │   └── logger.py           # Application logger & Debug crash/thread-dump diagnostics
 ├── ui/
@@ -295,7 +298,7 @@ fbc-gui/
 ├── presets_defaults/       # 8 built-in device presets
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 313 unit tests across importers, MTP, Watch Folder, INPX, controllers, UI, and workers
+└── tests/                  # 422 unit tests across importers, MTP, Watch Folder, INPX, user_state, controllers, UI, and workers
 ```
 
 </details>

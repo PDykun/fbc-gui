@@ -315,6 +315,7 @@ def get_default_app_settings():
         "library_enabled": "false",
         "library_inpx_path": "",
         "library_output_dir": get_default_library_output_dir(),
+        "user_state_db_path": "",
         "debug_logging": "false",
         "last_update_check": 0
     }
