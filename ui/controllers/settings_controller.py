@@ -23,7 +23,12 @@ from core.config import (
 from core.config import (
     update_fbc_config_file as write_fbc_config,
 )
-from core.device_sync import check_directory_access, check_sync_format_compatibility, detect_mounted_readers
+from core.device_sync import (
+    DEVICE_SYNC_MODES,
+    check_directory_access,
+    check_sync_format_compatibility,
+    detect_mounted_readers,
+)
 from core.email_sender import (
     is_email_auto_send_ready as check_email_auto_ready,
 )
@@ -34,7 +39,7 @@ from core.fb2_processor import find_existing_conversion_output, should_skip_exis
 from core.i18n import tr
 from core.logger import get_log_file_path, get_logger, set_debug_logging
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER
-from core.workers import DeviceSyncWorker, TestEmailWorker
+from core.workers import BackgroundTaskWorker, DeviceSyncWorker, TestEmailWorker
 from ui.dialogs import ConversionProgressDialog, show_themed_confirm, show_themed_message
 
 logger = get_logger("app")
@@ -468,15 +473,22 @@ class SettingsController:
 
     def on_device_sync_mode_changed(self, val):
         mode = str(val or "mtp").strip().lower()
-        if mode not in ("mtp", "usb", "folder"):
+        if mode not in DEVICE_SYNC_MODES:
             mode = "mtp"
         self.app_settings["device_sync_mode"] = mode
         self.save_app_settings()
+        if hasattr(self, "device_sync_mode_combo"):
+            idx = self.device_sync_mode_combo.findData(mode)
+            if idx >= 0 and self.device_sync_mode_combo.currentIndex() != idx:
+                self.device_sync_mode_combo.blockSignals(True)
+                self.device_sync_mode_combo.setCurrentIndex(idx)
+                self.device_sync_mode_combo.blockSignals(False)
         if hasattr(self, "btn_choose_sync_target"):
             self.btn_choose_sync_target.setEnabled(mode == "folder")
             self.btn_choose_sync_target.setToolTip(
                 tr("settings.dlg_choose_sync_dir") if mode == "folder" else tr("settings.tip_choose_sync_dir_mtp")
             )
+        self.refresh_settings_visibility()
 
     def on_device_sync_target_changed(self, val):
         self.app_settings["device_sync_target"] = str(val or "").strip()
@@ -485,6 +497,146 @@ class SettingsController:
     def on_device_sync_delete_after_changed(self, val):
         self.app_settings["device_sync_delete_after_send"] = "true" if str(val).lower() == "true" else "false"
         self.save_app_settings()
+
+    def on_kobo_db_field_changed(self, key, val):
+        if key not in ("kobo_db_sync_enabled", "kobo_shelf_mode", "kobo_write_series_first_plug"):
+            return
+        self.app_settings[key] = str(val or "").strip().lower()
+        self.save_app_settings()
+        if key == "kobo_db_sync_enabled":
+            self.refresh_settings_visibility()
+
+    def on_remarkable_field_changed(self, key, val):
+        if key not in (
+            "remarkable_transport",
+            "remarkable_host",
+            "remarkable_ssh_user",
+            "remarkable_ssh_key",
+            "remarkable_cloud_url",
+            "remarkable_cloud_sync_url",
+            "remarkable_cloud_token",
+        ):
+            return
+        clean = str(val or "") if key == "remarkable_cloud_token" else str(val or "").strip()
+        self.app_settings[key] = clean
+        if key == "remarkable_transport":
+            self.save_app_settings()
+            self.refresh_settings_visibility()
+        else:
+            self._schedule_settings_save(update_fbc_config=False)
+
+    def choose_remarkable_ssh_key_clicked(self):
+        start = str(self.app_settings.get("remarkable_ssh_key") or os.path.join(os.path.expanduser("~"), ".ssh")).strip()
+        if not os.path.exists(start):
+            start = os.path.expanduser("~")
+        fp, _ = QFileDialog.getOpenFileName(self, tr("settings.dlg_choose_ssh_key"), start)
+        if fp:
+            self.app_settings["remarkable_ssh_key"] = fp
+            if hasattr(self, "remarkable_ssh_key_edit"):
+                self.remarkable_ssh_key_edit.setText(fp)
+            self.save_app_settings()
+
+    def pair_remarkable_cloud_clicked(self):
+        auth_url = str(self.app_settings.get("remarkable_cloud_url") or "").strip()
+        if not auth_url:
+            show_themed_message(self, tr("common.warning"), tr("settings.err_rm_cloud_url_missing"), "warning")
+            return
+        code, ok = QInputDialog.getText(
+            self,
+            tr("settings.dlg_rm_pair_title"),
+            tr("settings.dlg_rm_pair_prompt"),
+        )
+        if not ok or not str(code or "").strip():
+            return
+        if getattr(self, "_closing", False):
+            return
+        if getattr(self, "_sync_test_worker", None) is not None and self._sync_test_worker.isRunning():
+            return
+        from core.remarkable_driver import register_remarkable_cloud_device
+
+        def _work():
+            return register_remarkable_cloud_device(str(code).strip(), auth_url=auth_url)
+
+        worker = BackgroundTaskWorker(_work, parent=self)
+        self._sync_test_worker = worker
+
+        def _on_done(token, err, w=worker):
+            if getattr(self, "_sync_test_worker", None) is w:
+                self._sync_test_worker = None
+            if getattr(self, "_closing", False):
+                return
+            if err is not None:
+                show_themed_message(self, tr("common.error"), tr("settings.err_rm_pair", e=err), "error")
+                return
+            self.app_settings["remarkable_cloud_token"] = str(token or "").strip()
+            if hasattr(self, "remarkable_cloud_token_edit"):
+                self.remarkable_cloud_token_edit.setText(self.app_settings["remarkable_cloud_token"])
+            self.save_app_settings()
+            show_themed_message(self, tr("common.success"), tr("settings.msg_rm_pair_ok"), "info")
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def on_network_delivery_field_changed(self, key, val):
+        secret_keys = ("webdav_password", "koreader_password")
+        allowed = (
+            "webdav_url", "webdav_username", "webdav_password", "webdav_remote_dir",
+            "sftp_host", "sftp_port", "sftp_username", "sftp_key_path", "sftp_remote_dir",
+            "koreader_host", "koreader_port", "koreader_password", "koreader_remote_dir",
+        )
+        if key not in allowed:
+            return
+        self.app_settings[key] = str(val or "") if key in secret_keys else str(val or "").strip()
+        self._schedule_settings_save(update_fbc_config=False)
+
+    def choose_sftp_key_clicked(self):
+        start = str(self.app_settings.get("sftp_key_path") or os.path.join(os.path.expanduser("~"), ".ssh")).strip()
+        if not os.path.exists(start):
+            start = os.path.expanduser("~")
+        fp, _ = QFileDialog.getOpenFileName(self, tr("settings.dlg_choose_ssh_key"), start)
+        if fp:
+            self.app_settings["sftp_key_path"] = fp
+            if hasattr(self, "sftp_key_edit"):
+                self.sftp_key_edit.setText(fp)
+            self.save_app_settings()
+
+    def test_device_sync_connection_clicked(self):
+        if getattr(self, "_sync_test_worker", None) is not None and self._sync_test_worker.isRunning():
+            return
+        mode = str(self.app_settings.get("device_sync_mode", "mtp")).strip().lower()
+        cfg_snapshot = dict(self.app_settings)
+        if hasattr(self, "btn_sync_test_conn"):
+            self.btn_sync_test_conn.setEnabled(False)
+            self.btn_sync_test_conn.setText(tr("settings.btn_sync_testing"))
+        from core.network_delivery import test_network_delivery_connection
+
+        worker = BackgroundTaskWorker(lambda: test_network_delivery_connection(mode, cfg_snapshot), parent=self)
+        self._sync_test_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if getattr(self, "_sync_test_worker", None) is w:
+                self._sync_test_worker = None
+            if getattr(self, "_closing", False):
+                return
+            if hasattr(self, "btn_sync_test_conn"):
+                try:
+                    self.btn_sync_test_conn.setEnabled(True)
+                    self.btn_sync_test_conn.setText(tr("settings.btn_sync_test_conn"))
+                except RuntimeError:
+                    pass
+            if err is not None:
+                show_themed_message(self, tr("settings.sync_title"), tr("settings.msg_sync_test_err", e=err), "error")
+                return
+            ok, details = res
+            if ok:
+                show_themed_message(self, tr("settings.sync_title"), tr("settings.msg_sync_test_ok", details=details), "info")
+            else:
+                show_themed_message(self, tr("settings.sync_title"), tr("settings.msg_sync_test_err", e=details), "error")
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def on_metadata_provider_toggled(self, provider_id, checked):
         raw = self.app_settings.get("metadata_providers")
@@ -540,8 +692,6 @@ class SettingsController:
             chosen = found[labels.index(label)]
 
         self.on_device_sync_mode_changed("folder")
-        if hasattr(self, "device_sync_mode_selector"):
-            self.device_sync_mode_selector.set("folder")
         self.app_settings["device_sync_target"] = chosen["path"]
         if hasattr(self, "device_sync_target_edit"):
             self.device_sync_target_edit.setText(chosen["path"])
@@ -590,11 +740,39 @@ class SettingsController:
 
     def _sync_mode_display_name(self, mode):
         m = str(mode or "mtp").strip().lower()
-        if m == "usb":
-            return tr("settings.opt_sync_usb")
-        if m == "folder":
-            return tr("settings.opt_sync_folder")
-        return tr("settings.opt_sync_mtp")
+        key_map = {
+            "mtp": "settings.opt_sync_mtp",
+            "usb": "settings.opt_sync_usb",
+            "folder": "settings.opt_sync_folder",
+            "remarkable": "settings.opt_sync_remarkable",
+            "webdav": "settings.opt_sync_webdav",
+            "sftp": "settings.opt_sync_sftp",
+            "koreader": "settings.opt_sync_koreader",
+        }
+        return tr(key_map.get(m, "settings.opt_sync_mtp"))
+
+    def _build_sync_book_metadata_map(self):
+        meta_map = {}
+        cur_fmt = str(self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT)).strip().lower()
+        fn_mode = self.app_settings.get("filename_mode", "default")
+        fn_tokens = self.app_settings.get("filename_tokens")
+        save_mode = self.app_settings.get("save_mode", "source")
+        custom_dir = (self.app_settings.get("custom_output_dir") or "").strip()
+        for data in (getattr(self, "files_data", None) or {}).values():
+            if not isinstance(data, dict) or not isinstance(data.get("meta"), dict):
+                continue
+            meta = dict(data["meta"])
+            target_name = simulate_fbc_target(meta, cur_fmt, fn_mode, fn_tokens)
+            if target_name:
+                meta_map[target_name] = meta
+                meta_map[target_name.lower()] = meta
+                p = data.get("path")
+                if p:
+                    dest_dir = custom_dir if (save_mode == "custom" and custom_dir and os.path.isdir(custom_dir)) else os.path.dirname(os.path.abspath(p))
+                    full_p = os.path.abspath(os.path.join(dest_dir, target_name))
+                    meta_map[full_p] = meta
+                    meta_map[os.path.normcase(full_p)] = meta
+        return meta_map
 
     def _is_delete_after_send_enabled(self):
         return str(self.app_settings.get("device_sync_delete_after_send", "false")).lower() == "true"
@@ -867,6 +1045,8 @@ class SettingsController:
             dry_run=dry_run,
             explicit_files=explicit_files,
             device_id=device_id,
+            app_settings=dict(self.app_settings),
+            book_metadata_map=self._build_sync_book_metadata_map(),
             parent=self,
         )
         self._device_sync_worker = worker

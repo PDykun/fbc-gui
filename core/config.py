@@ -24,6 +24,9 @@ KEYRING_SERVICE = "FBC_GUI"
 KEYRING_SMTP_ACCOUNT = "smtp_password"
 KEYRING_GOOGLE_BOOKS_ACCOUNT = "google_books_api_key"
 KEYRING_OPDS_ACCOUNT = "opds_password"
+KEYRING_REMARKABLE_CLOUD_ACCOUNT = "remarkable_cloud_token"
+KEYRING_WEBDAV_ACCOUNT = "webdav_password"
+KEYRING_KOREADER_ACCOUNT = "koreader_password"
 _KEYCHAIN_ACCOUNT_RE = re.compile(r"^[a-z0-9_]+$")
 
 from core.fb2_processor import (
@@ -300,6 +303,29 @@ def get_default_app_settings():
         "device_sync_mode": "mtp",
         "device_sync_target": "documents/books",
         "device_sync_delete_after_send": "false",
+        "kobo_db_sync_enabled": "true",
+        "kobo_shelf_mode": "series",
+        "kobo_write_series_first_plug": "true",
+        "remarkable_transport": "usb_web",
+        "remarkable_host": "10.11.99.1",
+        "remarkable_ssh_user": "root",
+        "remarkable_ssh_key": "",
+        "remarkable_cloud_url": "",
+        "remarkable_cloud_sync_url": "",
+        "remarkable_cloud_token": "",
+        "webdav_url": "",
+        "webdav_username": "",
+        "webdav_password": "",
+        "webdav_remote_dir": "",
+        "sftp_host": "",
+        "sftp_port": "22",
+        "sftp_username": "",
+        "sftp_key_path": "",
+        "sftp_remote_dir": "",
+        "koreader_host": "",
+        "koreader_port": "9090",
+        "koreader_password": "",
+        "koreader_remote_dir": "",
         "reader_highlight_existing": "true",
         "metadata_providers": list(DEFAULT_ENABLED_PROVIDERS),
         "google_books_api_key": "",
@@ -644,6 +670,9 @@ def save_app_settings(settings_path, app_settings):
         ("smtp_password", _save_smtp_password_secure, "SMTP-пароль"),
         ("google_books_api_key", _save_google_books_key_secure, "API-ключ Google Books"),
         ("opds_password", _save_opds_password_secure, "пароль OPDS"),
+        ("remarkable_cloud_token", lambda s: _save_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT, s), "токен reMarkable Cloud"),
+        ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), "пароль WebDAV"),
+        ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), "пароль KOReader"),
     ):
         secret_val = data_to_save.get(field_name, "")
         saved_secure = saver_fn(secret_val)
@@ -684,6 +713,9 @@ def load_app_settings(settings_path, app_settings):
             ("smtp_password", _save_smtp_password_secure, _load_smtp_password_secure, "SMTP-пароль"),
             ("google_books_api_key", _save_google_books_key_secure, _load_google_books_key_secure, "API-ключ Google Books"),
             ("opds_password", _save_opds_password_secure, _load_opds_password_secure, "пароль OPDS"),
+            ("remarkable_cloud_token", lambda s: _save_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT), "токен reMarkable Cloud"),
+            ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_WEBDAV_ACCOUNT), "пароль WebDAV"),
+            ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_KOREADER_ACCOUNT), "пароль KOReader"),
         ):
             legacy_val = app_settings.get(field_name, "")
             if legacy_val:

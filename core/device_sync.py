@@ -27,7 +27,9 @@ logger = get_logger("device_sync")
 EBOOK_SYNC_EXTENSIONS = (".epub", ".azw3", ".kfx", ".azw8", ".pdf", ".mobi")
 BOOK_SIDECAR_EXTENSIONS = (".apnx",)
 KINDLE_FORMATS = ("kfx", "azw3", "pdf")
+REMARKABLE_FORMATS = ("pdf", "epub3", "epub2")
 FOLDER_READER_FORMATS = ("epub2", "epub3", "kepub", "kepub3", "azw3", "kfx", "azw8", "pdf")
+DEVICE_SYNC_MODES = ("mtp", "usb", "folder", "remarkable", "webdav", "sftp", "koreader")
 
 # Общий мьютекс для исключения одновременного захвата MTP-устройства
 DEVICE_SYNC_EXEC_LOCK = threading.Lock()
@@ -57,12 +59,15 @@ def check_directory_access(dir_path):
 def check_sync_format_compatibility(mode, output_format, device_profile="custom"):
     """Проверяет совместимость выбранного формата конвертации с режимом доставки на ридер."""
     norm_mode = str(mode or "mtp").strip().lower()
-    if norm_mode not in ("mtp", "usb", "folder"):
+    if norm_mode not in DEVICE_SYNC_MODES:
         norm_mode = "mtp"
     norm_fmt = str(output_format or "").strip().lower()
     norm_prof = str(device_profile or "custom").strip().lower()
 
-    if norm_mode in ("mtp", "usb"):
+    if norm_mode == "remarkable":
+        supported = REMARKABLE_FORMATS
+        recommended = "pdf"
+    elif norm_mode in ("mtp", "usb"):
         if norm_prof.startswith("kindle") or norm_prof == "custom":
             supported = KINDLE_FORMATS
             recommended = "kfx" if norm_mode == "mtp" else "azw3"
@@ -151,8 +156,12 @@ def sync_folder_to_mounted_device(
     explicit_files=None,
     progress_callback=None,
     cancel_event=None,
+    kobo_db_enabled=True,
+    kobo_shelf_mode="series",
+    kobo_write_series_first_plug=True,
+    book_metadata_map=None,
 ):
-    """Копирует сконвертированные книги (и соседние .apnx) в смонтированную папку ридера."""
+    """Копирует сконвертированные книги (и соседние .apnx) в смонтированную папку ридера (с поддержкой Kobo DB)."""
     if not target_dir or not os.path.isdir(target_dir):
         raise FileNotFoundError(f"Папка ридера не найдена: {target_dir}")
     tgt_access = check_directory_access(target_dir)
@@ -165,6 +174,9 @@ def sync_folder_to_mounted_device(
 
     copied: list[str] = []
     skipped: list[str] = []
+    synced_dst_paths: list[str] = []
+    dst_meta_map: dict[str, dict] = {}
+    src_meta_map = book_metadata_map or {}
     used_dst_names: set[str] = set()
     abs_target_dir = os.path.abspath(target_dir)
     total = len(candidate_files)
@@ -201,6 +213,10 @@ def sync_folder_to_mounted_device(
                     and os.path.getmtime(io_dst) >= os.path.getmtime(io_src)
                 ):
                     skipped.append(fname)
+                    synced_dst_paths.append(dst_fp)
+                    src_m = src_meta_map.get(src_fp) or src_meta_map.get(os.path.normcase(src_fp)) or src_meta_map.get(orig_fname)
+                    if isinstance(src_m, dict):
+                        dst_meta_map[os.path.abspath(dst_fp)] = src_m
                     if progress_callback is not None:
                         progress_callback(idx, total, fname)
                     continue
@@ -219,9 +235,31 @@ def sync_folder_to_mounted_device(
             except PermissionError as e:
                 raise DevicePermissionError(os.path.abspath(src_fp)) from e
         copied.append(fname)
+        synced_dst_paths.append(dst_fp)
+        src_m = src_meta_map.get(src_fp) or src_meta_map.get(os.path.normcase(src_fp)) or src_meta_map.get(orig_fname)
+        if isinstance(src_m, dict):
+            dst_meta_map[os.path.abspath(dst_fp)] = src_m
         if progress_callback is not None:
             progress_callback(idx, total, fname)
-    return {"copied": copied, "skipped": skipped, "dry_run": bool(dry_run)}
+
+    kobo_db_res = None
+    if kobo_db_enabled and synced_dst_paths:
+        try:
+            from core.kobo_db import sync_kobo_database
+
+            kobo_db_res = sync_kobo_database(
+                target_dir,
+                synced_dst_paths,
+                book_metadata_map=dst_meta_map,
+                shelf_mode=kobo_shelf_mode,
+                write_series_first_plug=bool(kobo_write_series_first_plug),
+                dry_run=bool(dry_run),
+            )
+        except Exception as e:
+            logger.warning("Не удалось обновить KoboReader.sqlite (%s): %s", target_dir, e)
+            kobo_db_res = {"applied": False, "error": str(e)}
+
+    return {"copied": copied, "skipped": skipped, "dry_run": bool(dry_run), "kobo_db": kobo_db_res}
 
 
 def sync_books_to_mtp_device(

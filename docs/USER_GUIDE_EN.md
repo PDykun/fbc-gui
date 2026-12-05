@@ -121,7 +121,7 @@ The Settings tab is organized into a **7-category sidebar** with an **instant cr
 - **Profile & Format:** device profile, target format, screen/DPI dimensions, filename template builder, filename transliteration, format-specific options (`AZW3`, `KFX`, `MD`), conversion threads, and legacy ZIP compatibility.
 - **Text & Structure:** three focused cards — *Typography & Footnotes*, *Table of Contents & Annotation*, and *Book Title & Page Map*.
 - **Images & Covers:** raster format, SVG rasterization, transparency removal, image optimization & JPEG quality, illustration scale factor, baseline JPEG, and cover generation/omission.
-- **Delivery:** direct device delivery (`MTP / USB / Folder`) and email delivery (`SMTP`).
+- **Delivery:** direct and network device delivery (`MTP`, `USB`, `Folder + Kobo DB`, `reMarkable`, `WebDAV`, `SFTP`, `KOReader Wi-Fi`) and email delivery (`SMTP`).
 - **Auto-Convert & Lookup:** watch folders, system tray / Menu Bar icon, and online metadata & cover lookup.
 - **Library:** Library tab toggle, Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.
 
@@ -160,11 +160,15 @@ In **Settings → Delivery → Email Delivery**:
 
 Passwords are stored in your OS secret vault (**macOS Keychain** or **Windows Credential Manager**). Large batches are automatically split into **20 MB** email chunks.
 
-### Direct Device Delivery (MTP / USB / Reader Folder)
-In **Settings → Delivery → Device Delivery** (or via the **Send to Reader** button on the Converter and Library toolbars):
+### Direct & Network Device Delivery (MTP / USB / Kobo DB / reMarkable / WebDAV / SFTP / KOReader)
+In **Settings → Delivery → Device Delivery** (as well as via **Send to Reader** in Converter/Library and **Watch Folder** rules):
 - **MTP (Kindle)** uses FBC GUI's built-in MTP engine (**Windows Portable Devices (WPD)** on Windows and system **`libmtp`** on macOS — no external delivery binaries required) for modern Kindles (Scribe, Paperwhite 12, Colorsoft), and **USB (Kindle)** for legacy USB mass-storage Kindles.
-- **Reader Folder** copies converted e-books (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) and companion `.apnx` files directly to a mounted Kobo / PocketBook / ONYX BOOX folder while skipping already up-to-date files. Click **Detect Reader** to automatically discover connected USB e-readers and local Kobo cloud sync folders.
-- Use **Dry Run** to preview changes safely without writing to the device.
+- **Reader Folder + Native Kobo DB Driver (`KoboReader.sqlite`):** copies converted e-books (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) and `.apnx` sidecars to a mounted Kobo / PocketBook / ONYX BOOX folder. When `.kobo/KoboReader.sqlite` is detected, FBC GUI automatically creates a backup (`KoboReader.sqlite.fbc.bak`), writes series metadata on the **very first plug-in** (no double-plug cable reconnection required), and creates/updates Kobo collections/shelves by **Series**, **Genre**, or **Series & Genre**.
+- **reMarkable (USB Web / SSH / Cloud API):** sends optimized `PDF` and `EPUB` files directly via the built-in USB Web Interface (`10.11.99.1`), over SSH/SFTP (native `xochitl` document bundle), or via HTTPS Cloud API (compatible with `rmfakecloud`; device token stored in system Keychain / `keyring`).
+- **WebDAV (Nextcloud / Synology NAS / PocketBook / Boox):** uploads books with automatic directory creation (`MKCOL`) and size-based skip (`HEAD`); passwords are stored in the OS secret vault.
+- **SFTP (OpenSSH):** batch transfers books to a home NAS or server using system `sftp` with SSH key or `ssh-agent` authentication.
+- **KOReader Wireless Push:** sends books with metadata over Wi-Fi using the native **Calibre Wireless Device** TCP/UDP protocol (port `9090`, optional password challenge) or direct HTTP multipart push.
+- Use **Test Connection** and **Dry Run** to verify connectivity and preview changes without writing to the target.
 
 ### Watch Folder Mode & System Tray / macOS Menu Bar
 In **Settings → Auto-Convert & Lookup → Auto-Conversion (Watch Folders) & Tray**:
@@ -217,7 +221,7 @@ Watch Folder rules are stored in the `watch_folders` array inside `settings.json
 | `delivery_mode` | `"folder"` \| `"email"` \| `"device_sync"` | Delivery target for converted books. |
 | `output_dir` | `string` | Destination folder when `delivery_mode` is `"folder"` (empty defaults to `Converted/` inside `folder`). |
 | `email_to` | `string` | Recipient override when `delivery_mode` is `"email"` (empty uses global email recipient). |
-| `device_sync_mode` | `""` \| `"mtp"` \| `"usb"` \| `"folder"` | Reader sync mode override (`""` uses global setting). |
+| `device_sync_mode` | `""` \| `"mtp"` \| `"usb"` \| `"folder"` \| `"remarkable"` \| `"webdav"` \| `"sftp"` \| `"koreader"` | Reader sync mode override (`""` uses global setting). |
 | `device_sync_target` | `string` | Target path on the reader (empty uses global setting). |
 | `post_action` | `"move_processed"` \| `"keep"` \| `"trash"` | Action taken on source files after successful conversion (failed files move to `Failed/`). |
 | `auto_repair` | `bool` | Enable automatic FB2 XML repair and image optimization before conversion. |

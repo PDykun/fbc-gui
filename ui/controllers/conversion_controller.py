@@ -88,6 +88,7 @@ class ConversionController:
         if device_id is None and mode == "mtp" and hasattr(self, "_get_selected_mtp_device_id"):
             device_id = self._get_selected_mtp_device_id()
 
+        meta_map = self._build_sync_book_metadata_map() if hasattr(self, "_build_sync_book_metadata_map") else {}
         sync_worker = DeviceSyncWorker(
             mode=mode,
             source_dir=sync_src,
@@ -95,6 +96,8 @@ class ConversionController:
             dry_run=bool(device_sync_params.get("dry_run", False)),
             explicit_files=sync_files,
             device_id=device_id,
+            app_settings=dict(self.app_settings),
+            book_metadata_map=meta_map,
             parent=self,
         )
         self._device_sync_worker = sync_worker

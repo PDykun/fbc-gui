@@ -137,9 +137,11 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 - **Syncable DB path, JSON backup & CSV export:** point `user_state.db` to an iCloud / Nextcloud / NAS folder in **Settings → Local Library**, export/import full JSON backups (**Merge** by `updated_at` or **Overwrite**), export reading lists to UTF-8 CSV (compatible with spreadsheets, Goodreads, and LiveLib), and manage custom shelves (name, color, delete).
 - **Zero-unpack transfer & one-click Send to Reader:** send checked/selected books, an **entire series**, or **unread series volumes** directly to the Converter queue without unpacking ZIP archives, or convert and deliver straight to your e-reader in one click via the **Send to Reader** toolbar button or right-click menu.
 
-### 📱 Dynamic Reader Tab & Built-In Native MTP / USB Delivery
+### 📱 Dynamic Reader Tab & Native Ecosystem Drivers (MTP, USB, Kobo DB, reMarkable, WebDAV, SFTP, KOReader)
 - **Zero-idle hot-plug detection:** connecting a physical e-reader (Kindle Scribe / Paperwhite 12 / Colorsoft over MTP, or mounted USB Kobo / PocketBook / ONYX BOOX) automatically reveals the **Reader** tab between Library and Converter using native OS events (macOS IOKit + `/Volumes`, Windows `WM_DEVICECHANGE`) — zero background polling and automatic hiding on disconnect.
 - **Built-in native MTP engine (`core/mtp/` & `core/device_sync.py`):** zero external sync binaries required (`sync2kindle` / `s2k` completely removed). Uses native **Windows Portable Devices (WPD) COM** on Windows (`x64` & `ARM64`) and system **`libmtp`** on macOS to browse, upload, create nested folders (`documents/books`), skip unchanged books, transfer `.apnx` sidecars, save copies back to disk, and delete books with companion `.sdr`/`.apnx` cleanup.
+- **Native Kobo DB driver (`core/kobo_db.py`):** automatically backs up `KoboReader.sqlite`, writes series metadata on the **first plug-in** (eliminating Kobo's double-plug cable reconnect), and populates Kobo shelves/collections by series and/or genre.
+- **Native reMarkable & Wireless/NAS transports (`core/remarkable_driver.py`, `core/network_delivery.py`):** deliver converted books via **reMarkable** (USB Web `10.11.99.1`, SSH/SFTP `xochitl` bundle, or HTTPS Cloud API), **WebDAV** (Nextcloud / Synology NAS / PocketBook / Boox), **SFTP** (system OpenSSH), or **KOReader Wireless Push** (Calibre Wireless Device TCP/UDP protocol + HTTP push) — available in both **Send to Reader** and **Watch Folders**, with zero new pip dependencies and OS Keychain/`keyring` secret storage.
 - **`✓ On reader` highlighting:** books already present on the connected device are highlighted in emerald directly inside both the Converter queue and the INPX Library tree (with Unicode NFC/NFD normalization and transliteration-aware matching).
 
 ### ⚡ Next-Gen Conversion Engine & Output Formats
@@ -265,6 +267,9 @@ fbc-gui/
 │   ├── mtp/                # Native MTP engine package (models, macos_libmtp, windows_wpd, session)
 │   ├── mtp_browser.py      # Backward-compatible facade re-exporting core/mtp/*
 │   ├── device_sync.py      # Built-in native MTP/USB book delivery, mounted-folder sync & USB reader detection
+│   ├── kobo_db.py          # Native KoboReader.sqlite driver (first-plug series metadata & auto-shelves)
+│   ├── remarkable_driver.py# Native reMarkable delivery (USB Web 10.11.99.1, SSH/SFTP xochitl, HTTPS Cloud API)
+│   ├── network_delivery.py # Zero-dep WebDAV, OpenSSH SFTP, and KOReader Wireless Push (TCP/UDP + HTTP) drivers
 │   ├── reader_monitor.py   # Hot-plug USB/MTP e-reader monitor (macOS IOKit / Windows WM_DEVICECHANGE)
 │   ├── cover_studio.py     # Offline typographic cover generator (5 templates, series palettes, E Ink profiles)
 │   ├── image_optimizer.py  # Extensible E Ink image optimization profiles & preview display simulation
@@ -298,7 +303,7 @@ fbc-gui/
 ├── presets_defaults/       # 8 built-in device presets
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 422 unit tests across importers, MTP, Watch Folder, INPX, user_state, controllers, UI, and workers
+└── tests/                  # 438 unit tests across importers, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, Watch Folder, INPX, user_state, controllers, UI, and workers
 ```
 
 </details>

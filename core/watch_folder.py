@@ -108,7 +108,7 @@ def normalize_watch_rule(raw):
         post_action = "move_processed"
 
     dev_mode = str(src.get("device_sync_mode") or "").strip().lower()
-    if dev_mode not in ("", "mtp", "usb", "folder"):
+    if dev_mode not in ("", "mtp", "usb", "folder", "remarkable", "webdav", "sftp", "koreader"):
         dev_mode = ""
 
     enrich_mode = str(src.get("auto_enrich_mode") or "off").strip().lower()
@@ -531,15 +531,17 @@ class WatchJobWorker(QThread):
         self._cancel_event.set()
         self.requestInterruption()
 
-    def _deliver_via_device_sync(self, converted_files, source_dir):
+    def _deliver_via_device_sync(self, converted_files, source_dir, book_metadata_map=None):
         from core.device_sync import (
             resolve_usb_reader_target,
             sync_books_to_mtp_device,
             sync_folder_to_mounted_device,
         )
 
-        mode = (self.rule.get("device_sync_mode") or self.base_app_settings.get("device_sync_mode") or "mtp").lower()
-        target_dir = self.rule.get("device_sync_target") or self.base_app_settings.get("device_sync_target") or "documents/books"
+        cfg = self.base_app_settings or {}
+        mode = (self.rule.get("device_sync_mode") or cfg.get("device_sync_mode") or "mtp").lower()
+        rule_target = str(self.rule.get("device_sync_target") or "").strip()
+        target_dir = rule_target or cfg.get("device_sync_target") or "documents/books"
 
         if mode == "mtp":
             res = sync_books_to_mtp_device(
@@ -555,13 +557,96 @@ class WatchJobWorker(QThread):
 
         if self._cancel_event.is_set() or self.isInterruptionRequested():
             raise ConversionCancelledError("Cancelled")
+
+        if mode == "remarkable":
+            from core.remarkable_driver import sync_books_to_remarkable
+
+            res = sync_books_to_remarkable(
+                source_dir,
+                cfg,
+                dry_run=False,
+                explicit_files=converted_files,
+                cancel_event=self._cancel_event,
+            )
+            if res.get("no_books"):
+                raise RuntimeError("No converted books available for reMarkable sync")
+            return
+
+        if mode == "webdav":
+            from core.network_delivery import sync_books_to_webdav
+
+            res = sync_books_to_webdav(
+                source_dir,
+                str(cfg.get("webdav_url") or ""),
+                username=str(cfg.get("webdav_username") or ""),
+                password=str(cfg.get("webdav_password") or ""),
+                remote_dir=rule_target or str(cfg.get("webdav_remote_dir") or ""),
+                dry_run=False,
+                explicit_files=converted_files,
+                cancel_event=self._cancel_event,
+            )
+            if res.get("no_books"):
+                raise RuntimeError("No converted books available for WebDAV sync")
+            return
+
+        if mode == "sftp":
+            from core.network_delivery import sync_books_to_sftp
+
+            try:
+                sftp_port = int(cfg.get("sftp_port") or 22)
+            except (TypeError, ValueError):
+                sftp_port = 22
+            res = sync_books_to_sftp(
+                source_dir,
+                str(cfg.get("sftp_host") or ""),
+                port=sftp_port,
+                username=str(cfg.get("sftp_username") or ""),
+                key_path=str(cfg.get("sftp_key_path") or ""),
+                remote_dir=rule_target or str(cfg.get("sftp_remote_dir") or ""),
+                dry_run=False,
+                explicit_files=converted_files,
+                cancel_event=self._cancel_event,
+            )
+            if res.get("no_books"):
+                raise RuntimeError("No converted books available for SFTP sync")
+            return
+
+        if mode == "koreader":
+            from core.network_delivery import sync_books_to_koreader
+
+            try:
+                kr_port = int(cfg.get("koreader_port") or 9090)
+            except (TypeError, ValueError):
+                kr_port = 9090
+            res = sync_books_to_koreader(
+                source_dir,
+                host=str(cfg.get("koreader_host") or ""),
+                port=kr_port,
+                password=str(cfg.get("koreader_password") or ""),
+                remote_dir=rule_target or str(cfg.get("koreader_remote_dir") or ""),
+                book_metadata_map=book_metadata_map,
+                dry_run=False,
+                explicit_files=converted_files,
+                cancel_event=self._cancel_event,
+            )
+            if res.get("no_books"):
+                raise RuntimeError("No converted books available for KOReader sync")
+            return
+
         target_path = resolve_usb_reader_target(target_dir) if mode == "usb" else target_dir
+        kobo_enabled = str(cfg.get("kobo_db_sync_enabled", "true")).strip().lower() != "false"
+        kobo_shelf_mode = str(cfg.get("kobo_shelf_mode", "series") or "series").strip().lower()
+        kobo_first_plug = str(cfg.get("kobo_write_series_first_plug", "true")).strip().lower() != "false"
         sync_folder_to_mounted_device(
             source_dir,
             target_path,
             dry_run=False,
             explicit_files=converted_files,
             cancel_event=self._cancel_event,
+            kobo_db_enabled=kobo_enabled,
+            kobo_shelf_mode=kobo_shelf_mode,
+            kobo_write_series_first_plug=kobo_first_plug,
+            book_metadata_map=book_metadata_map,
         )
 
     def _convert_watch_sources(
@@ -578,6 +663,7 @@ class WatchJobWorker(QThread):
         claimed_outputs = set()
         source_outcomes = []
         enrich_cache = {}
+        self._output_meta_map = {}
 
         for src_path in self.filepaths:
             if self._cancel_event.is_set() or self.isInterruptionRequested():
@@ -666,8 +752,10 @@ class WatchJobWorker(QThread):
                         jpeg_quality=wf_jpeg_q,
                         image_color_profile_custom=merged_settings.get("image_color_profile_custom"),
                     )
-                    if self._on_output_path is not None:
-                        for out_fp in created:
+                    for out_fp in created:
+                        self._output_meta_map[os.path.abspath(out_fp)] = copy_meta_dict(item_data["meta"])
+                        self._output_meta_map[os.path.basename(out_fp)] = copy_meta_dict(item_data["meta"])
+                        if self._on_output_path is not None:
                             self._on_output_path(self.rule["id"], out_fp)
                     src_created.extend(created)
             except ConversionCancelledError:
@@ -702,7 +790,11 @@ class WatchJobWorker(QThread):
                 return str(e)
         elif delivery_mode == "device_sync":
             try:
-                self._deliver_via_device_sync(all_created, dest_dir)
+                self._deliver_via_device_sync(
+                    all_created,
+                    dest_dir,
+                    book_metadata_map=getattr(self, "_output_meta_map", None),
+                )
             except Exception as e:
                 logger.error("Watch Folder ошибка доставки на ридер: %s", e)
                 return str(e)

@@ -154,6 +154,10 @@ class WatchFolderRuleDialog(QDialog):
         self.sync_mode_combo.addItem(tr("settings.opt_sync_mtp"), "mtp")
         self.sync_mode_combo.addItem(tr("settings.opt_sync_usb"), "usb")
         self.sync_mode_combo.addItem(tr("settings.opt_sync_folder"), "folder")
+        self.sync_mode_combo.addItem(tr("settings.opt_sync_remarkable"), "remarkable")
+        self.sync_mode_combo.addItem(tr("settings.opt_sync_webdav"), "webdav")
+        self.sync_mode_combo.addItem(tr("settings.opt_sync_sftp"), "sftp")
+        self.sync_mode_combo.addItem(tr("settings.opt_sync_koreader"), "koreader")
         sync_lay.addWidget(self.sync_mode_combo)
         self.sync_target_edit = QLineEdit()
         self.sync_target_edit.setPlaceholderText(
