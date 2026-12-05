@@ -1206,6 +1206,8 @@
     "btn_send_to_reader_empty": "Send to Reader",
     "btn_send_to_reader": "Send to Reader ({count})",
     "btn_send_to_reader_tip": "Convert selected books with current settings and send to reader",
+    "btn_lan_opds": "OPDS / Wi-Fi",
+    "btn_lan_opds_tip": "Start built-in local OPDS server over your INPX index for KOReader, PocketBook, KyBook, and Moon+ Reader",
     "ctx_add_one": "Add to Converter",
     "ctx_add_multi": "Add Selected to Converter ({count})",
     "ctx_send_to_reader_one": "Send to Reader",
@@ -1357,6 +1359,23 @@
     "web_btn_download_ready": "Download {fmt} ({size})",
     "web_btn_download_fmt": "Download {fmt}",
     "web_btn_convert_download": "Convert & Download {fmt}",
-    "web_btn_download_source": "Source ({fmt})"
+    "web_btn_download_source": "Source ({fmt})",
+    "mode_web": "Web Shelf (Queue)",
+    "mode_opds": "OPDS Catalog",
+    "lbl_opds_address": "OPDS CATALOG ADDRESS",
+    "opds_client_hint": "Add this URL as an OPDS catalog in KOReader, PocketBook, KyBook, or Moon+ Reader (supports search, native FB2 download, and on-the-fly conversion).",
+    "opds_badge_inpx": "OPDS: {name}  •  Books: {count}",
+    "opds_badge_queue_only": "OPDS: queue ({count})  •  INPX not connected",
+    "opds_search_desc": "Search local FBC GUI library",
+    "opds_search_title": "Search: {query}",
+    "opds_section_queue": "Converter Queue",
+    "opds_section_authors": "By Author",
+    "opds_section_authors_desc": "Total books in library: {count}",
+    "opds_section_series": "By Series",
+    "opds_section_series_desc": "Alphabetical catalog of book series",
+    "opds_section_genres": "By Genre",
+    "opds_section_genres_desc": "Browse library by genre",
+    "opds_section_shelves": "My Shelves & Statuses",
+    "opds_section_shelves_desc": "Reading tracker statuses and custom shelves"
   }
 }

@@ -26,10 +26,28 @@ import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from core.fb2_processor import ConversionCancelledError, convert_book_file
+from core.fb2_processor import (
+    ConversionCancelledError,
+    convert_book_file,
+    extract_cover_from_fb2,
+    load_book_xml,
+)
 from core.fs_utils import format_bytes_human
 from core.i18n import tr
+from core.inpx_library import resolve_book_source
 from core.logger import get_logger
+from core.opds_feed import (
+    MIME_ACQ,
+    MIME_NAV,
+    MIME_OPENSEARCH,
+    OPDS_PAGE_SIZE,
+    render_alphabet_feed,
+    render_inpx_acquisition_feed,
+    render_navigation_feed,
+    render_opensearch_xml,
+    render_queue_acquisition_feed,
+    render_root_feed,
+)
 from core.zip_security import read_zip_entry_streaming
 
 logger = get_logger("lan_server")
@@ -39,10 +57,12 @@ MAX_CONCURRENT_CONVERSIONS = 2
 MAX_CACHE_FILES = 50
 MAX_CACHE_BYTES = 200 * 1024 * 1024  # 200 МБ
 MAX_ARCHIVE_BOOK_BYTES = 128 * 1024 * 1024
+MAX_OPDS_COVER_CACHE = 64
 STREAM_CHUNK_BYTES = 65536
 SOCKET_TIMEOUT_SEC = 15.0
 
 _VALID_AUTH_MODES = ("none", "token", "basic")
+_OPDS_CONVERT_FORMATS = frozenset({"epub2", "epub3", "kepub", "kepub3", "azw3", "kfx", "azw8", "pdf"})
 _SAFE_ASCII_RE = re.compile(r"[^A-Za-z0-9._ -]+")
 
 
@@ -346,8 +366,48 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
         logger.debug("Ошибка обработки HTTP-запроса от %s: %s", client_address, exc)
 
 
+class _OpdsCoverCache:
+    """Потокобезопасный in-memory LRU-кэш обложек книг INPX для OPDS."""
+
+    def __init__(self, *, max_items: int = MAX_OPDS_COVER_CACHE, max_concurrency: int = 2) -> None:
+        self._max_items = max(1, int(max_items))
+        self._sem = threading.Semaphore(max(1, int(max_concurrency)))
+        self._lock = threading.Lock()
+        self._entries: collections.OrderedDict[int, tuple[bytes | None, str | None]] = collections.OrderedDict()
+
+    def get_cover(self, book_id: int, inpx_path: str, book_row: dict) -> tuple[bytes | None, str | None]:
+        with self._lock:
+            hit = self._entries.get(book_id)
+            if hit is not None:
+                self._entries.move_to_end(book_id)
+                return hit
+
+        cov_bytes: bytes | None = None
+        cov_mime: str | None = None
+        with self._sem:
+            src = resolve_book_source(inpx_path, book_row)
+            if src:
+                try:
+                    xml_bytes = load_book_xml(src["path"], src["archive_entry"])
+                    if xml_bytes:
+                        cov_bytes, cov_mime = extract_cover_from_fb2(xml_bytes)
+                except Exception as e:
+                    logger.debug("Не удалось извлечь обложку OPDS для book_id=%s: %s", book_id, e)
+
+        with self._lock:
+            self._entries[book_id] = (cov_bytes, cov_mime)
+            self._entries.move_to_end(book_id)
+            while len(self._entries) > self._max_items:
+                self._entries.popitem(last=False)
+        return cov_bytes, cov_mime
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
 class LanDeliveryServer:
-    """Встроенный HTTP-сервер беспроводной доставки очереди конвертера по Wi-Fi / LAN."""
+    """Встроенный HTTP + мини-OPDS 1.2 сервер для беспроводной доставки очереди и INPX-библиотеки."""
 
     def __init__(
         self,
@@ -360,6 +420,11 @@ class LanDeliveryServer:
         password: str = "",
         lan_only: bool = True,
         convert_context_provider=None,
+        inpx_index=None,
+        inpx_path: str = "",
+        user_state_store=None,
+        opds_enabled: bool = True,
+        opds_page_size: int = OPDS_PAGE_SIZE,
         on_transfer=None,
     ) -> None:
         self.app_name = app_name
@@ -371,6 +436,11 @@ class LanDeliveryServer:
         self.password = str(password or "")
         self.lan_only = bool(lan_only)
         self._convert_context_provider = convert_context_provider
+        self.inpx_index = inpx_index
+        self.inpx_path = str(inpx_path or "").strip()
+        self.user_state_store = user_state_store
+        self.opds_enabled = bool(opds_enabled)
+        self.opds_page_size = max(5, min(200, int(opds_page_size or OPDS_PAGE_SIZE)))
         self._on_transfer = on_transfer
 
         self._lock = threading.RLock()
@@ -379,6 +449,7 @@ class LanDeliveryServer:
         self._server: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._cache: _LanConversionCache | None = None
+        self._cover_cache = _OpdsCoverCache()
         self._port: int = 0
         self._bind_host: str = "0.0.0.0"
 
@@ -390,6 +461,26 @@ class LanDeliveryServer:
     def port(self) -> int:
         return self._port
 
+    @property
+    def has_inpx(self) -> bool:
+        return bool(
+            self.opds_enabled
+            and self.inpx_index is not None
+            and self.inpx_path
+            and os.path.isfile(self.inpx_index.db_path)
+        )
+
+    def get_inpx_summary(self) -> tuple[str, int]:
+        if not self.has_inpx:
+            return "", 0
+        meta = self.inpx_index.get_meta() or {}
+        name = str(meta.get("collection_name") or os.path.splitext(os.path.basename(self.inpx_path))[0])
+        try:
+            total = int(meta.get("total_books") or 0)
+        except (TypeError, ValueError):
+            total = 0
+        return name, total
+
     def url_prefix(self) -> str:
         if self.auth_mode == "token":
             return f"/s/{self.token}"
@@ -398,6 +489,10 @@ class LanDeliveryServer:
     def build_base_url(self, host_ip: str) -> str:
         prefix = self.url_prefix()
         return f"http://{host_ip}:{self._port}{prefix}/"
+
+    def build_opds_url(self, host_ip: str) -> str:
+        prefix = self.url_prefix()
+        return f"http://{host_ip}:{self._port}{prefix}/opds"
 
     def update_queue_snapshot(self, books: list[LanQueueBook]) -> None:
         clean = list(books or [])
@@ -472,6 +567,7 @@ class LanDeliveryServer:
             th.join(timeout=timeout)
         if cache is not None:
             cache.cleanup()
+        self._cover_cache.clear()
         logger.info("LAN-сервер остановлен")
 
     def _check_basic_auth(self, auth_header: str) -> bool:
@@ -553,6 +649,97 @@ class LanDeliveryServer:
             return created[0]
 
         return self._cache.get_or_convert(cache_key, _do_convert)
+
+    def _get_selected_convert_format(self) -> str:
+        if self._convert_context_provider is None:
+            return ""
+        try:
+            ctx = self._convert_context_provider() or {}
+            return str(ctx.get("selected_format") or "").strip().lower()
+        except Exception:
+            return ""
+
+    def _convert_inpx_book_on_the_fly(self, book_row: dict, fmt: str) -> str:
+        if self._cache is None or self._convert_context_provider is None:
+            raise RuntimeError("Конвертация на лету недоступна.")
+        src = resolve_book_source(self.inpx_path, book_row)
+        if not src or not os.path.isfile(src["path"]):
+            raise FileNotFoundError("Исходный файл книги не найден.")
+
+        ctx = self._convert_context_provider() or {}
+        fbc_cmd = str(ctx.get("fbc_cmd") or "")
+        fbc_config = str(ctx.get("fbc_config") or "")
+        base_dir = str(ctx.get("base_dir") or "")
+        title_style_params = dict(ctx.get("title_style_params") or {})
+        compression = ctx.get("compression")
+        no_cover = bool(ctx.get("no_cover", False))
+        image_color_profile = str(ctx.get("image_color_profile") or "none")
+        jpeg_quality = int(ctx.get("jpeg_quality", 95) or 95)
+        image_color_profile_custom = ctx.get("image_color_profile_custom")
+        if not fbc_cmd or not os.path.isfile(fbc_cmd):
+            raise RuntimeError("Бинарник fb2cng не найден.")
+
+        author_raw = str(book_row.get("author") or "").split(",")[0].strip()
+        a_parts = author_raw.split()
+        last_name = a_parts[0] if a_parts else ""
+        first_name = a_parts[1] if len(a_parts) > 1 else ""
+        mid_name = " ".join(a_parts[2:]) if len(a_parts) > 2 else ""
+        meta = {
+            "title": str(book_row.get("title") or book_row.get("file") or ""),
+            "first": first_name,
+            "mid": mid_name,
+            "last": last_name,
+            "series": str(book_row.get("series") or ""),
+            "num": str(book_row.get("serno") or ""),
+            "lang": str(book_row.get("lang") or "ru"),
+        }
+        book_snapshot = {
+            "path": src["path"],
+            "archive_entry": src["archive_entry"],
+            "display_name": meta["title"],
+            "source_format": str(book_row.get("ext") or "fb2").lower(),
+            "meta": meta,
+            "orig_meta": dict(meta),
+            "cover_bytes": None,
+            "cover_mime": None,
+            "cover_modified": False,
+        }
+        bid = int(book_row.get("id") or 0)
+        cache_key = f"inpx:{bid}:{fmt}:{int(bool(no_cover))}:{image_color_profile}"
+
+        def _do_convert(dest_dir: str, cancel_event: threading.Event) -> str:
+            created = convert_book_file(
+                fbc_cmd,
+                fbc_config,
+                base_dir,
+                book_snapshot,
+                dest_dir,
+                fmt,
+                title_style_params,
+                compression=compression,
+                cancel_event=cancel_event,
+                debug=False,
+                no_cover=no_cover,
+                image_color_profile=image_color_profile,
+                jpeg_quality=jpeg_quality,
+                image_color_profile_custom=image_color_profile_custom,
+            )
+            if not created:
+                raise RuntimeError("Конвертер не вернул выходной файл.")
+            return created[0]
+
+        return self._cache.get_or_convert(cache_key, _do_convert)
+
+    def _get_user_state_books_by_libid_keys(self, book_keys) -> list[dict]:
+        if not self.has_inpx:
+            return []
+        libids = [k[5:] for k in book_keys if isinstance(k, str) and k.startswith("inpx:") and len(k) > 5]
+        if not libids:
+            return []
+        by_lid = self.inpx_index.get_books_by_libids(libids)
+        rows = list(by_lid.values())
+        rows.sort(key=lambda r: (str(r.get("author") or "").lower(), str(r.get("title") or "").lower()))
+        return rows
 
     def render_queue_html(self) -> bytes:
         """Формирует лёгкую HTML-страницу с очередью конвертера (оптимизирована для браузеров e-ink)."""
@@ -659,7 +846,10 @@ class LanDeliveryServer:
             "</style></head><body>"
             "<header>"
             f'<div><h1>{hdr_title}</h1><div class="sub">{hdr_sub}</div></div>'
-            f'<a class="btn btn-secondary" href="{prefix}/">{refresh_lbl}</a>'
+            '<div class="actions" style="margin-top:0;">'
+            + (f'<a class="btn btn-secondary" href="{prefix}/opds">OPDS</a>' if self.opds_enabled else "")
+            + f'<a class="btn btn-secondary" href="{prefix}/">{refresh_lbl}</a>'
+            "</div>"
             "</header>"
             f"<main>{body_content}</main>"
             "</body></html>"
@@ -894,8 +1084,15 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # /queue/<item_id>/cover или /queue/<item_id>/download
         segments = [urllib.parse.unquote(seg) for seg in rel_path.strip("/").split("/") if seg]
+        if segments and segments[0] == "opds":
+            if not owner.opds_enabled:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "OPDS disabled", head_only=head_only)
+                return
+            self._handle_opds_request(segments[1:], parsed_url.query, head_only=head_only)
+            return
+
+        # /queue/<item_id>/cover или /queue/<item_id>/download
         if len(segments) == 3 and segments[0] == "queue":
             item_id, action = segments[1], segments[2]
             book = owner.get_book(item_id)
@@ -966,6 +1163,435 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
                 return
 
         self._send_error_text(HTTPStatus.NOT_FOUND, "Not found", head_only=head_only)
+
+    def _handle_opds_request(self, opds_segments: list[str], query_str: str, *, head_only: bool = False) -> None:
+        owner = self._owner()
+        prefix = owner.url_prefix()
+        qs = urllib.parse.parse_qs(query_str)
+        page_raw = str((qs.get("page") or ["1"])[0]).strip()
+        page = max(1, int(page_raw)) if page_raw.isdigit() else 1
+        page_size = owner.opds_page_size
+        offset = (page - 1) * page_size
+        can_convert = owner._can_convert_on_the_fly()
+        conv_fmt = owner._get_selected_convert_format()
+
+        def _build_page_href(base: str, pg: int, extra: dict[str, str] | None = None) -> str:
+            params: dict[str, str] = dict(extra or {})
+            if pg > 1:
+                params["page"] = str(pg)
+            if not params:
+                return base
+            return f"{base}?{urllib.parse.urlencode(params)}"
+
+        # /opds — корневой навигационный фид
+        if not opds_segments:
+            col_name, total_books = owner.get_inpx_summary()
+            has_user_state = bool(owner.has_inpx and owner.user_state_store is not None)
+            body = render_root_feed(
+                prefix,
+                app_name=owner.app_name,
+                has_inpx=owner.has_inpx,
+                collection_name=col_name,
+                total_inpx_books=total_books,
+                queue_count=len(owner.get_queue_snapshot()),
+                has_user_state=has_user_state,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        # /opds/opensearch.xml
+        if opds_segments == ["opensearch.xml"]:
+            body = render_opensearch_xml(prefix, app_name=owner.app_name)
+            self._send_bytes(HTTPStatus.OK, body, MIME_OPENSEARCH, extra_headers={"Cache-Control": "private, max-age=300"}, head_only=head_only)
+            return
+
+        # /opds/queue — текущая очередь конвертера
+        if opds_segments == ["queue"]:
+            body = render_queue_acquisition_feed(
+                prefix,
+                owner.get_queue_snapshot(),
+                can_convert=can_convert,
+                app_name=owner.app_name,
+                guess_mime_fn=guess_ebook_mime,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        if not owner.has_inpx:
+            self._send_error_text(HTTPStatus.NOT_FOUND, "INPX library not configured", head_only=head_only)
+            return
+
+        # /opds/search?q=...
+        if opds_segments == ["search"]:
+            q_text = str((qs.get("q") or [""])[0]).strip()
+            if q_text:
+                res = owner.inpx_index.search(q_text, limit=page_size, offset=offset)
+                items = res["items"]
+                has_next = (offset + len(items)) < int(res.get("total") or 0)
+            else:
+                items = []
+                has_next = False
+            base = f"{prefix}/opds/search"
+            extra = {"q": q_text} if q_text else {}
+            body = render_inpx_acquisition_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:search:{urllib.parse.quote(q_text, safe='')}:p{page}",
+                title=tr("lan_server.opds_search_title", query=q_text) if q_text else tr("lan_server.opds_search_desc"),
+                books=items,
+                self_href=_build_page_href(base, page, extra),
+                prev_href=_build_page_href(base, page - 1, extra) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1, extra) if has_next else "",
+                convert_format=conv_fmt,
+                can_convert=can_convert,
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        # /opds/authors -> алфавит; /opds/authors/letter/<ch>; /opds/authors/<id>
+        if opds_segments == ["authors"]:
+            body = render_alphabet_feed(prefix, section="authors", title=tr("lan_server.opds_section_authors"), app_name=owner.app_name)
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "private, max-age=300"}, head_only=head_only)
+            return
+
+        if len(opds_segments) == 3 and opds_segments[0] == "authors" and opds_segments[1] == "letter":
+            ch = opds_segments[2]
+            rows = owner.inpx_index.list_authors(prefix=ch, limit=page_size + 1, offset=offset)
+            has_next = len(rows) > page_size
+            rows = rows[:page_size]
+            qch = urllib.parse.quote(ch, safe="")
+            base = f"{prefix}/opds/authors/letter/{qch}"
+            nav_items = [
+                {
+                    "id": f"urn:fbc-gui:opds:author:{r['id']}",
+                    "title": r["name"],
+                    "href": f"{prefix}/opds/authors/{r['id']}",
+                    "link_type": MIME_ACQ,
+                    "summary": tr("lan_server.web_books_count", count=r["count"]),
+                }
+                for r in rows
+            ]
+            body = render_navigation_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:authors:letter:{qch}:p{page}",
+                title=f"{tr('lan_server.opds_section_authors')} — {ch}",
+                items=nav_items,
+                self_href=_build_page_href(base, page),
+                prev_href=_build_page_href(base, page - 1) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1) if has_next else "",
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        if len(opds_segments) == 2 and opds_segments[0] == "authors" and opds_segments[1].isdigit():
+            aid = int(opds_segments[1])
+            author_row = owner.inpx_index.get_author_by_id(aid)
+            if author_row is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Author not found", head_only=head_only)
+                return
+            rows = owner.inpx_index.get_books_by_author(aid, limit=page_size + 1, offset=offset)
+            has_next = len(rows) > page_size
+            rows = rows[:page_size]
+            base = f"{prefix}/opds/authors/{aid}"
+            body = render_inpx_acquisition_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:author:{aid}:p{page}",
+                title=str(author_row["name"]),
+                books=rows,
+                self_href=_build_page_href(base, page),
+                prev_href=_build_page_href(base, page - 1) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1) if has_next else "",
+                convert_format=conv_fmt,
+                can_convert=can_convert,
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        # /opds/series -> алфавит; /opds/series/letter/<ch>; /opds/series/item?name=...
+        if opds_segments == ["series"]:
+            body = render_alphabet_feed(prefix, section="series", title=tr("lan_server.opds_section_series"), app_name=owner.app_name)
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "private, max-age=300"}, head_only=head_only)
+            return
+
+        if len(opds_segments) == 3 and opds_segments[0] == "series" and opds_segments[1] == "letter":
+            ch = opds_segments[2]
+            rows = owner.inpx_index.list_series(prefix=ch, limit=page_size + 1, offset=offset)
+            has_next = len(rows) > page_size
+            rows = rows[:page_size]
+            qch = urllib.parse.quote(ch, safe="")
+            base = f"{prefix}/opds/series/letter/{qch}"
+            nav_items = [
+                {
+                    "id": f"urn:fbc-gui:opds:series:{urllib.parse.quote(r['name'], safe='')}",
+                    "title": r["name"],
+                    "href": f"{prefix}/opds/series/item?{urllib.parse.urlencode({'name': r['name']})}",
+                    "link_type": MIME_ACQ,
+                    "summary": tr("lan_server.web_books_count", count=r["count"]),
+                }
+                for r in rows
+            ]
+            body = render_navigation_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:series:letter:{qch}:p{page}",
+                title=f"{tr('lan_server.opds_section_series')} — {ch}",
+                items=nav_items,
+                self_href=_build_page_href(base, page),
+                prev_href=_build_page_href(base, page - 1) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1) if has_next else "",
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        if len(opds_segments) == 2 and opds_segments[0] == "series" and opds_segments[1] == "item":
+            series_name = str((qs.get("name") or [""])[0]).strip()
+            if not series_name:
+                self._send_error_text(HTTPStatus.BAD_REQUEST, "Missing series name", head_only=head_only)
+                return
+            rows = owner.inpx_index.get_books_by_series(series_name, limit=page_size + 1, offset=offset)
+            has_next = len(rows) > page_size
+            rows = rows[:page_size]
+            base = f"{prefix}/opds/series/item"
+            extra = {"name": series_name}
+            body = render_inpx_acquisition_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:series:item:{urllib.parse.quote(series_name, safe='')}:p{page}",
+                title=series_name,
+                books=rows,
+                self_href=_build_page_href(base, page, extra),
+                prev_href=_build_page_href(base, page - 1, extra) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1, extra) if has_next else "",
+                convert_format=conv_fmt,
+                can_convert=can_convert,
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        # /opds/genres и /opds/genres/<code>
+        if opds_segments == ["genres"]:
+            rows = owner.inpx_index.list_genres()
+            nav_items = []
+            for r in rows:
+                code = str(r["code"])
+                g_key = f"genres.{code}"
+                lbl = tr(g_key)
+                if lbl == g_key:
+                    lbl = code
+                nav_items.append({
+                    "id": f"urn:fbc-gui:opds:genre:{code}",
+                    "title": lbl,
+                    "href": f"{prefix}/opds/genres/{urllib.parse.quote(code, safe='')}",
+                    "link_type": MIME_ACQ,
+                    "summary": tr("lan_server.web_books_count", count=r["count"]),
+                })
+            nav_items.sort(key=lambda it: str(it["title"]).lower())
+            body = render_navigation_feed(
+                prefix,
+                feed_id="urn:fbc-gui:opds:genres",
+                title=tr("lan_server.opds_section_genres"),
+                items=nav_items,
+                self_href=f"{prefix}/opds/genres",
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        if len(opds_segments) == 2 and opds_segments[0] == "genres":
+            code = opds_segments[1]
+            res = owner.inpx_index.get_books_by_genre(code, limit=page_size, offset=offset)
+            items = res["items"]
+            has_next = (offset + len(items)) < int(res.get("total") or 0)
+            g_key = f"genres.{code}"
+            lbl = tr(g_key)
+            if lbl == g_key:
+                lbl = code
+            qcode = urllib.parse.quote(code, safe="")
+            base = f"{prefix}/opds/genres/{qcode}"
+            body = render_inpx_acquisition_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:genre:{qcode}:p{page}",
+                title=lbl,
+                books=items,
+                self_href=_build_page_href(base, page),
+                prev_href=_build_page_href(base, page - 1) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1) if has_next else "",
+                convert_format=conv_fmt,
+                can_convert=can_convert,
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        # /opds/shelves, /opds/shelves/status/<st>, /opds/shelves/shelf/<id>
+        if opds_segments == ["shelves"]:
+            if owner.user_state_store is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Reading tracker unavailable", head_only=head_only)
+                return
+            all_items = owner.user_state_store.get_all_items()
+            st_counts: dict[str, int] = {"reading": 0, "want": 0, "read": 0}
+            for it in all_items:
+                if it.status in st_counts:
+                    st_counts[it.status] += 1
+            nav_items = []
+            for st_code, lbl_key in (
+                ("reading", "library.status_reading"),
+                ("want", "library.status_want"),
+                ("read", "library.status_read"),
+            ):
+                nav_items.append({
+                    "id": f"urn:fbc-gui:opds:shelves:status:{st_code}",
+                    "title": tr(lbl_key),
+                    "href": f"{prefix}/opds/shelves/status/{st_code}",
+                    "link_type": MIME_ACQ,
+                    "summary": tr("lan_server.web_books_count", count=st_counts[st_code]),
+                })
+            for sh in owner.user_state_store.list_shelves():
+                cnt = len(owner.user_state_store.get_books_on_shelf(sh.id))
+                nav_items.append({
+                    "id": f"urn:fbc-gui:opds:shelves:shelf:{sh.id}",
+                    "title": sh.name,
+                    "href": f"{prefix}/opds/shelves/shelf/{sh.id}",
+                    "link_type": MIME_ACQ,
+                    "summary": tr("lan_server.web_books_count", count=cnt),
+                })
+            body = render_navigation_feed(
+                prefix,
+                feed_id="urn:fbc-gui:opds:shelves",
+                title=tr("lan_server.opds_section_shelves"),
+                items=nav_items,
+                self_href=f"{prefix}/opds/shelves",
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        if len(opds_segments) == 3 and opds_segments[0] == "shelves" and opds_segments[1] == "status":
+            st = opds_segments[2]
+            if owner.user_state_store is None or st not in ("reading", "want", "read", "dropped"):
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Shelf status not found", head_only=head_only)
+                return
+            keys = [it.book_key for it in owner.user_state_store.get_all_items() if it.status == st]
+            all_books = owner._get_user_state_books_by_libid_keys(keys)
+            slice_books = all_books[offset : offset + page_size]
+            has_next = (offset + len(slice_books)) < len(all_books)
+            base = f"{prefix}/opds/shelves/status/{st}"
+            body = render_inpx_acquisition_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:shelves:status:{st}:p{page}",
+                title=tr(f"library.status_{st}"),
+                books=slice_books,
+                self_href=_build_page_href(base, page),
+                prev_href=_build_page_href(base, page - 1) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1) if has_next else "",
+                convert_format=conv_fmt,
+                can_convert=can_convert,
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        if len(opds_segments) == 3 and opds_segments[0] == "shelves" and opds_segments[1] == "shelf" and opds_segments[2].isdigit():
+            if owner.user_state_store is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Reading tracker unavailable", head_only=head_only)
+                return
+            sid = int(opds_segments[2])
+            sh = owner.user_state_store.get_shelf(sid)
+            if sh is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Shelf not found", head_only=head_only)
+                return
+            keys = owner.user_state_store.get_books_on_shelf(sid)
+            all_books = owner._get_user_state_books_by_libid_keys(keys)
+            slice_books = all_books[offset : offset + page_size]
+            has_next = (offset + len(slice_books)) < len(all_books)
+            base = f"{prefix}/opds/shelves/shelf/{sid}"
+            body = render_inpx_acquisition_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:shelves:shelf:{sid}:p{page}",
+                title=sh.name,
+                books=slice_books,
+                self_href=_build_page_href(base, page),
+                prev_href=_build_page_href(base, page - 1) if page > 1 else "",
+                next_href=_build_page_href(base, page + 1) if has_next else "",
+                convert_format=conv_fmt,
+                can_convert=can_convert,
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return
+
+        # /opds/cover/<book_id>
+        if len(opds_segments) == 2 and opds_segments[0] == "cover" and opds_segments[1].isdigit():
+            bid = int(opds_segments[1])
+            book_row = owner.inpx_index.get_book_by_id(bid)
+            if book_row is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
+                return
+            cov_bytes, cov_mime = owner._cover_cache.get_cover(bid, owner.inpx_path, book_row)
+            if not cov_bytes:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "No cover", head_only=head_only)
+                return
+            self._send_bytes(
+                HTTPStatus.OK,
+                cov_bytes,
+                cov_mime or "image/jpeg",
+                extra_headers={"Cache-Control": "private, max-age=3600"},
+                head_only=head_only,
+            )
+            return
+
+        # /opds/book/<book_id>/<fmt>
+        if len(opds_segments) == 3 and opds_segments[0] == "book" and opds_segments[1].isdigit():
+            bid = int(opds_segments[1])
+            fmt = opds_segments[2].strip().lower()
+            book_row = owner.inpx_index.get_book_by_id(bid)
+            if book_row is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
+                return
+            if fmt == "fb2":
+                src = resolve_book_source(owner.inpx_path, book_row)
+                if not src or not os.path.isfile(src["path"]):
+                    self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
+                    return
+                raw_title = str(book_row.get("title") or "").strip().replace("/", "_").replace("\\", "_")
+                ext = str(book_row.get("ext") or "fb2").strip().lstrip(".") or "fb2"
+                fallback_name = os.path.basename((src["archive_entry"] or src["path"]).replace("\\", "/"))
+                dl_name = f"{raw_title}.{ext}" if raw_title else fallback_name
+                if src["archive_entry"]:
+                    try:
+                        with zipfile.ZipFile(src["path"], "r") as zf:
+                            info = zf.getinfo(src["archive_entry"])
+                            raw = read_zip_entry_streaming(zf, info, max_bytes=MAX_ARCHIVE_BOOK_BYTES)
+                        self._stream_bytes_download(raw, dl_name, head_only=head_only, mode="opds")
+                    except Exception as e:
+                        logger.warning("Ошибка чтения книги OPDS %s из архива: %s", bid, e)
+                        self._send_error_text(HTTPStatus.INTERNAL_SERVER_ERROR, "Failed to read archive entry", head_only=head_only)
+                    return
+                self._stream_file(src["path"], dl_name, head_only=head_only, mode="opds")
+                return
+
+            if fmt in _OPDS_CONVERT_FORMATS:
+                try:
+                    out_path = owner._convert_inpx_book_on_the_fly(book_row, fmt)
+                except FileNotFoundError:
+                    self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
+                    return
+                except ConversionCancelledError:
+                    self._send_error_text(HTTPStatus.SERVICE_UNAVAILABLE, "Server is stopping", head_only=head_only)
+                    return
+                except Exception as e:
+                    logger.warning("Ошибка on-the-fly конвертации OPDS для %s: %s", bid, e)
+                    self._send_error_text(HTTPStatus.INTERNAL_SERVER_ERROR, "Conversion failed", head_only=head_only)
+                    return
+                self._stream_file(out_path, os.path.basename(out_path), head_only=head_only, mode="opds_convert")
+                return
+
+            self._send_error_text(HTTPStatus.BAD_REQUEST, "Unsupported OPDS format", head_only=head_only)
+            return
+
+        self._send_error_text(HTTPStatus.NOT_FOUND, "OPDS endpoint not found", head_only=head_only)
 
     def do_GET(self) -> None:
         self._handle_request(head_only=False)

@@ -360,8 +360,249 @@ class TestLanDeliveryServerHTTP(unittest.TestCase):
             self.assertFalse(os.path.exists(cache_dir))
 
 
+class TestLanOpdsServer(unittest.TestCase):
+    """Тесты встроенного мини-OPDS 1.2 + OpenSearch 1.1 поверх локального INPX-кэша и user_state.db."""
+
+    def setUp(self):
+        import xml.etree.ElementTree as ET
+
+        from core.inpx_library import InpxLibraryIndex
+        from core.user_state import UserStateStore
+
+        self.ET = ET
+        self._tmp = tempfile.TemporaryDirectory(prefix="fbc_test_opds_")
+        self.tmp_dir = self._tmp.name
+        self.inpx_path = os.path.join(self.tmp_dir, "lib.inpx")
+        self.db_path = os.path.join(self.tmp_dir, "library_cache.sqlite")
+        self.state_db = os.path.join(self.tmp_dir, "user_state.db")
+
+        fake_jpeg = bytes([0xFF, 0xD8, 0xFF, 0xE0]) + b"OPDSCOVERJPEG"
+        b64_cov = base64.b64encode(fake_jpeg).decode("ascii")
+        self.fake_jpeg = fake_jpeg
+
+        fb2_with_cover = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+            'xmlns:l="http://www.w3.org/1999/xlink">'
+            "<description><title-info>"
+            "<author><first-name>Аркадий</first-name><last-name>Стругацкий</last-name></author>"
+            "<book-title>Пикник на обочине</book-title>"
+            '<coverpage><image l:href="#cover.jpg"/></coverpage>'
+            "<lang>ru</lang>"
+            "</title-info></description>"
+            "<body><section><p>Счастье для всех, даром!</p></section></body>"
+            f'<binary id="cover.jpg" content-type="image/jpeg">{b64_cov}</binary>'
+            "</FictionBook>"
+        ).encode()
+
+        fb2_plain = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            "<description><title-info>"
+            "<author><first-name>Аркадий</first-name><last-name>Стругацкий</last-name></author>"
+            "<book-title>Трудно быть богом</book-title>"
+            "<lang>ru</lang>"
+            "</title-info></description>"
+            "<body><section><p>Текст второй книги.</p></section></body>"
+            "</FictionBook>"
+        ).encode()
+
+        zip_books = os.path.join(self.tmp_dir, "fb2-01.zip")
+        with zipfile.ZipFile(zip_books, "w") as zf:
+            zf.writestr("101.fb2", fb2_with_cover)
+            zf.writestr("102.fb2", fb2_plain)
+            for idx in range(3, 10):
+                zf.writestr(f"10{idx}.fb2", fb2_plain)
+
+        sep = "\x04"
+        rows = [
+            sep.join(["Стругацкий,Аркадий,:", "sf:", "Пикник на обочине", "Мир Полудня", "1", "101", "300000", "5001", "0", "fb2", "2022-05-01", "ru", "5", ""]),
+            sep.join(["Стругацкий,Аркадий,:", "sf:", "Трудно быть богом", "Мир Полудня", "2", "102", "350000", "5002", "0", "fb2", "2022-05-02", "ru", "5", ""]),
+            sep.join(["Herbert,Frank,:", "sf_space:", "Dune", "Dune Chronicles", "1", "103", "500000", "5003", "0", "fb2", "2022-05-03", "en", "5", ""]),
+        ]
+        for i in range(4, 10):
+            rows.append(
+                sep.join(["Стругацкий,Аркадий,:", "sf:", f"Том {i}", "Мир Полудня", str(i), f"10{i}", "120000", f"500{i}", "0", "fb2", "2022-05-04", "ru", "4", ""])
+            )
+
+        with zipfile.ZipFile(self.inpx_path, "w") as zf:
+            zf.writestr("collection.info", b"HomeLib\r\nhomelib\r\n0\r\nTest\r\n")
+            zf.writestr("version.info", b"20261205\r\n")
+            zf.writestr("fb2-01.inp", ("\r\n".join(rows) + "\r\n").encode())
+
+        self.index = InpxLibraryIndex(self.db_path)
+        self.index.build_index(self.inpx_path)
+
+        self.store = UserStateStore(self.state_db)
+        book_row_1 = self.index.search("Пикник")["items"][0]
+        book_row_2 = self.index.search("Трудно")["items"][0]
+        self.book_id_1 = book_row_1["id"]
+        self.store.set_status(book_row_1, "reading")
+        self.store.set_status(book_row_2, "want")
+        sh = self.store.create_shelf("В дорогу")
+        self.shelf_id = sh.id
+        self.store.set_book_shelf(book_row_1, sh.id, True)
+
+        self.fake_fbc = os.path.join(self.tmp_dir, "fbc_fake")
+        with open(self.fake_fbc, "wb") as fh:
+            fh.write(b"fake")
+
+        self.srv = LanDeliveryServer(
+            auth_mode="none",
+            lan_only=True,
+            inpx_index=self.index,
+            inpx_path=self.inpx_path,
+            user_state_store=self.store,
+            opds_enabled=True,
+            opds_page_size=5,
+            convert_context_provider=lambda: {
+                "fbc_cmd": self.fake_fbc,
+                "fbc_config": "",
+                "base_dir": self.tmp_dir,
+                "title_style_params": {},
+                "selected_format": "epub3",
+            },
+        )
+        self.srv._cache = _LanConversionCache()
+
+    def tearDown(self):
+        self.srv.stop()
+        self.store.close()
+        self.index.close()
+        self._tmp.cleanup()
+
+    def test_opds_root_opensearch_and_queue(self):
+        st, hdrs, body = _dispatch_http(self.srv, "GET", "/opds")
+        self.assertEqual(st, 200)
+        self.assertIn("kind=navigation", hdrs.get("Content-Type", ""))
+        root = self.ET.fromstring(body)
+        ns = {"a": "http://www.w3.org/2005/Atom"}
+        hrefs = [el.attrib.get("href", "") for el in root.findall("a:entry/a:link", ns)]
+        self.assertIn("/opds/queue", hrefs)
+        self.assertIn("/opds/authors", hrefs)
+        self.assertIn("/opds/series", hrefs)
+        self.assertIn("/opds/genres", hrefs)
+        self.assertIn("/opds/shelves", hrefs)
+        self.assertNotIn(self.tmp_dir, body.decode("utf-8"))
+
+        st, hdrs, os_xml = _dispatch_http(self.srv, "GET", "/opds/opensearch.xml")
+        self.assertEqual(st, 200)
+        self.assertIn("opensearchdescription+xml", hdrs.get("Content-Type", ""))
+        self.assertIn("/opds/search?q={searchTerms}", os_xml.decode("utf-8"))
+
+        st, hdrs, q_xml = _dispatch_http(self.srv, "GET", "/opds/queue")
+        self.assertEqual(st, 200)
+        self.assertIn("kind=acquisition", hdrs.get("Content-Type", ""))
+        self.ET.fromstring(q_xml)
+
+    def test_opds_search_pagination_authors_series_genres_and_shelves(self):
+        ns = {"a": "http://www.w3.org/2005/Atom"}
+
+        st, _h, body1 = _dispatch_http(self.srv, "GET", "/opds/search?q=%D0%A1%D1%82%D1%80%D1%83%D0%B3%D0%B0%D1%86%D0%BA%D0%B8%D0%B9")
+        self.assertEqual(st, 200)
+        f1 = self.ET.fromstring(body1)
+        self.assertEqual(len(f1.findall("a:entry", ns)), 5)
+        next_links = [el.attrib["href"] for el in f1.findall("a:link", ns) if el.attrib.get("rel") == "next"]
+        self.assertEqual(len(next_links), 1)
+        self.assertIn("page=2", next_links[0])
+
+        st, _h, body2 = _dispatch_http(self.srv, "GET", next_links[0])
+        self.assertEqual(st, 200)
+        f2 = self.ET.fromstring(body2)
+        self.assertEqual(len(f2.findall("a:entry", ns)), 3)
+        prev_links = [el.attrib["href"] for el in f2.findall("a:link", ns) if el.attrib.get("rel") == "previous"]
+        self.assertEqual(len(prev_links), 1)
+
+        st, _h, a_alpha = _dispatch_http(self.srv, "GET", "/opds/authors")
+        self.assertEqual(st, 200)
+        self.assertIn("/opds/authors/letter/", a_alpha.decode("utf-8"))
+
+        st, _h, a_letter = _dispatch_http(self.srv, "GET", "/opds/authors/letter/%D0%A1")
+        self.assertEqual(st, 200)
+        fl = self.ET.fromstring(a_letter)
+        author_href = fl.find("a:entry/a:link", ns).attrib["href"]
+        st, _h, a_books = _dispatch_http(self.srv, "GET", author_href)
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(len(self.ET.fromstring(a_books).findall("a:entry", ns)), 1)
+
+        st, _h, s_letter = _dispatch_http(self.srv, "GET", "/opds/series/letter/%D0%9C")
+        self.assertEqual(st, 200)
+        ser_href = self.ET.fromstring(s_letter).find("a:entry/a:link", ns).attrib["href"]
+        st, _h, s_books = _dispatch_http(self.srv, "GET", ser_href)
+        self.assertEqual(st, 200)
+        self.assertEqual(len(self.ET.fromstring(s_books).findall("a:entry", ns)), 5)
+
+        st, _h, g_list = _dispatch_http(self.srv, "GET", "/opds/genres")
+        self.assertEqual(st, 200)
+        self.assertIn("/opds/genres/sf_space", g_list.decode("utf-8"))
+        st, _h, g_books = _dispatch_http(self.srv, "GET", "/opds/genres/sf_space")
+        self.assertEqual(st, 200)
+        self.assertIn("Dune", g_books.decode("utf-8"))
+
+        st, _h, sh_nav = _dispatch_http(self.srv, "GET", "/opds/shelves")
+        self.assertEqual(st, 200)
+        self.assertIn("В дорогу", sh_nav.decode("utf-8"))
+        st, _h, sh_reading = _dispatch_http(self.srv, "GET", "/opds/shelves/status/reading")
+        self.assertEqual(st, 200)
+        self.assertIn("Пикник на обочине", sh_reading.decode("utf-8"))
+        st, _h, sh_custom = _dispatch_http(self.srv, "GET", f"/opds/shelves/shelf/{self.shelf_id}")
+        self.assertEqual(st, 200)
+        self.assertIn("Пикник на обочине", sh_custom.decode("utf-8"))
+
+    def test_opds_cover_fb2_download_range_and_on_the_fly_convert(self):
+        st, hdrs, cov = _dispatch_http(self.srv, "GET", f"/opds/cover/{self.book_id_1}")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs.get("Content-Type"), "image/jpeg")
+        self.assertEqual(cov, self.fake_jpeg)
+
+        st, hdrs, head_b = _dispatch_http(self.srv, "HEAD", f"/opds/book/{self.book_id_1}/fb2")
+        self.assertEqual(st, 200)
+        self.assertEqual(head_b, b"")
+        self.assertEqual(hdrs.get("Accept-Ranges"), "bytes")
+
+        st, hdrs, fb2_bytes = _dispatch_http(
+            self.srv,
+            "GET",
+            f"/opds/book/{self.book_id_1}/fb2",
+            headers={"User-Agent": "KOReader/2024.07"},
+        )
+        self.assertEqual(st, 200)
+        self.assertIn("filename*=UTF-8''", hdrs.get("Content-Disposition", ""))
+        self.assertIn(b"FictionBook", fb2_bytes)
+
+        st, _hdrs, part = _dispatch_http(
+            self.srv,
+            "GET",
+            f"/opds/book/{self.book_id_1}/fb2",
+            headers={"Range": "bytes=0-4"},
+        )
+        self.assertEqual(st, 206)
+        self.assertEqual(part, b"<?xml")
+
+        calls = {"n": 0}
+
+        def _fake_convert(_fbc_cmd, _cfg, _base, _data, dest_dir, _fmt, _styles, **_kwargs):
+            calls["n"] += 1
+            out_fp = os.path.join(dest_dir, "opds_converted.epub")
+            with open(out_fp, "wb") as fh:
+                fh.write(b"OPDS-EPUB3-DATA")
+            return [out_fp]
+
+        with patch("core.lan_server.convert_book_file", side_effect=_fake_convert):
+            st1, _h1, b1 = _dispatch_http(self.srv, "GET", f"/opds/book/{self.book_id_1}/epub3")
+            self.assertEqual(st1, 200)
+            self.assertEqual(b1, b"OPDS-EPUB3-DATA")
+            st2, _h2, b2 = _dispatch_http(self.srv, "GET", f"/opds/book/{self.book_id_1}/epub3")
+            self.assertEqual(st2, 200)
+            self.assertEqual(b2, b"OPDS-EPUB3-DATA")
+        self.assertEqual(calls["n"], 1)
+
+        st_bad, _, _ = _dispatch_http(self.srv, "GET", f"/opds/book/{self.book_id_1}/exe")
+        self.assertEqual(st_bad, 400)
+
+
 class TestLanServerDialogUI(unittest.TestCase):
-    def test_dialog_renders_qr_and_transfer_log(self):
+    def test_dialog_renders_qr_mode_switch_and_transfer_log(self):
         from PyQt6.QtWidgets import QApplication
 
         from ui.dialogs.lan_server_dialog import LanServerDialog
@@ -374,6 +615,9 @@ class TestLanServerDialogUI(unittest.TestCase):
             ips=[ip_a, ip_b],
             port=8787,
             url_builder=lambda ip: f"http://{ip}:8787/",
+            opds_url_builder=lambda ip: f"http://{ip}:8787/opds",
+            opds_badge_text="OPDS: HomeLib • 100",
+            initial_mode="web",
             books_count=3,
             ready_count=2,
             auth_mode="none",
@@ -384,6 +628,11 @@ class TestLanServerDialogUI(unittest.TestCase):
             pm = dlg.qr_label.pixmap()
             self.assertIsNotNone(pm)
             self.assertFalse(pm.isNull())
+
+            dlg.set_mode("opds")
+            self.assertEqual(dlg.lbl_url.text(), f"http://{ip_a}:8787/opds")
+            self.assertIn("HomeLib", dlg.lbl_books_badge.text())
+
             dlg.transfer_received.emit({
                 "timestamp": "12:00:00",
                 "client_label": "Kobo",

@@ -21,7 +21,7 @@ from core.fs_utils import format_bytes_human
 from core.i18n import tr
 from core.qr_code import generate_qr_matrix
 from ui.dialogs.common import apply_themed_dialog_style
-from ui.theme import FormatComboBox
+from ui.theme import FormatComboBox, PillSelector
 
 
 def render_qr_pixmap(text: str, size_px: int = 210, *, dpr: float = 1.0) -> QPixmap:
@@ -65,6 +65,9 @@ class LanServerDialog(QDialog):
         ips: list[str],
         port: int,
         url_builder,
+        opds_url_builder=None,
+        opds_badge_text: str = "",
+        initial_mode: str = "web",
         books_count: int = 0,
         ready_count: int = 0,
         auth_mode: str = "none",
@@ -76,6 +79,9 @@ class LanServerDialog(QDialog):
         self._ips = list(ips or ["127.0.0.1"])
         self._port = int(port or 0)
         self._url_builder = url_builder
+        self._opds_url_builder = opds_url_builder
+        self._opds_badge_text = str(opds_badge_text or "")
+        self._active_mode = "opds" if (initial_mode == "opds" and opds_url_builder is not None) else "web"
         self._books_count = int(books_count or 0)
         self._ready_count = int(ready_count or 0)
         self._current_url = ""
@@ -126,13 +132,26 @@ class LanServerDialog(QDialog):
         qr_col.addWidget(self.lbl_books_badge)
         card_lay.addLayout(qr_col)
 
-        # Правая колонка: URL, интерфейс, защита
+        # Правая колонка: режим Web/OPDS, URL, интерфейс, защита
         info_col = QVBoxLayout()
         info_col.setSpacing(10)
 
-        lbl_url_hdr = QLabel(tr("lan_server.lbl_address"))
-        lbl_url_hdr.setObjectName("SectionHeader")
-        info_col.addWidget(lbl_url_hdr)
+        self.mode_selector = None
+        if self._opds_url_builder is not None:
+            self.mode_selector = PillSelector(
+                [
+                    (tr("lan_server.mode_web"), "web"),
+                    (tr("lan_server.mode_opds"), "opds"),
+                ],
+                default=self._active_mode,
+                callback=self._on_mode_changed,
+                segmented=True,
+            )
+            info_col.addWidget(self.mode_selector)
+
+        self.lbl_url_hdr = QLabel(tr("lan_server.lbl_address"))
+        self.lbl_url_hdr.setObjectName("SectionHeader")
+        info_col.addWidget(self.lbl_url_hdr)
 
         self.lbl_url = QLabel()
         self.lbl_url.setObjectName("RowTitle")
@@ -268,14 +287,44 @@ class LanServerDialog(QDialog):
         mode = self.auth_combo.currentData()
         self.basic_creds_wrap.setVisible(mode == "basic")
 
-    def _refresh_books_badge(self) -> None:
-        self.lbl_books_badge.setText(
-            tr("lan_server.books_badge", total=self._books_count, ready=self._ready_count)
-        )
+    def _on_mode_changed(self, mode: str) -> None:
+        self._active_mode = "opds" if (mode == "opds" and self._opds_url_builder is not None) else "web"
+        self._refresh_books_badge()
+        self._refresh_url_and_qr()
 
-    def update_server_endpoint(self, *, port: int, url_builder, books_count: int | None = None, ready_count: int | None = None) -> None:
+    def set_mode(self, mode: str) -> None:
+        target = "opds" if (mode == "opds" and self._opds_url_builder is not None) else "web"
+        if self.mode_selector is not None:
+            self.mode_selector.set(target)
+        self._on_mode_changed(target)
+
+    def _refresh_books_badge(self) -> None:
+        if self._active_mode == "opds":
+            if self._opds_badge_text:
+                self.lbl_books_badge.setText(self._opds_badge_text)
+            else:
+                self.lbl_books_badge.setText(tr("lan_server.opds_badge_queue_only", count=self._books_count))
+        else:
+            self.lbl_books_badge.setText(
+                tr("lan_server.books_badge", total=self._books_count, ready=self._ready_count)
+            )
+
+    def update_server_endpoint(
+        self,
+        *,
+        port: int,
+        url_builder,
+        opds_url_builder=None,
+        opds_badge_text: str | None = None,
+        books_count: int | None = None,
+        ready_count: int | None = None,
+    ) -> None:
         self._port = int(port or 0)
         self._url_builder = url_builder
+        if opds_url_builder is not None:
+            self._opds_url_builder = opds_url_builder
+        if opds_badge_text is not None:
+            self._opds_badge_text = str(opds_badge_text)
         if books_count is not None:
             self._books_count = int(books_count)
         if ready_count is not None:
@@ -285,7 +334,14 @@ class LanServerDialog(QDialog):
 
     def _refresh_url_and_qr(self) -> None:
         ip = self.ip_combo.currentData() or self._ips[0]
-        url = self._url_builder(ip) if callable(self._url_builder) else f"http://{ip}:{self._port}/"
+        if self._active_mode == "opds" and callable(self._opds_url_builder):
+            url = self._opds_url_builder(ip)
+            self.lbl_url_hdr.setText(tr("lan_server.lbl_opds_address"))
+            self.lbl_hint.setText(tr("lan_server.opds_client_hint"))
+        else:
+            url = self._url_builder(ip) if callable(self._url_builder) else f"http://{ip}:{self._port}/"
+            self.lbl_url_hdr.setText(tr("lan_server.lbl_address"))
+            self.lbl_hint.setText(tr("lan_server.firewall_hint"))
         self._current_url = url
         self.lbl_url.setText(url)
         try:

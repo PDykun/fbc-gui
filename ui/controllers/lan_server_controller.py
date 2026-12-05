@@ -134,6 +134,23 @@ class LanServerController:
         username = str(self.app_settings.get("lan_server_username", "fbc") or "fbc").strip()
         password = str(self.app_settings.get("lan_server_password", "") or "")
 
+        inpx_index = None
+        inpx_path = str(self.app_settings.get("library_inpx_path", "") or "").strip()
+        if inpx_path and os.path.isfile(inpx_path) and hasattr(self, "_get_library_db_path"):
+            db_path = self._get_library_db_path()
+            if os.path.isfile(db_path) and hasattr(self, "_get_library_index"):
+                try:
+                    inpx_index = self._get_library_index()
+                except Exception as e:
+                    logger.debug("Не удалось подключить INPX-индекс к OPDS: %s", e)
+
+        user_state_store = None
+        if inpx_index is not None and hasattr(self, "_get_user_state_store"):
+            try:
+                user_state_store = self._get_user_state_store()
+            except Exception as e:
+                logger.debug("Не удалось подключить user_state_store к OPDS: %s", e)
+
         srv = LanDeliveryServer(
             app_name=str(getattr(self, "app_name", "FBC GUI")),
             app_version=str(getattr(self, "app_version", "")),
@@ -142,12 +159,23 @@ class LanServerController:
             password=password,
             lan_only=lan_only,
             convert_context_provider=lambda ctx=conv_ctx: ctx,
+            inpx_index=inpx_index,
+            inpx_path=inpx_path,
+            user_state_store=user_state_store,
+            opds_enabled=True,
             on_transfer=on_transfer,
         )
         srv.update_queue_snapshot(books)
         srv.start(bind_host="0.0.0.0", port=port_pref, fallback_random_port=True)
         self._lan_server = srv
         return srv, len(books), ready_count
+
+    @staticmethod
+    def _format_opds_badge(srv: LanDeliveryServer, queue_count: int) -> str:
+        if srv.has_inpx:
+            col_name, total_books = srv.get_inpx_summary()
+            return tr("lan_server.opds_badge_inpx", name=col_name, count=total_books)
+        return tr("lan_server.opds_badge_queue_only", count=queue_count)
 
     def stop_lan_server(self) -> None:
         """Безопасно останавливает встроенный Wi-Fi / LAN-сервер и очищает его временный кэш."""
@@ -159,8 +187,8 @@ class LanServerController:
             except Exception as e:
                 logger.debug("Ошибка остановки LAN-сервера: %s", e)
 
-    def open_lan_server_dialog(self) -> None:
-        """Запускает одноразовый Wi-Fi / LAN-сервер и открывает диалог с QR-кодом."""
+    def open_lan_server_dialog(self, initial_mode: str = "web") -> None:
+        """Запускает одноразовый Wi-Fi / LAN-сервер (Web + OPDS) и открывает диалог с QR-кодом."""
         ips = get_lan_ipv4_addresses()
         dlg_holder: list[LanServerDialog | None] = [None]
 
@@ -184,6 +212,9 @@ class LanServerController:
             ips=ips,
             port=srv.port,
             url_builder=srv.build_base_url,
+            opds_url_builder=srv.build_opds_url,
+            opds_badge_text=self._format_opds_badge(srv, total_cnt),
+            initial_mode=initial_mode,
             books_count=total_cnt,
             ready_count=ready_cnt,
             auth_mode=srv.auth_mode,
@@ -205,6 +236,8 @@ class LanServerController:
                 dlg.update_server_endpoint(
                     port=new_srv.port,
                     url_builder=new_srv.build_base_url,
+                    opds_url_builder=new_srv.build_opds_url,
+                    opds_badge_text=self._format_opds_badge(new_srv, new_total),
                     books_count=new_total,
                     ready_count=new_ready,
                 )

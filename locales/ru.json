@@ -1206,6 +1206,8 @@
     "btn_send_to_reader_empty": "На ридер",
     "btn_send_to_reader": "На ридер ({count})",
     "btn_send_to_reader_tip": "Сконвертировать выбранные книги с текущими настройками и отправить на ридер",
+    "btn_lan_opds": "OPDS / Wi-Fi",
+    "btn_lan_opds_tip": "Запустить встроенный локальный OPDS-сервер поверх индекса INPX для KOReader, PocketBook, KyBook и Moon+ Reader",
     "ctx_add_one": "Добавить в конвертер",
     "ctx_add_multi": "Добавить выбранные в конвертер ({count})",
     "ctx_send_to_reader_one": "Отправить на ридер",
@@ -1357,6 +1359,23 @@
     "web_btn_download_ready": "Скачать {fmt} ({size})",
     "web_btn_download_fmt": "Скачать {fmt}",
     "web_btn_convert_download": "Сконвертировать и скачать {fmt}",
-    "web_btn_download_source": "Исходник ({fmt})"
+    "web_btn_download_source": "Исходник ({fmt})",
+    "mode_web": "Веб-полка (очередь)",
+    "mode_opds": "OPDS-каталог",
+    "lbl_opds_address": "АДРЕС OPDS-КАТАЛОГА",
+    "opds_client_hint": "Добавьте этот адрес как OPDS-каталог в KOReader, PocketBook, KyBook или Moon+ Reader (поддерживается поиск и скачивание FB2 / конвертация на лету).",
+    "opds_badge_inpx": "OPDS: {name}  •  Книг: {count}",
+    "opds_badge_queue_only": "OPDS: очередь ({count})  •  INPX не подключён",
+    "opds_search_desc": "Поиск по локальной библиотеке FBC GUI",
+    "opds_search_title": "Поиск: {query}",
+    "opds_section_queue": "Очередь конвертера",
+    "opds_section_authors": "По авторам",
+    "opds_section_authors_desc": "Всего книг в библиотеке: {count}",
+    "opds_section_series": "По сериям",
+    "opds_section_series_desc": "Алфавитный каталог книжных серий",
+    "opds_section_genres": "По жанрам",
+    "opds_section_genres_desc": "Разделы библиотеки по жанрам",
+    "opds_section_shelves": "Мои полки и статусы",
+    "opds_section_shelves_desc": "Трекер чтения и пользовательские полки"
   }
 }

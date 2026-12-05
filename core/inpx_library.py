@@ -971,12 +971,13 @@ class InpxLibraryIndex:
             ).fetchall()
             return [r["lang"] for r in rows]
 
-    def list_authors(self, prefix="", filter_text="", lang="all", hide_deleted=True, limit=1500):
-        """Возвращает список уникальных авторов с количеством книг для левой панели."""
+    def list_authors(self, prefix="", filter_text="", lang="all", hide_deleted=True, limit=1500, offset=0):
+        """Возвращает список уникальных авторов с количеством книг для левой панели и OPDS."""
         if not os.path.isfile(self.db_path):
             return []
         lang_f = str(lang or "all").strip().lower()
         lim = int(limit or 1500)
+        off = max(0, int(offset or 0))
 
         # Быстрый путь без фильтра по языку — прямое чтение по B-tree индексу таблицы authors (< 2 мс)
         if not lang_f or lang_f == "all":
@@ -991,10 +992,10 @@ class InpxLibraryIndex:
             sql = (
                 f"SELECT id, name, {cnt_col} AS cnt FROM authors "
                 f"WHERE {' AND '.join(where)} "
-                f"ORDER BY name_low LIMIT ?"
+                f"ORDER BY name_low LIMIT ? OFFSET ?"
             )
             with self._open_readonly() as conn:
-                rows = conn.execute(sql, params + [lim]).fetchall()
+                rows = conn.execute(sql, params + [lim, off]).fetchall()
                 return [{"id": r["id"], "name": r["name"], "count": int(r["cnt"])} for r in rows]
 
         # Путь с фильтром по языку — опирается на индексы authors(name_low), book_authors(author_id, book_id) и books(id)
@@ -1014,18 +1015,19 @@ class InpxLibraryIndex:
             f"CROSS JOIN books b ON b.id = ba.book_id AND b.lang = ? {del_cond} "
             f"{where_a_sql} "
             f"GROUP BY a.id, a.name "
-            f"ORDER BY a.name_low LIMIT ?"
+            f"ORDER BY a.name_low LIMIT ? OFFSET ?"
         )
         with self._open_readonly() as conn:
-            rows = conn.execute(sql, [lang_f] + params + [lim]).fetchall()
+            rows = conn.execute(sql, [lang_f] + params + [lim, off]).fetchall()
             return [{"id": r["id"], "name": r["name"], "count": int(r["cnt"])} for r in rows]
 
-    def list_series(self, prefix="", filter_text="", lang="all", hide_deleted=True, limit=1500):
-        """Возвращает список уникальных серий с количеством книг для левой панели."""
+    def list_series(self, prefix="", filter_text="", lang="all", hide_deleted=True, limit=1500, offset=0):
+        """Возвращает список уникальных серий с количеством книг для левой панели и OPDS."""
         if not os.path.isfile(self.db_path):
             return []
         lang_f = str(lang or "all").strip().lower()
         lim = int(limit or 1500)
+        off = max(0, int(offset or 0))
 
         if not lang_f or lang_f == "all":
             cnt_col = "count_active" if hide_deleted else "count_all"
@@ -1039,10 +1041,10 @@ class InpxLibraryIndex:
             sql = (
                 f"SELECT name, {cnt_col} AS cnt FROM series_summary "
                 f"WHERE {' AND '.join(where)} "
-                f"ORDER BY series_low LIMIT ?"
+                f"ORDER BY series_low LIMIT ? OFFSET ?"
             )
             with self._open_readonly() as conn:
-                rows = conn.execute(sql, params + [lim]).fetchall()
+                rows = conn.execute(sql, params + [lim, off]).fetchall()
                 return [{"name": r["name"], "count": int(r["cnt"])} for r in rows]
 
         where = ["b.series_low != ''", "b.lang = ?"]
@@ -1059,10 +1061,10 @@ class InpxLibraryIndex:
             f"FROM books b "
             f"WHERE {' AND '.join(where)} "
             f"GROUP BY b.series_low "
-            f"ORDER BY b.series_low LIMIT ?"
+            f"ORDER BY b.series_low LIMIT ? OFFSET ?"
         )
         with self._open_readonly() as conn:
-            rows = conn.execute(sql, params + [lim]).fetchall()
+            rows = conn.execute(sql, params + [lim, off]).fetchall()
             return [{"name": r["name"], "count": int(r["cnt"])} for r in rows]
 
     def list_genres(self, lang="all", hide_deleted=True):
@@ -1095,10 +1097,11 @@ class InpxLibraryIndex:
             rows = conn.execute(sql, params).fetchall()
             return [{"code": r["code"], "count": int(r["cnt"])} for r in rows]
 
-    def get_books_by_author(self, author_id, lang="all", hide_deleted=True, limit=500):
+    def get_books_by_author(self, author_id, lang="all", hide_deleted=True, limit=500, offset=0):
         """Возвращает все книги выбранного автора (включая соавторство)."""
         if not author_id or not os.path.isfile(self.db_path):
             return []
+        off = max(0, int(offset or 0))
         where = ["ba.author_id = ?"]
         params = [int(author_id)]
         if hide_deleted:
@@ -1112,17 +1115,18 @@ class InpxLibraryIndex:
             f"JOIN books b ON b.id = ba.book_id "
             f"WHERE {' AND '.join(where)} "
             f"ORDER BY b.series_low, b.serno_num, b.title_low "
-            f"LIMIT ?"
+            f"LIMIT ? OFFSET ?"
         )
         with self._open_readonly() as conn:
-            rows = conn.execute(sql, params + [int(limit or 500)]).fetchall()
+            rows = conn.execute(sql, params + [int(limit or 500), off]).fetchall()
             return [dict(r) for r in rows]
 
-    def get_books_by_series(self, series_name, lang="all", hide_deleted=True, limit=500):
+    def get_books_by_series(self, series_name, lang="all", hide_deleted=True, limit=500, offset=0):
         """Возвращает все книги выбранной серии."""
         ser_low = str(series_name or "").strip().lower()
         if not ser_low or not os.path.isfile(self.db_path):
             return []
+        off = max(0, int(offset or 0))
         where = ["b.series_low = ?"]
         params = [ser_low]
         if hide_deleted:
@@ -1135,18 +1139,19 @@ class InpxLibraryIndex:
             f"SELECT b.* FROM books b "
             f"WHERE {' AND '.join(where)} "
             f"ORDER BY b.author_low, b.serno_num, b.title_low "
-            f"LIMIT ?"
+            f"LIMIT ? OFFSET ?"
         )
         with self._open_readonly() as conn:
-            rows = conn.execute(sql, params + [int(limit or 500)]).fetchall()
+            rows = conn.execute(sql, params + [int(limit or 500), off]).fetchall()
             return [dict(r) for r in rows]
 
-    def get_books_by_genre(self, genre_code, lang="all", hide_deleted=True, limit=500):
+    def get_books_by_genre(self, genre_code, lang="all", hide_deleted=True, limit=500, offset=0):
         """Возвращает книги выбранного жанра."""
         g = str(genre_code or "").strip().lower()
         if not g or not os.path.isfile(self.db_path):
             return {"items": [], "total": 0, "truncated": False}
         lim = max(1, min(MAX_INPX_SEARCH_LIMIT, int(limit or 500)))
+        off = max(0, int(offset or 0))
         where = ["bg.genre = ?"]
         params = [g]
         if hide_deleted:
@@ -1164,10 +1169,10 @@ class InpxLibraryIndex:
             rows = conn.execute(
                 f"SELECT b.* FROM book_genres bg JOIN books b ON b.id = bg.book_id "
                 f"WHERE {where_sql} "
-                f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low LIMIT ?",
-                params + [lim],
+                f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low LIMIT ? OFFSET ?",
+                params + [lim, off],
             ).fetchall()
-            return {"items": [dict(r) for r in rows], "total": int(total), "truncated": int(total) > len(rows)}
+            return {"items": [dict(r) for r in rows], "total": int(total), "truncated": int(total) > (off + len(rows))}
 
     def search_advanced(self, title="", author="", series="", genre="", lang="all", hide_deleted=True, limit=500):
         """Многополевой поиск для вкладки «Поиск». При пустых полях возвращает пустой результат."""
@@ -1241,11 +1246,12 @@ class InpxLibraryIndex:
             ).fetchall()
             return {"items": [dict(r) for r in rows], "total": int(total), "truncated": int(total) > len(rows)}
 
-    def search(self, query="", field="all", lang="all", hide_deleted=True, limit=300):
-        """Универсальный поиск книг в SQLite FTS5 индексе (с фолбэком на LIKE)."""
+    def search(self, query="", field="all", lang="all", hide_deleted=True, limit=300, offset=0):
+        """Универсальный поиск книг в SQLite FTS5 индексе (с фолбэком на LIKE и поддержкой offset)."""
         if not os.path.isfile(self.db_path):
             return {"items": [], "total": 0, "truncated": False}
         lim = max(1, min(MAX_INPX_SEARCH_LIMIT, int(limit or 300)))
+        off = max(0, int(offset or 0))
         q = str(query or "").strip()
         lang_f = str(lang or "all").strip().lower()
         meta = self.get_meta()
@@ -1276,13 +1282,13 @@ class InpxLibraryIndex:
                         f"JOIN books b ON b.id = f.rowid "
                         f"WHERE books_fts MATCH ?{where_sql} "
                         f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
-                        f"LIMIT ?"
+                        f"LIMIT ? OFFSET ?"
                     )
-                    rows = conn.execute(rows_sql, [fts_expr] + params + [lim]).fetchall()
+                    rows = conn.execute(rows_sql, [fts_expr] + params + [lim, off]).fetchall()
                     return {
                         "items": [dict(r) for r in rows],
                         "total": int(total),
-                        "truncated": int(total) > len(rows),
+                        "truncated": int(total) > (off + len(rows)),
                     }
 
             if q:
@@ -1311,13 +1317,13 @@ class InpxLibraryIndex:
             rows = conn.execute(
                 f"SELECT b.* FROM books b{where_sql} "
                 f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
-                f"LIMIT ?",
-                params + [lim],
+                f"LIMIT ? OFFSET ?",
+                params + [lim, off],
             ).fetchall()
             return {
                 "items": [dict(r) for r in rows],
                 "total": int(total),
-                "truncated": int(total) > len(rows),
+                "truncated": int(total) > (off + len(rows)),
             }
 
     def get_series_books(self, series_name, author_hint="", hide_deleted=True, limit=500):
@@ -1367,3 +1373,35 @@ class InpxLibraryIndex:
         except sqlite3.Error as e:
             logger.debug("Не удалось получить книги по libid: %s", e)
         return result
+
+    def get_book_by_id(self, book_id):
+        """Возвращает запись книги по первичному ключу books.id (для OPDS-скачивания и обложек)."""
+        if not book_id or not os.path.isfile(self.db_path):
+            return None
+        try:
+            bid = int(book_id)
+        except (TypeError, ValueError):
+            return None
+        try:
+            with self._open_readonly() as conn:
+                row = conn.execute("SELECT * FROM books WHERE id = ?", (bid,)).fetchone()
+                return dict(row) if row is not None else None
+        except sqlite3.Error as e:
+            logger.debug("Не удалось получить книгу по id=%s: %s", book_id, e)
+            return None
+
+    def get_author_by_id(self, author_id):
+        """Возвращает запись автора по первичному ключу authors.id (для заголовков OPDS)."""
+        if not author_id or not os.path.isfile(self.db_path):
+            return None
+        try:
+            aid = int(author_id)
+        except (TypeError, ValueError):
+            return None
+        try:
+            with self._open_readonly() as conn:
+                row = conn.execute("SELECT id, name, count_active, count_all FROM authors WHERE id = ?", (aid,)).fetchone()
+                return dict(row) if row is not None else None
+        except sqlite3.Error as e:
+            logger.debug("Не удалось получить автора по id=%s: %s", author_id, e)
+            return None

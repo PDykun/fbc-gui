@@ -354,6 +354,14 @@ def build_library_page(win, parent):
     win.btn_lib_send_to_reader.clicked.connect(win.send_selected_library_books_to_reader)
     top_ctrl.addWidget(win.btn_lib_send_to_reader)
 
+    win.btn_lib_lan_opds = QPushButton(tr("library.btn_lan_opds"))
+    win.btn_lib_lan_opds.setObjectName("SecondaryButton")
+    win.btn_lib_lan_opds.setProperty("variant", "secondary")
+    win.btn_lib_lan_opds.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_lan_opds.setToolTip(tr("library.btn_lan_opds_tip"))
+    win.btn_lib_lan_opds.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="opds"))
+    top_ctrl.addWidget(win.btn_lib_lan_opds)
+
     right_lay.addLayout(top_ctrl)
 
     # Компактная строка фильтров трекера чтения (статус + пользовательская полка)

@@ -141,7 +141,7 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 - **Zero-idle hot-plug detection:** connecting a physical e-reader (Kindle Scribe / Paperwhite 12 / Colorsoft over MTP, or mounted USB Kobo / PocketBook / ONYX BOOX) automatically reveals the **Reader** tab between Library and Converter using native OS events (macOS IOKit + `/Volumes`, Windows `WM_DEVICECHANGE`) — zero background polling and automatic hiding on disconnect.
 - **Built-in native MTP engine (`core/mtp/` & `core/device_sync.py`):** zero external sync binaries required (`sync2kindle` / `s2k` completely removed). Uses native **Windows Portable Devices (WPD) COM** on Windows (`x64` & `ARM64`) and system **`libmtp`** on macOS to browse, upload, create nested folders (`documents/books`), skip unchanged books, transfer `.apnx` sidecars, save copies back to disk, and delete books with companion `.sdr`/`.apnx` cleanup.
 - **Native Kobo DB driver (`core/kobo_db.py`):** automatically backs up `KoboReader.sqlite`, writes series metadata on the **first plug-in** (eliminating Kobo's double-plug cable reconnect), and populates Kobo shelves/collections by series and/or genre.
-- **Native reMarkable, Wireless/NAS transports & Built-in Wi-Fi / QR Server (`core/remarkable_driver.py`, `core/network_delivery.py`, `core/lan_server.py`, `core/qr_code.py`):** deliver converted books via **reMarkable** (USB Web `10.11.99.1`, SSH/SFTP `xochitl` bundle, or HTTPS Cloud API), **WebDAV** (Nextcloud / Synology NAS / PocketBook / Boox), **SFTP** (system OpenSSH), **KOReader Wireless Push** (Calibre Wireless Device TCP/UDP protocol + HTTP push), or a one-click **Wi-Fi / QR** local HTTP server with an e-ink-friendly web shelf (ready files, source files, and cached on-the-fly conversion) — zero new pip dependencies and OS Keychain/`keyring` secret storage.
+- **Native reMarkable, Wireless/NAS transports & Built-in Wi-Fi / QR + Mini-OPDS 1.2 Server (`core/remarkable_driver.py`, `core/network_delivery.py`, `core/lan_server.py`, `core/opds_feed.py`, `core/qr_code.py`):** deliver converted books via **reMarkable** (USB Web `10.11.99.1`, SSH/SFTP `xochitl` bundle, or HTTPS Cloud API), **WebDAV** (Nextcloud / Synology NAS / PocketBook / Boox), **SFTP** (system OpenSSH), **KOReader Wireless Push** (Calibre Wireless Device TCP/UDP protocol + HTTP push), or a one-click **Wi-Fi / QR + OPDS** local server with an e-ink-friendly web shelf and a full **OPDS 1.2 + OpenSearch 1.1** feed directly over your local INPX cache & reading tracker shelves (KOReader, PocketBook, KyBook, Moon+ Reader) — zero new pip dependencies and OS Keychain/`keyring` secret storage.
 - **`✓ On reader` highlighting:** books already present on the connected device are highlighted in emerald directly inside both the Converter queue and the INPX Library tree (with Unicode NFC/NFD normalization and transliteration-aware matching).
 
 ### ⚡ Next-Gen Conversion Engine & Output Formats
@@ -270,7 +270,8 @@ fbc-gui/
 │   ├── kobo_db.py          # Native KoboReader.sqlite driver (first-plug series metadata & auto-shelves)
 │   ├── remarkable_driver.py# Native reMarkable delivery (USB Web 10.11.99.1, SSH/SFTP xochitl, HTTPS Cloud API)
 │   ├── network_delivery.py # Zero-dep WebDAV, OpenSSH SFTP, and KOReader Wireless Push (TCP/UDP + HTTP) drivers
-│   ├── lan_server.py       # Built-in one-shot Wi-Fi / LAN HTTP server (e-ink web shelf, Range/HEAD, on-the-fly LRU cache)
+│   ├── lan_server.py       # Built-in one-shot Wi-Fi / LAN HTTP + OPDS 1.2 server (e-ink web shelf, Range/HEAD, LRU cache)
+│   ├── opds_feed.py        # Zero-dependency OPDS 1.2 (Atom 1.0 XML) & OpenSearch 1.1 generator over INPX & user_state
 │   ├── qr_code.py          # Zero-dependency ISO/IEC 18004 QR code generator (Byte mode, ECC-M, versions 1-10)
 │   ├── reader_monitor.py   # Hot-plug USB/MTP e-reader monitor (macOS IOKit / Windows WM_DEVICECHANGE)
 │   ├── cover_studio.py     # Offline typographic cover generator (5 templates, series palettes, E Ink profiles)
@@ -305,7 +306,7 @@ fbc-gui/
 ├── presets_defaults/       # 8 built-in device presets
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 451 unit tests across importers, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR server, Watch Folder, INPX, user_state, controllers, UI, and workers
+└── tests/                  # 454 unit tests across importers, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, controllers, UI, and workers
 ```
 
 </details>
