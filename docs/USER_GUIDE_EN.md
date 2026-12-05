@@ -100,7 +100,7 @@ Right-click any book and select **FB2 Inspector...** for a full audit:
 ## 4. Styles Tab: Visual CSS & Font Manager
 
 Every setting auto-saves to `ebook_styles.css` and updates the live preview immediately:
-- **1. Book Fonts:** choose fonts for body text, drop caps, book title, and author name, plus the optional PDF page frame. Selecting **None** omits `@font-face` rules so your e-reader's built-in fonts are used.
+- **1. Book Fonts:** choose fonts for body text, drop caps, book title, and author name, plus the optional PDF page frame. Selecting **None** omits `@font-face` rules so your e-reader's built-in fonts are used. Each dropdown entry (both here and in **Cover Studio**) is rendered in its **own typeface** (including exact weight and italic style), with an “Аа” / “Aa” glyph preview on the right and a family/style tooltip on hover.
   - On the right, the **Font Drop Zone** accepts `.ttf`, `.otf`, `.woff`, and `.woff2` files via Drag & Drop (or click the zone / **Add Fonts...**). FBC GUI validates each font header, copies it to `fonts/`, and refreshes all pickers and preview instantly.
 - **2. Title Page & Headings:** size, color, alignment, and font style for book title, author, and `H2–H5`.
 - **3. Body Text & Drop Cap:** paragraph alignment, first-line indent, scene subtitles, drop cap color and size.
@@ -116,21 +116,32 @@ Preview renders either your **currently selected book** (full-bleed cover with s
 
 ## 6. Settings Tab: Device Profiles, Presets & Template Builders
 
-- **User Presets (Settings + CSS):** save complete conversion + CSS bundles as `.fbcpreset.json`, switch in one click, restore built-in defaults, or share via **Export / Import** (SMTP credentials and local paths are automatically stripped).
+The Settings tab is organized into a **7-category sidebar** with an **instant cross-category search bar** matching titles, descriptions, and section headers:
+- **General:** interface appearance (theme and language), user presets, and output file saving.
+- **Profile & Format:** device profile, target format, screen/DPI dimensions, filename template builder, filename transliteration, format-specific options (`AZW3`, `KFX`, `MD`), conversion threads, and legacy ZIP compatibility.
+- **Text & Structure:** three focused cards — *Typography & Footnotes*, *Table of Contents & Annotation*, and *Book Title & Page Map*.
+- **Images & Covers:** raster format, SVG rasterization, transparency removal, image optimization & JPEG quality, illustration scale factor, baseline JPEG, and cover generation/omission.
+- **Delivery:** direct device delivery (`MTP / USB / Folder`) and email delivery (`SMTP`).
+- **Auto-Convert & Lookup:** watch folders, system tray / Menu Bar icon, and online metadata & cover lookup.
+- **Library:** Library tab toggle, Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.
+
+Irrelevant controls are **hidden automatically** (`AZW3`/`KFX`/`MD` options appear only when that format is selected, Google Books API key and OPDS fields appear only when those providers are checked, the custom output folder appears only in Custom folder mode, and tray / Library sub-options appear only when enabled).
+
+- **User Presets (Settings + CSS):** save complete conversion + CSS bundles as `.fbcpreset.json`, switch with **Apply**, or update with **Save...**. Secondary actions (**Delete**, **Restore Default**, **Export...**, **Import...**) are grouped in a compact **`⋯`** menu button (SMTP credentials and local paths are automatically stripped).
 - **Device Profiles:** 8 built-in e-reader profiles (**Kindle Paperwhite 2024**, **Kindle Scribe 2022/2024/2025/Colorsoft**, **Kobo Libra Colour**, **PocketBook InkPad 4**, **ONYX BOOX Go 10.3**, **reMarkable Paper Pro**) + **PDF A5**.
 - **Visual Template Builders:** drag and drop metadata pills (`Last Name`, `First Name`, `Series`, `Series Abbr`, `Series #`, `Title`, `Format`) and separators for both:
-  - **Output filename template** (`output_name_template`);
-  - **E-reader library title template** (`metainformation.title_template`).
-- **Typography & Navigation (`fb2cng`):** footnotes mode (linked / popup / renumbered), soft hyphenation, drop caps, direct speech/dash/dialogue typography, separate annotation page & annotation-in-TOC (`annotation.in_toc`), visible TOC placement (`None / Before / After`), TOC hierarchy (`Normal / Old Kindle / Flat`), untitled chapters in TOC, **EPUB Page Map (`page_map`)** with Adobe DE compatibility, `fix_zip` for legacy readers, and illustration `scale_factor` (`0.5–2.0`).
-- **Conversion Threads:** `Auto` or `1–8` parallel `fb2cng` workers.
+  - **Output filename template** (`output_name_template` — under *Profile & Format*);
+  - **E-reader library title template** (`metainformation.title_template` — under *Text & Structure*).
+- **Typography & Navigation (`fb2cng`):** footnotes mode (linked / popup / renumbered), soft hyphenation, drop caps, direct speech/dash/dialogue typography, separate annotation page & annotation-in-TOC, visible TOC placement (`None / Before / After`), TOC hierarchy (`Normal / Old Kindle / Flat`), untitled chapters in TOC, **EPUB Page Map** with Adobe DE compatibility, legacy ZIP compatibility, and illustration scale factor (`0.5–2.0`).
+- **Conversion Threads:** `Auto`, `1`, `2`, or `4` parallel `fb2cng` workers.
 - **Online Metadata & Cover Lookup:** choose active catalogs (**FantLab**, **LitRes**, **Open Library**, **Google Books**, **OPDS**), optionally enter your Google Books API key, and configure a custom OPDS catalog (URL plus optional Basic Auth credentials — secrets are stored securely in system Keychain / `keyring`).
 
 ### Connecting a Custom OPDS Catalog (Flibusta Example)
 The universal OPDS provider works with any standard **OPDS (Atom XML + OpenSearch)** catalog — both self-hosted servers (**Calibre-Web**, **Kavita**, or a local `archiveopds` instance on a NAS over `http://` or `https://`) and public OPDS libraries.
 
 Example setup for **Flibusta**:
-1. Open **Settings → Online Metadata & Cover Lookup**.
-2. Enable **OPDS** under **Search providers**.
+1. Open **Settings → Auto-Convert & Lookup → Online Metadata & Cover Lookup**.
+2. Enable **OPDS** under **Search providers** (the OPDS configuration fields will appear).
 3. In **Custom OPDS catalog URL**, enter the root OPDS catalog address:
    - `https://flibusta.is/opds` (FBC GUI automatically discovers the OpenSearch template),
    - or enter a direct search URL template: `https://flibusta.site/opds/search?searchTerm={searchTerms}&searchType=books`.
@@ -142,7 +153,7 @@ Example setup for **Flibusta**:
 ## 7. Device Delivery (USB / MTP) & Email Delivery (SMTP)
 
 ### Email Delivery (SMTP)
-In **Settings → Email Delivery**:
+In **Settings → Delivery → Email Delivery**:
 1. Enable **Auto-send converted files**.
 2. Enter your SMTP host, port (`465` for SSL or `587` for STARTTLS), encryption, username, app password, and recipient address (e.g. your `@kindle.com` address).
 3. Click **Send Test Email** to verify connectivity.
@@ -150,13 +161,13 @@ In **Settings → Email Delivery**:
 Passwords are stored in your OS secret vault (**macOS Keychain** or **Windows Credential Manager**). Large batches are automatically split into **20 MB** email chunks.
 
 ### Direct Device Delivery (MTP / USB / Reader Folder)
-In **Settings → Device Delivery** (or via the **Send to Reader** button on the Converter and Library toolbars):
+In **Settings → Delivery → Device Delivery** (or via the **Send to Reader** button on the Converter and Library toolbars):
 - **MTP (Kindle)** uses FBC GUI's built-in MTP engine (**Windows Portable Devices (WPD)** on Windows and system **`libmtp`** on macOS — no external delivery binaries required) for modern Kindles (Scribe, Paperwhite 12, Colorsoft), and **USB (Kindle)** for legacy USB mass-storage Kindles.
 - **Reader Folder** copies converted e-books (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) and companion `.apnx` files directly to a mounted Kobo / PocketBook / ONYX BOOX folder while skipping already up-to-date files. Click **Detect Reader** to automatically discover connected USB e-readers and local Kobo cloud sync folders.
 - Use **Dry Run** to preview changes safely without writing to the device.
 
 ### Watch Folder Mode & System Tray / macOS Menu Bar
-In **Settings → Auto-Conversion (Watch Folders) & Tray**:
+In **Settings → Auto-Convert & Lookup → Auto-Conversion (Watch Folders) & Tray**:
 - Add **multiple watched folders simultaneously** (e.g., `ToKindle` and `ToKobo`), linking each on the **General** tab to its own conversion preset, delivery method (**Folder**, **Email**, or **Reader**), and source post-action (**Move to Processed folder**, **Keep in place**, or **Move to Trash**).
 - On the **Book Preparation** tab, each rule can independently enable:
   - **Auto-Repair** — repairs malformed FB2 XML, removes corrupted `<binary>` entries, and optimizes oversized images before conversion.
@@ -212,7 +223,7 @@ Watch Folder rules are stored in the `watch_folders` array inside `settings.json
 | `auto_repair` | `bool` | Enable automatic FB2 XML repair and image optimization before conversion. |
 | `auto_enrich_mode` | `"off"` \| `"cover_only"` \| `"empty_only"` | Online metadata & cover auto-lookup mode. |
 | `enrich_min_confidence` | `float` (`0.50`–`0.99`) | Minimum match confidence (`0.92` strict, `0.88` balanced, `0.80` relaxed). |
-| `enrich_providers` | `string[]` | Active lookup providers: `fantlab`, `litres`, `openlibrary`, `google_books`, `opds`. |
+| `enrich_providers` | `string[]` | Active lookup providers: `fantlab`, `litres`, `openlibrary`, `googlebooks`, `opds`. |
 | `enrich_timeout_sec` | `float` (`3.0`–`30.0`) | Per-request network timeout in seconds. |
 | `fallback_cover_enabled` | `bool` | Generate a Cover Studio cover when the book still has no cover. |
 | `fallback_cover_template` | `string` | Cover Studio template: `classic_serif`, `eink_minimal`, `series_edition`, `modern_band`, `chronicle`. |
@@ -246,7 +257,7 @@ Cover Studio preferences are stored under `cover_studio_spec` in `settings.json`
 ## 8. Library Tab (INPX), Reading Tracker & Custom Shelves
 
 ### Connecting a Local INPX Library
-1. Open **Settings → Local Library** and turn on **Library tab**.
+1. Open **Settings → Library → Local Library** and turn on **Library tab**.
 2. Switch to the **Library** tab, click **Choose INPX...**, and pick your `.inpx` index archive (Flibusta / Lib.rus.ec or a custom `.inpx` with `structure.info`).
 3. FBC GUI indexes the catalog into a local SQLite FTS5 cache (`library_cache.sqlite`) for instant browsing across 700,000+ books without unpacking ZIP archives.
 4. Navigate via the left panel (**Authors / Series / Genres / Search**), the two-row alphabet bar, the language selector, and **Hide deleted**. Checked or selected books can be queued in Converter or sent directly via **Send to Reader**.
@@ -261,7 +272,7 @@ All personal reading data is stored in an independent SQLite database **`user_st
   - on series: **Mark entire series as Read** (asks for confirmation when a series has more than 20 books), **Add unread series volumes to Converter** (queues only books whose status is neither *Read* nor *Dropped*), and **Clear series statuses**.
 
 ### Syncing `user_state.db`, Backups & Shelf Management
-In **Settings → Local Library**:
+In **Settings → Library → Local Library**:
 - **Reading tracker database (`user_state.db`):** choose a custom file path inside iCloud Drive, Nextcloud, or Synology Drive to sync your reading tracker across macOS and Windows (your existing DB is safely copied when moving to a new path; click **Default** to restore the standard location).
 - **Backup & export:**
   - **Export Backup (JSON) / Import Backup (JSON)** — full backup of statuses, ratings, notes, and shelves with **Merge** (resolves conflicts by `updated_at`) and **Overwrite** modes;
@@ -288,6 +299,6 @@ In **Settings → Local Library**:
 
 ## 10. Troubleshooting & Diagnostics
 
-- **Conversion failure or layout issue:** open **FB2 Inspector...** to check XML/images, then run **Convert with Debug Report (`--debug`)** to generate `*_fbc-report.zip`.
-- **Application log:** open **About → Open Log** (`fbc_gui.log`).
-- **Report a bug:** open an issue in the `PDykun/fbc-gui` repository on GitHub with your FBC GUI version and relevant lines from `fbc_gui.log`.
+- **Conversion failure or layout issue:** open **FB2 Inspector...** to check XML/images, then run **Convert with Debug Report** to generate `*_fbc-report.zip`.
+- **Application log & build number:** the **About** tab displays both version and build number (`2.17 (build N)`), and **Open Log** opens `fbc_gui.log` (with a **Debug** toggle next to it for verbose diagnostics).
+- **Report a bug:** open an issue in the `PDykun/fbc-gui` repository on GitHub with your FBC GUI version/build and relevant lines from `fbc_gui.log`.

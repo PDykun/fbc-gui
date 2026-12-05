@@ -1,4 +1,4 @@
-# FBC GUI v2.17 (build 224)
+# FBC GUI v2.17 (build 225)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -9,6 +9,7 @@
 - **Номер сборки на вкладке «О программе»** (`ui/pages/about_page.py`, `fbc_gui.py`, `locales/ru.json`, `locales/en.json`): в строке «Версия сборки» теперь отображается не только версия приложения, но и номер билда (`2.17 (сборка 208)` / `2.17 (build 208)`).
 
 *_Исправления ошибок и техническое обслуживание_*
+- *Актуализированы пользовательские руководства (`docs/USER_GUIDE_RU.md`, `docs/USER_GUIDE_EN.md`): описаны новая 7-категорийная структура вкладки «Настройки» с живым поиском, контекстным скрытием и меню пресетов `⋯`, живое превью шрифтов, отображение номера сборки и Debug-лога на вкладке «О программе», а также обновлены пути разделов и идентификатор провайдера `googlebooks`.*
 - *Усиление безопасности CI (`.github/workflows/homebrew-tap.yml`, `.github/workflows/winget.yml`): устранена инъекция скрипта через передачу тега в `env:` и строгую валидацию формата (`^v[0-9]+\.[0-9]+`), добавлено `persist-credentials: false` для `PDykun/homebrew-tap` с эфемерной авторизацией `git push`, версия Homebrew Cask формируется с номером билда из `version.json` по аналогии с WinGet, а `vedantmgoyal9/winget-releaser` зафиксирован на полный 40-символьный commit SHA.*
 - *Исправление порядка освобождения COM-объектов в Windows WPD (`core/mtp/windows_wpd.py`): при исключении в `_WpdBackend.open()` указатель `client_info` освобождается и обнуляется строго до вызова `self.close()` / `CoUninitialize()`, а также усилена очистка COM-указателей в `_build_client_info()` и `list_devices()`.*
 - *Усиление потоковой безопасности распаковки ZIP и декодера HUFF/CDIC (`core/zip_security.py`, `core/epub_importer.py`, `core/doc_importer.py`, `core/mobi_importer.py`, `core/fb2/xml_io.py`, `core/fb2/converter.py`, `core/fb2/metadata.py`, `core/fb2/diagnostics.py`, `core/inpx_library.py`): введён общий потоковый ридер ZIP-записей чанками с контролем фактического размера записи, кумулятивного бюджета архива и порога коэффициента сжатия (защита от поддельного `file_size` и многофайловых zip-бомб); в `_HuffCdicDecoder` ограничены `code_len` (`1..16`) и общий размер словаря до вычисления `1 << code_len`.*
@@ -60,6 +61,7 @@
 - **Build number on the About page** (`ui/pages/about_page.py`, `fbc_gui.py`, `locales/ru.json`, `locales/en.json`): the Version row now displays both the application version and build number (`2.17 (build 208)`).
 
 *_Bug Fixes & Maintenance_*
+- *Updated user guides (`docs/USER_GUIDE_RU.md`, `docs/USER_GUIDE_EN.md`): documented the redesigned 7-category Settings tab with live search, contextual visibility, and the `⋯` preset menu, live font preview in dropdowns, build number & Debug log toggle on the About page, updated section paths, and corrected the `googlebooks` provider ID.*
 - *Hardened CI workflows (`.github/workflows/homebrew-tap.yml`, `.github/workflows/winget.yml`): eliminated script injection by passing the release tag via `env:` with strict regex validation (`^v[0-9]+\.[0-9]+`), added `persist-credentials: false` on the `PDykun/homebrew-tap` checkout with ephemeral `git push` auth, derived build-versioned Homebrew Cask versions from `version.json` matching WinGet, and pinned `vedantmgoyal9/winget-releaser` to a full 40-character commit SHA.*
 - *Fixed Windows WPD COM teardown order (`core/mtp/windows_wpd.py`): `_WpdBackend.open()` now releases and clears `client_info` strictly before calling `self.close()` / `CoUninitialize()` on error, with matching COM cleanup hardening in `_build_client_info()` and `list_devices()`.*
 - *Hardened ZIP decompression and HUFF/CDIC bounds (`core/zip_security.py`, `core/epub_importer.py`, `core/doc_importer.py`, `core/mobi_importer.py`, `core/fb2/xml_io.py`, `core/fb2/converter.py`, `core/fb2/metadata.py`, `core/fb2/diagnostics.py`, `core/inpx_library.py`): introduced a shared chunked streaming ZIP reader enforcing actual per-entry bytes, cumulative archive budgets, and compression-ratio limits against spoofed `file_size` headers and multi-entry zip bombs; bounded CDIC `code_len` (`1..16`) and total dictionary size before computing `1 << code_len`.*
