@@ -421,6 +421,7 @@ from ui.widgets import (  # noqa: E402, F401
     ColorPickerWidget,
     FilenameTemplateBuilder,
     FlowLayout,
+    FontPreviewDelegate,
     FormatComboBox,
     PillSelector,
     RoundedRowDelegate,
@@ -437,5 +438,7 @@ from ui.widgets import (  # noqa: E402, F401
     _start_chip_drag,
     _TokenDropArea,
     add_setting_row,
+    build_preview_qfont,
     create_section_card,
+    load_font_preview_info,
 )

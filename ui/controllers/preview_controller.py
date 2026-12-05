@@ -2,7 +2,7 @@ import hashlib
 import os
 
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl
-from PyQt6.QtGui import QDesktopServices, QFontDatabase
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFileDialog
 
 from core.config import atomic_write_text
@@ -31,6 +31,7 @@ from core.i18n import (
 from core.logger import get_logger
 from core.workers import BackgroundTaskWorker
 from ui.dialogs import show_themed_message
+from ui.theme import load_font_preview_info
 
 logger = get_logger("app")
 
@@ -44,15 +45,21 @@ class PreviewController:
         for f in os.listdir(self.fonts_dir):
             if f.lower().endswith(('.ttf', '.otf', '.woff', '.woff2')):
                 full_path = os.path.join(self.fonts_dir, f)
-                font_id = QFontDatabase.addApplicationFont(full_path)
-                qt_families = QFontDatabase.applicationFontFamilies(font_id) if font_id != -1 else []
+                preview_info = load_font_preview_info(full_path) or {}
+                qt_family = preview_info.get('family') or None
                 names = parse_ttf_names(full_path)
-                best = (qt_families[0] if qt_families else None) or names.get(1) or names.get(4) or names.get(6) or os.path.splitext(f)[0]
+                best = qt_family or names.get(1) or names.get(4) or names.get(6) or os.path.splitext(f)[0]
                 self.font_map[f] = {
-                    'family': qt_families[0] if qt_families else names.get(1),
+                    'family': qt_family or names.get(1),
                     'full': names.get(4),
                     'ps': names.get(6),
-                    'best_name': best
+                    'best_name': best,
+                    'style_name': preview_info.get('style_name', ''),
+                    'weight': preview_info.get('weight', 400),
+                    'italic': preview_info.get('italic', False),
+                    'supports_latin': preview_info.get('supports_latin', True),
+                    'sample': preview_info.get('sample', ''),
+                    'path': preview_info.get('path', full_path),
                 }
 
     def resolve_font_family(self, font_filename):
@@ -60,6 +67,22 @@ class PreviewController:
             return "Georgia"
         info = self.font_map.get(font_filename)
         return (info.get('family') or info.get('best_name') or "Georgia") if info else "Georgia"
+
+    def resolve_font_preview_info(self, font_filename):
+        if not font_filename or font_filename in ("__none__", "Нет", "None"):
+            return None
+        info = self.font_map.get(font_filename)
+        if info is not None:
+            return info
+        fonts_dir = getattr(self, "fonts_dir", "")
+        if fonts_dir:
+            full_path = os.path.join(fonts_dir, font_filename)
+            if os.path.isfile(full_path):
+                loaded = load_font_preview_info(full_path)
+                if loaded is not None:
+                    self.font_map[font_filename] = loaded
+                return loaded
+        return None
 
     def get_available_fonts(self):
         fonts = []
@@ -78,6 +101,9 @@ class PreviewController:
                 cb = getattr(self, cb_name, None)
                 if cb is None:
                     continue
+                delegate = cb.itemDelegate()
+                if hasattr(delegate, "clear_cache"):
+                    delegate.clear_cache()
                 cur_val = self._get_combo_data(cb, "__none__")
                 self._populate_data_combo(cb, font_options, cur_val)
         finally:

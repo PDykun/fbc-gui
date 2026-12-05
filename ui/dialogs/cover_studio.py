@@ -31,6 +31,7 @@ from core.cover_studio import (
     render_cover_bytes,
     render_cover_preview_pair,
     render_template_thumbnail,
+    resolve_font_path,
     resolve_palette,
 )
 from core.logger import get_logger
@@ -39,7 +40,15 @@ logger = get_logger("cover_studio_dialog")
 from core.i18n import LOCALE, tr
 from core.undo_commands import UpdateBooksCommand, snapshot_book_state
 from ui.dialogs.common import _format_bytes_human
-from ui.theme import ColorPickerWidget, FlowLayout, FormatComboBox, PillSelector, create_section_card
+from ui.theme import (
+    ColorPickerWidget,
+    FlowLayout,
+    FontPreviewDelegate,
+    FormatComboBox,
+    PillSelector,
+    create_section_card,
+    load_font_preview_info,
+)
 
 _PRIMARY_PALETTE_IDS = (
     "eink_paper",
@@ -389,6 +398,10 @@ class CoverStudioDialog(QDialog):
         lbl_font.setObjectName("RowTitle")
         self.combo_font = FormatComboBox()
         self.combo_font.setMinimumWidth(240)
+        self.combo_font.setItemDelegate(
+            FontPreviewDelegate(self._resolve_cover_font_preview_info, parent=self.combo_font)
+        )
+        self.combo_font.view().setMinimumWidth(280)
         fonts = discover_available_fonts(self._fonts_dir)
         self.combo_font.addItems(fonts)
         if self._spec.title_font in fonts:
@@ -471,6 +484,12 @@ class CoverStudioDialog(QDialog):
         self.btn_apply.clicked.connect(lambda: self._accept_with_mode("all"))
         footer.addWidget(self.btn_apply)
         return footer
+
+    def _resolve_cover_font_preview_info(self, font_label: str, _display_text: str = "") -> dict | None:
+        font_path = resolve_font_path(font_label, bold=False, fonts_dir=self._fonts_dir)
+        if font_path is None:
+            return None
+        return load_font_preview_info(str(font_path))
 
     def _select_template(self, template_id: str) -> None:
         for tid, btn in self._template_buttons.items():

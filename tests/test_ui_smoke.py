@@ -351,6 +351,166 @@ class TestUiDialogsSmoke(unittest.TestCase):
             win.deleteLater()
             self._app.processEvents()
 
+    def test_font_preview_info_and_qfont_styles(self):
+        from ui.widgets import build_preview_qfont, load_font_preview_info
+
+        fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
+        light_info = load_font_preview_info(os.path.join(fonts_dir, "GeorgiaPro-Light.ttf"))
+        bold_it_info = load_font_preview_info(os.path.join(fonts_dir, "GeorgiaPro-BoldItalic.ttf"))
+        astra_info = load_font_preview_info(os.path.join(fonts_dir, "PT-Astra-Serif_Regular.ttf"))
+        pomorsky_info = load_font_preview_info(os.path.join(fonts_dir, "PomorskyUnicode.otf"))
+
+        self.assertIsNotNone(light_info)
+        self.assertIsNotNone(bold_it_info)
+        self.assertIsNotNone(astra_info)
+        self.assertIsNotNone(pomorsky_info)
+
+        # Разные файлы одного семейства должны отличаться начертанием
+        self.assertEqual(light_info["family"], bold_it_info["family"])
+        self.assertNotEqual(light_info["style_name"], bold_it_info["style_name"])
+        self.assertFalse(light_info["italic"])
+        self.assertTrue(bold_it_info["italic"])
+        self.assertLess(light_info["weight"], bold_it_info["weight"])
+
+        q_light = build_preview_qfont(light_info, 13)
+        q_bold_it = build_preview_qfont(bold_it_info, 13)
+        self.assertIsNotNone(q_light)
+        self.assertIsNotNone(q_bold_it)
+        self.assertTrue(q_bold_it.italic())
+        self.assertFalse(q_light.italic())
+
+        # Кириллический образец для обычных и старославянских шрифтов
+        self.assertEqual(astra_info["sample"], "Аа")
+        self.assertTrue(bool(pomorsky_info["sample"]))
+
+        # Несуществующий и пустой пути безопасно возвращают None
+        self.assertIsNone(load_font_preview_info(""))
+        self.assertIsNone(load_font_preview_info(os.path.join(fonts_dir, "no_such_font.ttf")))
+        self.assertIsNone(build_preview_qfont(None))
+
+    def test_font_preview_delegate_paints_and_caches(self):
+        from PyQt6.QtCore import QRect
+        from PyQt6.QtGui import QPainter, QPixmap
+        from PyQt6.QtWidgets import QComboBox, QStyle, QStyleOptionViewItem
+
+        from ui.widgets import FontPreviewDelegate, load_font_preview_info
+
+        fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
+        astra_info = load_font_preview_info(os.path.join(fonts_dir, "PT-Astra-Serif_Regular.ttf"))
+        calls = []
+
+        def _resolver(key, _text):
+            calls.append(key)
+            if key == "cyrillic_only.ttf":
+                return {**astra_info, "supports_latin": False, "sample": "Аа"}
+            if key == "PT-Astra-Serif_Regular.ttf":
+                return astra_info
+            return None
+
+        cb = QComboBox()
+        delegate = FontPreviewDelegate(_resolver, parent=cb)
+        cb.setItemDelegate(delegate)
+        cb.addItem("Нет (Стандартный)", "__none__")
+        cb.addItem("PT-Astra-Serif_Regular.ttf", "PT-Astra-Serif_Regular.ttf")
+        cb.addItem("cyrillic_only.ttf", "cyrillic_only.ttf")
+        try:
+            model = cb.model()
+            none_idx = model.index(0, 0)
+            astra_idx = model.index(1, 0)
+            cyr_idx = model.index(2, 0)
+
+            self.assertEqual(delegate._resolve_entry(none_idx, 13), (None, None))
+            self.assertEqual(calls, [])
+
+            qfont1, _ = delegate._resolve_entry(astra_idx, 13)
+            qfont2, _ = delegate._resolve_entry(astra_idx, 13)
+            self.assertIsNotNone(qfont1)
+            self.assertIs(qfont1, qfont2)
+            self.assertEqual(calls.count("PT-Astra-Serif_Regular.ttf"), 1)
+
+            delegate.clear_cache()
+            delegate._resolve_entry(astra_idx, 13)
+            self.assertEqual(calls.count("PT-Astra-Serif_Regular.ttf"), 2)
+
+            opt = QStyleOptionViewItem()
+            opt.rect = QRect(0, 0, 280, 28)
+            self.assertGreaterEqual(delegate.sizeHint(opt, astra_idx).height(), 28)
+
+            pix = QPixmap(300, 90)
+            pix.fill()
+            painter = QPainter(pix)
+            try:
+                for row_i, idx in enumerate((none_idx, astra_idx, cyr_idx)):
+                    row_opt = QStyleOptionViewItem()
+                    row_opt.rect = QRect(0, row_i * 28, 280, 28)
+                    if row_i == 1:
+                        row_opt.state |= QStyle.StateFlag.State_Selected
+                    delegate.paint(painter, row_opt, idx)
+            finally:
+                painter.end()
+            self.assertFalse(pix.isNull())
+        finally:
+            cb.close()
+            cb.deleteLater()
+            self._app.processEvents()
+
+    def test_font_preview_delegates_wired_in_css_and_cover_studio(self):
+        from unittest.mock import patch
+
+        import fbc_gui
+        from ui.dialogs.cover_studio import CoverStudioDialog
+        from ui.widgets import FontPreviewDelegate
+
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ):
+            win = fbc_gui.MainWindow()
+        try:
+            for attr in ("font_para_cb", "font_drop_cb", "font_title_cb", "font_author_cb"):
+                cb = getattr(win, attr)
+                delegate = cb.itemDelegate()
+                self.assertIsInstance(delegate, FontPreviewDelegate)
+                self.assertGreaterEqual(cb.view().minimumWidth(), 290)
+
+            info = win.resolve_font_preview_info("PT-Astra-Serif_Regular.ttf")
+            self.assertIsNotNone(info)
+            self.assertTrue(bool(info.get("family")))
+            self.assertIsNone(win.resolve_font_preview_info("__none__"))
+
+            # Сброс кэша делегатов при обновлении списка шрифтов
+            win.font_para_cb.itemDelegate()._font_cache[("dummy.ttf", 13)] = (None, None)
+            win._refresh_font_combos()
+            self.assertEqual(win.font_para_cb.itemDelegate()._font_cache, {})
+        finally:
+            win._force_quit = True
+            win.close()
+            win.deleteLater()
+            self._app.processEvents()
+
+        dlg = CoverStudioDialog(
+            None,
+            book_data={"meta": {"title": "Дюна", "last": "Герберт", "first": "Фрэнк"}},
+            books_count=1,
+        )
+        try:
+            for w in list(dlg._preview_workers):
+                self.assertTrue(w.wait(5000))
+            if dlg._thumb_worker is not None:
+                self.assertTrue(dlg._thumb_worker.wait(5000))
+            self._app.processEvents()
+
+            self.assertIsInstance(dlg.combo_font.itemDelegate(), FontPreviewDelegate)
+            self.assertGreaterEqual(dlg.combo_font.view().minimumWidth(), 280)
+            cover_info = dlg._resolve_cover_font_preview_info(dlg.combo_font.currentText())
+            self.assertIsNotNone(cover_info)
+            self.assertTrue(bool(cover_info.get("family")))
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+            self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

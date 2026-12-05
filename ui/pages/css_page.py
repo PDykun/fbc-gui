@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 
 from core.css_preview import BASE_FONT_SIZE_OPTIONS, VALID_FONT_EXTENSIONS
 from core.i18n import get_align_options, get_note_bg_options, get_note_border_options, get_style_options, tr
-from ui.theme import ColorPickerWidget, create_section_card
+from ui.theme import ColorPickerWidget, FontPreviewDelegate, create_section_card
 
 
 class FontDropZone(QFrame):
@@ -119,6 +119,7 @@ def _build_fonts_section(win, available_fonts):
     default_para = "PT-Astra-Serif_Regular.ttf" if "PT-Astra-Serif_Regular.ttf" in available_fonts else "__none__"
     default_drop = "PomorskyUnicode.otf" if "PomorskyUnicode.otf" in available_fonts else "__none__"
 
+    font_resolver = getattr(win, "resolve_font_preview_info", None)
     for attr, def_val in (
         ("font_para_cb", default_para),
         ("font_drop_cb", default_drop),
@@ -126,6 +127,9 @@ def _build_fonts_section(win, available_fonts):
         ("font_author_cb", default_para),
     ):
         cb = QComboBox()
+        if callable(font_resolver):
+            cb.setItemDelegate(FontPreviewDelegate(lambda key, _txt, fn=font_resolver: fn(key), parent=cb))
+            cb.view().setMinimumWidth(290)
         win._populate_data_combo(cb, font_options, def_val)
         cb.currentIndexChanged.connect(win.on_style_param_changed)
         setattr(win, attr, cb)
