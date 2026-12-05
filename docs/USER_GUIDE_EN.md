@@ -168,6 +168,7 @@ In **Settings → Delivery → Device Delivery** (as well as via **Send to Reade
 - **WebDAV (Nextcloud / Synology NAS / PocketBook / Boox):** uploads books with automatic directory creation (`MKCOL`) and size-based skip (`HEAD`); passwords are stored in the OS secret vault.
 - **SFTP (OpenSSH):** batch transfers books to a home NAS or server using system `sftp` with SSH key or `ssh-agent` authentication.
 - **KOReader Wireless Push:** sends books with metadata over Wi-Fi using the native **Calibre Wireless Device** TCP/UDP protocol (port `9090`, optional password challenge) or direct HTTP multipart push.
+- **Built-in Wi-Fi / LAN Server (“Wi-Fi / QR”):** click **Wi-Fi / QR** on the Converter toolbar to start a one-shot local HTTP server with a QR code and an e-ink-friendly web shelf for Kindle, Kobo, PocketBook, Boox, and iPad browsers. Download already converted books, source files, or convert on the fly into the active target format, switch LAN interfaces, enable access protection (one-time link token or Basic Auth stored in Keychain / `keyring`, plus a “Local network only” filter), and monitor downloads in the live session log.
 - Use **Test Connection** and **Dry Run** to verify connectivity and preview changes without writing to the target.
 
 ### Watch Folder Mode & System Tray / macOS Menu Bar

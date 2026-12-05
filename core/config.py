@@ -27,6 +27,7 @@ KEYRING_OPDS_ACCOUNT = "opds_password"
 KEYRING_REMARKABLE_CLOUD_ACCOUNT = "remarkable_cloud_token"
 KEYRING_WEBDAV_ACCOUNT = "webdav_password"
 KEYRING_KOREADER_ACCOUNT = "koreader_password"
+KEYRING_LAN_SERVER_ACCOUNT = "lan_server_password"
 _KEYCHAIN_ACCOUNT_RE = re.compile(r"^[a-z0-9_]+$")
 
 from core.fb2_processor import (
@@ -326,6 +327,11 @@ def get_default_app_settings():
         "koreader_port": "9090",
         "koreader_password": "",
         "koreader_remote_dir": "",
+        "lan_server_port": "8787",
+        "lan_server_auth_mode": "none",
+        "lan_server_lan_only": "true",
+        "lan_server_username": "fbc",
+        "lan_server_password": "",
         "reader_highlight_existing": "true",
         "metadata_providers": list(DEFAULT_ENABLED_PROVIDERS),
         "google_books_api_key": "",
@@ -673,6 +679,7 @@ def save_app_settings(settings_path, app_settings):
         ("remarkable_cloud_token", lambda s: _save_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT, s), "токен reMarkable Cloud"),
         ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), "пароль WebDAV"),
         ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), "пароль KOReader"),
+        ("lan_server_password", lambda s: _save_secret_secure(KEYRING_LAN_SERVER_ACCOUNT, s), "пароль LAN-сервера"),
     ):
         secret_val = data_to_save.get(field_name, "")
         saved_secure = saver_fn(secret_val)
@@ -716,6 +723,7 @@ def load_app_settings(settings_path, app_settings):
             ("remarkable_cloud_token", lambda s: _save_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT), "токен reMarkable Cloud"),
             ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_WEBDAV_ACCOUNT), "пароль WebDAV"),
             ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_KOREADER_ACCOUNT), "пароль KOReader"),
+            ("lan_server_password", lambda s: _save_secret_secure(KEYRING_LAN_SERVER_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_LAN_SERVER_ACCOUNT), "пароль LAN-сервера"),
         ):
             legacy_val = app_settings.get(field_name, "")
             if legacy_val:
@@ -1011,7 +1019,7 @@ def update_fbc_config_file(fbc_config_path, css_path, app_settings):
 
 
 def cleanup_stale_temp_dirs(
-    prefixes=("fbc_preview_", "fbc_gui_update_"),
+    prefixes=("fbc_preview_", "fbc_gui_update_", "fbc_lan_cache_"),
     max_age_sec=86400,
     temp_root=None,
 ):

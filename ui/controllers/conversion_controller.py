@@ -281,6 +281,8 @@ class ConversionController:
         convert_worker.convert_progress.connect(progress_dlg.update_conversion)
         convert_worker.email_progress.connect(progress_dlg.update_email)
         convert_worker.item_status.connect(self._set_item_status)
+        if hasattr(self, "_set_item_outputs"):
+            convert_worker.item_outputs.connect(self._set_item_outputs)
         progress_dlg.cancel_requested.connect(convert_worker.cancel)
 
         result_box = {}

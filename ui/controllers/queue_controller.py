@@ -285,6 +285,11 @@ class QueueController:
                 )
             )
 
+    def _set_item_outputs(self, item_id, paths):
+        data = self.files_data.get(item_id)
+        if data is not None:
+            data["converted_outputs"] = [p for p in (paths or []) if p and os.path.isfile(p)]
+
     def _set_item_status(self, item_id, status_code, error_msg=""):
         data = self.files_data.get(item_id)
         warnings = None

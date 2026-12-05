@@ -69,6 +69,12 @@ def _build_converter_banner(win):
     win.btn_sync_device.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_sync_device.clicked.connect(lambda: win.send_to_reader_clicked())
     b_layout.addWidget(win.btn_sync_device)
+
+    win.btn_lan_server = QPushButton(tr("converter.btn_lan_server"))
+    win.btn_lan_server.setToolTip(tr("converter.btn_lan_server_tip"))
+    win.btn_lan_server.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lan_server.clicked.connect(lambda: win.open_lan_server_dialog())
+    b_layout.addWidget(win.btn_lan_server)
     return banner
 
 

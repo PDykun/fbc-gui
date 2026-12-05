@@ -56,6 +56,7 @@ from core.updater import DEFAULT_RELEASES_URL, is_safe_http_url
 from core.workers import SingleInstanceManager
 from ui.controllers import (
     ConversionController,
+    LanServerController,
     LibraryController,
     PresetsController,
     PreviewController,
@@ -221,6 +222,7 @@ class MainWindow(
     LibraryController,
     ReaderController,
     ConversionController,
+    LanServerController,
     TrayWatchController,
     UpdatesController,
     QMainWindow,
@@ -266,6 +268,7 @@ class MainWindow(
         self._convert_worker = None
         self._device_sync_worker = None
         self._bg_task_worker = None
+        self._lan_server = None
         self._closing = False
         self._pending_settings_save = False
         self._pending_fbc_config_save = False
@@ -465,6 +468,8 @@ class MainWindow(
                 tray.hide()
             except RuntimeError:
                 pass
+        if hasattr(self, "stop_lan_server"):
+            self.stop_lan_server()
         if hasattr(self, "stop_reader_monitor"):
             self.stop_reader_monitor()
         self._stop_background_workers()

@@ -17,6 +17,7 @@ from ui.dialogs.cover_studio import (
     apply_cover_studio_to_books,
 )
 from ui.dialogs.inspector import BookInspectorDialog
+from ui.dialogs.lan_server_dialog import LanServerDialog
 from ui.dialogs.metadata_lookup import MetadataLookupDialog
 from ui.dialogs.organizer import OrganizeBooksDialog
 from ui.dialogs.progress import (
@@ -41,6 +42,7 @@ __all__ = [
     "FbcSetupDialog",
     "UpdateDownloadDialog",
     "BookInspectorDialog",
+    "LanServerDialog",
     "OrganizeBooksDialog",
     "MetadataLookupDialog",
     "BatchEditDialog",

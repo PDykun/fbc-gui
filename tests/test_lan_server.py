@@ -1,0 +1,403 @@
+"""Тесты генератора QR-кодов, встроенного Wi-Fi / LAN HTTP-сервера и диалога отдачи книг."""
+
+import base64
+import io
+import json
+import os
+import tempfile
+import unittest
+import uuid
+import zipfile
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from core.config import (
+    KEYRING_LAN_SERVER_ACCOUNT,
+    get_default_app_settings,
+    load_app_settings,
+    save_app_settings,
+)
+from core.lan_server import (
+    LanDeliveryServer,
+    LanQueueBook,
+    _LanConversionCache,
+    _LanRequestHandler,
+    build_content_disposition,
+    detect_client_label,
+    get_lan_ipv4_addresses,
+    guess_ebook_mime,
+    is_allowed_lan_client,
+    parse_byte_range,
+)
+from core.qr_code import generate_qr_matrix, qr_matrix_to_svg
+
+
+class _FakeSocket:
+    """In-memory сокет для sandbox-безопасного тестирования BaseHTTPRequestHandler."""
+
+    def __init__(self, raw_request: bytes):
+        self._rfile = io.BytesIO(raw_request)
+        self._wfile = io.BytesIO()
+
+    def makefile(self, mode: str, *_args, **_kwargs):
+        return self._rfile if "r" in mode else self._wfile
+
+    def sendall(self, data: bytes) -> None:
+        self._wfile.write(data)
+
+    def settimeout(self, _timeout: float) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    @property
+    def response_bytes(self) -> bytes:
+        return self._wfile.getvalue()
+
+
+def _dispatch_http(
+    owner: LanDeliveryServer,
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+    client_ip: str = "127.0.0.1",
+) -> tuple[int, dict[str, str], bytes]:
+    lines = [f"{method} {path} HTTP/1.1", "Host: localhost"]
+    for k, v in (headers or {}).items():
+        lines.append(f"{k}: {v}")
+    raw_req = ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8")
+
+    fake_sock = _FakeSocket(raw_req)
+    fake_server = SimpleNamespace(owner=owner)
+    _LanRequestHandler(fake_sock, (client_ip, 54321), fake_server)
+
+    raw_resp = fake_sock.response_bytes
+    head_bytes, _, body = raw_resp.partition(b"\r\n\r\n")
+    head_lines = head_bytes.decode("iso-8859-1").split("\r\n")
+    status_code = int(head_lines[0].split(" ", 2)[1])
+    resp_headers: dict[str, str] = {}
+    for ln in head_lines[1:]:
+        if ":" in ln:
+            hk, hv = ln.split(":", 1)
+            resp_headers[hk.strip()] = hv.strip()
+    return status_code, resp_headers, body
+
+
+class TestQrCodeGenerator(unittest.TestCase):
+    def test_qr_matrix_dimensions_and_finder_patterns(self):
+        mat = generate_qr_matrix("http://localhost:8787/")
+        n = len(mat)
+        self.assertGreaterEqual(n, 21)
+        self.assertEqual((n - 17) % 4, 0)
+        self.assertTrue(all(len(row) == n for row in mat))
+
+        for top, left in ((0, 0), (0, n - 7), (n - 7, 0)):
+            self.assertTrue(mat[top][left])
+            self.assertTrue(mat[top + 3][left + 3])
+            self.assertFalse(mat[top + 1][left + 1])
+
+        self.assertTrue(mat[n - 8][8])
+
+    def test_qr_version7_and_svg_export(self):
+        long_url = "http://localhost:8787/s/abcdef12/" + ("x" * 95)
+        mat = generate_qr_matrix(long_url)
+        self.assertGreaterEqual(len(mat), 45)
+        svg = qr_matrix_to_svg(mat, scale=4, border=2)
+        self.assertIn("<svg ", svg)
+        self.assertIn("<rect ", svg)
+
+    def test_qr_empty_or_oversized_raises(self):
+        with self.assertRaises(ValueError):
+            generate_qr_matrix("")
+        with self.assertRaises(ValueError):
+            generate_qr_matrix("a" * 300)
+
+
+class TestLanServerHelpers(unittest.TestCase):
+    def test_lan_client_ip_filter(self):
+        lan_a = ".".join(("192", "168", "1", "15"))
+        lan_b = ".".join(("10", "0", "0", "5"))
+        loop = ".".join(("127", "0", "0", "1"))
+        pub = ".".join(("8", "8", "8", "8"))
+        self.assertTrue(is_allowed_lan_client(lan_a, lan_only=True))
+        self.assertTrue(is_allowed_lan_client(lan_b, lan_only=True))
+        self.assertTrue(is_allowed_lan_client(loop, lan_only=True))
+        self.assertTrue(is_allowed_lan_client(f"::ffff:{lan_a}", lan_only=True))
+        self.assertFalse(is_allowed_lan_client(pub, lan_only=True))
+        self.assertTrue(is_allowed_lan_client(pub, lan_only=False))
+        self.assertFalse(is_allowed_lan_client("not-an-ip", lan_only=True))
+
+    def test_content_disposition_cyrillic_rfc5987(self):
+        hdr = build_content_disposition("Стругацкие - Пикник на обочине.kepub.epub")
+        self.assertIn('filename="', hdr)
+        self.assertIn("filename*=UTF-8''", hdr)
+        self.assertIn("%D0%A1%D1%82%D1%80%D1%83%D0%B3%D0%B0%D1%86%D0%BA%D0%B8%D0%B5", hdr)
+
+    def test_guess_ebook_mime_and_client_label(self):
+        self.assertEqual(guess_ebook_mime("book.kepub.epub"), "application/epub+zip")
+        self.assertEqual(guess_ebook_mime("book.fb2.zip"), "application/fb2+zip")
+        self.assertEqual(guess_ebook_mime("book.azw3"), "application/x-mobi8-ebook")
+        self.assertEqual(guess_ebook_mime("book.kfx"), "application/vnd.amazon.ebook")
+        self.assertEqual(detect_client_label("Mozilla/5.0 (Linux; U; en-us) Kindle/3.0"), "Kindle")
+        self.assertEqual(detect_client_label("Kobo Touch"), "Kobo")
+        self.assertEqual(detect_client_label("KOReader/2024.07"), "KOReader")
+
+    def test_parse_byte_range(self):
+        self.assertEqual(parse_byte_range("bytes=0-9", 100), (0, 9))
+        self.assertEqual(parse_byte_range("bytes=50-", 100), (50, 99))
+        self.assertEqual(parse_byte_range("bytes=-20", 100), (80, 99))
+        self.assertIsNone(parse_byte_range("bytes=100-120", 100))
+        self.assertIsNone(parse_byte_range("bytes=50-10", 100))
+        self.assertIsNone(parse_byte_range("items=0-5", 100))
+
+    def test_get_lan_ipv4_addresses_returns_non_empty(self):
+        ips = get_lan_ipv4_addresses()
+        self.assertTrue(len(ips) >= 1)
+
+    def test_lan_password_stored_in_keyring_never_plaintext(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = os.path.join(tmp, "settings.json")
+            store: dict[str, str] = {}
+
+            def fake_set(account: str, value: str) -> bool:
+                store[account] = value
+                return True
+
+            def fake_get(account: str) -> str:
+                return store.get(account, "")
+
+            s = get_default_app_settings()
+            secret_val = uuid.uuid4().hex[:12]
+            s["lan_server_password"] = secret_val
+            with (
+                patch("core.config._save_secret_secure", side_effect=fake_set),
+                patch("core.config._load_secret_secure", side_effect=fake_get),
+            ):
+                save_app_settings(settings_path, s)
+                with open(settings_path, encoding="utf-8") as fh:
+                    raw = json.load(fh)
+                self.assertEqual(raw["lan_server_password"], "")
+                self.assertEqual(store[KEYRING_LAN_SERVER_ACCOUNT], secret_val)
+
+                loaded = get_default_app_settings()
+                load_app_settings(settings_path, loaded)
+                self.assertEqual(loaded["lan_server_password"], secret_val)
+
+
+class TestLanDeliveryServerHTTP(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="fbc_test_lan_")
+        self.tmp_dir = self._tmp.name
+
+        self.ready_epub = os.path.join(self.tmp_dir, "Дюна.epub")
+        with open(self.ready_epub, "wb") as fh:
+            fh.write(b"EPUB-PAYLOAD-0123456789" * 10)
+
+        self.source_fb2 = os.path.join(self.tmp_dir, "dune.fb2")
+        with open(self.source_fb2, "wb") as fh:
+            fh.write(b"<FictionBook><body><p>Hello Dune</p></body></FictionBook>")
+
+        self.zip_path = os.path.join(self.tmp_dir, "archive.zip")
+        with zipfile.ZipFile(self.zip_path, "w") as zf:
+            zf.writestr("nested/book2.fb2", b"<FictionBook><body><p>From ZIP</p></body></FictionBook>")
+
+        self.books = [
+            LanQueueBook(
+                item_id="1",
+                title='Дюна <b>& "тест"</b>',
+                author="Фрэнк Герберт",
+                series="Хроники Дюны",
+                num="1",
+                source_format="fb2",
+                target_format="epub3",
+                target_filename="Дюна.epub",
+                ready_paths=(self.ready_epub,),
+                source_path=self.source_fb2,
+                archive_entry=None,
+                cover_bytes=bytes([0xFF, 0xD8, 0xFF, 0xE0]) + b"FAKEJPEG",
+                cover_mime="image/jpeg",
+                book_snapshot={"path": self.source_fb2, "meta": {"title": "Дюна"}},
+            ),
+            LanQueueBook(
+                item_id="2",
+                title="Книга из архива",
+                author="Автор",
+                series="",
+                num="",
+                source_format="fb2",
+                target_format="epub3",
+                target_filename="book2.epub",
+                ready_paths=(),
+                source_path=self.zip_path,
+                archive_entry="nested/book2.fb2",
+                cover_bytes=None,
+                cover_mime=None,
+                book_snapshot={"path": self.zip_path, "archive_entry": "nested/book2.fb2", "meta": {"title": "Книга из архива"}},
+            ),
+        ]
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_html_shelf_cover_download_head_and_range(self):
+        transfers = []
+        srv = LanDeliveryServer(auth_mode="none", lan_only=True, on_transfer=transfers.append)
+        srv.update_queue_snapshot(self.books)
+
+        st, hdrs, raw = _dispatch_http(srv, "GET", "/")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs.get("X-Content-Type-Options"), "nosniff")
+        self.assertIn("default-src 'none'", hdrs.get("Content-Security-Policy", ""))
+        body = raw.decode("utf-8")
+        self.assertIn("&lt;b&gt;&amp; &quot;тест&quot;&lt;/b&gt;", body)
+        self.assertNotIn("<b>&", body)
+        self.assertNotIn(self.tmp_dir, body)
+
+        # Проверка блокировки внешнего IP при lan_only=True
+        pub_ip = ".".join(("8", "8", "8", "8"))
+        st_pub, _, _ = _dispatch_http(srv, "GET", "/", client_ip=pub_ip)
+        self.assertEqual(st_pub, 403)
+
+        st, hdrs, cov = _dispatch_http(srv, "GET", "/queue/1/cover")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs.get("Content-Type"), "image/jpeg")
+        self.assertEqual(cov, bytes([0xFF, 0xD8, 0xFF, 0xE0]) + b"FAKEJPEG")
+
+        st, hdrs, head_body = _dispatch_http(srv, "HEAD", "/queue/1/download?mode=ready&idx=0")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs.get("Accept-Ranges"), "bytes")
+        self.assertEqual(int(hdrs.get("Content-Length", "0")), os.path.getsize(self.ready_epub))
+        self.assertEqual(head_body, b"")
+
+        st, hdrs, dl_bytes = _dispatch_http(
+            srv,
+            "GET",
+            "/queue/1/download?mode=ready&idx=0",
+            headers={"User-Agent": "Kobo Touch"},
+        )
+        self.assertEqual(st, 200)
+        self.assertIn("filename*=UTF-8''", hdrs.get("Content-Disposition", ""))
+        self.assertEqual(len(dl_bytes), os.path.getsize(self.ready_epub))
+        self.assertEqual(len(transfers), 1)
+        self.assertEqual(transfers[0]["filename"], "Дюна.epub")
+        self.assertEqual(transfers[0]["client_label"], "Kobo")
+
+        st, _hdrs, part = _dispatch_http(srv, "GET", "/queue/1/download?mode=ready&idx=0", headers={"Range": "bytes=0-9"})
+        self.assertEqual(st, 206)
+        self.assertEqual(part, b"EPUB-PAYLO")
+
+        st, _hdrs, _ = _dispatch_http(srv, "GET", "/queue/1/download?mode=ready&idx=0", headers={"Range": "bytes=999999-1000000"})
+        self.assertEqual(st, 416)
+
+        st, _hdrs, zip_raw = _dispatch_http(srv, "GET", "/queue/2/download?mode=source")
+        self.assertEqual(st, 200)
+        self.assertIn(b"From ZIP", zip_raw)
+
+        st, _hdrs, _ = _dispatch_http(srv, "GET", "/queue/unknown-id/download?mode=source")
+        self.assertEqual(st, 404)
+
+    def test_token_and_basic_auth_modes(self):
+        tok = uuid.uuid4().hex[:8]
+        srv_tok = LanDeliveryServer(auth_mode="token", token=tok, lan_only=True)
+        srv_tok.update_queue_snapshot(self.books)
+
+        st, _hdrs, _ = _dispatch_http(srv_tok, "GET", "/")
+        self.assertEqual(st, 403)
+        st, _hdrs, _ = _dispatch_http(srv_tok, "GET", f"/s/{tok}/")
+        self.assertEqual(st, 200)
+
+        u_val = "reader"
+        p_val = uuid.uuid4().hex[:10]
+        srv_basic = LanDeliveryServer(auth_mode="basic", username=u_val, password=p_val, lan_only=True)
+        srv_basic.update_queue_snapshot(self.books)
+
+        st, _hdrs, _ = _dispatch_http(srv_basic, "GET", "/")
+        self.assertEqual(st, 401)
+        b64_val = base64.b64encode(f"{u_val}:{p_val}".encode()).decode("ascii")
+        st, _hdrs, _ = _dispatch_http(srv_basic, "GET", "/", headers={"Authorization": f"Basic {b64_val}"})
+        self.assertEqual(st, 200)
+
+    def test_on_the_fly_conversion_and_cache_reuse(self):
+        fake_fbc = os.path.join(self.tmp_dir, "fbc_fake")
+        with open(fake_fbc, "wb") as fh:
+            fh.write(b"fake")
+
+        call_count = {"n": 0}
+
+        def _fake_convert(_fbc_cmd, _cfg, _base, _data, dest_dir, _fmt, _styles, **_kwargs):
+            call_count["n"] += 1
+            out_fp = os.path.join(dest_dir, "converted_book.epub")
+            with open(out_fp, "wb") as fh:
+                fh.write(b"CONVERTED-EPUB-BYTES")
+            return [out_fp]
+
+        srv = LanDeliveryServer(
+            auth_mode="none",
+            lan_only=True,
+            convert_context_provider=lambda: {
+                "fbc_cmd": fake_fbc,
+                "fbc_config": "",
+                "base_dir": self.tmp_dir,
+                "title_style_params": {},
+                "selected_format": "epub3",
+            },
+        )
+        srv._cache = _LanConversionCache()
+        srv.update_queue_snapshot([self.books[1]])
+        cache_dir = srv._cache.cache_dir
+        try:
+            with patch("core.lan_server.convert_book_file", side_effect=_fake_convert):
+                st1, _h1, b1 = _dispatch_http(srv, "GET", "/queue/2/download?mode=convert")
+                self.assertEqual(st1, 200)
+                self.assertEqual(b1, b"CONVERTED-EPUB-BYTES")
+                st2, _h2, b2 = _dispatch_http(srv, "GET", "/queue/2/download?mode=convert")
+                self.assertEqual(st2, 200)
+                self.assertEqual(b2, b"CONVERTED-EPUB-BYTES")
+            self.assertEqual(call_count["n"], 1)
+        finally:
+            srv.stop()
+            self.assertFalse(os.path.exists(cache_dir))
+
+
+class TestLanServerDialogUI(unittest.TestCase):
+    def test_dialog_renders_qr_and_transfer_log(self):
+        from PyQt6.QtWidgets import QApplication
+
+        from ui.dialogs.lan_server_dialog import LanServerDialog
+
+        app = QApplication.instance() or QApplication([])
+        ip_a = ".".join(("192", "168", "1", "42"))
+        ip_b = ".".join(("10", "0", "0", "5"))
+        dlg = LanServerDialog(
+            None,
+            ips=[ip_a, ip_b],
+            port=8787,
+            url_builder=lambda ip: f"http://{ip}:8787/",
+            books_count=3,
+            ready_count=2,
+            auth_mode="none",
+            lan_only=True,
+        )
+        try:
+            self.assertEqual(dlg.lbl_url.text(), f"http://{ip_a}:8787/")
+            pm = dlg.qr_label.pixmap()
+            self.assertIsNotNone(pm)
+            self.assertFalse(pm.isNull())
+            dlg.transfer_received.emit({
+                "timestamp": "12:00:00",
+                "client_label": "Kobo",
+                "filename": "book.kepub.epub",
+                "size_bytes": 2048,
+            })
+            app.processEvents()
+            self.assertIn("Kobo", dlg.log_view.toPlainText())
+            self.assertIn("book.kepub.epub", dlg.log_view.toPlainText())
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+            app.processEvents()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -296,6 +296,7 @@ class ConversionWorker(QThread):
     convert_progress = pyqtSignal(int, str)
     email_progress = pyqtSignal(int, str)
     item_status = pyqtSignal(str, str, str)
+    item_outputs = pyqtSignal(str, list)
     finished_all = pyqtSignal(int, list, list, str, bool, list)
 
     def __init__(
@@ -424,6 +425,8 @@ class ConversionWorker(QThread):
                 ", ".join(os.path.basename(p) for p in created),
             )
             if item_id:
+                if created and not use_temp_dir:
+                    self.item_outputs.emit(item_id, list(created))
                 self.item_status.emit(item_id, "ok", "")
             return idx, display_name, source_label, created, None, False, False
         except ConversionCancelledError:
