@@ -335,6 +335,42 @@ Uses Microsoft Edge neural voices across dozens of languages.
    - **Voice / speaker:** `af_heart`, `af_bella`, `am_michael`, etc.
    - *(Also works with **OpenAI TTS API**: set URL to `https://api.openai.com`, model `tts-1`, voice `alloy` or `nova` — uses your **LLM API key**.)*
 
+#### 6. Advanced Local Neural TTS for Russian & Multilingual Books (Qwen3-TTS, Chatterbox, F5-TTS Russian, XTTS v2)
+
+FBC GUI's **`Kokoro-FastAPI (Local / OpenAI TTS)`** mode speaks the standard `POST /v1/audio/speech` protocol. This means you can already connect any local OpenAI-compatible neural TTS server with voice cloning and expressive narration:
+
+| Engine / Model | Russian Quality | Voice Cloning | Recommended Hardware | OpenAI-Compatible Server |
+| :--- | :---: | :---: | :--- | :--- |
+| **Qwen3-TTS** (`QwenLM/Qwen3-TTS`, `1.7B` / `0.6B`) | ★★★★★ | ✅ 3–10s reference clip | Apple Silicon M1–M4 (**MLX**), NVIDIA GPU (CUDA) | `groxaxo/Qwen3-TTS-Openai-Fastapi` (port `8880`), `malaiwah/qwen3-tts-server`, `Neywa-Labs/mlx-audio` |
+| **Chatterbox Multilingual** (`ResembleAI`) | ★★★★☆ | ✅ 5–15s reference clip + emotion control | NVIDIA CUDA, AMD ROCm, Apple Silicon MPS | `devnen/chatterbox-tts-server` (port `8004`) |
+| **F5-TTS Russian** (`Misha24-10/F5-TTS_RUSSIAN`) | ★★★★★ | ✅ 5–12s reference clip + exact transcript | NVIDIA GPU (6+ GB VRAM), Apple Silicon MPS | OpenAI-compatible `F5-TTS` wrapper servers (best paired with `RUAccent`) |
+| **XTTS v2** (`Coqui`) | ★★★☆☆ | ✅ 6–30s reference clip | NVIDIA GPU (4+ GB VRAM) | `matatonic/openedai-speech` (port `8000`, model `tts-1-hd`; upstream archived) |
+
+##### Connecting Right Now (Examples: Qwen3-TTS & Chatterbox)
+1. **Apple Silicon (macOS M1–M4) via MLX (`mlx-audio` + Qwen3-TTS):**
+   ```bash
+   pip install -U mlx-audio
+   mlx_audio.server --host 127.0.0.1 --port 8880
+   ```
+   In **FBC GUI → Settings → AI & Plugins → AUDIOBOOK NARRATION**:
+   - **TTS engine:** `Kokoro-FastAPI (Local / OpenAI TTS)`
+   - **TTS server URL:** `http://localhost:8880`
+   - **TTS model:** `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` *(or `0.6B` for lower memory usage)*
+   - **Voice / speaker:** preset voice name (e.g., `Ryan`, `Serena`) or a saved clone profile on the server.
+
+2. **Windows / Linux (NVIDIA GPU) or macOS — Chatterbox Multilingual (`devnen/chatterbox-tts-server`):**
+   - Launch `devnen/chatterbox-tts-server` (default port `8004`), select **Chatterbox Multilingual** in its Web UI, and upload your reference voice clip (6–15s WAV).
+   - In **FBC GUI**, select **`Kokoro-FastAPI (Local / OpenAI TTS)`**, set URL to `http://localhost:8004`, and enter your uploaded voice name in **Voice / speaker**.
+
+3. **F5-TTS Russian (`Misha24-10/F5-TTS_RUSSIAN`):**
+   - Use the `F5TTS_v1_Base_v2` or `F5TTS_v1_Base_accent_tune` checkpoint (trained on 5,000+ hours of speech with full Russian stress annotation).
+   - Pairing with **`RUAccent`** (inserting `+` before stressed vowels) dramatically reduces mispronunciations in Russian fiction.
+
+##### Best Practices for Russian Audiobooks
+- **Reference voice sample:** use a clean **6–12 second** studio recording (WAV, mono, 24 kHz, no background music or reverb) in a calm narrative tone with an exact transcript (`ref_text`).
+- **Stress & text normalization:** neural models (especially F5-TTS Russian and XTTS v2) perform significantly better when Russian stress marks (`RUAccent`) and expanded abbreviations/numbers are applied before synthesis.
+- **Chunk length:** while Piper and Edge-TTS handle up to 900 characters per chunk, voice-cloning neural models (Chatterbox, F5-TTS, XTTS v2) sound most consistent with **250–450 character** sentence-aligned chunks, preventing voice drift or clipped endings.
+
 #### Verify TTS in Settings
 Choose your preferred **Audiobook bitrate (AAC)** (`64k` is ideal for spoken audio) and click **Test** next to **Test TTS & ffmpeg**. FBC GUI checks both the selected engine and `ffmpeg`.
 
