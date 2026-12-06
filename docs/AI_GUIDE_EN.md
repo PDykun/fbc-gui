@@ -364,17 +364,24 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
 
    ```python
    import base64, io, os, tempfile
+   from pathlib import Path
    import soundfile as sf
    from fastapi import FastAPI, HTTPException
    from fastapi.responses import Response
    from pydantic import BaseModel
    from f5_tts.api import F5TTS
 
+   def _find(pattern: str) -> str:
+       found = sorted(Path("models").rglob(pattern))
+       if not found:
+           raise FileNotFoundError(f"{pattern} not found inside models/")
+       return str(found[0])
+
    app = FastAPI()
    tts = F5TTS(
        model="F5TTS_v1_Base",
-       ckpt_file="models/model_last_inference.safetensors",
-       vocab_file="models/vocab.txt",
+       ckpt_file=_find("*.safetensors"),
+       vocab_file=_find("vocab.txt"),
    )
 
    class SpeechReq(BaseModel):
