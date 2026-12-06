@@ -333,6 +333,49 @@ ffmpeg -version
   ```
 - **Выбор голоса прямо с сервера:** рядом с полем **Голос / диктор** (и в Настройках, и в окне создания аудиокниги) есть кнопка **«Голоса...»** — она запрашивает список доступных голосов у запущенного сервера и позволяет выбрать нужный из выпадающего списка без ручного ввода.
 
+#### Подробная установка F5-TTS Russian (откуда скачать модель и как запустить на порту `7860`)
+
+Русская модель **F5-TTS Russian** находится на Hugging Face в репозитории **`https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN`**.
+
+1. **Создайте отдельную папку и Python-окружение:**
+   ```bash
+   mkdir -p ~/fbc-tts-servers/f5_tts_russian && cd ~/fbc-tts-servers/f5_tts_russian
+   uv venv .venv
+   uv pip install --python .venv/bin/python f5-tts fastapi uvicorn soundfile huggingface_hub
+   ```
+   *(Если `uv` не установлен, используйте `python3 -m venv .venv` и `.venv/bin/pip install f5-tts fastapi uvicorn soundfile huggingface_hub`.)*
+
+2. **Скачайте 2 обязательных файла с Hugging Face** (словарь `vocab.txt` — единый для всех русских чекпоинтов — и веса `F5TTS_v1_Base_v2`):
+   - **Через браузер:** откройте `https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN/tree/main` → скачайте:
+     1. `F5TTS_v1_Base/vocab.txt` *(~14 КБ)*
+     2. `F5TTS_v1_Base_v2/model_last_inference.safetensors` *(или `F5TTS_v1_Base_v2/model_last.pt`)*
+     и положите оба файла в папку `models/`.
+   - **Или одной командой в терминале через `curl`:**
+     ```bash
+     mkdir -p models
+     curl -L -o models/vocab.txt \
+       https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN/resolve/main/F5TTS_v1_Base/vocab.txt
+     curl -L -o models/model_last_inference.safetensors \
+       https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN/resolve/main/F5TTS_v1_Base_v2/model_last_inference.safetensors
+     ```
+   - **Или через `hf` CLI:**
+     ```bash
+     .venv/bin/hf download Misha24-10/F5-TTS_RUSSIAN F5TTS_v1_Base/vocab.txt --local-dir models
+     .venv/bin/hf download Misha24-10/F5-TTS_RUSSIAN F5TTS_v1_Base_v2/model_last_inference.safetensors --local-dir models
+     ```
+
+3. **Запустите OpenAI-совместимый сервер на порту `7860`:**
+   FBC GUI отправляет на `http://localhost:7860/v1/audio/speech` JSON с полями `input`, `ref_audio` (base64 WAV) и `ref_text`. Вы можете использовать готовый OpenAI-совместимый сервер для F5-TTS:
+   - `https://github.com/matthewhand/openai-f5-tts`
+   - `https://github.com/asaddi/f5-tts-serve`
+
+   Укажите в его конфигурации пути к скачанным `models/model_last_inference.safetensors` и `models/vocab.txt` и запустите сервер на порту `7860` (например, `uvicorn server:app --host 127.0.0.1 --port 7860`).
+
+4. **Подключите в FBC GUI:**
+   - В **Настройки → AI и плагины → ОЗВУЧКА В АУДИОКНИГУ** выберите движок **`F5-TTS Russian (локально)`**, адрес `http://localhost:7860`.
+   - Нажмите **«Клоны...»**, добавьте чистый образец голоса (6–12 сек) и впишите точный текст записи в поле **`ref_text`** (см. Шаг 4 ниже).
+   - Для идеальных ударений установите `pip install ruaccent` и включите **«Ударения RUAccent (если установлен)»**, затем нажмите **«Проверить»**.
+
 ### Шаг 4. Клонирование голоса (Voice Cloning) — «Менеджер эталонных голосов»
 
 Для движков **Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox Multilingual** и **XTTS v2** вы можете озвучивать книги **любым голосом** по короткому образцу.
