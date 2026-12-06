@@ -294,10 +294,16 @@ class TrayWatchController:
     def _format_watch_prep_suffix(summary):
         parts = []
         repaired_cnt = int(summary.get("repaired_count", 0) or 0)
+        cleaned_cnt = int(summary.get("cleaned_count", 0) or 0)
+        typo_cnt = int(summary.get("typography_count", 0) or 0)
         enriched_cnt = int(summary.get("enriched_count", 0) or 0)
         covers_cnt = int(summary.get("covers_generated_count", 0) or 0)
         if repaired_cnt > 0:
             parts.append(tr("watch.notify_prep_repaired", count=repaired_cnt))
+        if cleaned_cnt > 0:
+            parts.append(tr("watch.notify_prep_cleaned", count=cleaned_cnt))
+        if typo_cnt > 0:
+            parts.append(tr("watch.notify_prep_typography", count=typo_cnt))
         if enriched_cnt > 0:
             parts.append(tr("watch.notify_prep_enriched", count=enriched_cnt))
         if covers_cnt > 0:

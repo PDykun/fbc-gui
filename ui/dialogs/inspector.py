@@ -25,9 +25,11 @@ from PyQt6.QtWidgets import (
 )
 
 from core.fb2.cleaner import scan_fb2_for_spam
+from core.fb2.cleaner_rules import load_cleaner_rules
 from core.fb2.structure_editor import StructureEditorSession
 from core.fb2.typography import TypographyOptions, preview_fb2_typography
 from core.i18n import LOCALE, tr
+from ui.dialogs.cleaner_rules import CleanerRulesDialog
 from ui.dialogs.common import (
     ItemViewCheckboxProxyStyle,
     _format_bytes_human,
@@ -50,6 +52,8 @@ class BookInspectorDialog(QDialog):
         content_modified=False,
         xml_bytes=None,
         cleaner_rules=None,
+        bundled_rules_path=None,
+        user_rules_path=None,
     ):
         super().__init__(parent)
         self.setWindowTitle(tr("inspector.title"))
@@ -65,6 +69,7 @@ class BookInspectorDialog(QDialog):
         self.toc_modified = False
         self.edited_xml_bytes = None
         self.typography_options = None
+        self.rules_updated = False
 
         report = report or {}
         warnings = list(report.get("warnings") or [])
@@ -76,6 +81,8 @@ class BookInspectorDialog(QDialog):
         self._content_modified = bool(content_modified)
         self._updating_cleaner_list = False
         self._cleaner_rules = cleaner_rules
+        self._bundled_rules_path = bundled_rules_path
+        self._user_rules_path = user_rules_path
         self._cleaner_dirty_after_toc = False
         self._cleaner_visited = False
         self._base_xml_bytes = bytes(xml_bytes) if xml_bytes else None
@@ -342,6 +349,13 @@ class BookInspectorDialog(QDialog):
         self.btn_clean_unselect_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clean_unselect_all.clicked.connect(self._clear_selected_matches)
 
+        self.btn_cleaner_rules = QPushButton(tr("inspector.cleaner_btn_rules"))
+        self.btn_cleaner_rules.setSizePolicy(btn_min_policy)
+        self.btn_cleaner_rules.setToolTip(tr("inspector.cleaner_tip_rules"))
+        self.btn_cleaner_rules.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cleaner_rules.setVisible(bool(self._user_rules_path))
+        self.btn_cleaner_rules.clicked.connect(self._on_open_cleaner_rules)
+
         self.lbl_cleaner_selected = QLabel("")
         self.lbl_cleaner_selected.setObjectName("RowDesc")
 
@@ -352,6 +366,7 @@ class BookInspectorDialog(QDialog):
         top_bar.addWidget(self.btn_clean_select_all)
         top_bar.addWidget(self.btn_clean_select_high)
         top_bar.addWidget(self.btn_clean_unselect_all)
+        top_bar.addWidget(self.btn_cleaner_rules)
         top_bar.addStretch(1)
         top_bar.addWidget(self.lbl_cleaner_selected)
         clean_l.addLayout(top_bar)
@@ -779,11 +794,15 @@ class BookInspectorDialog(QDialog):
             self._run_typography_preview()
 
     def _rescan_cleaner_from_toc(self):
-        if self._structure_session is None:
+        src_xml = (
+            self._structure_session.to_xml_bytes()
+            if self._structure_session is not None
+            else self._base_xml_bytes
+        )
+        if not src_xml:
             return
         ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
-        new_xml = self._structure_session.to_xml_bytes()
-        self._spam_matches = list(scan_fb2_for_spam(new_xml, rules=self._cleaner_rules, lang=ui_lang))
+        self._spam_matches = list(scan_fb2_for_spam(src_xml, rules=self._cleaner_rules, lang=ui_lang))
         self._match_by_id = {m.match_id: m for m in self._spam_matches}
         self._checked_match_ids = {m.match_id for m in self._spam_matches if m.confidence == "high"}
         self._cleaner_dirty_after_toc = False
@@ -795,6 +814,28 @@ class BookInspectorDialog(QDialog):
         self.chk_remove_orphan_binaries.setEnabled(has_spam)
         self.tabs.setTabText(3, tr("inspector.tab_cleaner", count=len(self._spam_matches)))
         self._populate_cleaner_list()
+
+    def _on_open_cleaner_rules(self):
+        if not self._user_rules_path:
+            return
+        dlg = CleanerRulesDialog(
+            self,
+            bundled_rules_path=self._bundled_rules_path,
+            user_rules_path=self._user_rules_path,
+        )
+        try:
+            dlg.exec()
+            changed = bool(dlg.rules_saved)
+        finally:
+            dlg.deleteLater()
+        if changed:
+            self.rules_updated = True
+            self._cleaner_visited = True
+            self._cleaner_rules = load_cleaner_rules(
+                bundled_path=self._bundled_rules_path,
+                user_rules_path=self._user_rules_path,
+            )
+            self._rescan_cleaner_from_toc()
 
     # --- Вкладка 4: Чистильщик спама ---
 

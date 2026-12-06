@@ -4,6 +4,7 @@ from ui.dialogs.book_edit import (
     BatchEditDialog,
     BookEditDialog,
 )
+from ui.dialogs.cleaner_rules import CleanerRulesDialog
 from ui.dialogs.common import (
     _format_bytes_human,
     ask_themed_text,
@@ -43,6 +44,7 @@ __all__ = [
     "UpdateDownloadDialog",
     "BatchCleanerDialog",
     "BookInspectorDialog",
+    "CleanerRulesDialog",
     "LanServerDialog",
     "OrganizeBooksDialog",
     "MetadataLookupDialog",

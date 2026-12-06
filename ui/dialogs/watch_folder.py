@@ -211,6 +211,39 @@ class WatchFolderRuleDialog(QDialog):
         self.auto_repair_chk.setCursor(Qt.CursorShape.PointingHandCursor)
         prep_form.addRow("", self.auto_repair_chk)
 
+        self.auto_clean_combo = FormatComboBox()
+        self.auto_clean_combo.addItem(tr("watch.clean_off"), "off")
+        self.auto_clean_combo.addItem(tr("watch.clean_high"), "high")
+        self.auto_clean_combo.addItem(tr("watch.clean_all"), "all")
+        prep_form.addRow(tr("watch.lbl_auto_clean"), self.auto_clean_combo)
+
+        self.auto_typography_chk = QCheckBox(tr("watch.chk_auto_typography"))
+        self.auto_typography_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_typography_chk.toggled.connect(self._update_prep_fields)
+        prep_form.addRow("", self.auto_typography_chk)
+
+        self.typo_opts_row = QWidget()
+        typo_lay = QHBoxLayout(self.typo_opts_row)
+        typo_lay.setContentsMargins(0, 0, 0, 0)
+        typo_lay.setSpacing(10)
+        self.auto_typo_ocr_chk = QCheckBox(tr("watch.chk_typo_ocr"))
+        self.auto_typo_ocr_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_typo_dialogues_chk = QCheckBox(tr("watch.chk_typo_dialogues"))
+        self.auto_typo_dialogues_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_typo_punct_chk = QCheckBox(tr("watch.chk_typo_punct"))
+        self.auto_typo_punct_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_typo_yo_chk = QCheckBox(tr("watch.chk_typo_yo"))
+        self.auto_typo_yo_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+        for chk in (
+            self.auto_typo_ocr_chk,
+            self.auto_typo_dialogues_chk,
+            self.auto_typo_punct_chk,
+            self.auto_typo_yo_chk,
+        ):
+            typo_lay.addWidget(chk)
+        typo_lay.addStretch(1)
+        prep_form.addRow("", self.typo_opts_row)
+
         self.enrich_mode_combo = FormatComboBox()
         self.enrich_mode_combo.addItem(tr("watch.enrich_off"), "off")
         self.enrich_mode_combo.addItem(tr("watch.enrich_cover_only"), "cover_only")
@@ -330,6 +363,14 @@ class WatchFolderRuleDialog(QDialog):
 
         # Подготовка книг
         self.auto_repair_chk.setChecked(bool(r.get("auto_repair", False)))
+        cm_idx = self.auto_clean_combo.findData(r.get("auto_clean_mode", "off"))
+        if cm_idx >= 0:
+            self.auto_clean_combo.setCurrentIndex(cm_idx)
+        self.auto_typography_chk.setChecked(bool(r.get("auto_typography_enabled", False)))
+        self.auto_typo_ocr_chk.setChecked(bool(r.get("auto_typography_ocr", True)))
+        self.auto_typo_dialogues_chk.setChecked(bool(r.get("auto_typography_dialogues", True)))
+        self.auto_typo_punct_chk.setChecked(bool(r.get("auto_typography_punct", True)))
+        self.auto_typo_yo_chk.setChecked(bool(r.get("auto_typography_yoficate", False)))
         em_idx = self.enrich_mode_combo.findData(r.get("auto_enrich_mode", "off"))
         if em_idx >= 0:
             self.enrich_mode_combo.setCurrentIndex(em_idx)
@@ -370,6 +411,9 @@ class WatchFolderRuleDialog(QDialog):
             self.fallback_cover_chk.setChecked(True)
 
     def _update_prep_fields(self):
+        typo_on = self.auto_typography_chk.isChecked()
+        self.typo_opts_row.setEnabled(typo_on)
+
         enrich_on = (self.enrich_mode_combo.currentData() or "off") != "off"
         self.lbl_conf.setEnabled(enrich_on)
         self.conf_selector.setEnabled(enrich_on)
@@ -419,6 +463,12 @@ class WatchFolderRuleDialog(QDialog):
             "device_sync_target": self.sync_target_edit.text().strip(),
             "post_action": self.post_action_combo.currentData() or "move_processed",
             "auto_repair": self.auto_repair_chk.isChecked(),
+            "auto_clean_mode": self.auto_clean_combo.currentData() or "off",
+            "auto_typography_enabled": self.auto_typography_chk.isChecked(),
+            "auto_typography_ocr": self.auto_typo_ocr_chk.isChecked(),
+            "auto_typography_dialogues": self.auto_typo_dialogues_chk.isChecked(),
+            "auto_typography_punct": self.auto_typo_punct_chk.isChecked(),
+            "auto_typography_yoficate": self.auto_typo_yo_chk.isChecked(),
             "auto_enrich_mode": self.enrich_mode_combo.currentData() or "off",
             "enrich_min_confidence": min_conf,
             "enrich_providers": selected_provs,

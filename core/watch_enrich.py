@@ -1,15 +1,21 @@
-"""Предконвертационная подготовка книг для Watch Folder: Auto-Repair, Auto-Enrich и фолбэк Cover Studio."""
+"""Предконвертационная подготовка книг для Watch Folder: Auto-Repair, Auto-Clean, Auto-Typography, Auto-Enrich и Cover Studio."""
 
+import os
 import re
 from difflib import SequenceMatcher
 
 from core.cover_studio import CoverMetadata, CoverSpec, render_cover_bytes
 from core.fb2_processor import (
+    TypographyOptions,
+    apply_fb2_typography,
+    apply_spam_cleanup,
     extract_cover_from_fb2,
+    load_cleaner_rules,
     normalize_isbn,
     parse_metadata,
     repair_and_optimize_fb2,
     save_book_changes_to_source,
+    scan_fb2_for_spam,
 )
 from core.logger import get_logger
 from core.metadata_lookup import (
@@ -140,15 +146,20 @@ def prepare_watch_book_item(
     base_app_settings=None,
     *,
     fonts_dir=None,
+    base_dir=None,
     enrich_cache=None,
     cancel_event=None,
     normalize_rule_fn=None,
     search_metadata_fn=None,
     fetch_covers_fn=None,
 ):
-    """Выполняет предконвертационную подготовку книги в Watch Folder: Auto-Repair, Auto-Enrich и Cover Studio."""
+    """Выполняет предконвертационную подготовку книги в Watch Folder: Auto-Repair, Auto-Clean, Auto-Typography, Auto-Enrich и Cover Studio."""
     stats = {
         "repaired": False,
+        "cleaned": False,
+        "cleaned_removed": 0,
+        "typography_applied": False,
+        "typography_changes": 0,
         "enriched": False,
         "cover_generated": False,
         "matched_score": 0.0,
@@ -190,6 +201,58 @@ def prepare_watch_book_item(
                         item_data["cover_mime"] = cm
         except Exception as e:
             logger.warning("Watch Folder Auto-Repair пропущен для %s: %s", item_data.get("display_name", ""), e)
+
+    # 1.5. Auto-Clean (автоматическая очистка спама/рекламы)
+    clean_mode = norm_rule.get("auto_clean_mode", "off")
+    if clean_mode in ("high", "all") and xml_bytes:
+        try:
+            bundled_fp = None
+            user_fp = None
+            if base_dir:
+                rules_dir = os.path.join(base_dir, "cleaner_rules")
+                cand_bundled = os.path.join(rules_dir, "builtin_rules.json")
+                bundled_fp = cand_bundled if os.path.isfile(cand_bundled) else None
+                user_fp = os.path.join(rules_dir, "user_rules.json")
+            rules = load_cleaner_rules(bundled_path=bundled_fp, user_rules_path=user_fp)
+            matches = scan_fb2_for_spam(xml_bytes, rules=rules)
+            selected_ids = [
+                m.match_id for m in matches if (clean_mode == "all" or m.confidence == "high")
+            ]
+            if selected_ids:
+                cleaned_xml, c_stats = apply_spam_cleanup(
+                    xml_bytes,
+                    selected_ids,
+                    rules=rules,
+                    matches=matches,
+                    remove_orphan_binaries=True,
+                )
+                removed_cnt = int(c_stats.get("total_removed", 0) or 0)
+                if removed_cnt > 0:
+                    xml_bytes = cleaned_xml
+                    item_data["xml"] = cleaned_xml
+                    stats["cleaned"] = True
+                    stats["cleaned_removed"] = removed_cnt
+        except Exception as e:
+            logger.warning("Watch Folder Auto-Clean пропущен для %s: %s", item_data.get("display_name", ""), e)
+
+    # 1.6. Auto-Typography (автоматическая типографская коррекция текста)
+    if norm_rule.get("auto_typography_enabled") and xml_bytes:
+        try:
+            typo_opts = TypographyOptions(
+                merge_ocr_paragraphs=bool(norm_rule.get("auto_typography_ocr", True)),
+                normalize_dialogues=bool(norm_rule.get("auto_typography_dialogues", True)),
+                fix_punctuation_and_spaces=bool(norm_rule.get("auto_typography_punct", True)),
+                yoficate=bool(norm_rule.get("auto_typography_yoficate", False)),
+            )
+            if typo_opts.any_enabled():
+                typo_res = apply_fb2_typography(xml_bytes, options=typo_opts, max_samples=0)
+                if typo_res.total_changes > 0:
+                    xml_bytes = typo_res.xml_bytes
+                    item_data["xml"] = typo_res.xml_bytes
+                    stats["typography_applied"] = True
+                    stats["typography_changes"] = typo_res.total_changes
+        except Exception as e:
+            logger.warning("Watch Folder Auto-Typography пропущена для %s: %s", item_data.get("display_name", ""), e)
 
     # 2. Auto-Enrich онлайн-метаданных и обложек с порогом совпадения и кэшем сессии
     enrich_mode = norm_rule["auto_enrich_mode"]
@@ -281,7 +344,11 @@ def prepare_watch_book_item(
 
     # 4. Опциональное атомарное сохранение в исходный файл
     if norm_rule["write_back_source"] and (
-        stats["repaired"] or stats["enriched"] or stats["cover_generated"]
+        stats["repaired"]
+        or stats["cleaned"]
+        or stats["typography_applied"]
+        or stats["enriched"]
+        or stats["cover_generated"]
     ):
         try:
             save_book_changes_to_source(item_data)

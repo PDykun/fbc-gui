@@ -69,6 +69,7 @@ logger = get_logger("watch_folder")
 PRESET_CURRENT_TOKEN = "__current__"
 WATCH_DELIVERY_MODES = ("folder", "email", "device_sync")
 WATCH_POST_ACTIONS = ("move_processed", "keep", "trash")
+WATCH_CLEAN_MODES = ("off", "high", "all")
 WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md", ".mobi", ".prc", ".azw", ".azw3")
 WATCH_IGNORED_TEMP_EXTS = (
     ".crdownload",
@@ -142,6 +143,10 @@ def normalize_watch_rule(raw):
     if fb_tpl not in COVER_TEMPLATES:
         fb_tpl = "eink_minimal"
 
+    clean_mode = str(src.get("auto_clean_mode") or "off").strip().lower()
+    if clean_mode not in WATCH_CLEAN_MODES:
+        clean_mode = "off"
+
     return {
         "id": rule_id,
         "enabled": bool(src.get("enabled", True)),
@@ -156,6 +161,12 @@ def normalize_watch_rule(raw):
         "device_sync_target": str(src.get("device_sync_target") or "").strip(),
         "post_action": post_action,
         "auto_repair": bool(src.get("auto_repair", False)),
+        "auto_clean_mode": clean_mode,
+        "auto_typography_enabled": bool(src.get("auto_typography_enabled", False)),
+        "auto_typography_ocr": bool(src.get("auto_typography_ocr", True)),
+        "auto_typography_dialogues": bool(src.get("auto_typography_dialogues", True)),
+        "auto_typography_punct": bool(src.get("auto_typography_punct", True)),
+        "auto_typography_yoficate": bool(src.get("auto_typography_yoficate", False)),
         "auto_enrich_mode": enrich_mode,
         "enrich_min_confidence": min_conf,
         "enrich_providers": enrich_providers,
@@ -174,6 +185,7 @@ def prepare_watch_book_item(
     base_app_settings=None,
     *,
     fonts_dir=None,
+    base_dir=None,
     enrich_cache=None,
     cancel_event=None,
 ):
@@ -184,6 +196,7 @@ def prepare_watch_book_item(
         rule,
         base_app_settings=base_app_settings,
         fonts_dir=fonts_dir,
+        base_dir=base_dir,
         enrich_cache=enrich_cache,
         cancel_event=cancel_event,
         normalize_rule_fn=normalize_watch_rule,
@@ -708,11 +721,16 @@ class WatchJobWorker(QThread):
                         self.rule,
                         self.base_app_settings,
                         fonts_dir=self.fonts_dir,
+                        base_dir=self.base_dir,
                         enrich_cache=enrich_cache,
                         cancel_event=self._cancel_event,
                     )
                     if prep_stats.get("repaired"):
                         summary["repaired_count"] += 1
+                    if prep_stats.get("cleaned"):
+                        summary["cleaned_count"] += 1
+                    if prep_stats.get("typography_applied"):
+                        summary["typography_count"] += 1
                     if prep_stats.get("enriched"):
                         summary["enriched_count"] += 1
                     if prep_stats.get("cover_generated"):
@@ -873,6 +891,8 @@ class WatchJobWorker(QThread):
             "success_count": 0,
             "error_count": 0,
             "repaired_count": 0,
+            "cleaned_count": 0,
+            "typography_count": 0,
             "enriched_count": 0,
             "covers_generated_count": 0,
             "converted_files": [],

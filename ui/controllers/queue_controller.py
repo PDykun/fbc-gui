@@ -1333,6 +1333,7 @@ class QueueController:
     ):
         if spam_matches is None and isinstance(report, dict):
             spam_matches = report.get("spam_matches")
+        bundled_rules_fp, user_rules_fp = self._get_cleaner_rules_paths()
         dlg = BookInspectorDialog(
             self,
             data.get("display_name") or os.path.basename(data.get("path", "")),
@@ -1342,6 +1343,8 @@ class QueueController:
             content_modified=bool(data.get("content_modified", False)),
             xml_bytes=xml_bytes,
             cleaner_rules=cleaner_rules,
+            bundled_rules_path=bundled_rules_fp,
+            user_rules_path=user_rules_fp,
         )
         try:
             dlg.exec()
@@ -1353,7 +1356,11 @@ class QueueController:
             toc_modified = bool(dlg.toc_modified)
             edited_xml_bytes = dlg.edited_xml_bytes
             typography_options = dlg.typography_options
-            final_spam_matches = list(dlg._spam_matches) if toc_modified else spam_matches
+            final_spam_matches = (
+                list(dlg._spam_matches)
+                if (toc_modified or getattr(dlg, "rules_updated", False))
+                else spam_matches
+            )
         finally:
             dlg.deleteLater()
         if debug_req:
