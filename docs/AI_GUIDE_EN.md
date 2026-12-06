@@ -29,7 +29,7 @@ This guide walks you through everything step by step — from what to install fi
 | **🎨 Cover Studio AI Backgrounds** | Generates atmospheric background artwork from the book's annotation and automatically preserves text legibility on E Ink screens (*E Ink Contrast Guard*). | An image generator (local ComfyUI / Flux / Automatic1111 / Forge or OpenAI Images) + optional LLM to craft the visual scene prompt. | ✅ Yes (with local generator) |
 | **🔎 Spoiler-Free X-Ray Glossary** | Reads chapters in order and builds a reference glossary of characters, locations, and terms **strictly without spoilers** from later chapters. Embeds into any format (`EPUB`/`KEPUB`/`AZW3`/`KFX`/`PDF`) or exports `XRAY.entities.<ASIN>.asc` for Kindle. | Any LLM (Ollama / LM Studio / OpenAI / Gemini / OpenRouter) — **or works without AI at all** using built-in offline heuristics. | ✅ Yes (100%) |
 | **📖 Word Wise (Rare Words)** | Finds difficult, rare, or foreign words in a book and creates concise explanations or translations (great for reading in a second language). | Any LLM (local or cloud) — or built-in offline heuristics. | ✅ Yes (100%) |
-| **🎧 Audiobook Narration (TTS → `.m4b`)** | Converts selected chapters into a chaptered `.m4b` audiobook with table of contents (`FFMETADATA1`) and embedded cover art (or automatic Cover Studio cover). | `ffmpeg` + any of the 5 TTS backends (**Kokoro**, **Piper**, **Silero**, **Edge-TTS**, or **OS System TTS**). | ✅ Yes (except Edge-TTS) |
+| **🎧 Audiobook Narration (TTS → `.m4b`)** | Converts selected chapters into a chaptered `.m4b` audiobook with cover art (or automatic Cover Studio cover), voice cloning, loudness normalization, and resumable chapter caching. | `ffmpeg` + any of the 9 TTS backends (**Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox**, **XTTS v2**, **Kokoro**, **Piper**, **Silero**, **Edge-TTS**, or **OS System TTS**). | ✅ Yes (except Edge-TTS) |
 | **🖥️ Headless CLI (`fbc_cli.py`)** | Runs `ai-check`, `xray`, `tts`, `convert`, `watch`, and `serve` on Linux / Docker / NAS without a GUI. | Python 3.11+ and `requirements-headless.txt` (no PyQt6). | ✅ Yes |
 
 > **Good to know:** you do **not** need to install everything at once. If you only want X-Ray and Word Wise, set up Ollama (or a cloud LLM key). If you only want audiobooks, install `ffmpeg` and pick a TTS engine.
@@ -241,11 +241,11 @@ Ideal for epic fantasy/sci-fi series, classics with large casts, and reading boo
 
 ## 7. Narrating Books into Audiobooks (TTS → `.m4b`)
 
-FBC GUI can turn any book into a proper **`.m4b` audiobook** with chapter markers (`FFMETADATA1`, supported by Apple Books, BookPlayer, Smart AudioBook Player, Voice, VLC) and embedded cover art (or an automatic Cover Studio cover when the book has none).
+FBC GUI turns any book into a proper **`.m4b` audiobook** with chapter markers (`FFMETADATA1`, supported by Apple Books, BookPlayer, Smart AudioBook Player, Voice, VLC), embedded cover art (or an automatic Cover Studio cover), zero-shot voice cloning, broadcast loudness normalization, and resumable chapter caching.
 
 ### Step 1. Install `ffmpeg` (Required for `.m4b`)
 
-`ffmpeg` merges narrated chapters into an `.m4b` container, encodes speech to AAC, and embeds chapters and cover art.
+`ffmpeg` merges narrated chapters into `.m4b`, normalizes loudness, encodes speech to AAC, and embeds chapter markers and cover art.
 
 - **macOS (Homebrew):**
   ```bash
@@ -266,121 +266,101 @@ Verify installation:
 ffmpeg -version
 ```
 
-### Step 2. Choose & Install a TTS Engine
+### Step 2. Easiest Setup — Built-in “Voices & Servers Manager...”
 
-Configure your preferred engine under **Settings → AI & Plugins → AUDIOBOOK NARRATION (TTS → M4B)**:
+You don't need to hunt for voice files or write Docker files by hand. Open **Settings → AI & Plugins → AUDIOBOOK NARRATION (TTS → M4B)** and click **Voices & Servers Manager...**.
 
-#### 1. OS System TTS (Zero Setup — Fastest Way to Test)
-- Uses your operating system's built-in voices: `say` on **macOS**, `System.Speech` on **Windows**, `espeak-ng` on **Linux**.
-- **In FBC GUI:** select **`OS System TTS (say / SAPI / espeak)`**. Leave **Voice / speaker** empty to auto-pick by book language, or enter an OS voice name (on macOS, list installed voices with `say -v '?'`).
+The dialog has two tabs:
 
-#### 2. Edge-TTS (High-Quality Neural Voices, Easy Install, Requires Internet)
-Uses Microsoft Edge neural voices across dozens of languages.
+#### Tab 1: “Piper ONNX Voices” (1-Click Local CPU Voices)
+Ideal if you don't have a dedicated GPU and want fast 100% offline narration on any laptop.
 
-1. Install `edge-tts`:
-   ```bash
-   pip install edge-tts
-   ```
-   *(If running FBC GUI from source inside `.venv`, run `.venv/bin/pip install edge-tts`.)*
-2. List available voices (optional):
-   ```bash
-   edge-tts --list-voices | grep -E "en-US|en-GB|ru-RU"
-   ```
-3. **In FBC GUI:**
-   - **TTS engine:** `Edge-TTS (Cloud plugin)`
-   - **Voice / speaker:** e.g., `en-US-AriaNeural`, `en-US-GuyNeural`, `ru-RU-DmitryNeural` (leave empty for automatic selection by book language).
-
-#### 3. Piper CLI (100% Local, Fast Even Without a GPU)
-**Piper** is a lightweight, fast local ONNX neural TTS engine.
-
-1. Install `piper-tts`:
+1. Install `piper-tts` once (the top of the tab shows immediately whether `piper` is detected on your `PATH`):
    ```bash
    pip install piper-tts
    ```
-2. Download a voice model (**both** `.onnx` and `.onnx.json` into the same folder) from the official `rhasspy/piper-voices` catalog on Hugging Face:
-   - **English example:** `en_US-lessac-medium`.
-   - **Russian example:** `ru_RU-dmitri-medium` or `ru_RU-irina-medium`.
-   - You can download directly with Piper's built-in downloader:
-     ```bash
-     mkdir -p ~/piper-voices && cd ~/piper-voices
-     python3 -m piper.download_voices en_US-lessac-medium
-     ```
-3. **In FBC GUI:**
-   - **TTS engine:** `Piper CLI (Local, ONNX)`
-   - **TTS model / .onnx file:** full path to the `.onnx` file (e.g., `/Users/name/piper-voices/en_US-lessac-medium.onnx`).
+2. Pick a voice from the built-in catalog (Russian **Dmitri**, **Irina**, **Denis**, **Ruslan** or English **Lessac**, **Alba**, ~63 MB each) and click **Download Voice**.
+   - Downloads stream directly from Hugging Face with a live progress bar, **Cancel** button, and integrity checks.
+3. Once marked **`[Installed]`**, click **Use in Settings** — FBC GUI switches to `Piper CLI` and fills in the `.onnx` path automatically.
 
-#### 4. Silero TTS API (100% Local, Ideal for Russian)
-**Silero** offers natural local voices for Russian (`aidar`, `baya`, `kseniya`, `xenia`, `eugene`).
+#### Tab 2: “Local TTS Server Wizard” (Studio Neural TTS & Voice Cloning)
+Ideal for high-realism neural models with expressive delivery and voice cloning (**Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox Multilingual**, **XTTS v2**, **Kokoro-FastAPI**).
 
-1. Start `silero-api-server`:
-   ```bash
-   pip install silero-api-server
-   python -m silero_api_server --port 8010
-   ```
-2. **In FBC GUI:**
-   - **TTS engine:** `Silero TTS API (Local)`
-   - **TTS server URL:** `http://localhost:8010`
-   - **Voice / speaker:** `aidar`, `baya`, `kseniya`, `xenia`, or `eugene`.
+1. The banner at the top detects your local tools (`docker`, `uv`, `python3`, `ffmpeg`, `piper`).
+2. Choose a **Server preset** matching your hardware:
+   - **Qwen3-TTS MLX (macOS Apple Silicon)** — best choice for Mac M1–M4 (runs natively without Docker).
+   - **Qwen3-TTS (Docker + NVIDIA CUDA)** — best choice for PCs with an NVIDIA GPU (8+ GB VRAM).
+   - **F5-TTS Russian (Python / uv venv)** — top-tier zero-shot Russian voice cloning from a 5–12s clip.
+   - **Chatterbox Multilingual (Docker)** — expressive 23-language narration with emotion controls.
+   - **XTTS v2 / OpenedAI-Speech (Docker)** — classic OpenAI-compatible voice-cloning server.
+   - **Kokoro-FastAPI (Docker CPU/GPU)** — ultra-fast English narration even on CPU.
+3. Pick a target folder (defaults to `~/fbc-tts-servers/<preset>`) and preview the generated `docker-compose.yml` and `README_START.md`.
+4. Click **Generate & Apply to Settings** — FBC GUI writes the files and automatically applies the matching TTS engine, server URL, model, and default voice in Settings.
+5. Click **Copy Start Command**, open a terminal in the generated folder, and run it (e.g., `docker compose up -d` or `uvx --from mlx-audio mlx_audio.server --port 8880`).
+6. Click **Test** next to **Test TTS & ffmpeg** in Settings.
 
-#### 5. Kokoro-FastAPI (100% Local, Very Natural English; OpenAI TTS Compatible)
-**Kokoro-82M** produces remarkably lifelike speech locally.
+### Step 3. Comparing All 9 Built-In TTS Engines
 
-1. Run **Kokoro-FastAPI** with Docker (CPU works on any machine; replace `cpu` with `gpu` for NVIDIA GPUs):
-   ```bash
-   docker run -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
-   ```
-2. **In FBC GUI:**
-   - **TTS engine:** `Kokoro-FastAPI (Local / OpenAI TTS)`
-   - **TTS server URL:** `http://localhost:8880`
-   - **Voice / speaker:** `af_heart`, `af_bella`, `am_michael`, etc.
-   - *(Also works with **OpenAI TTS API**: set URL to `https://api.openai.com`, model `tts-1`, voice `alloy` or `nova` — uses your **LLM API key**.)*
+| Engine in FBC GUI | Russian Quality | Voice Cloning | Requirements | Default Endpoint |
+| :--- | :---: | :---: | :--- | :---: |
+| **Qwen3-TTS (OpenAI / MLX)** | ★★★★★ | ✅ + `instruct` style | Mac Apple Silicon (MLX) or NVIDIA GPU (Docker) | `http://localhost:8880` |
+| **F5-TTS Russian** | ★★★★★ | ✅ + exact `ref_text` | NVIDIA GPU 6+ GB or Apple Silicon MPS | `http://localhost:7860` |
+| **Chatterbox Multilingual** | ★★★★☆ | ✅ + `exaggeration` | NVIDIA / AMD / Apple Silicon (Docker) | `http://localhost:8004` |
+| **XTTS v2 / OpenedAI-Speech** | ★★★☆☆ | ✅ | NVIDIA GPU or CPU (Docker) | `http://localhost:8000` |
+| **Kokoro-FastAPI / OpenAI TTS** | ★★☆☆☆ *(EN ★★★★★)* | — | Any PC (Docker CPU/GPU) or OpenAI API | `http://localhost:8880` |
+| **Piper CLI (ONNX)** | ★★★☆☆ | — | Any CPU (`pip install piper-tts`) | local `.onnx` file |
+| **Silero TTS API** | ★★★★☆ | — | Any CPU (`pip install silero-api-server`) | `http://localhost:8010` |
+| **Edge-TTS (Cloud)** | ★★★★☆ | — | Internet + `pip install edge-tts` | Microsoft Cloud |
+| **OS System TTS** | ★★☆☆☆ | — | Built into macOS / Windows / Linux | OS built-in |
 
-#### 6. Advanced Local Neural TTS for Russian & Multilingual Books (Qwen3-TTS, Chatterbox, F5-TTS Russian, XTTS v2)
+#### Quick Manual Commands (Optional)
+- **OS System TTS:** zero setup — on macOS, list voices with `say -v '?'`.
+- **Edge-TTS:** `pip install edge-tts` (voices: `en-US-AriaNeural`, `en-US-GuyNeural`, `ru-RU-DmitryNeural`).
+- **Silero TTS API:**
+  ```bash
+  pip install silero-api-server
+  python -m silero_api_server --port 8010
+  ```
+- **Qwen3-TTS on Apple Silicon (MLX):**
+  ```bash
+  brew install uv
+  uvx --from mlx-audio mlx_audio.server --port 8880
+  ```
+- **Dynamic voice picker:** click **Voices...** next to **Voice / speaker** (in Settings or the Audiobook dialog) to fetch live voice lists directly from your running TTS server.
 
-FBC GUI's **`Kokoro-FastAPI (Local / OpenAI TTS)`** mode speaks the standard `POST /v1/audio/speech` protocol. This means you can already connect any local OpenAI-compatible neural TTS server with voice cloning and expressive narration:
+### Step 4. Voice Cloning — “Reference Voices Manager” (`Clones...`)
 
-| Engine / Model | Russian Quality | Voice Cloning | Recommended Hardware | OpenAI-Compatible Server |
-| :--- | :---: | :---: | :--- | :--- |
-| **Qwen3-TTS** (`QwenLM/Qwen3-TTS`, `1.7B` / `0.6B`) | ★★★★★ | ✅ 3–10s reference clip | Apple Silicon M1–M4 (**MLX**), NVIDIA GPU (CUDA) | `groxaxo/Qwen3-TTS-Openai-Fastapi` (port `8880`), `malaiwah/qwen3-tts-server`, `Neywa-Labs/mlx-audio` |
-| **Chatterbox Multilingual** (`ResembleAI`) | ★★★★☆ | ✅ 5–15s reference clip + emotion control | NVIDIA CUDA, AMD ROCm, Apple Silicon MPS | `devnen/chatterbox-tts-server` (port `8004`) |
-| **F5-TTS Russian** (`Misha24-10/F5-TTS_RUSSIAN`) | ★★★★★ | ✅ 5–12s reference clip + exact transcript | NVIDIA GPU (6+ GB VRAM), Apple Silicon MPS | OpenAI-compatible `F5-TTS` wrapper servers (best paired with `RUAccent`) |
-| **XTTS v2** (`Coqui`) | ★★★☆☆ | ✅ 6–30s reference clip | NVIDIA GPU (4+ GB VRAM) | `matatonic/openedai-speech` (port `8000`, model `tts-1-hd`; upstream archived) |
+For **Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox Multilingual**, and **XTTS v2**, you can narrate books in any voice using a short reference clip:
 
-##### Connecting Right Now (Examples: Qwen3-TTS & Chatterbox)
-1. **Apple Silicon (macOS M1–M4) via MLX (`mlx-audio` + Qwen3-TTS):**
-   ```bash
-   pip install -U mlx-audio
-   mlx_audio.server --host 127.0.0.1 --port 8880
-   ```
-   In **FBC GUI → Settings → AI & Plugins → AUDIOBOOK NARRATION**:
-   - **TTS engine:** `Kokoro-FastAPI (Local / OpenAI TTS)`
-   - **TTS server URL:** `http://localhost:8880`
-   - **TTS model:** `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` *(or `0.6B` for lower memory usage)*
-   - **Voice / speaker:** preset voice name (e.g., `Ryan`, `Serena`) or a saved clone profile on the server.
+1. **Prepare a reference clip:** record or trim a clean **6–12 second** speech clip (`.wav`, `.mp3`, `.m4a`, `.flac`, or `.ogg`) with no background music or reverb in a calm narrative tone.
+2. Open **Settings → AI & Plugins → AUDIOBOOK NARRATION** (or **Export as Audiobook (.m4b)...**) and click **Clones...**.
+3. Click **+ Add WAV/MP3...** and select your audio file — FBC GUI automatically converts it via `ffmpeg` to a clean **24 kHz mono WAV** stored in `tts_voices/clones/`.
+4. Enter the exact spoken words with punctuation in **Exact transcript (`ref_text`)** (required for **F5-TTS** and **Qwen3-TTS Base**).
+5. Click **Save Text**, then test before narrating a whole book:
+   - **Play Sample** — plays your normalized reference recording.
+   - **Test TTS (1 sentence)** — synthesizes a single test sentence via your running TTS server using the cloned voice and plays it immediately.
+6. Click **Use Profile** (or **Disable Cloning** anytime to revert to standard server voices).
 
-2. **Windows / Linux (NVIDIA GPU) or macOS — Chatterbox Multilingual (`devnen/chatterbox-tts-server`):**
-   - Launch `devnen/chatterbox-tts-server` (default port `8004`), select **Chatterbox Multilingual** in its Web UI, and upload your reference voice clip (6–15s WAV).
-   - In **FBC GUI**, select **`Kokoro-FastAPI (Local / OpenAI TTS)`**, set URL to `http://localhost:8004`, and enter your uploaded voice name in **Voice / speaker**.
+### Step 5. Fine-Tuning Speech Quality, Stress Marks & Resume Cache
 
-3. **F5-TTS Russian (`Misha24-10/F5-TTS_RUSSIAN`):**
-   - Use the `F5TTS_v1_Base_v2` or `F5TTS_v1_Base_accent_tune` checkpoint (trained on 5,000+ hours of speech with full Russian stress annotation).
-   - Pairing with **`RUAccent`** (inserting `+` before stressed vowels) dramatically reduces mispronunciations in Russian fiction.
+Under **AUDIOBOOK NARRATION (TTS → M4B)** you can tune:
 
-##### Best Practices for Russian Audiobooks
-- **Reference voice sample:** use a clean **6–12 second** studio recording (WAV, mono, 24 kHz, no background music or reverb) in a calm narrative tone with an exact transcript (`ref_text`).
-- **Stress & text normalization:** neural models (especially F5-TTS Russian and XTTS v2) perform significantly better when Russian stress marks (`RUAccent`) and expanded abbreviations/numbers are applied before synthesis.
-- **Chunk length:** while Piper and Edge-TTS handle up to 900 characters per chunk, voice-cloning neural models (Chatterbox, F5-TTS, XTTS v2) sound most consistent with **250–450 character** sentence-aligned chunks, preventing voice drift or clipped endings.
+- **Reading style (`Qwen3-TTS instruct`)** *(shown for Qwen3-TTS)*: natural-language style prompt, e.g. `Calm, steady audiobook narrator voice` or `Warm storytelling tone with gentle pacing`.
+- **Emotion & pace (`Chatterbox`)** *(shown for Chatterbox)*:
+  - **Emotion (`exaggeration`):** `0.35–0.50` for balanced book narration, `0.60–0.80` for more expressive delivery.
+  - **CFG (`cfg_weight`):** `0.40–0.50` for natural pacing (lower to `0.30` if delivery feels too fast).
+- **Russian text normalization** *(enabled by default)*: expands Russian abbreviations, converts Roman chapter numerals (`Глава XIV` → `Глава 14`), and strips decorative dividers (`* * *`).
+- **RUAccent stress marks (optional):** for Russian neural models (especially **F5-TTS Russian** and **XTTS v2**), install `pip install ruaccent` and enable **RUAccent stress marks (if installed)** to automatically place stress marks before synthesis.
+- **Loudness normalization (`loudnorm`)** *(enabled by default)*: normalizes the final `.m4b` to **EBU R128 (`-16 LUFS`)** with natural pauses between chunks.
+- **Resumable narration (chapter cache)** *(enabled by default)*: caches each completed chapter WAV in `.fbc_tts_cache/`. If you stop a long novel midway or restart your TTS server, the next run skips already-completed chapters and resumes cleanly, then cleans up the cache upon completion.
 
-#### Verify TTS in Settings
-Choose your preferred **Audiobook bitrate (AAC)** (`64k` is ideal for spoken audio) and click **Test** next to **Test TTS & ffmpeg**. FBC GUI checks both the selected engine and `ffmpeg`.
-
-### Step 3. Export an Audiobook in FBC GUI
+### Step 6. Export an Audiobook in FBC GUI
 
 1. Add a book to the **Converter** queue.
 2. Right-click it → **Export as Audiobook (.m4b)...**.
-3. Adjust **TTS engine**, **Voice**, **Speed** (`0.5×–2.0×`), and **Bitrate** (`48k–128k`) if needed.
-4. Keep **Generate a Cover Studio cover when the book has no cover** checked for clean cover art.
-5. Pick the chapters to narrate (for a quick test, click **Clear All** and check just Chapter 1).
+3. Adjust **TTS engine**, **Voice** (or click **Voices...** / **Clones...**), **Speed** (`0.5×–2.0×`), and **Bitrate** (`64k` is optimal for speech).
+4. Keep **Resume from last completed chapter** and **Generate a Cover Studio cover when the book has no cover** checked.
+5. Select chapters (click **Clear All** and check Chapter 1 for a quick test).
 6. Choose the output `.m4b` path and click **Create .m4b**.
 
 ---
@@ -438,7 +418,20 @@ python3 fbc_cli.py tts book.fb2 \
   --model ~/piper-voices/en_US-lessac-medium.onnx \
   --bitrate 64k
 
-# Narrate specific chapters via Edge-TTS or Kokoro-FastAPI:
+# Narrate chapters 1–5 via local Qwen3-TTS (MLX / Docker):
+python3 fbc_cli.py tts book.fb2 \
+  --out book.m4b \
+  --engine qwen3_tts \
+  --voice anna \
+  --chapters 1-5
+
+# Narrate via Chatterbox Multilingual or F5-TTS Russian:
+python3 fbc_cli.py tts book.fb2 \
+  --out book.m4b \
+  --engine chatterbox \
+  --chapters 1,2
+
+# Narrate specific chapters via Edge-TTS:
 python3 fbc_cli.py tts book.fb2 \
   --out book.m4b \
   --engine edge_tts \
@@ -454,10 +447,13 @@ python3 fbc_cli.py tts book.fb2 \
 | Symptom / Message | Cause | Fix |
 | :--- | :--- | :--- |
 | **Generate button in Cover Studio is disabled** | Master AI switch is turned off. | Open **Settings → AI & Plugins** and enable **Enable AI modules**. |
-| **Cannot connect to `http://localhost:...`** | Local server is not running, or local endpoints are disabled. | 1. Make sure Ollama / LM Studio / ComfyUI / Automatic1111 is running.<br>2. Verify **Local AI endpoints** is enabled in **Settings → AI & Plugins**. |
+| **Cannot connect to `http://localhost:...`** | Local server is not running, or local endpoints are disabled. | 1. Make sure Ollama / LM Studio / ComfyUI / TTS server is running.<br>2. Verify **Local AI endpoints** is enabled in **Settings → AI & Plugins**. |
 | **Ollama connects, but reports `model not found`** | Model name typo or model hasn't been pulled yet. | Run `ollama list` in Terminal and paste the exact name (e.g., `qwen2.5:7b`) into **LLM model**. |
 | **Automatic1111 / Forge fails test (404 / Connection refused)** | WebUI was launched without the API flag. | Restart Automatic1111 / Forge with `--api` (see Section 5). |
 | **Cloud API returns `401 Unauthorized` or `403`** | Invalid API key or billing/quota limit reached. | Re-check the key in **API key** (no trailing spaces) and confirm active quota/billing on OpenAI / OpenRouter / Google AI Studio. |
 | **`ffmpeg was not found on your system` when exporting `.m4b`** | `ffmpeg` is not installed or not in `PATH`. | Install via `brew install ffmpeg` (macOS), `winget install Gyan.FFmpeg` (Windows), or `sudo apt install ffmpeg` (Linux), then restart FBC GUI. |
-| **Piper fails to load voice model** | Wrong path or missing companion `.onnx.json` file. | Keep both `*.onnx` and `*.onnx.json` in the same directory and enter the full `.onnx` path in **TTS model / .onnx file**. |
+| **Piper voice downloaded, but synthesis fails** | `piper` binary is not installed or `.onnx.json` is missing. | Run `pip install piper-tts` and download/apply the voice through **Voices & Servers Manager...** (downloads both files and sets the path automatically). |
+| **Cloned voice in F5-TTS / Qwen3-TTS has artifacts** | Mismatched `ref_text` or noisy/long reference clip. | Use a clean **6–12s** recording with no music/reverb, verify the exact `ref_text` in **Clones...**, and check with **Test TTS (1 sentence)**. |
+| **Incorrect Russian word stress** | Neural model mispronounces rare words or homographs. | Install `pip install ruaccent` and enable **RUAccent stress marks (if installed)** in TTS settings. |
+| **Long audiobook narration stopped midway** | User cancellation or TTS server restart. | Re-run narration with **Resume from last completed chapter (chapter cache)** enabled — finished chapters are reused automatically. |
 | **Cover Studio keeps showing a previous background** | Cached result in `ai_cache.sqlite` matched the same prompt & style. | Adjust the prompt/style or click **Clear Cache** in **Settings → AI & Plugins**. |
