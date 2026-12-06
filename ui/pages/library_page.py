@@ -4,6 +4,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -257,7 +258,9 @@ def build_library_page(win, parent):
     top_ctrl.addWidget(lbl_lang)
 
     win.lib_lang_combo = FormatComboBox()
-    win.lib_lang_combo.setMinimumWidth(115)
+    win.lib_lang_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    win.lib_lang_combo.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.lib_lang_combo.setMinimumWidth(0)
     win.lib_lang_combo.addItem(tr("library.lang_all"), "all")
     win.lib_lang_combo.currentIndexChanged.connect(lambda _idx: win.on_library_lang_or_del_changed())
     top_ctrl.addWidget(win.lib_lang_combo)

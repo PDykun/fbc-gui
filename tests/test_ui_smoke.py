@@ -651,6 +651,67 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.deleteLater()
                 self._app.processEvents()
 
+    def test_library_lang_combo_does_not_truncate_when_books_selected(self):
+        from PyQt6.QtGui import QFontMetrics
+        from PyQt6.QtWidgets import QComboBox, QSizePolicy, QStyle, QStyleOptionComboBox, QWidget
+
+        from core.i18n import LOCALE, init_locale, tr
+        from ui.pages.library_page import build_library_page
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        locales_dir = os.path.join(root_dir, "locales")
+        qss_path = os.path.join(root_dir, "themes", "modern_light.qss")
+        prev_lang = LOCALE.lang_code
+        prev_qss = self._app.styleSheet()
+
+        init_locale(locales_dir, locales_dir)
+        with open(qss_path, encoding="utf-8") as fh:
+            qss = fh.read()
+
+        class _DummyWin:
+            app_settings = {}
+
+            def __getattr__(self, _name):
+                return lambda *a, **kw: None
+
+        try:
+            self._app.setStyleSheet(qss)
+            for lang in ("ru", "en"):
+                LOCALE.set_language(lang)
+                win = _DummyWin()
+                page = QWidget()
+                try:
+                    build_library_page(win, page)
+                    win.lbl_lib_results_info.setText(tr("library.results_count", total=29))
+                    win.btn_lib_add_to_converter.setText(tr("library.btn_add_to_converter", count=29))
+                    win.btn_lib_send_to_reader.setText(tr("library.btn_send_to_reader", count=29))
+                    page.resize(1130, 700)
+                    page.show()
+                    self._app.processEvents()
+
+                    cb = win.lib_lang_combo
+                    self.assertEqual(cb.sizeAdjustPolicy(), QComboBox.SizeAdjustPolicy.AdjustToContents)
+                    self.assertEqual(cb.sizePolicy().horizontalPolicy(), QSizePolicy.Policy.Minimum)
+                    self.assertGreaterEqual(cb.width(), cb.sizeHint().width())
+
+                    opt = QStyleOptionComboBox()
+                    cb.initStyleOption(opt)
+                    edit_rect = cb.style().subControlRect(
+                        QStyle.ComplexControl.CC_ComboBox,
+                        opt,
+                        QStyle.SubControl.SC_ComboBoxEditField,
+                        cb,
+                    )
+                    text_w = QFontMetrics(cb.font()).horizontalAdvance(cb.currentText())
+                    self.assertGreaterEqual(edit_rect.width(), text_w)
+                finally:
+                    page.close()
+                    page.deleteLater()
+                    self._app.processEvents()
+        finally:
+            self._app.setStyleSheet(prev_qss)
+            LOCALE.set_language(prev_lang)
+
 
 if __name__ == "__main__":
     unittest.main()
