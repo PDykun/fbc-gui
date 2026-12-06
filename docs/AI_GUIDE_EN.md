@@ -437,9 +437,16 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
 
 ### Step 4. Voice Cloning — “Reference Voices Manager” (`Clones...`)
 
-For **Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox Multilingual**, and **XTTS v2**, you can narrate books in any voice using a short reference clip:
+> **Important for F5-TTS Russian:** F5-TTS has **no built-in preset voices** — it works **only** in zero-shot voice cloning mode. You **must** record/import a reference voice clip (8–12s) and select a profile in **Clones...** before narrating (otherwise the server returns `HTTP 400`). For **Qwen3-TTS**, **Chatterbox Multilingual**, and **XTTS v2**, voice cloning is optional.
 
-1. **Prepare a reference clip:** record or trim a clean **6–12 second** speech clip (`.wav`, `.mp3`, `.m4a`, `.flac`, or `.ogg`) with no background music or reverb in a calm narrative tone.
+#### Recommended Russian Calibration Script (8–11 seconds)
+Read this sentence in a calm, steady audiobook voice in a quiet room (15–20 cm from the mic, no music/reverb, ~0.5s pause at start and end):
+
+> **Тёплым осенним вечером лёгкий ветер шуршал жёлтой листвой, а в тишине старого сада мерцали фонари, обещая спокойный и долгий рассказ.**
+
+Why it works well: 19 words (~9–11s — the sweet spot for F5-TTS), covers Russian `ё`, core vowels, sibilants (`ж/ш/щ/ч/ц`), sonorants (`р/л/м/н`), and natural narrative phrasing with two brief pauses.
+
+1. **Prepare a reference clip:** record the script above (or trim a clean **8–12 second** narrator clip in `.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg`, or `.aiff`).
 2. Open **Settings → AI & Plugins → AUDIOBOOK NARRATION** (or **Export as Audiobook (.m4b)...**) and click **Clones...**.
 3. Click **+ Add WAV/MP3...** and select your audio file — FBC GUI automatically converts it via `ffmpeg` to a clean **24 kHz mono WAV** stored in `tts_voices/clones/`.
 4. Enter the exact spoken words with punctuation in **Exact transcript (`ref_text`)** (required for **F5-TTS** and **Qwen3-TTS Base**).

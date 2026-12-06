@@ -34,7 +34,7 @@ from core.ai.tts_voices import get_voice_profiles_dir
 from core.ai.xray import ChapterChunk, extract_fb2_chapters
 from core.i18n import tr
 from core.workers import BackgroundTaskWorker, stop_qthread_safely
-from ui.dialogs.common import apply_themed_dialog_style, show_themed_message
+from ui.dialogs.common import apply_themed_dialog_style, show_themed_confirm, show_themed_message
 from ui.theme import FormatComboBox
 
 
@@ -252,12 +252,12 @@ class AudiobookDialog(QDialog):
         self.chk_resume.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_resume.setChecked(str(self._app_settings.get("ai_tts_resume_enabled", "true")).strip().lower() == "true")
         row_opts.addWidget(self.chk_resume)
-        cur_prof = str(self._app_settings.get("ai_tts_voice_profile") or "").strip()
-        self.lbl_clone_badge = QLabel(tr("audiobook.profile_active", slug=cur_prof) if cur_prof else "")
+        self.lbl_clone_badge = QLabel("")
         self.lbl_clone_badge.setObjectName("RowDesc")
         row_opts.addStretch(1)
         row_opts.addWidget(self.lbl_clone_badge)
         root.addLayout(row_opts)
+        self._update_clone_badge()
 
         # Строка 3: Файл вывода .m4b
         row3 = QHBoxLayout()
@@ -333,12 +333,23 @@ class AudiobookDialog(QDialog):
         footer.addWidget(self.btn_start)
         root.addLayout(footer)
 
+    def _update_clone_badge(self) -> None:
+        eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
+        slug = str(self._app_settings.get("ai_tts_voice_profile") or "").strip()
+        if slug:
+            self.lbl_clone_badge.setText(tr("audiobook.profile_active", slug=slug))
+        elif eng == "f5_tts":
+            self.lbl_clone_badge.setText(tr("audiobook.f5_clone_required_badge"))
+        else:
+            self.lbl_clone_badge.setText("")
+
     def _on_engine_changed(self, _idx: int) -> None:
         eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
         prev_url = str(self._app_settings.get("ai_tts_base_url") or "").strip()
         new_def = DEFAULT_TTS_URLS.get(eng, "")
         if new_def and (not prev_url or prev_url in DEFAULT_TTS_URLS.values()):
             self._app_settings["ai_tts_base_url"] = new_def
+        self._update_clone_badge()
 
     def _on_fetch_voices(self) -> None:
         if self._closing:
@@ -410,7 +421,7 @@ class AudiobookDialog(QDialog):
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 slug = dlg.selected_profile_slug()
                 self._app_settings["ai_tts_voice_profile"] = slug
-                self.lbl_clone_badge.setText(tr("audiobook.profile_active", slug=slug) if slug else "")
+                self._update_clone_badge()
         finally:
             dlg.deleteLater()
 
@@ -448,6 +459,18 @@ class AudiobookDialog(QDialog):
         if self._worker is not None:
             self._worker.cancel()
             self.lbl_status.setText(tr("audiobook.status_cancelling"))
+            return
+
+        eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
+        if eng == "f5_tts" and not str(self._app_settings.get("ai_tts_voice_profile") or "").strip():
+            if show_themed_confirm(
+                self,
+                tr("common.warning"),
+                tr("audiobook.err_f5_requires_clone"),
+                tr("audiobook.btn_open_clones"),
+                icon_type="warning",
+            ):
+                self._on_manage_voice_profiles()
             return
 
         indices = self._selected_chapter_indices()

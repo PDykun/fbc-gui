@@ -275,8 +275,8 @@ TTS_SERVER_PRESETS: tuple[TtsServerPreset, ...] = (
         base_url="http://localhost:7860",
         default_model="Misha24-10/F5-TTS_RUSSIAN",
         default_voice="default",
-        summary_ru="Специализированная русская модель zero-shot клонирования голоса по 5–12 сек эталону.",
-        summary_en="Specialized Russian zero-shot voice cloning model (5-12s reference WAV).",
+        summary_ru="Специализированная русская модель клонирования голоса. ВАЖНО: встроенных голосов нет — обязательна запись эталонного голоса (8–12 сек) и выбор профиля в «Клоны...».",
+        summary_en="Specialized Russian zero-shot voice cloning model. IMPORTANT: has no built-in voices — a reference voice clip (8–12s) and profile selection in Clones... are mandatory.",
         start_command="uv venv && uv pip install f5-tts fastapi uvicorn",
         compose_yaml="",
         instructions_md=(
@@ -365,11 +365,16 @@ TTS_SERVER_PRESETS: tuple[TtsServerPreset, ...] = (
             "curl http://localhost:7860/v1/models\n"
             "```\n\n"
             "*(Alternative: ready-made wrappers on GitHub — https://github.com/matthewhand/openai-f5-tts or https://github.com/asaddi/f5-tts-serve.)*\n\n"
-            "## Step 4. Connect in FBC GUI\n\n"
-            "1. In FBC GUI Settings -> AI & Plugins -> Audiobook Narration, click **Clones...**,\n"
-            "   import a clean 6-12s voice clip, and enter its exact transcript in `ref_text`.\n"
-            "2. (Recommended) Install `pip install ruaccent` and enable **RUAccent stress marks**.\n"
-            "3. Click **Test** to verify `http://localhost:7860`.\n"
+            "## Step 4. Connect in FBC GUI (Mandatory Voice Clone Profile)\n\n"
+            "> **IMPORTANT:** F5-TTS Russian has **no built-in voices**. Narration will fail with HTTP 400\n"
+            "> until you record/import a voice clip and select it in **Clones...**.\n\n"
+            "1. Record a clean 8-12s Russian sample (no music/reverb). Recommended calibration text:\n"
+            "   `Тёплым осенним вечером лёгкий ветер шуршал жёлтой листвой, а в тишине старого сада мерцали фонари, обещая спокойный и долгий рассказ.`\n"
+            "2. In FBC GUI Settings -> AI & Plugins -> Audiobook Narration, click **Clones...**,\n"
+            "   import the recording, paste the exact `ref_text`, click **Save Text**, test with\n"
+            "   **Test TTS (1 sentence)**, and click **Use Profile**.\n"
+            "3. (Recommended) Install `pip install ruaccent` and enable **RUAccent stress marks**.\n"
+            "4. Click **Test** to verify `http://localhost:7860`.\n"
         ),
     ),
     TtsServerPreset(
