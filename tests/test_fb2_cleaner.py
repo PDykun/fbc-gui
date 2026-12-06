@@ -722,7 +722,11 @@ class TestBookInspectorCleanerUi(unittest.TestCase):
         ]
         dlg = BatchCleanerDialog(None, scan_items)
         try:
+            from ui.dialogs.common import SegmentedTabBar
+
             self.assertEqual(dlg.tabs.count(), 3)
+            self.assertIsInstance(dlg.tabs.tabBar(), SegmentedTabBar)
+            self.assertTrue(dlg.tabs.tabBar().usesScrollButtons())
             # Первая вкладка с находками (индекс 1) открывается автоматически
             self.assertEqual(dlg.tabs.currentIndex(), 1)
             # По умолчанию отмечены high-совпадения в книгах 2 и 3 (EPUB -> В исходник отключена)

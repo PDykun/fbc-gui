@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -1168,9 +1167,10 @@ class BatchCleanerDialog(QDialog):
             self.btn_all_books_clear.setVisible(False)
         c_layout.addLayout(summary_row)
 
-        self.tabs = QTabWidget(self)
+        self.tabs = create_segmented_tabs(self)
         self.tabs.setUsesScrollButtons(True)
-        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabs.tabBar().setUsesScrollButtons(True)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
 
         first_with_matches = -1
         for idx, item in enumerate(self._scan_items):

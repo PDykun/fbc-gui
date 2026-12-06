@@ -736,6 +736,18 @@ QTabBar#SegmentedTabBar::tab:selected {
     font-weight: 700;
 }
 
+QTabBar#SegmentedTabBar QToolButton {
+    background-color: #1c1d34;
+    color: #f2f3f8;
+    border: 1px solid #303258;
+    border-radius: 10px;
+}
+
+QTabBar#SegmentedTabBar QToolButton:hover {
+    background-color: #34375c;
+    color: #ffffff;
+}
+
 /* Чекбоксы и карточки шаблонов Cover Studio */
 QCheckBox {
     color: #f2f3f8;
