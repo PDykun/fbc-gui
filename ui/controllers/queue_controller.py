@@ -428,6 +428,14 @@ class QueueController:
         self.table.setItem(row, 7, it_target)
         self.table.setItem(row, 8, self._make_status_item(data.get("status", ""), data.get("status_error", ""), data.get("warnings")))
 
+    def _sync_lan_server_if_running(self):
+        if (
+            hasattr(self, "sync_lan_server_queue_snapshot")
+            and hasattr(self, "is_lan_server_running")
+            and self.is_lan_server_running()
+        ):
+            self.sync_lan_server_queue_snapshot()
+
     def _apply_book_snapshots(self, pairs):
         if not hasattr(self, "table"):
             return
@@ -449,6 +457,8 @@ class QueueController:
                 data["cover_bytes"] = snap.get("cover_bytes")
                 data["cover_mime"] = snap.get("cover_mime")
                 data["cover_modified"] = bool(snap.get("cover_modified", False))
+                prev_cleaned = str(data.get("cleaned_xml_path") or "")
+                prev_content_mod = bool(data.get("content_modified", False))
                 if "cleaned_xml_path" in snap:
                     data["cleaned_xml_path"] = str(snap.get("cleaned_xml_path") or "")
                 if "content_modified" in snap:
@@ -456,6 +466,11 @@ class QueueController:
                 if "clean_summary" in snap:
                     csum = snap.get("clean_summary")
                     data["clean_summary"] = dict(csum) if isinstance(csum, dict) else None
+                if (
+                    str(data.get("cleaned_xml_path") or "") != prev_cleaned
+                    or bool(data.get("content_modified", False)) != prev_content_mod
+                ):
+                    data["converted_outputs"] = []
                 refresh_book_warnings(data)
                 r = row_by_id.get(item_id)
                 if r is not None:
@@ -486,6 +501,7 @@ class QueueController:
         self.apply_table_filter()
         self.on_table_selection_changed()
         self._refresh_filename_builder_preview()
+        self._sync_lan_server_if_running()
 
     def _remove_items_by_ids(self, item_ids):
         if not hasattr(self, "table"):
@@ -510,6 +526,7 @@ class QueueController:
         self.on_table_selection_changed()
         self.update_header_status()
         self._refresh_filename_builder_preview()
+        self._sync_lan_server_if_running()
 
     def _restore_removed_items(self, removed_entries):
         if not hasattr(self, "table"):
@@ -537,6 +554,7 @@ class QueueController:
         self.on_table_selection_changed()
         self.update_header_status()
         self._refresh_filename_builder_preview()
+        self._sync_lan_server_if_running()
 
     def _apply_table_order(self, ordered_ids, selected_ids=None):
         if not hasattr(self, "table"):
@@ -1491,6 +1509,8 @@ class QueueController:
                 )
             elif action == "save_source":
                 updated = self._apply_bg_book_updates(item_id, res.get("updates"))
+                if updated is not None:
+                    updated["converted_outputs"] = []
                 cur_row = self._find_table_row_by_item_id(item_id)
                 if updated is not None and cur_row is not None and not updated.get("status"):
                     self._updating_table_items = True
@@ -1511,6 +1531,7 @@ class QueueController:
                         self._updating_table_items = False
                 self.apply_table_filter()
                 self.on_table_selection_changed()
+                self._sync_lan_server_if_running()
                 show_themed_message(
                     self,
                     tr("common.success"),
@@ -1989,6 +2010,7 @@ class QueueController:
         self.apply_table_filter()
         self.update_header_status()
         self._refresh_filename_builder_preview()
+        self._sync_lan_server_if_running()
         skipped = list(skipped_items or [])
         logger.info(
             "Импорт книг завершён: добавлено=%d, пропущено=%d, отменено=%s",

@@ -625,7 +625,29 @@ class LanDeliveryServer:
         if not fbc_cmd or not os.path.isfile(fbc_cmd):
             raise RuntimeError("Бинарник fb2cng не найден.")
 
-        cache_key = f"{book.item_id}:{selected_format}:{book.target_filename}:{int(bool(no_cover))}:{image_color_profile}"
+        snap = book.book_snapshot or {}
+        cleaned_path = str(snap.get("cleaned_xml_path") or "")
+        active_src = cleaned_path if (cleaned_path and os.path.isfile(cleaned_path)) else str(book.source_path or "")
+        src_sig = ""
+        if active_src and os.path.isfile(active_src):
+            try:
+                st = os.stat(active_src)
+                src_sig = f"{active_src}:{st.st_mtime_ns}:{st.st_size}"
+            except OSError:
+                src_sig = active_src
+        content_sig = hashlib.sha256(
+            repr((
+                snap.get("meta") or {},
+                bool(snap.get("cover_modified", False)),
+                len(snap.get("cover_bytes") or b""),
+                bool(snap.get("content_modified", False)),
+                src_sig,
+            )).encode("utf-8")
+        ).hexdigest()[:12]
+        cache_key = (
+            f"{book.item_id}:{selected_format}:{book.target_filename}:"
+            f"{int(bool(no_cover))}:{image_color_profile}:{content_sig}"
+        )
 
         def _do_convert(dest_dir: str, cancel_event: threading.Event) -> str:
             created = convert_book_file(
@@ -1129,6 +1151,13 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 if mode == "source":
+                    cleaned_path = str((book.book_snapshot or {}).get("cleaned_xml_path") or "")
+                    if cleaned_path and os.path.isfile(cleaned_path):
+                        raw_base = os.path.basename((book.archive_entry or book.source_path or f"{book.item_id}.fb2").replace("\\", "/"))
+                        stem = raw_base[:-8] if raw_base.lower().endswith(".fb2.zip") else os.path.splitext(raw_base)[0]
+                        dl_name = f"{stem or 'book'}.fb2"
+                        self._stream_file(cleaned_path, dl_name, head_only=head_only, mode="source")
+                        return
                     if not book.source_path or not os.path.isfile(book.source_path):
                         self._send_error_text(HTTPStatus.NOT_FOUND, "Source file not found", head_only=head_only)
                         return

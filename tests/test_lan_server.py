@@ -359,6 +359,119 @@ class TestLanDeliveryServerHTTP(unittest.TestCase):
             srv.stop()
             self.assertFalse(os.path.exists(cache_dir))
 
+    def test_cleaned_overlay_propagates_to_opds_convert_and_source_and_invalidates_cache(self):
+        from ui.controllers.lan_server_controller import LanServerController
+
+        fake_fbc = os.path.join(self.tmp_dir, "fbc_fake")
+        with open(fake_fbc, "wb") as fh:
+            fh.write(b"fake")
+
+        cleaned_fb2 = os.path.join(self.tmp_dir, "cleaned_overlay.fb2")
+        with open(cleaned_fb2, "wb") as fh:
+            fh.write(b"<FictionBook><body><p>CLEANED-CONTENT</p></body></FictionBook>")
+
+        class _SnapHost(LanServerController):
+            def __init__(self, tmp_dir, src_fb2, ready_epub):
+                self.app_settings = get_default_app_settings()
+                self.app_settings["output_format"] = "epub3"
+                self.app_settings["save_mode"] = "custom"
+                self.app_settings["custom_output_dir"] = tmp_dir
+                self.files_data = {
+                    "1": {
+                        "path": src_fb2,
+                        "archive_entry": None,
+                        "display_name": "dune.fb2",
+                        "source_format": "fb2",
+                        "meta": {"title": "Дюна", "first": "", "mid": "", "last": ""},
+                        "orig_meta": {"title": "Дюна", "first": "", "mid": "", "last": ""},
+                        "cover_bytes": None,
+                        "cover_mime": None,
+                        "cover_modified": False,
+                        "converted_outputs": [],
+                    }
+                }
+                self._ready = ready_epub
+
+            def simulate_fbc_target(self, _meta):
+                return os.path.basename(self._ready)
+
+        host = _SnapHost(self.tmp_dir, self.source_fb2, self.ready_epub)
+        # 1. До очистки — существующий ready_epub на диске подхватывается
+        books_before, ready_before = host._build_lan_queue_snapshot()
+        self.assertEqual(ready_before, 1)
+        self.assertEqual(books_before[0].ready_paths, (self.ready_epub,))
+
+        # 2. После очистки Чистильщиком — старый ready_epub игнорируется, а cleaned_xml_path попадает в book_snapshot
+        host.files_data["1"]["cleaned_xml_path"] = cleaned_fb2
+        host.files_data["1"]["content_modified"] = True
+        books_after, ready_after = host._build_lan_queue_snapshot()
+        self.assertEqual(ready_after, 0)
+        self.assertEqual(books_after[0].ready_paths, ())
+        self.assertEqual(books_after[0].book_snapshot["cleaned_xml_path"], cleaned_fb2)
+        self.assertTrue(books_after[0].book_snapshot["content_modified"])
+
+        # 3. Запущенный LAN/OPDS-сервер: сначала конвертирует оригинал, затем обновляется снимок после Чистильщика
+        srv = LanDeliveryServer(
+            auth_mode="none",
+            lan_only=True,
+            convert_context_provider=lambda: {
+                "fbc_cmd": fake_fbc,
+                "fbc_config": "",
+                "base_dir": self.tmp_dir,
+                "title_style_params": {},
+                "selected_format": "epub3",
+            },
+        )
+        srv._cache = _LanConversionCache()
+        srv.update_queue_snapshot([
+            LanQueueBook(
+                item_id="1",
+                title="Дюна",
+                author="",
+                series="",
+                num="",
+                source_format="fb2",
+                target_format="epub3",
+                target_filename="dune.epub",
+                ready_paths=(),
+                source_path=self.source_fb2,
+                archive_entry=None,
+                cover_bytes=None,
+                cover_mime=None,
+                book_snapshot={"path": self.source_fb2, "meta": {"title": "Дюна"}},
+            )
+        ])
+
+        seen_cleaned_paths = []
+
+        def _fake_convert(_fbc_cmd, _cfg, _base, data, dest_dir, _fmt, _styles, **_kwargs):
+            cpath = data.get("cleaned_xml_path", "")
+            seen_cleaned_paths.append(cpath)
+            out_fp = os.path.join(dest_dir, "out.epub")
+            with open(out_fp, "wb") as fh:
+                fh.write(b"CLEANED-EPUB" if cpath else b"RAW-EPUB")
+            return [out_fp]
+
+        try:
+            with patch("core.lan_server.convert_book_file", side_effect=_fake_convert):
+                st1, _h1, b1 = _dispatch_http(srv, "GET", "/queue/1/download?mode=convert")
+                self.assertEqual(st1, 200)
+                self.assertEqual(b1, b"RAW-EPUB")
+
+                # Обновляем снимок после очистки Чистильщиком — кэш должен сброситься, а convert получить cleaned_xml_path
+                srv.update_queue_snapshot(books_after)
+                st2, _h2, b2 = _dispatch_http(srv, "GET", "/queue/1/download?mode=convert")
+                self.assertEqual(st2, 200)
+                self.assertEqual(b2, b"CLEANED-EPUB")
+                self.assertEqual(seen_cleaned_paths, ["", cleaned_fb2])
+
+                # mode=source тоже отдаёт очищенный FB2-оверлей, а не грязный исходник
+                st3, _h3, src_b = _dispatch_http(srv, "GET", "/queue/1/download?mode=source")
+                self.assertEqual(st3, 200)
+                self.assertIn(b"CLEANED-CONTENT", src_b)
+        finally:
+            srv.stop()
+
 
 class TestLanOpdsServer(unittest.TestCase):
     """Тесты встроенного мини-OPDS 1.2 + OpenSearch 1.1 поверх локального INPX-кэша и user_state.db."""

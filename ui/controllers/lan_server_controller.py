@@ -84,12 +84,16 @@ class LanServerController:
                 else f"{meta.get('title') or item_id}.{selected_format}"
             )
 
+            cleaned_xml_path = str(data.get("cleaned_xml_path") or "")
+            content_modified = bool(data.get("content_modified", False))
+            has_cleaned_overlay = bool(cleaned_xml_path and os.path.isfile(cleaned_xml_path))
+
             ready_list: list[str] = []
             for fp in (data.get("converted_outputs") or ()):
                 if fp and os.path.isfile(fp) and fp not in ready_list:
                     ready_list.append(fp)
 
-            if not ready_list and data.get("path"):
+            if not ready_list and data.get("path") and not content_modified and not has_cleaned_overlay:
                 try:
                     dest_dir = resolve_book_output_dir(data, save_mode, custom_dir, self.app_settings)
                     existing = find_existing_conversion_output(dest_dir, target_filename, transliterate=fn_translit)
@@ -111,6 +115,8 @@ class LanServerController:
                 "cover_bytes": data.get("cover_bytes"),
                 "cover_mime": data.get("cover_mime"),
                 "cover_modified": bool(data.get("cover_modified", False)),
+                "cleaned_xml_path": cleaned_xml_path,
+                "content_modified": content_modified,
             }
 
             books.append(
