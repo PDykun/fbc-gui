@@ -1935,12 +1935,15 @@ class QueueController:
 
         first_data = self.files_data[item_ids[0]]
         initial_spec = CoverSpec.from_dict(self.app_settings.get("cover_studio_spec"))
+        base_dir = getattr(self, "base_dir", None)
         dlg = CoverStudioDialog(
             self,
             book_data=first_data,
             books_count=len(item_ids),
             initial_spec=initial_spec,
             fonts_dir=self.fonts_dir,
+            app_settings=self.app_settings,
+            base_dir=base_dir,
         )
         try:
             if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -1954,12 +1957,16 @@ class QueueController:
         if hasattr(self, "save_app_settings"):
             self.save_app_settings()
 
+        from core.cover_ai import resolve_ai_cache_path
+
+        ai_cache_path = resolve_ai_cache_path(base_dir) if base_dir else None
         apply_cover_studio_to_books(
             self,
             item_ids,
             spec,
             only_missing=only_missing,
             fonts_dir=self.fonts_dir,
+            ai_cache_path=ai_cache_path,
             background=True,
             on_finished=lambda _cnt, _canc: self.on_table_selection_changed(),
         )

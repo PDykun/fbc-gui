@@ -212,6 +212,10 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "name_ru": "Летопись",
         "name_en": "Chronicle",
     },
+    "illustrated_poster": {
+        "name_ru": "Арт-постер",
+        "name_en": "Art Poster",
+    },
 }
 
 
@@ -225,6 +229,7 @@ class CoverMetadata:
     series_number: str = ""
     genre: str = ""
     subtitle: str = ""
+    annotation: str = ""
 
     @classmethod
     def from_book_data(cls, book: Any, *, lang: str = "ru") -> CoverMetadata:
@@ -269,6 +274,7 @@ class CoverMetadata:
                 logger.debug("Не удалось отформатировать жанр %r в Cover Studio: %s", genre_code, e)
 
         subtitle = str(getter("subtitle", "") or "").strip()
+        annotation = str(getter("annotation", "") or "").strip()
         return cls(
             title=title,
             author=author,
@@ -276,6 +282,7 @@ class CoverMetadata:
             series_number=series_number,
             genre=genre,
             subtitle=subtitle,
+            annotation=annotation,
         )
 
 
@@ -299,6 +306,11 @@ class CoverSpec:
     output_size: tuple[int, int] = (600, 900)
     output_format: str = "JPEG"  # JPEG | PNG
     jpeg_quality: int = 90
+    ai_bg_cache_key: str = ""
+    ai_prompt: str = ""
+    ai_style: str = "auto"
+    ai_scrim_strength: float = 0.55
+    ai_series_tint: float = 0.15
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-compatible dict for presets and settings."""
@@ -339,6 +351,16 @@ class CoverSpec:
         raw_profile = str(data.get("eink_profile", defaults.eink_profile) or "none").strip().lower()
         profile = _EINK_PROFILE_ALIASES.get(raw_profile, raw_profile)
 
+        try:
+            scrim = max(0.0, min(0.95, float(data.get("ai_scrim_strength", defaults.ai_scrim_strength))))
+        except (TypeError, ValueError):
+            scrim = defaults.ai_scrim_strength
+
+        try:
+            tint = max(0.0, min(0.5, float(data.get("ai_series_tint", defaults.ai_series_tint))))
+        except (TypeError, ValueError):
+            tint = defaults.ai_series_tint
+
         return cls(
             template_id=tpl,
             palette_id=str(data.get("palette_id", defaults.palette_id)),
@@ -356,6 +378,11 @@ class CoverSpec:
             output_size=size,
             output_format=fmt,
             jpeg_quality=quality,
+            ai_bg_cache_key=str(data.get("ai_bg_cache_key", "") or ""),
+            ai_prompt=str(data.get("ai_prompt", "") or ""),
+            ai_style=str(data.get("ai_style", defaults.ai_style) or defaults.ai_style),
+            ai_scrim_strength=scrim,
+            ai_series_tint=tint,
         )
 
 
@@ -1118,12 +1145,82 @@ def _render_chronicle(
         _draw_pill(draw, meta.genre, g_font, x=content_x, y=min(footer_y, 1550.0), bg=pal.badge_bg, fg=pal.badge_fg, center_in_width=content_w)
 
 
+def _render_illustrated_poster(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    meta: CoverMetadata,
+    spec: CoverSpec,
+    pal: CoverPalette,
+    title_font_path: Path | None,
+    meta_font_path: Path | None,
+) -> None:
+    """Art-first poster layout: open upper illustration window + high-contrast lower title band."""
+    margin = 84
+    content_w = _CANVAS_W - margin * 2
+    draw.rectangle((44, 44, _CANVAS_W - 44, _CANVAS_H - 44), outline=pal.accent, width=3)
+
+    top_y = 82.0
+    if spec.show_author and meta.author:
+        a_font, a_lines, a_step = fit_text_block(
+            draw, meta.author.upper(), meta_font_path,
+            max_width=content_w, max_height=130, max_size=42, min_size=26, max_lines=2,
+        )
+        _draw_lines(
+            draw, a_lines, a_font, x=margin, y=top_y, step=a_step,
+            color=pal.fg, align="center", block_width=content_w,
+        )
+
+    band_top = 1120.0
+    draw.line((margin, band_top, _CANVAS_W - margin, band_top), fill=pal.accent, width=4)
+
+    cur_y = band_top + 38.0
+    t_font, t_lines, t_step = fit_text_block(
+        draw, meta.title, title_font_path,
+        max_width=content_w, max_height=340, max_size=96, min_size=46,
+        max_lines=4, line_spacing=1.14,
+    )
+    cur_y = _draw_lines(
+        draw, t_lines, t_font, x=margin, y=cur_y, step=t_step,
+        color=pal.fg, align="left", block_width=content_w,
+    ) + 16.0
+
+    subtitle_text = (spec.custom_subtitle or meta.subtitle).strip()
+    if subtitle_text and cur_y < 1540.0:
+        s_font, s_lines, s_step = fit_text_block(
+            draw, subtitle_text, meta_font_path,
+            max_width=content_w, max_height=90, max_size=34, min_size=24, max_lines=2,
+        )
+        cur_y = _draw_lines(
+            draw, s_lines, s_font, x=margin, y=cur_y, step=s_step,
+            color=_blend_hex(pal.fg, pal.bg, 0.22), align="left",
+        ) + 14.0
+
+    series_text = _format_series_label(meta, spec)
+    if series_text:
+        ser_font, ser_lines, ser_step = fit_text_block(
+            draw, series_text, meta_font_path,
+            max_width=content_w, max_height=90, max_size=36, min_size=26, max_lines=2,
+        )
+        cur_y = _draw_lines(
+            draw, ser_lines, ser_font, x=margin, y=max(cur_y, 1560.0), step=ser_step,
+            color=pal.accent, align="left",
+        ) + 12.0
+
+    if spec.show_genre_badge and meta.genre:
+        g_font = _load_font(meta_font_path, 28)
+        _draw_pill(
+            draw, meta.genre, g_font, x=margin, y=min(cur_y, 1650.0),
+            bg=pal.badge_bg, fg=pal.badge_fg,
+        )
+
+
 _TEMPLATE_RENDERERS = {
     "classic_serif": _render_classic_serif,
     "eink_minimal": _render_eink_minimal,
     "series_edition": _render_series_edition,
     "modern_band": _render_modern_band,
     "chronicle": _render_chronicle,
+    "illustrated_poster": _render_illustrated_poster,
 }
 
 
@@ -1172,15 +1269,40 @@ def render_cover_image(
     *,
     fonts_dir: Path | str | None = None,
     simulate_eink_preview: bool = False,
+    ai_bg_image: Image.Image | None = None,
+    ai_cache_path: Path | str | None = None,
 ) -> Image.Image:
-    """Render a typographic book cover as a PIL Image."""
+    """Render a typographic book cover (with optional AI background) as a PIL Image."""
     effective_spec = spec or CoverSpec()
     pal = resolve_palette(effective_spec, meta.series)
 
     title_font_path = resolve_font_path(effective_spec.title_font, bold=True, fonts_dir=fonts_dir)
     meta_font_path = resolve_font_path(effective_spec.meta_font, bold=False, fonts_dir=fonts_dir)
 
-    canvas = Image.new("RGB", (_CANVAS_W, _CANVAS_H), color=pal.bg)
+    bg_img = ai_bg_image
+    if bg_img is None and effective_spec.ai_bg_cache_key and ai_cache_path is not None:
+        try:
+            from core.cover_ai import load_cached_ai_background
+
+            bg_img = load_cached_ai_background(effective_spec.ai_bg_cache_key, ai_cache_path)
+        except Exception as e:
+            logger.debug("Не удалось подгрузить AI-фон из кэша: %s", e)
+
+    if bg_img is not None:
+        from core.cover_ai import compose_ai_background_canvas
+
+        scrim_mode = "poster" if effective_spec.template_id == "illustrated_poster" else "full"
+        canvas, pal = compose_ai_background_canvas(
+            bg_img,
+            pal,
+            canvas_size=(_CANVAS_W, _CANVAS_H),
+            scrim_strength=effective_spec.ai_scrim_strength,
+            series_tint=effective_spec.ai_series_tint,
+            auto_contrast=True,
+            scrim_mode=scrim_mode,
+        )
+    else:
+        canvas = Image.new("RGB", (_CANVAS_W, _CANVAS_H), color=pal.bg)
     draw = ImageDraw.Draw(canvas)
 
     renderer = _TEMPLATE_RENDERERS.get(effective_spec.template_id, _render_eink_minimal)
@@ -1222,6 +1344,8 @@ def render_cover_bytes(
     *,
     fonts_dir: Path | str | None = None,
     simulate_eink_preview: bool = False,
+    ai_bg_image: Image.Image | None = None,
+    ai_cache_path: Path | str | None = None,
 ) -> bytes:
     """Render cover and encode as Baseline JPEG or PNG bytes for FB2 embedding."""
     effective_spec = spec or CoverSpec()
@@ -1230,6 +1354,8 @@ def render_cover_bytes(
         effective_spec,
         fonts_dir=fonts_dir,
         simulate_eink_preview=simulate_eink_preview,
+        ai_bg_image=ai_bg_image,
+        ai_cache_path=ai_cache_path,
     )
     return _encode_cover_image(img, effective_spec)
 
@@ -1240,6 +1366,8 @@ def render_cover_preview_pair(
     *,
     fonts_dir: Path | str | None = None,
     preview_eink_mode: str = "none",
+    ai_bg_image: Image.Image | None = None,
+    ai_cache_path: Path | str | None = None,
 ) -> tuple[bytes, bytes]:
     """Render base cover once and return ``(rendered_bytes, preview_bytes)``.
 
@@ -1252,6 +1380,8 @@ def render_cover_preview_pair(
         effective_spec,
         fonts_dir=fonts_dir,
         simulate_eink_preview=False,
+        ai_bg_image=ai_bg_image,
+        ai_cache_path=ai_cache_path,
     )
     rendered_bytes = _encode_cover_image(base_img, effective_spec)
     mode = (preview_eink_mode or "none").strip().lower()

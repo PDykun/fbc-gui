@@ -554,12 +554,15 @@ class BookEditDialog(QDialog):
     def _open_cover_studio(self):
         initial_spec = CoverSpec.from_dict(self._app_settings.get("cover_studio_spec"))
         fonts_dir = getattr(self.parent(), "fonts_dir", None)
+        base_dir = getattr(self.parent(), "base_dir", None)
         dlg = CoverStudioDialog(
             self,
             book_data={"meta": self.get_meta()},
             books_count=1,
             initial_spec=initial_spec,
             fonts_dir=fonts_dir,
+            app_settings=self._app_settings,
+            base_dir=base_dir,
         )
         try:
             if dlg.exec() != QDialog.DialogCode.Accepted:

@@ -157,7 +157,7 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 - **Series auto-numbering, row ordering & Full Undo / Redo (`QUndoStack`):** auto-number selected books (`1, 2, 3…`), sort columns, reorder rows (`Alt+↑` / `Alt+↓`), and undo/redo every metadata edit, lookup, cover change, reorder, or removal (`Cmd/Ctrl+Z`, `Shift+Cmd+Z` / `Ctrl+Y`).
 - **Pre-flight diagnostics, Book Structure Inspector, Interactive TOC Editor, Batch Spam Cleaner + Custom Rules Manager, Text Typography Corrector & Auto-Repair:** import checks flag XML defects, missing covers, or empty metadata with a `⚠` badge; **Book Inspector...** shows XML status, an interactive **Table of Contents (TOC) editor** (rename, merge, split at any paragraph/subtitle, indent/outdent hierarchy, reorder, delete sections with orphan image cleanup, and in-dialog undo), footnote counts, embedded images (`> 2 MB` / corrupted detection), a **Cleaner** tab with a **Rules...** manager (`user_rules.json`, ReDoS-safe custom regexes, live pattern tester, JSON import/export) plus a right-click **Clean → Review... / All / High Confidence** submenu for single and batch queue selections with a per-book tabbed review dialog, and a **Typography** tab (OCR broken-paragraph & hyphen-wrap merging, dialogue dash normalization, spaces/ellipses/guillemets cleanup, and homograph-free Russian yofication with Before/After preview) — all flowing into non-destructive session overlays (with single-step Undo/Redo & live OPDS sync), atomic `.fb2`/`.zip` write-back, or cleaned `.fb2` export, alongside one-click **Repair & Optimize FB2**.
 - **Source File Organizer (without conversion) & FB2 Omnibus Merger:** copy or move source books into **Author / Series / File**, **Author / File**, or **Flat** layouts with a live **Before → After** preview table, or merge multiple books into a single valid **FB2 Omnibus** volume.
-- **Queue deduplication, skip existing & Cover Studio:** flag logical duplicates with one-click **Remove duplicates**, toggle **Skip existing** (`↷ Skipped`), replace covers with `600×900 px` LANCZOS auto-fit, or generate offline typographic covers in **Cover Studio** (5 templates, 6 palettes + custom hex pickers, deterministic per-series colors, live E Ink simulation, batch apply, and `.fbcpreset.json` persistence).
+- **Queue deduplication, skip existing & Cover Studio (+ optional AI backgrounds):** flag logical duplicates with one-click **Remove duplicates**, toggle **Skip existing** (`↷ Skipped`), replace covers with `600×900 px` LANCZOS auto-fit, or generate typographic covers in **Cover Studio** (6 templates including **Art Poster**, 6 palettes + custom hex pickers, deterministic per-series colors, live E Ink simulation, optional AI background art via ComfyUI / Automatic1111 / OpenAI Images with automatic **E Ink Contrast Guard**, batch apply, and `.fbcpreset.json` persistence).
 
 ### 🎨 Visual CSS & Live Book Preview
 - **Complete visual stylesheet builder (`ebook_styles.css`) & Base Font Size:** configure body/title/author/drop-cap fonts (or `None` to use e-reader system fonts), **Base font size** (`Default (reader)` or `8pt–24pt` with proportional heading/indent scaling and live page reflow), heading hierarchy (`H1–H5`), paragraph alignment & indents, drop caps, annotations (Justify by default), epigraphs, poems, footnotes (background & border), illustration widths, and PDF page frames.
@@ -277,7 +277,8 @@ fbc-gui/
 │   ├── opds_feed.py        # Zero-dependency OPDS 1.2 (Atom 1.0 XML) & OpenSearch 1.1 generator over INPX & user_state
 │   ├── qr_code.py          # Zero-dependency ISO/IEC 18004 QR code generator (Byte mode, ECC-M, versions 1-10)
 │   ├── reader_monitor.py   # Hot-plug USB/MTP e-reader monitor (macOS IOKit / Windows WM_DEVICECHANGE)
-│   ├── cover_studio.py     # Offline typographic cover generator (5 templates, series palettes, E Ink profiles)
+│   ├── cover_studio.py     # Offline typographic cover generator (6 templates, series palettes, E Ink profiles)
+│   ├── cover_ai.py         # Optional AI cover background generator (ComfyUI/A1111/OpenAI) & E Ink Contrast Guard
 │   ├── image_optimizer.py  # Extensible E Ink image optimization profiles & preview display simulation
 │   ├── watch_folder.py     # Isolated multi-folder, multi-format Watch Folder with loop protection & book prep
 │   ├── notifier.py         # Native macOS & Windows batch notifications
@@ -310,7 +311,7 @@ fbc-gui/
 ├── cleaner_rules_defaults/ # Built-in RU/EN ad/spam & watermark cleaner rules
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 509 unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Headless CLI, controllers, UI, and workers
+└── tests/                  # 525 unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, Headless CLI, controllers, UI, and workers
 ```
 
 </details>

@@ -6,6 +6,7 @@ import io
 import threading
 from pathlib import Path
 
+from PIL import Image
 from PyQt6.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
@@ -22,6 +23,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.ai.http import AiCancelledError
+from core.cover_ai import (
+    AI_STYLES,
+    build_cover_prompt,
+    derive_series_seed,
+    generate_cover_background,
+    load_cached_ai_background,
+    resolve_ai_cache_path,
+)
 from core.cover_studio import (
     PALETTES,
     TEMPLATES,
@@ -34,10 +44,10 @@ from core.cover_studio import (
     resolve_font_path,
     resolve_palette,
 )
+from core.i18n import LOCALE, tr
 from core.logger import get_logger
 
 logger = get_logger("cover_studio_dialog")
-from core.i18n import LOCALE, tr
 from core.undo_commands import UpdateBooksCommand, snapshot_book_state
 from ui.dialogs.common import _format_bytes_human
 from ui.theme import (
@@ -106,6 +116,8 @@ class _CoverPreviewWorker(QThread):
         preview_eink_mode: str,
         *,
         fonts_dir: Path | str | None = None,
+        ai_bg_image: Image.Image | None = None,
+        ai_cache_path: Path | str | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -114,6 +126,8 @@ class _CoverPreviewWorker(QThread):
         self._spec = spec
         self._preview_eink_mode = preview_eink_mode
         self._fonts_dir = fonts_dir
+        self._ai_bg_image = ai_bg_image
+        self._ai_cache_path = ai_cache_path
 
     def run(self) -> None:
         if self.isInterruptionRequested():
@@ -124,12 +138,94 @@ class _CoverPreviewWorker(QThread):
                 self._spec,
                 fonts_dir=self._fonts_dir,
                 preview_eink_mode=self._preview_eink_mode,
+                ai_bg_image=self._ai_bg_image,
+                ai_cache_path=self._ai_cache_path,
             )
         except Exception as e:
             logger.debug("Ошибка фонового рендеринга превью Cover Studio: %s", e)
             return
         if not self.isInterruptionRequested():
             self.rendered.emit(self._gen, rendered_bytes, preview_bytes, self._spec)
+
+
+class _CoverAiPromptWorker(QThread):
+    """Фоновый поток формирования промпта обложки из аннотации/метаданных."""
+
+    prompt_ready = pyqtSignal(str, str)
+
+    def __init__(self, meta: CoverMetadata, app_settings: dict, style: str, parent=None):
+        super().__init__(parent)
+        self._meta = meta
+        self._app_settings = dict(app_settings or {})
+        self._style = style
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def run(self) -> None:
+        try:
+            prompt = build_cover_prompt(
+                self._meta,
+                app_settings=self._app_settings,
+                style=self._style,
+                use_llm=True,
+                cancel_event=self._cancel_event,
+            )
+            if not self._cancel_event.is_set() and not self.isInterruptionRequested():
+                self.prompt_ready.emit(prompt, "")
+        except AiCancelledError:
+            pass
+        except Exception as e:
+            if not self._cancel_event.is_set() and not self.isInterruptionRequested():
+                self.prompt_ready.emit("", str(e))
+
+
+class _CoverAiGenWorker(QThread):
+    """Фоновый поток генерации AI-фона обложки с поддержкой отмены и кэша."""
+
+    generated = pyqtSignal(bytes, str, bool, str)
+
+    def __init__(
+        self,
+        prompt: str,
+        app_settings: dict,
+        *,
+        seed: int,
+        style: str,
+        cache_path: Path | str | None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._prompt = prompt
+        self._app_settings = dict(app_settings or {})
+        self._seed = seed
+        self._style = style
+        self._cache_path = cache_path
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def run(self) -> None:
+        try:
+            png_bytes, cache_key = generate_cover_background(
+                self._prompt,
+                self._app_settings,
+                seed=self._seed,
+                style=self._style,
+                cache_path=self._cache_path,
+                cancel_event=self._cancel_event,
+            )
+            if not self._cancel_event.is_set() and not self.isInterruptionRequested():
+                self.generated.emit(png_bytes, cache_key, False, "")
+        except AiCancelledError:
+            self.generated.emit(b"", "", True, "")
+        except Exception as e:
+            if not self._cancel_event.is_set() and not self.isInterruptionRequested():
+                self.generated.emit(b"", "", False, str(e))
 
 
 class _TemplateThumbnailsWorker(QThread):
@@ -180,12 +276,16 @@ class CoverStudioDialog(QDialog):
         books_count: int = 1,
         initial_spec: CoverSpec | None = None,
         fonts_dir: Path | str | None = None,
+        app_settings: dict | None = None,
+        base_dir: Path | str | None = None,
     ):
         super().__init__(parent)
         self._lang = LOCALE.lang_code or "ru"
         self._books_count = max(1, int(books_count or 1))
         self._is_batch = self._books_count > 1
         self._fonts_dir = fonts_dir
+        self._app_settings = dict(app_settings or {})
+        self._ai_cache_path = resolve_ai_cache_path(base_dir) if base_dir else None
         self._meta = CoverMetadata.from_book_data(book_data or {}, lang=self._lang)
         self._spec = initial_spec or CoverSpec()
         self._apply_mode = "all"  # "all" | "missing_only"
@@ -195,6 +295,17 @@ class CoverStudioDialog(QDialog):
         self._render_gen: int = 0
         self._preview_workers: set[QThread] = set()
         self._thumb_worker: _TemplateThumbnailsWorker | None = None
+        self._ai_prompt_worker: _CoverAiPromptWorker | None = None
+        self._ai_gen_worker: _CoverAiGenWorker | None = None
+        self._ai_bg_cache_key: str = self._spec.ai_bg_cache_key
+        self._ai_bg_image: Image.Image | None = (
+            load_cached_ai_background(self._ai_bg_cache_key, self._ai_cache_path)
+            if (self._ai_bg_cache_key and self._ai_cache_path is not None)
+            else None
+        )
+        if self._ai_bg_image is None:
+            self._ai_bg_cache_key = ""
+        self._ai_scrim_strength: float = float(self._spec.ai_scrim_strength)
         self._template_buttons: dict[str, QToolButton] = {}
         self._palette_buttons: dict[str, QPushButton] = {}
         self._selected_palette_id = (
@@ -300,6 +411,7 @@ class CoverStudioDialog(QDialog):
         c_lay.addWidget(self._build_templates_card())
         c_lay.addWidget(self._build_palette_card())
         c_lay.addWidget(self._build_typography_card())
+        c_lay.addWidget(self._build_ai_background_card())
         c_lay.addStretch(1)
 
         scroll.setWidget(scroll_content)
@@ -453,6 +565,90 @@ class CoverStudioDialog(QDialog):
             sub_row.addWidget(self.edit_subtitle, 1)
             typo_box.addLayout(sub_row)
         return typo_card
+
+    def _build_ai_background_card(self) -> QFrame:
+        ai_card, ai_box = create_section_card(tr("cover_studio.section_ai_bg"))
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        lbl_style = QLabel(tr("cover_studio.ai_style_label"))
+        lbl_style.setObjectName("RowDesc")
+        self.combo_ai_style = FormatComboBox()
+        self.combo_ai_style.setMinimumWidth(155)
+        for style_id, info in AI_STYLES.items():
+            lbl = info["name_ru"] if self._lang == "ru" else info["name_en"]
+            self.combo_ai_style.addItem(lbl, style_id)
+        idx = self.combo_ai_style.findData(self._spec.ai_style)
+        if idx >= 0:
+            self.combo_ai_style.setCurrentIndex(idx)
+
+        self.btn_ai_prompt = QPushButton(tr("cover_studio.ai_btn_prompt"))
+        self.btn_ai_prompt.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ai_prompt.clicked.connect(self._on_build_ai_prompt)
+
+        self.btn_ai_generate = QPushButton(tr("cover_studio.ai_btn_generate"))
+        self.btn_ai_generate.setObjectName("SecondaryButton")
+        self.btn_ai_generate.setProperty("variant", "secondary")
+        self.btn_ai_generate.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ai_generate.clicked.connect(self._on_toggle_ai_generate)
+
+        self.btn_ai_clear = QPushButton(tr("cover_studio.ai_btn_clear"))
+        self.btn_ai_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ai_clear.setEnabled(self._ai_bg_image is not None)
+        self.btn_ai_clear.clicked.connect(self._on_clear_ai_background)
+
+        top_row.addWidget(lbl_style)
+        top_row.addWidget(self.combo_ai_style)
+        top_row.addStretch(1)
+        top_row.addWidget(self.btn_ai_prompt)
+        top_row.addWidget(self.btn_ai_generate)
+        top_row.addWidget(self.btn_ai_clear)
+        ai_box.addLayout(top_row)
+
+        self.edit_ai_prompt = QLineEdit(self._spec.ai_prompt)
+        self.edit_ai_prompt.setPlaceholderText(tr("cover_studio.ai_prompt_placeholder"))
+        ai_box.addWidget(self.edit_ai_prompt)
+
+        opts_row = QHBoxLayout()
+        opts_row.setSpacing(10)
+        lbl_scrim = QLabel(tr("cover_studio.ai_scrim_label"))
+        lbl_scrim.setObjectName("RowDesc")
+        scrim_default = "0.55"
+        if self._ai_scrim_strength <= 0.42:
+            scrim_default = "0.35"
+        elif self._ai_scrim_strength >= 0.68:
+            scrim_default = "0.75"
+        self.scrim_selector = PillSelector(
+            [
+                (tr("cover_studio.ai_scrim_light"), "0.35"),
+                (tr("cover_studio.ai_scrim_medium"), "0.55"),
+                (tr("cover_studio.ai_scrim_strong"), "0.75"),
+            ],
+            default=scrim_default,
+            callback=self._on_ai_scrim_changed,
+            segmented=True,
+        )
+        for seg_btn in self.scrim_selector._buttons.values():
+            seg_btn.setStyleSheet("padding: 0px 10px; min-width: 0px;")
+
+        self.chk_ai_tint = QCheckBox(tr("cover_studio.ai_series_tint"))
+        self.chk_ai_tint.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_ai_tint.setChecked(float(self._spec.ai_series_tint) > 0.0)
+        self.chk_ai_tint.toggled.connect(self._schedule_preview)
+
+        opts_row.addWidget(lbl_scrim)
+        opts_row.addWidget(self.scrim_selector)
+        opts_row.addSpacing(8)
+        opts_row.addWidget(self.chk_ai_tint)
+        opts_row.addStretch(1)
+        ai_box.addLayout(opts_row)
+
+        self.lbl_ai_status = QLabel("")
+        self.lbl_ai_status.setObjectName("RowDesc")
+        self.lbl_ai_status.setWordWrap(True)
+        ai_box.addWidget(self.lbl_ai_status)
+        self._refresh_ai_status_label()
+        return ai_card
 
     def _build_footer_row(self) -> QHBoxLayout:
         footer = QHBoxLayout()
@@ -630,6 +826,141 @@ class CoverStudioDialog(QDialog):
         except RuntimeError:
             pass
 
+    def _ai_is_enabled(self) -> bool:
+        return str(self._app_settings.get("ai_enabled", "false")).strip().lower() == "true"
+
+    def _refresh_ai_status_label(self, message: str | None = None) -> None:
+        if not hasattr(self, "lbl_ai_status"):
+            return
+        if message:
+            self.lbl_ai_status.setText(message)
+            return
+        if self._ai_bg_image is not None:
+            self.lbl_ai_status.setText(tr("cover_studio.ai_status_active"))
+        elif not self._ai_is_enabled():
+            self.lbl_ai_status.setText(tr("cover_studio.ai_status_disabled"))
+        else:
+            self.lbl_ai_status.setText(tr("cover_studio.ai_status_ready"))
+
+    def _on_ai_scrim_changed(self, value: str) -> None:
+        try:
+            self._ai_scrim_strength = max(0.0, min(0.95, float(value)))
+        except (TypeError, ValueError):
+            self._ai_scrim_strength = 0.55
+        self._schedule_preview()
+
+    def _on_build_ai_prompt(self) -> None:
+        if self._closing or self._ai_prompt_worker is not None:
+            return
+        style = str(self.combo_ai_style.currentData() or "auto")
+        self.btn_ai_prompt.setEnabled(False)
+        self.btn_ai_prompt.setText(tr("cover_studio.ai_btn_prompt_busy"))
+        self._refresh_ai_status_label(tr("cover_studio.ai_status_prompting"))
+        worker = _CoverAiPromptWorker(self._meta, self._app_settings, style, parent=self)
+        self._ai_prompt_worker = worker
+        worker.prompt_ready.connect(self._on_ai_prompt_ready)
+        worker.finished.connect(self._on_ai_prompt_finished)
+        worker.start()
+
+    def _on_ai_prompt_ready(self, prompt: str, error: str) -> None:
+        if self._closing:
+            return
+        if prompt:
+            self.edit_ai_prompt.setText(prompt)
+            self._refresh_ai_status_label()
+        elif error:
+            self._refresh_ai_status_label(tr("cover_studio.ai_status_error", e=error))
+
+    def _on_ai_prompt_finished(self) -> None:
+        worker = self.sender()
+        if self._ai_prompt_worker is worker:
+            self._ai_prompt_worker = None
+        if hasattr(self, "btn_ai_prompt"):
+            self.btn_ai_prompt.setEnabled(True)
+            self.btn_ai_prompt.setText(tr("cover_studio.ai_btn_prompt"))
+        if worker is not None:
+            try:
+                worker.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _on_toggle_ai_generate(self) -> None:
+        if self._closing:
+            return
+        if self._ai_gen_worker is not None:
+            try:
+                self._ai_gen_worker.cancel()
+            except RuntimeError:
+                pass
+            self._refresh_ai_status_label(tr("cover_studio.ai_status_cancelled"))
+            return
+        if not self._ai_is_enabled():
+            self._refresh_ai_status_label(tr("cover_studio.ai_status_disabled"))
+            return
+        style = str(self.combo_ai_style.currentData() or "auto")
+        prompt = self.edit_ai_prompt.text().strip()
+        if not prompt:
+            prompt = build_cover_prompt(self._meta, app_settings=self._app_settings, style=style, use_llm=False)
+            self.edit_ai_prompt.setText(prompt)
+        seed = derive_series_seed(self._meta.series, self._meta.title)
+        cache_path = self._ai_cache_path or resolve_ai_cache_path(None)
+        self._ai_cache_path = cache_path
+        self.btn_ai_generate.setText(tr("cover_studio.ai_btn_cancel"))
+        self.btn_ai_prompt.setEnabled(False)
+        self._refresh_ai_status_label(tr("cover_studio.ai_status_generating"))
+        worker = _CoverAiGenWorker(
+            prompt,
+            self._app_settings,
+            seed=seed,
+            style=style,
+            cache_path=cache_path,
+            parent=self,
+        )
+        self._ai_gen_worker = worker
+        worker.generated.connect(self._on_ai_generated)
+        worker.finished.connect(self._on_ai_gen_finished)
+        worker.start()
+
+    def _on_ai_generated(self, png_bytes: bytes, cache_key: str, cancelled: bool, error: str) -> None:
+        if self._closing:
+            return
+        if cancelled:
+            self._refresh_ai_status_label(tr("cover_studio.ai_status_cancelled"))
+            return
+        if error or not png_bytes:
+            self._refresh_ai_status_label(tr("cover_studio.ai_status_error", e=error or "empty image"))
+            return
+        try:
+            with Image.open(io.BytesIO(png_bytes)) as img:
+                self._ai_bg_image = img.convert("RGB")
+            self._ai_bg_cache_key = cache_key
+            self.btn_ai_clear.setEnabled(True)
+            self._refresh_ai_status_label()
+            self._update_preview_now()
+        except Exception as e:
+            self._refresh_ai_status_label(tr("cover_studio.ai_status_error", e=e))
+
+    def _on_ai_gen_finished(self) -> None:
+        worker = self.sender()
+        if self._ai_gen_worker is worker:
+            self._ai_gen_worker = None
+        if hasattr(self, "btn_ai_generate"):
+            self.btn_ai_generate.setText(tr("cover_studio.ai_btn_generate"))
+        if hasattr(self, "btn_ai_prompt"):
+            self.btn_ai_prompt.setEnabled(True)
+        if worker is not None:
+            try:
+                worker.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _on_clear_ai_background(self) -> None:
+        self._ai_bg_image = None
+        self._ai_bg_cache_key = ""
+        self.btn_ai_clear.setEnabled(False)
+        self._refresh_ai_status_label()
+        self._update_preview_now()
+
     def _stop_preview_timer(self) -> None:
         self._closing = True
         if self._debounce_timer.isActive():
@@ -637,6 +968,12 @@ class CoverStudioDialog(QDialog):
         workers: list[QThread] = list(self._preview_workers)
         if self._thumb_worker is not None:
             workers.append(self._thumb_worker)
+        if self._ai_prompt_worker is not None:
+            self._ai_prompt_worker.cancel()
+            workers.append(self._ai_prompt_worker)
+        if self._ai_gen_worker is not None:
+            self._ai_gen_worker.cancel()
+            workers.append(self._ai_gen_worker)
         for worker in workers:
             try:
                 worker.blockSignals(True)
@@ -652,6 +989,8 @@ class CoverStudioDialog(QDialog):
                 pass
         self._preview_workers.clear()
         self._thumb_worker = None
+        self._ai_prompt_worker = None
+        self._ai_gen_worker = None
 
     def done(self, result: int) -> None:
         self._stop_preview_timer()
@@ -665,6 +1004,9 @@ class CoverStudioDialog(QDialog):
         """Возвращает текущую конфигурацию CoverSpec из виджетов диалога."""
         selected_font = self.combo_font.currentText().strip() or "PT Astra Serif"
         subtitle = self.edit_subtitle.text().strip() if self.edit_subtitle is not None else ""
+        ai_prompt = self.edit_ai_prompt.text().strip() if hasattr(self, "edit_ai_prompt") else self._spec.ai_prompt
+        ai_style = str(self.combo_ai_style.currentData() or "auto") if hasattr(self, "combo_ai_style") else self._spec.ai_style
+        ai_tint = 0.15 if (hasattr(self, "chk_ai_tint") and self.chk_ai_tint.isChecked()) else 0.0
         return CoverSpec(
             template_id=self._spec.template_id,
             palette_id="auto_series" if self.chk_auto_series.isChecked() else self._selected_palette_id,
@@ -682,6 +1024,11 @@ class CoverStudioDialog(QDialog):
             output_size=self._spec.output_size,
             output_format=self._spec.output_format,
             jpeg_quality=self._spec.jpeg_quality,
+            ai_bg_cache_key=self._ai_bg_cache_key,
+            ai_prompt=ai_prompt,
+            ai_style=ai_style,
+            ai_scrim_strength=self._ai_scrim_strength,
+            ai_series_tint=ai_tint,
         )
 
     def get_apply_mode(self) -> str:
@@ -693,7 +1040,11 @@ class CoverStudioDialog(QDialog):
         spec = self.get_spec()
         if not self._rendered_bytes or self._rendered_spec != spec:
             self._rendered_bytes = render_cover_bytes(
-                self._meta, spec, fonts_dir=self._fonts_dir
+                self._meta,
+                spec,
+                fonts_dir=self._fonts_dir,
+                ai_bg_image=self._ai_bg_image,
+                ai_cache_path=self._ai_cache_path,
             )
             self._rendered_spec = spec
         mime = "image/png" if spec.output_format.upper() == "PNG" else "image/jpeg"
@@ -716,6 +1067,8 @@ class CoverStudioDialog(QDialog):
             spec,
             self._preview_eink_mode,
             fonts_dir=self._fonts_dir,
+            ai_bg_image=self._ai_bg_image,
+            ai_cache_path=self._ai_cache_path,
             parent=self,
         )
         self._preview_workers.add(worker)
@@ -761,11 +1114,21 @@ class CoverStudioBatchWorker(QThread):
     progress = pyqtSignal(int, int, str)
     finished_batch = pyqtSignal(list, bool, object)
 
-    def __init__(self, tasks, spec: CoverSpec, *, fonts_dir: Path | str | None = None, single_book: bool = False, parent=None):
+    def __init__(
+        self,
+        tasks,
+        spec: CoverSpec,
+        *,
+        fonts_dir: Path | str | None = None,
+        ai_cache_path: Path | str | None = None,
+        single_book: bool = False,
+        parent=None,
+    ):
         super().__init__(parent)
         self._tasks = list(tasks or [])
         self._spec = spec
         self._fonts_dir = fonts_dir
+        self._ai_cache_path = ai_cache_path
         self._single_book = bool(single_book)
         self._cancel_event = threading.Event()
 
@@ -791,7 +1154,12 @@ class CoverStudioBatchWorker(QThread):
                     self.finished_batch.emit([], True, None)
                     return
                 self.progress.emit(idx, total, label)
-                cover_bytes = render_cover_bytes(meta, eff_spec, fonts_dir=self._fonts_dir)
+                cover_bytes = render_cover_bytes(
+                    meta,
+                    eff_spec,
+                    fonts_dir=self._fonts_dir,
+                    ai_cache_path=self._ai_cache_path,
+                )
                 if self.is_cancelled():
                     self.finished_batch.emit([], True, None)
                     return
@@ -830,6 +1198,7 @@ def apply_cover_studio_to_books(
     *,
     only_missing: bool = False,
     fonts_dir: Path | str | None = None,
+    ai_cache_path: Path | str | None = None,
     undo_text: str | None = None,
     background: bool = False,
     on_finished=None,
@@ -848,7 +1217,12 @@ def apply_cover_studio_to_books(
         eff_spec = spec if len(item_ids) == 1 else CoverSpec(**{**spec.__dict__, "custom_subtitle": ""})
         changes = []
         for item_id, _label, meta, before in tasks:
-            cover_bytes = render_cover_bytes(meta, eff_spec, fonts_dir=fonts_dir)
+            cover_bytes = render_cover_bytes(
+                meta,
+                eff_spec,
+                fonts_dir=fonts_dir,
+                ai_cache_path=ai_cache_path,
+            )
             after = {
                 **before,
                 "cover_bytes": cover_bytes,
@@ -887,6 +1261,7 @@ def apply_cover_studio_to_books(
         tasks,
         spec,
         fonts_dir=fonts_dir,
+        ai_cache_path=ai_cache_path,
         single_book=(len(item_ids) == 1),
         parent=parent_w,
     )
