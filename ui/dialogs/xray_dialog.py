@@ -565,20 +565,21 @@ class XRayDialog(QDialog):
             show_themed_message(self, tr("common.error"), tr("xray.status_error", e=e), "error")
 
     def _stop_workers(self) -> None:
+        from core.workers import stop_qthread_safely
+
         self._closing = True
-        for worker in (self._xray_worker, self._ww_worker):
+        for attr in ("_xray_worker", "_ww_worker"):
+            worker = getattr(self, attr, None)
+            setattr(self, attr, None)
             if worker is None:
                 continue
-            try:
-                worker.blockSignals(True)
-                worker.cancel()
-                if worker.isRunning():
-                    worker.wait(3000)
-                worker.deleteLater()
-            except RuntimeError:
-                pass
-        self._xray_worker = None
-        self._ww_worker = None
+            stopped = stop_qthread_safely(worker, timeout_ms=250, label=attr)
+            if stopped:
+                try:
+                    worker.setParent(None)
+                    worker.deleteLater()
+                except RuntimeError:
+                    pass
 
     def done(self, result: int) -> None:
         self._stop_workers()

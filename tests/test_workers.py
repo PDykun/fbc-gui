@@ -306,6 +306,87 @@ class TestWorkers(unittest.TestCase):
 
         self.assertNotIn(w, workers._ORPHANED_THREADS)
 
+    def test_ai_dialogs_cancel_with_stuck_worker_detaches_without_crash(self):
+        """Нажатие Отмена в AI-диалогах при зависшем HTTP-воркере безопасно отсоединяет поток без SIGABRT."""
+        import threading
+
+        from PyQt6.QtCore import QThread
+        from PyQt6.QtWidgets import QApplication
+
+        from ui.dialogs.audiobook_dialog import AudiobookDialog
+        from ui.dialogs.cover_studio import CoverStudioDialog
+        from ui.dialogs.xray_dialog import XRayDialog
+
+        app = QApplication.instance() or QApplication([])
+        release_ev = threading.Event()
+
+        class _BlockedAiWorker(QThread):
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self.cancelled = False
+
+            def cancel(self):
+                self.cancelled = True
+                self.requestInterruption()
+
+            def run(self):
+                release_ev.wait(timeout=4.0)
+
+        sample_fb2 = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            b'<description><title-info><book-title>Test</book-title></title-info></description>'
+            b'<body><section><title><p>Ch 1</p></title><p>Hello world text.</p></section></body>'
+            b'</FictionBook>'
+        )
+
+        spawned = []
+        try:
+            # 1. XRayDialog с зависшим _ww_worker
+            dlg_xray = XRayDialog(None, "Test", sample_fb2, app_settings={"ai_enabled": "true"})
+            w_ww = _BlockedAiWorker(parent=dlg_xray)
+            w_ww.blockSignals(True)
+            dlg_xray._ww_worker = w_ww
+            w_ww.start()
+            spawned.append(w_ww)
+            dlg_xray.reject()
+            app.processEvents()
+            self.assertTrue(w_ww.cancelled)
+            self.assertIsNone(w_ww.parent())
+            self.assertIn(w_ww, workers._ORPHANED_THREADS)
+
+            # 2. CoverStudioDialog с зависшим _ai_prompt_worker
+            dlg_cov = CoverStudioDialog(None, {"meta": {"title": "Test"}}, app_settings={"ai_enabled": "true"})
+            w_cov = _BlockedAiWorker(parent=dlg_cov)
+            dlg_cov._ai_prompt_worker = w_cov
+            w_cov.start()
+            spawned.append(w_cov)
+            dlg_cov.reject()
+            app.processEvents()
+            self.assertTrue(w_cov.cancelled)
+            self.assertIsNone(w_cov.parent())
+            self.assertIn(w_cov, workers._ORPHANED_THREADS)
+
+            # 3. AudiobookDialog с зависшим _worker
+            dlg_ab = AudiobookDialog(None, "Test", sample_fb2, app_settings={"ai_enabled": "true"})
+            w_ab = _BlockedAiWorker(parent=dlg_ab)
+            dlg_ab._worker = w_ab
+            w_ab.start()
+            spawned.append(w_ab)
+            dlg_ab.reject()
+            app.processEvents()
+            self.assertTrue(w_ab.cancelled)
+            self.assertIsNone(w_ab.parent())
+            self.assertIn(w_ab, workers._ORPHANED_THREADS)
+        finally:
+            release_ev.set()
+            for w in spawned:
+                w.wait(2000)
+            app.processEvents()
+
+        for w in spawned:
+            self.assertNotIn(w, workers._ORPHANED_THREADS)
+
     def test_background_task_worker_runs_off_main_thread_and_emits_result_or_error(self):
         import threading
 

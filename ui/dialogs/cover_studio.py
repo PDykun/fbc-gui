@@ -962,35 +962,31 @@ class CoverStudioDialog(QDialog):
         self._update_preview_now()
 
     def _stop_preview_timer(self) -> None:
+        from core.workers import stop_qthread_safely
+
         self._closing = True
         if self._debounce_timer.isActive():
             self._debounce_timer.stop()
-        workers: list[QThread] = list(self._preview_workers)
+        workers: list[tuple[str, QThread]] = [("_CoverPreviewWorker", w) for w in self._preview_workers]
         if self._thumb_worker is not None:
-            workers.append(self._thumb_worker)
+            workers.append(("_TemplateThumbnailsWorker", self._thumb_worker))
         if self._ai_prompt_worker is not None:
-            self._ai_prompt_worker.cancel()
-            workers.append(self._ai_prompt_worker)
+            workers.append(("_CoverAiPromptWorker", self._ai_prompt_worker))
         if self._ai_gen_worker is not None:
-            self._ai_gen_worker.cancel()
-            workers.append(self._ai_gen_worker)
-        for worker in workers:
-            try:
-                worker.blockSignals(True)
-                worker.requestInterruption()
-            except RuntimeError:
-                pass
-        for worker in workers:
-            try:
-                if worker.isRunning():
-                    worker.wait(3000)
-                worker.deleteLater()
-            except RuntimeError:
-                pass
+            workers.append(("_CoverAiGenWorker", self._ai_gen_worker))
         self._preview_workers.clear()
         self._thumb_worker = None
         self._ai_prompt_worker = None
         self._ai_gen_worker = None
+
+        for label, worker in workers:
+            stopped = stop_qthread_safely(worker, timeout_ms=250, label=label)
+            if stopped:
+                try:
+                    worker.setParent(None)
+                    worker.deleteLater()
+                except RuntimeError:
+                    pass
 
     def done(self, result: int) -> None:
         self._stop_preview_timer()

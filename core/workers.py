@@ -72,6 +72,10 @@ def stop_qthread_safely(worker, timeout_ms=2500, label=""):
     except (TypeError, RuntimeError):
         pass
     try:
+        worker.blockSignals(False)
+    except RuntimeError:
+        pass
+    try:
         worker.setParent(None)
     except RuntimeError:
         return False

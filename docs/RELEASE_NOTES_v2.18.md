@@ -1,4 +1,4 @@
-# FBC GUI v2.18 (build 246)
+# FBC GUI v2.18 (build 247)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -18,8 +18,9 @@
 - **Linux / Headless CLI (`fbc_cli.py`) и отвязка `core/` от `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): сделаны опциональными импорты `PyQt6` в `core/i18n.py` и `core/watch_folder.py`, добавлен консольный интерфейс `fbc_cli.py` без зависимости от Qt (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`) и минимальный `requirements-headless.txt`.
 
 *_Исправления ошибок и техническое обслуживание_*
-- *Версия приложения обновлена до `2.18` (`build 246`) в `core/version.py`, обновлены руководства (`docs/USER_GUIDE_RU.md`, `docs/USER_GUIDE_EN.md`) и `README.md`.*
-- *Добавлены модульные тесты `tests/test_tts_audiobook.py`, `tests/test_xray_wordwise.py`, `tests/test_cover_ai.py`, `tests/test_ai_foundation.py` и `tests/test_headless_cli.py`. Пройдены `ruff check` (0 ошибок) и **541 CI unit-тест** (0 пропусков).*
+- *Исправлено падение приложения (`SIGABRT` в `QThread::~QThread()`) при нажатии **«Отмена»** или закрытии AI-диалогов (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) во время активного сетевого запроса: остановка фоновых потоков переведена на безопасный `stop_qthread_safely` с отсоединением незавершённого потока до его естественного выхода и гарантированной разблокировкой сигнала `finished`.*
+- *Добавлены подробные пошаговые руководства по настройке локальных и облачных AI-моделей (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) со ссылками из `README.md`, `docs/README.md` и руководств пользователя.*
+- *Версия приложения обновлена до `2.18` (`build 247`) в `core/version.py`. Пройдены `ruff check` (0 ошибок) и **542 CI unit-теста** (0 пропусков).*
 
 ---
 
@@ -41,5 +42,6 @@
 - **Linux / Headless CLI (`fbc_cli.py`) & `core/` Decoupling from `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): guarded `PyQt6` imports in `core/i18n.py` and `core/watch_folder.py`, added the Qt-free `fbc_cli.py` CLI (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`), and added `requirements-headless.txt`.
 
 *_Bug Fixes & Maintenance_*
-- *Updated build number to `2.18` (`build 246`) in `core/version.py` and updated `docs/USER_GUIDE_RU.md`, `docs/USER_GUIDE_EN.md`, and `README.md`.*
-- *Added `tests/test_tts_audiobook.py`, `tests/test_xray_wordwise.py`, `tests/test_cover_ai.py`, `tests/test_ai_foundation.py`, and `tests/test_headless_cli.py`. Verified with `ruff check` (0 errors) and **541 CI unit tests** (0 skipped).*
+- *Fixed a crash (`SIGABRT` in `QThread::~QThread()`) when clicking **Cancel** or closing AI dialogs (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) while an HTTP/TTS request is still in flight: worker teardown now uses `stop_qthread_safely` to detach still-running threads until natural completion and ensures `finished` signals are unblocked for cleanup.*
+- *Added detailed step-by-step AI setup and usage guides (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) linked from `README.md`, `docs/README.md`, and the user guides.*
+- *Updated build number to `2.18` (`build 247`) in `core/version.py`. Verified with `ruff check` (0 errors) and **542 CI unit tests** (0 skipped).*

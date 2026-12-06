@@ -403,17 +403,19 @@ class AudiobookDialog(QDialog):
                 pass
 
     def _stop_worker(self) -> None:
+        from core.workers import stop_qthread_safely
+
         self._closing = True
-        if self._worker is not None:
-            try:
-                self._worker.blockSignals(True)
-                self._worker.cancel()
-                if self._worker.isRunning():
-                    self._worker.wait(3000)
-                self._worker.deleteLater()
-            except RuntimeError:
-                pass
-            self._worker = None
+        worker = self._worker
+        self._worker = None
+        if worker is not None:
+            stopped = stop_qthread_safely(worker, timeout_ms=250, label="_AudiobookWorker")
+            if stopped:
+                try:
+                    worker.setParent(None)
+                    worker.deleteLater()
+                except RuntimeError:
+                    pass
 
     def done(self, result: int) -> None:
         self._stop_worker()
