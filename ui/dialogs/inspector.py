@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 
 from core.fb2.cleaner import scan_fb2_for_spam
 from core.fb2.structure_editor import StructureEditorSession
+from core.fb2.typography import TypographyOptions, preview_fb2_typography
 from core.i18n import LOCALE, tr
 from ui.dialogs.common import (
     ItemViewCheckboxProxyStyle,
@@ -63,6 +64,7 @@ class BookInspectorDialog(QDialog):
         self.remove_orphan_binaries = True
         self.toc_modified = False
         self.edited_xml_bytes = None
+        self.typography_options = None
 
         report = report or {}
         warnings = list(report.get("warnings") or [])
@@ -76,6 +78,9 @@ class BookInspectorDialog(QDialog):
         self._cleaner_rules = cleaner_rules
         self._cleaner_dirty_after_toc = False
         self._cleaner_visited = False
+        self._base_xml_bytes = bytes(xml_bytes) if xml_bytes else None
+        self._typo_preview_result = None
+        self._typo_dirty = True
 
         self._structure_session = None
         if xml_bytes:
@@ -388,6 +393,106 @@ class BookInspectorDialog(QDialog):
         clean_l.addWidget(self.chk_remove_orphan_binaries)
 
         self.tabs.addTab(tab_cleaner, tr("inspector.tab_cleaner", count=len(self._spam_matches)))
+
+        # --- Вкладка 5: Типографский корректор текста ---
+        tab_typo = QWidget()
+        typo_l = QVBoxLayout(tab_typo)
+        typo_l.setContentsMargins(4, 10, 4, 4)
+        typo_l.setSpacing(10)
+
+        opts_row1 = QHBoxLayout()
+        opts_row1.setSpacing(16)
+        self.chk_typo_ocr = QCheckBox(tr("inspector.typo_chk_ocr"))
+        self.chk_typo_ocr.setChecked(True)
+        self.chk_typo_ocr.setToolTip(tr("inspector.typo_tip_ocr"))
+        self.chk_typo_ocr.toggled.connect(self._on_typo_option_toggled)
+        opts_row1.addWidget(self.chk_typo_ocr)
+
+        self.chk_typo_dialogues = QCheckBox(tr("inspector.typo_chk_dialogues"))
+        self.chk_typo_dialogues.setChecked(True)
+        self.chk_typo_dialogues.setToolTip(tr("inspector.typo_tip_dialogues"))
+        self.chk_typo_dialogues.toggled.connect(self._on_typo_option_toggled)
+        opts_row1.addWidget(self.chk_typo_dialogues)
+        opts_row1.addStretch(1)
+        typo_l.addLayout(opts_row1)
+
+        opts_row2 = QHBoxLayout()
+        opts_row2.setSpacing(16)
+        self.chk_typo_punct = QCheckBox(tr("inspector.typo_chk_punct"))
+        self.chk_typo_punct.setChecked(True)
+        self.chk_typo_punct.setToolTip(tr("inspector.typo_tip_punct"))
+        self.chk_typo_punct.toggled.connect(self._on_typo_option_toggled)
+        opts_row2.addWidget(self.chk_typo_punct)
+
+        self.chk_typo_yo = QCheckBox(tr("inspector.typo_chk_yo"))
+        self.chk_typo_yo.setChecked(False)
+        self.chk_typo_yo.setToolTip(tr("inspector.typo_tip_yo"))
+        self.chk_typo_yo.toggled.connect(self._on_typo_option_toggled)
+        opts_row2.addWidget(self.chk_typo_yo)
+        opts_row2.addStretch(1)
+        typo_l.addLayout(opts_row2)
+
+        typo_ctrl = QHBoxLayout()
+        typo_ctrl.setSpacing(10)
+        self.btn_typo_preview = QPushButton(tr("inspector.typo_btn_preview"))
+        self.btn_typo_preview.setObjectName("SecondaryButton")
+        self.btn_typo_preview.setProperty("variant", "secondary")
+        self.btn_typo_preview.setSizePolicy(btn_min_policy)
+        self.btn_typo_preview.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_typo_preview.clicked.connect(self._run_typography_preview)
+        typo_ctrl.addWidget(self.btn_typo_preview)
+
+        self.chk_typo_apply = QCheckBox(tr("inspector.typo_chk_apply"))
+        self.chk_typo_apply.setChecked(False)
+        self.chk_typo_apply.setToolTip(tr("inspector.typo_tip_apply"))
+        self.chk_typo_apply.toggled.connect(lambda _chk: self._update_cleaner_actions_state())
+        typo_ctrl.addWidget(self.chk_typo_apply)
+        typo_ctrl.addStretch(1)
+        typo_l.addLayout(typo_ctrl)
+
+        self.lbl_typo_summary = QLabel(tr("inspector.typo_summary_idle"))
+        self.lbl_typo_summary.setObjectName("RowDesc")
+        self.lbl_typo_summary.setWordWrap(True)
+        typo_l.addWidget(self.lbl_typo_summary)
+
+        self.typo_samples_list = QListWidget()
+        self.typo_samples_list.setSpacing(2)
+        self.typo_samples_list.setAlternatingRowColors(False)
+        self.typo_samples_list.currentRowChanged.connect(self._on_typo_sample_selected)
+
+        self.typo_diff_preview = QPlainTextEdit()
+        self.typo_diff_preview.setReadOnly(True)
+
+        self._typo_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._typo_splitter.addWidget(self.typo_samples_list)
+        self._typo_splitter.addWidget(self.typo_diff_preview)
+        self._typo_splitter.setStretchFactor(0, 10)
+        self._typo_splitter.setStretchFactor(1, 11)
+        typo_l.addWidget(self._typo_splitter, 1)
+
+        self._lbl_typo_empty = QLabel(tr("inspector.typo_empty"))
+        self._lbl_typo_empty.setObjectName("RowDesc")
+        self._lbl_typo_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lbl_typo_empty.setWordWrap(True)
+        self._lbl_typo_empty.setVisible(False)
+        typo_l.addWidget(self._lbl_typo_empty, 1)
+
+        has_xml = bool(self._base_xml_bytes)
+        for w in (
+            self.chk_typo_ocr,
+            self.chk_typo_dialogues,
+            self.chk_typo_punct,
+            self.chk_typo_yo,
+            self.btn_typo_preview,
+            self.chk_typo_apply,
+        ):
+            w.setEnabled(has_xml)
+        if not has_xml:
+            self._typo_splitter.setVisible(False)
+            self._lbl_typo_empty.setText(tr("inspector.typo_no_xml"))
+            self._lbl_typo_empty.setVisible(True)
+
+        self.tabs.addTab(tab_typo, tr("inspector.tab_typography"))
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
         c_layout.addWidget(self.tabs, 1)
@@ -572,6 +677,7 @@ class BookInspectorDialog(QDialog):
 
     def _after_toc_mutated(self, select_id=""):
         self._cleaner_dirty_after_toc = True
+        self._typo_dirty = True
         self._populate_toc_editor_tree(select_id=select_id)
         if hasattr(self, "btn_apply_clean"):
             self._update_cleaner_actions_state()
@@ -669,6 +775,8 @@ class BookInspectorDialog(QDialog):
             self._cleaner_visited = True
             if self._cleaner_dirty_after_toc and self._structure_session is not None:
                 self._rescan_cleaner_from_toc()
+        elif idx == 4 and self._typo_dirty and self._base_xml_bytes:
+            self._run_typography_preview()
 
     def _rescan_cleaner_from_toc(self):
         if self._structure_session is None:
@@ -813,10 +921,118 @@ class BookInspectorDialog(QDialog):
         self._checked_match_ids.clear()
         self._populate_cleaner_list()
 
+    # --- Вкладка 5: Типографский корректор текста ---
+
+    def _get_typography_options(self):
+        return TypographyOptions(
+            merge_ocr_paragraphs=bool(self.chk_typo_ocr.isChecked()),
+            normalize_dialogues=bool(self.chk_typo_dialogues.isChecked()),
+            fix_punctuation_and_spaces=bool(self.chk_typo_punct.isChecked()),
+            yoficate=bool(self.chk_typo_yo.isChecked()),
+        )
+
+    def _has_typography_pending(self):
+        return bool(
+            self._base_xml_bytes
+            and self.chk_typo_apply.isChecked()
+            and self._get_typography_options().any_enabled()
+        )
+
+    def _typo_category_label(self, category):
+        mapping = {
+            "ocr_merge": tr("inspector.typo_cat_ocr"),
+            "dialogue": tr("inspector.typo_cat_dialogue"),
+            "punctuation": tr("inspector.typo_cat_punct"),
+            "yoficate": tr("inspector.typo_cat_yo"),
+        }
+        return mapping.get(category, category)
+
+    def _on_typo_option_toggled(self, _checked=False):
+        self._typo_dirty = True
+        if self.tabs.currentIndex() == 4 and self._base_xml_bytes:
+            self._run_typography_preview()
+        else:
+            self._update_cleaner_actions_state()
+
+    def _run_typography_preview(self):
+        if not self._base_xml_bytes:
+            return
+        opts = self._get_typography_options()
+        if not opts.any_enabled():
+            self._typo_preview_result = None
+            self._typo_dirty = False
+            self.typo_samples_list.clear()
+            self.typo_diff_preview.setPlainText("")
+            self.lbl_typo_summary.setText(tr("inspector.typo_summary_none_selected"))
+            self._typo_splitter.setVisible(False)
+            self._lbl_typo_empty.setText(tr("inspector.typo_summary_none_selected"))
+            self._lbl_typo_empty.setVisible(True)
+            self._update_cleaner_actions_state()
+            return
+
+        src_xml = (
+            self._structure_session.to_xml_bytes()
+            if (self._structure_session is not None and self._structure_session.is_modified)
+            else self._base_xml_bytes
+        )
+        res = preview_fb2_typography(src_xml, options=opts, max_samples=60)
+        self._typo_preview_result = res
+        self._typo_dirty = False
+
+        self.typo_samples_list.clear()
+        self.typo_diff_preview.setPlainText("")
+        if res.total_changes > 0:
+            self.lbl_typo_summary.setText(
+                tr(
+                    "inspector.typo_summary_found",
+                    ocr=res.ocr_merged,
+                    dialogues=res.dialogues_normalized,
+                    punct=res.punctuation_fixed,
+                    yo=res.yoficated_words,
+                )
+            )
+            for idx, ch in enumerate(res.samples, start=1):
+                cat_lbl = self._typo_category_label(ch.category)
+                loc = f" • {ch.chapter_title}" if ch.chapter_title else ""
+                snippet = ch.after.replace("\n", " ")[:72]
+                it = QListWidgetItem(f"{idx}. [{cat_lbl}{loc}] {snippet}")
+                self.typo_samples_list.addItem(it)
+            self._typo_splitter.setVisible(True)
+            self._lbl_typo_empty.setVisible(False)
+            if self.typo_samples_list.count() > 0:
+                self.typo_samples_list.setCurrentRow(0)
+        else:
+            self.lbl_typo_summary.setText(tr("inspector.typo_summary_clean"))
+            self._typo_splitter.setVisible(False)
+            self._lbl_typo_empty.setText(tr("inspector.typo_empty"))
+            self._lbl_typo_empty.setVisible(True)
+        self._update_cleaner_actions_state()
+
+    def _on_typo_sample_selected(self, row):
+        res = self._typo_preview_result
+        if res is None or row < 0 or row >= len(res.samples):
+            self.typo_diff_preview.setPlainText("")
+            return
+        ch = res.samples[row]
+        header = f"[{self._typo_category_label(ch.category)}]"
+        if ch.chapter_title:
+            header = f"{header}  {ch.chapter_title}"
+        parts = [
+            header,
+            "",
+            tr("inspector.typo_preview_before"),
+            ch.before,
+            "",
+            tr("inspector.typo_preview_after"),
+            ch.after,
+        ]
+        self.typo_diff_preview.setPlainText("\n".join(parts))
+
     def _update_cleaner_actions_state(self):
         sel_count = len(self._checked_match_ids)
         total_count = len(self._spam_matches)
         toc_mod = self._is_toc_modified()
+        typo_mod = self._has_typography_pending()
         has_visible = self.cleaner_list.count() > 0
         has_high = any(m.confidence == "high" for m in self._spam_matches)
         if total_count > 0:
@@ -828,16 +1044,19 @@ class BookInspectorDialog(QDialog):
         self.btn_clean_select_all.setEnabled(has_visible)
         self.btn_clean_select_high.setEnabled(has_high)
         self.btn_clean_unselect_all.setEnabled(sel_count > 0)
-        self.btn_apply_clean.setEnabled(sel_count > 0 or toc_mod)
-        self.btn_apply_clean.setVisible(total_count > 0 or toc_mod)
-        self.btn_save_clean.setEnabled(sel_count > 0 or toc_mod or self._content_modified)
-        self.btn_save_clean.setVisible(total_count > 0 or toc_mod or self._content_modified)
+        self.btn_apply_clean.setEnabled(sel_count > 0 or toc_mod or typo_mod)
+        self.btn_apply_clean.setVisible(total_count > 0 or toc_mod or typo_mod)
+        self.btn_save_clean.setEnabled(sel_count > 0 or toc_mod or typo_mod or self._content_modified)
+        self.btn_save_clean.setVisible(total_count > 0 or toc_mod or typo_mod or self._content_modified)
 
     def _collect_cleaner_selection(self):
         self.toc_modified = self._is_toc_modified()
         self.edited_xml_bytes = self._structure_session.to_xml_bytes() if self.toc_modified else None
-        # Если пользователь правил оглавление и не заходил после этого в Чистильщик, применяем только правки глав
-        if self.toc_modified and (self._cleaner_dirty_after_toc or not self._cleaner_visited):
+        self.typography_options = self._get_typography_options() if self._has_typography_pending() else None
+        # Если пользователь правил оглавление или типографику и не заходил в Чистильщик, не удаляем спам без его просмотра
+        if (self.toc_modified or self.typography_options is not None) and (
+            self._cleaner_dirty_after_toc or not self._cleaner_visited
+        ):
             self.selected_match_ids = []
         else:
             self.selected_match_ids = [m.match_id for m in self._spam_matches if m.match_id in self._checked_match_ids]
@@ -845,7 +1064,7 @@ class BookInspectorDialog(QDialog):
 
     def _on_apply_clean_clicked(self):
         self._collect_cleaner_selection()
-        if not self.selected_match_ids and not self.toc_modified:
+        if not self.selected_match_ids and not self.toc_modified and self.typography_options is None:
             return
         self.clean_action = "apply_queue"
         self.accept()

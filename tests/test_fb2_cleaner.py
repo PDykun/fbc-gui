@@ -556,7 +556,7 @@ class TestBookInspectorCleanerUi(unittest.TestCase):
             content_modified=False,
         )
         try:
-            self.assertEqual(dlg.tabs.count(), 4)
+            self.assertEqual(dlg.tabs.count(), 5)
             self.assertEqual(dlg.cleaner_list.count(), len(matches))
             self.assertEqual(dlg._checked_match_ids, set(high_ids))
             self.assertTrue(dlg.btn_apply_clean.isEnabled())

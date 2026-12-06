@@ -110,6 +110,13 @@ from core.fb2.templates import (
     render_title_metadata_preview,
     simulate_fbc_target,
 )
+from core.fb2.typography import (
+    TypographyChange,
+    TypographyOptions,
+    TypographyResult,
+    apply_fb2_typography,
+    preview_fb2_typography,
+)
 from core.fb2.xml_io import (
     _BARE_AMP_RE,
     _XML_ENCODING_RE,
@@ -249,6 +256,11 @@ __all__ = [
     "StructureEditorSession",
     "TocBlockInfo",
     "TocSectionInfo",
+    "TypographyChange",
+    "TypographyOptions",
+    "TypographyResult",
+    "apply_fb2_typography",
+    "preview_fb2_typography",
     "should_skip_existing_conversion",
     "simulate_fbc_target",
     "update_fb2_xml",

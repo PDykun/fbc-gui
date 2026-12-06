@@ -10,6 +10,7 @@ from core.fb2_genres import normalize_genre_list
 from core.fb2_processor import (
     COVER_PREVIEW_SIZE,
     apply_batch_spam_cleanup,
+    apply_fb2_typography,
     apply_spam_cleanup,
     book_matches_filter,
     copy_meta_dict,
@@ -1351,6 +1352,7 @@ class QueueController:
             remove_orphans = bool(dlg.remove_orphan_binaries)
             toc_modified = bool(dlg.toc_modified)
             edited_xml_bytes = dlg.edited_xml_bytes
+            typography_options = dlg.typography_options
             final_spam_matches = list(dlg._spam_matches) if toc_modified else spam_matches
         finally:
             dlg.deleteLater()
@@ -1418,6 +1420,7 @@ class QueueController:
                 remove_orphan_binaries=remove_orphans,
                 edited_xml_bytes=edited_xml_bytes,
                 toc_modified=toc_modified,
+                typography_options=typography_options,
             )
 
     def _execute_inspector_clean_action(
@@ -1430,6 +1433,7 @@ class QueueController:
         remove_orphan_binaries=True,
         edited_xml_bytes=None,
         toc_modified=False,
+        typography_options=None,
     ):
         live = self.files_data.get(item_id)
         if not live:
@@ -1503,6 +1507,12 @@ class QueueController:
                     "new_size": len(cleaned_bytes),
                 }
 
+            if typography_options is not None and typography_options.any_enabled():
+                typo_res = apply_fb2_typography(cleaned_bytes, options=typography_options, max_samples=0)
+                cleaned_bytes = typo_res.xml_bytes
+                stats["new_size"] = len(cleaned_bytes)
+                stats["typography"] = typo_res.to_stats_dict()
+
             if clean_action == "apply_queue":
                 ovl_path = write_session_cleaned_fb2(cleaned_bytes, item_id=item_id, revision=rev_counter)
                 return {"action": "apply_queue", "overlay_path": ovl_path, "stats": stats, "rev": rev_counter}
@@ -1522,9 +1532,11 @@ class QueueController:
                 return
             action = res.get("action")
             stats = res.get("stats") or {}
+            typo_stats = stats.get("typography") if isinstance(stats.get("typography"), dict) else None
             old_kb = f"{stats.get('old_size', 0) / 1024:.1f} KB"
             new_kb = f"{stats.get('new_size', 0) / 1024:.1f} KB"
-            only_structure = bool(toc_modified and not selected_match_ids)
+            only_structure = bool(toc_modified and not selected_match_ids and not typo_stats)
+            only_typo = bool(typo_stats and not selected_match_ids and not toc_modified)
             if action == "apply_queue":
                 live_data["_clean_rev"] = res.get("rev", rev_counter)
                 prev_sum = live_data.get("clean_summary") or {}
@@ -1547,17 +1559,26 @@ class QueueController:
                         tr("converter.undo_clean_content"),
                     )
                 )
-                msg_txt = (
-                    tr("inspector.msg_structure_queue_ok", old_size=old_kb, new_size=new_kb)
-                    if only_structure
-                    else tr(
+                if only_typo:
+                    msg_txt = tr(
+                        "inspector.msg_typo_queue_ok",
+                        ocr=typo_stats.get("ocr_merged", 0),
+                        dialogues=typo_stats.get("dialogues_normalized", 0),
+                        punct=typo_stats.get("punctuation_fixed", 0),
+                        yo=typo_stats.get("yoficated_words", 0),
+                        old_size=old_kb,
+                        new_size=new_kb,
+                    )
+                elif only_structure:
+                    msg_txt = tr("inspector.msg_structure_queue_ok", old_size=old_kb, new_size=new_kb)
+                else:
+                    msg_txt = tr(
                         "inspector.msg_clean_queue_ok",
                         removed=stats.get("total_removed", 0),
                         orphans=stats.get("removed_orphan_binaries", 0),
                         old_size=old_kb,
                         new_size=new_kb,
                     )
-                )
                 show_themed_message(self, tr("common.success"), msg_txt, "info")
             elif action == "save_source":
                 updated = self._apply_bg_book_updates(item_id, res.get("updates"))
@@ -1584,17 +1605,26 @@ class QueueController:
                 self.apply_table_filter()
                 self.on_table_selection_changed()
                 self._sync_lan_server_if_running()
-                msg_txt = (
-                    tr("inspector.msg_structure_source_ok", old_size=old_kb, new_size=new_kb)
-                    if only_structure
-                    else tr(
+                if only_typo:
+                    msg_txt = tr(
+                        "inspector.msg_typo_source_ok",
+                        ocr=typo_stats.get("ocr_merged", 0),
+                        dialogues=typo_stats.get("dialogues_normalized", 0),
+                        punct=typo_stats.get("punctuation_fixed", 0),
+                        yo=typo_stats.get("yoficated_words", 0),
+                        old_size=old_kb,
+                        new_size=new_kb,
+                    )
+                elif only_structure:
+                    msg_txt = tr("inspector.msg_structure_source_ok", old_size=old_kb, new_size=new_kb)
+                else:
+                    msg_txt = tr(
                         "inspector.msg_clean_source_ok",
                         removed=stats.get("total_removed", 0),
                         orphans=stats.get("removed_orphan_binaries", 0),
                         old_size=old_kb,
                         new_size=new_kb,
                     )
-                )
                 show_themed_message(self, tr("common.success"), msg_txt, "info")
             elif action == "export_fb2":
                 show_themed_message(
