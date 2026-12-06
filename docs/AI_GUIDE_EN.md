@@ -395,6 +395,14 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
    def list_models():
        return {"data": [{"id": "F5TTS_v1_Base_v2"}]}
 
+   def _pad(text: str) -> str:
+       clean = (text or "").strip()
+       if not clean:
+           return ""
+       if clean[-1] not in ".!?…":
+           clean += "."
+       return clean + " "
+
    @app.post("/v1/audio/speech")
    def speech(req: SpeechReq):
        if not req.ref_audio:
@@ -406,9 +414,12 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
                tmp_path = tf.name
            wav, sr, _ = tts.infer(
                ref_file=tmp_path,
-               ref_text=req.ref_text,
-               gen_text=req.input,
+               ref_text=_pad(req.ref_text),
+               gen_text=_pad(req.input),
                speed=req.speed,
+               cross_fade_duration=0.15,
+               nfe_step=32,
+               remove_silence=False,
            )
            buf = io.BytesIO()
            sf.write(buf, wav, sr, format="WAV")
@@ -432,19 +443,19 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
 
 4. **Connect in FBC GUI:**
    - In **Settings → AI & Plugins → AUDIOBOOK NARRATION**, choose **`F5-TTS Russian (Local)`** with URL `http://localhost:7860`.
-   - Click **Clones...**, import a clean 6–12s voice clip, and enter the exact spoken transcript in **`ref_text`** (see Step 4 below).
+   - Click **Clones...**, import a clean **10–11.5s** voice clip (strictly **≤ 12s**), and enter the exact spoken transcript in **`ref_text`** (see Step 4 below).
    - For accurate Russian stress marks, install `pip install ruaccent` and enable **RUAccent stress marks (if installed)**, then click **Test**.
 
 ### Step 4. Voice Cloning — “Reference Voices Manager” (`Clones...`)
 
-> **Important for F5-TTS Russian:** F5-TTS has **no built-in preset voices** — it works **only** in zero-shot voice cloning mode. You **must** record/import a reference voice clip (8–12s) and select a profile in **Clones...** before narrating (otherwise the server returns `HTTP 400`). For **Qwen3-TTS**, **Chatterbox Multilingual**, and **XTTS v2**, voice cloning is optional.
+> **Important for F5-TTS Russian:** F5-TTS has **no built-in preset voices** — it works **only** in zero-shot voice cloning mode. You **must** record/import a reference voice clip (**10–11.5s**, strictly **≤ 12s**) and select a profile in **Clones...** before narrating (otherwise the server returns `HTTP 400`). For **Qwen3-TTS**, **Chatterbox Multilingual**, and **XTTS v2**, voice cloning is optional.
 
-#### Recommended Russian Calibration Script (8–11 seconds)
-Read this sentence in a calm, steady audiobook voice in a quiet room (15–20 cm from the mic, no music/reverb, ~0.5s pause at start and end):
+#### Recommended Russian Calibration Script (10–11.5 seconds)
+Read this sentence in a calm, unhurried audiobook voice in a quiet room (15–20 cm from the mic, no music/reverb, with **~0.5–1s of quiet tail at the end**):
 
 > **Тёплым осенним вечером лёгкий ветер шуршал жёлтой листвой, а в тишине старого сада мерцали фонари, обещая спокойный и долгий рассказ.**
 
-Why it works well: 19 words (~9–11s — the sweet spot for F5-TTS), covers Russian `ё`, core vowels, sibilants (`ж/ш/щ/ч/ц`), sonorants (`р/л/м/н`), and natural narrative phrasing with two brief pauses.
+> **Why recordings must stay ≤ 12 seconds (and how to prevent clipped word endings):** F5-TTS automatically trims reference audio longer than **12 seconds** while keeping the full `ref_text`, skewing its speaking-rate estimate and causing clipped word endings. If endings sound cut off, check that: (1) your clip is **≤ 12s** with **~0.5–1s of silence at the end**, (2) `ref_text` matches verbatim, and (3) `server.py` uses `_pad(...)` (terminal punctuation + trailing space) and `remove_silence=False`.
 
 1. **Prepare a reference clip:** record the script above (or trim a clean **8–12 second** narrator clip in `.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg`, or `.aiff`).
 2. Open **Settings → AI & Plugins → AUDIOBOOK NARRATION** (or **Export as Audiobook (.m4b)...**) and click **Clones...**.
