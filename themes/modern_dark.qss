@@ -440,7 +440,7 @@ QHeaderView::section:last {
     border-top-right-radius: 9px;
 }
 
-QTextEdit, QPlainTextEdit, QTreeWidget {
+QTextEdit, QPlainTextEdit, QTreeWidget, QListWidget {
     background-color: #181F2C;
     color: #F1F5F9;
     border: 1px solid #2A3447;

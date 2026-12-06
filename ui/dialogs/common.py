@@ -1,6 +1,6 @@
 import os
 
-from PyQt6.QtCore import QRectF, Qt, QUrl, pyqtProperty
+from PyQt6.QtCore import QPointF, QRectF, Qt, QUrl, pyqtProperty
 from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QDialog,
@@ -9,7 +9,9 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QLabel,
     QPlainTextEdit,
+    QProxyStyle,
     QPushButton,
+    QStyle,
     QTabBar,
     QTabWidget,
     QVBoxLayout,
@@ -359,4 +361,72 @@ def create_segmented_tabs(parent=None):
     # чтобы отложенный PolishRequest не пришёл к базовому C++ QTabBar при сборке мусора.
     bar.ensurePolished()
     return tabs
+
+
+class ItemViewCheckboxProxyStyle(QProxyStyle):
+    """Отрисовывает контрастные векторные чекбоксы в QTreeWidget / QListWidget для всех тем."""
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element == QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck:
+            r = QRectF(option.rect)
+            side = min(r.width(), r.height(), 16.0)
+            box = QRectF(
+                r.center().x() - side / 2.0,
+                r.center().y() - side / 2.0,
+                side,
+                side,
+            ).adjusted(0.75, 0.75, -0.75, -0.75)
+
+            base_col = option.palette.base().color()
+            is_light = base_col.lightness() > 128
+            hi_col = option.palette.highlight().color()
+            is_golden = hi_col.hue() in range(30, 65) and hi_col.saturation() > 100
+            is_hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+            is_checked = bool(option.state & QStyle.StateFlag.State_On)
+            is_partial = bool(option.state & QStyle.StateFlag.State_NoChange)
+
+            if is_golden:
+                accent = QColor("#D97706") if is_light else QColor("#FBCE58")
+                mark_col = QColor("#FFFFFF") if is_light else QColor("#151525")
+            else:
+                accent = QColor("#0284C7") if is_light else QColor("#38BDF8")
+                mark_col = QColor("#FFFFFF") if is_light else QColor("#0F172A")
+
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+            if is_checked or is_partial:
+                painter.setPen(QPen(accent, 1.5))
+                painter.setBrush(accent)
+                painter.drawRoundedRect(box, 3.5, 3.5)
+                pen_mark = QPen(
+                    mark_col,
+                    2.0,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+                painter.setPen(pen_mark)
+                if is_checked:
+                    p1 = QPointF(box.left() + box.width() * 0.22, box.top() + box.height() * 0.52)
+                    p2 = QPointF(box.left() + box.width() * 0.43, box.top() + box.height() * 0.73)
+                    p3 = QPointF(box.left() + box.width() * 0.78, box.top() + box.height() * 0.29)
+                    painter.drawLine(p1, p2)
+                    painter.drawLine(p2, p3)
+                else:
+                    y = box.center().y()
+                    painter.drawLine(
+                        QPointF(box.left() + box.width() * 0.24, y),
+                        QPointF(box.right() - box.width() * 0.24, y),
+                    )
+            else:
+                fill = QColor("#FFFFFF") if is_light else QColor("#1E2636")
+                border = accent if is_hover else QColor("#64748B")
+                painter.setPen(QPen(border, 1.5))
+                painter.setBrush(fill)
+                painter.drawRoundedRect(box, 3.5, 3.5)
+
+            painter.restore()
+            return
+        super().drawPrimitive(element, option, painter, widget)
 

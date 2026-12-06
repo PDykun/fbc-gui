@@ -361,6 +361,95 @@ class TestBookInspectorCleanerUi(unittest.TestCase):
         finally:
             dlg.deleteLater()
 
+    def test_inspector_cleaner_medium_only_select_all_and_toggle(self):
+        from PyQt6.QtCore import Qt
+
+        from ui.dialogs.common import ItemViewCheckboxProxyStyle
+        from ui.dialogs.inspector import BookInspectorDialog
+
+        xml_bytes = _build_sample_fb2()
+        report = inspect_fb2(xml_bytes)
+        all_matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        medium_only = [m for m in all_matches if m.confidence != "high"]
+        self.assertGreaterEqual(len(medium_only), 1)
+
+        dlg = BookInspectorDialog(
+            None,
+            "medium.fb2",
+            report,
+            source_format="FB2",
+            spam_matches=medium_only,
+            content_modified=False,
+        )
+        try:
+            self.assertIsInstance(dlg._cleaner_list_style, ItemViewCheckboxProxyStyle)
+            self.assertEqual(len(dlg._checked_match_ids), 0)
+            self.assertTrue(dlg.btn_clean_select_all.isEnabled())
+            self.assertFalse(dlg.btn_clean_select_high.isEnabled())
+            self.assertFalse(dlg.btn_clean_unselect_all.isEnabled())
+            self.assertFalse(dlg.btn_apply_clean.isEnabled())
+
+            # Кнопка «Выбрать все» выбирает все найденные (включая medium)
+            dlg._select_all_matches()
+            self.assertEqual(dlg._checked_match_ids, {m.match_id for m in medium_only})
+            self.assertTrue(dlg.btn_clean_unselect_all.isEnabled())
+            self.assertTrue(dlg.btn_apply_clean.isEnabled())
+
+            # Двойной клик по строке переключает чекбокс
+            first_item = dlg.cleaner_list.item(0)
+            self.assertEqual(first_item.checkState(), Qt.CheckState.Checked)
+            dlg._toggle_cleaner_item(first_item)
+            self.assertEqual(first_item.checkState(), Qt.CheckState.Unchecked)
+            self.assertNotIn(medium_only[0].match_id, dlg._checked_match_ids)
+        finally:
+            dlg.deleteLater()
+
+    def test_inspector_bottom_buttons_do_not_clip_under_theme(self):
+        from ui.dialogs.inspector import BookInspectorDialog
+
+        qss_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "themes",
+            "modern_light.qss",
+        )
+        with open(qss_path, encoding="utf-8") as fh:
+            qss = fh.read()
+
+        xml_bytes = _build_sample_fb2()
+        report = inspect_fb2(xml_bytes)
+        matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        dlg = BookInspectorDialog(
+            None,
+            "sample.fb2",
+            report,
+            source_format="FB2",
+            spam_matches=matches,
+            content_modified=True,
+        )
+        try:
+            dlg.setStyleSheet(qss)
+            dlg.ensurePolished()
+            dlg.layout().activate()
+            dlg.show()
+            self._app.processEvents()
+            for btn in (
+                dlg.btn_repair,
+                dlg.btn_debug,
+                dlg.btn_reset_clean,
+                dlg.btn_save_clean,
+                dlg.btn_apply_clean,
+                dlg.btn_close,
+            ):
+                if not btn.isHidden():
+                    self.assertGreaterEqual(
+                        btn.width(),
+                        btn.sizeHint().width(),
+                        f"Button '{btn.text()}' clipped: width={btn.width()} < sizeHint={btn.sizeHint().width()}",
+                    )
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

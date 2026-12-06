@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -23,7 +24,12 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
-from ui.dialogs.common import _format_bytes_human, apply_themed_dialog_style, create_segmented_tabs
+from ui.dialogs.common import (
+    ItemViewCheckboxProxyStyle,
+    _format_bytes_human,
+    apply_themed_dialog_style,
+    create_segmented_tabs,
+)
 
 
 class BookInspectorDialog(QDialog):
@@ -43,8 +49,8 @@ class BookInspectorDialog(QDialog):
         self.setWindowTitle(tr("inspector.title"))
         apply_themed_dialog_style(self, parent)
         self.setModal(True)
-        self.setMinimumSize(820, 580)
-        self.resize(900, 620)
+        self.setMinimumSize(860, 580)
+        self.resize(960, 640)
         self.debug_requested = False
         self.repair_requested = False
         self.clean_action = ""
@@ -219,16 +225,26 @@ class BookInspectorDialog(QDialog):
         clean_l.setContentsMargins(4, 10, 4, 4)
         clean_l.setSpacing(10)
 
+        btn_min_policy = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+
         self.cleaner_filter_combo = QComboBox()
         self.cleaner_filter_combo.addItem(tr("inspector.cleaner_filter_all"), "all")
         self.cleaner_filter_combo.addItem(tr("inspector.cleaner_filter_high"), "high")
         self.cleaner_filter_combo.currentIndexChanged.connect(self._populate_cleaner_list)
 
+        self.btn_clean_select_all = QPushButton(tr("inspector.cleaner_btn_select_all"))
+        self.btn_clean_select_all.setSizePolicy(btn_min_policy)
+        self.btn_clean_select_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clean_select_all.clicked.connect(self._select_all_matches)
+
         self.btn_clean_select_high = QPushButton(tr("inspector.cleaner_btn_select_high"))
+        self.btn_clean_select_high.setSizePolicy(btn_min_policy)
+        self.btn_clean_select_high.setToolTip(tr("inspector.cleaner_tip_select_high"))
         self.btn_clean_select_high.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clean_select_high.clicked.connect(self._select_high_confidence_matches)
 
         self.btn_clean_unselect_all = QPushButton(tr("inspector.cleaner_btn_unselect_all"))
+        self.btn_clean_unselect_all.setSizePolicy(btn_min_policy)
         self.btn_clean_unselect_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_clean_unselect_all.clicked.connect(self._clear_selected_matches)
 
@@ -239,6 +255,7 @@ class BookInspectorDialog(QDialog):
         top_bar.setSpacing(8)
         top_bar.addWidget(QLabel(tr("inspector.cleaner_lbl_filter")))
         top_bar.addWidget(self.cleaner_filter_combo)
+        top_bar.addWidget(self.btn_clean_select_all)
         top_bar.addWidget(self.btn_clean_select_high)
         top_bar.addWidget(self.btn_clean_unselect_all)
         top_bar.addStretch(1)
@@ -246,7 +263,13 @@ class BookInspectorDialog(QDialog):
         clean_l.addLayout(top_bar)
 
         self.cleaner_list = QListWidget()
+        self._cleaner_list_style = ItemViewCheckboxProxyStyle("Fusion")
+        self._cleaner_list_style.setParent(self.cleaner_list)
+        self.cleaner_list.setStyle(self._cleaner_list_style)
+        self.cleaner_list.setSpacing(2)
+        self.cleaner_list.setAlternatingRowColors(False)
         self.cleaner_list.itemChanged.connect(self._on_cleaner_item_changed)
+        self.cleaner_list.itemDoubleClicked.connect(self._toggle_cleaner_item)
         self.cleaner_list.currentItemChanged.connect(self._on_cleaner_current_changed)
 
         self.cleaner_preview = QPlainTextEdit()
@@ -266,6 +289,7 @@ class BookInspectorDialog(QDialog):
             lbl_no_spam.setWordWrap(True)
             clean_l.addWidget(lbl_no_spam, 1)
             self.cleaner_filter_combo.setEnabled(False)
+            self.btn_clean_select_all.setEnabled(False)
             self.btn_clean_select_high.setEnabled(False)
             self.btn_clean_unselect_all.setEnabled(False)
 
@@ -289,6 +313,8 @@ class BookInspectorDialog(QDialog):
         self.btn_repair = QPushButton(tr("inspector.btn_repair_fb2"))
         self.btn_repair.setObjectName("SecondaryButton")
         self.btn_repair.setProperty("variant", "secondary")
+        self.btn_repair.setSizePolicy(btn_min_policy)
+        self.btn_repair.setToolTip(tr("inspector.tip_repair_fb2"))
         self.btn_repair.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_repair.setEnabled(can_repair)
         if not self._is_fb2_source:
@@ -297,11 +323,15 @@ class BookInspectorDialog(QDialog):
         btn_row.addWidget(self.btn_repair)
 
         self.btn_debug = QPushButton(tr("inspector.btn_debug_convert"))
+        self.btn_debug.setSizePolicy(btn_min_policy)
+        self.btn_debug.setToolTip(tr("inspector.tip_debug_convert"))
         self.btn_debug.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_debug.clicked.connect(self._on_debug_clicked)
         btn_row.addWidget(self.btn_debug)
 
         self.btn_reset_clean = QPushButton(tr("inspector.btn_reset_clean"))
+        self.btn_reset_clean.setSizePolicy(btn_min_policy)
+        self.btn_reset_clean.setToolTip(tr("inspector.tip_reset_clean"))
         self.btn_reset_clean.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset_clean.setVisible(self._content_modified)
         self.btn_reset_clean.clicked.connect(self._on_reset_clean_clicked)
@@ -314,9 +344,16 @@ class BookInspectorDialog(QDialog):
             if self._is_fb2_source
             else tr("inspector.btn_export_clean_fb2")
         )
+        save_btn_tip = (
+            tr("inspector.tip_save_clean_source")
+            if self._is_fb2_source
+            else tr("inspector.tip_export_clean_fb2")
+        )
         self.btn_save_clean = QPushButton(save_btn_label)
         self.btn_save_clean.setObjectName("SecondaryButton")
         self.btn_save_clean.setProperty("variant", "secondary")
+        self.btn_save_clean.setSizePolicy(btn_min_policy)
+        self.btn_save_clean.setToolTip(save_btn_tip)
         self.btn_save_clean.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_clean.clicked.connect(self._on_save_or_export_clean_clicked)
         btn_row.addWidget(self.btn_save_clean)
@@ -324,15 +361,18 @@ class BookInspectorDialog(QDialog):
         self.btn_apply_clean = QPushButton(tr("inspector.btn_apply_clean_queue"))
         self.btn_apply_clean.setObjectName("AccentButton")
         self.btn_apply_clean.setProperty("variant", "primary")
+        self.btn_apply_clean.setSizePolicy(btn_min_policy)
+        self.btn_apply_clean.setToolTip(tr("inspector.tip_apply_clean_queue"))
         self.btn_apply_clean.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_apply_clean.clicked.connect(self._on_apply_clean_clicked)
         btn_row.addWidget(self.btn_apply_clean)
 
-        btn_close = QPushButton(tr("inspector.btn_close"))
-        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_close.setDefault(True)
-        btn_close.clicked.connect(self.accept)
-        btn_row.addWidget(btn_close)
+        self.btn_close = QPushButton(tr("inspector.btn_close"))
+        self.btn_close.setSizePolicy(btn_min_policy)
+        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close.setDefault(True)
+        self.btn_close.clicked.connect(self.accept)
+        btn_row.addWidget(self.btn_close)
         root.addLayout(btn_row)
 
         self._populate_cleaner_list()
@@ -428,6 +468,24 @@ class BookInspectorDialog(QDialog):
             parts.append(match.context_after)
         self.cleaner_preview.setPlainText("\n".join(parts))
 
+    def _toggle_cleaner_item(self, item):
+        if item is None:
+            return
+        new_state = (
+            Qt.CheckState.Unchecked
+            if item.checkState() == Qt.CheckState.Checked
+            else Qt.CheckState.Checked
+        )
+        item.setCheckState(new_state)
+
+    def _select_all_matches(self):
+        mode = self.cleaner_filter_combo.currentData() or "all"
+        for m in self._spam_matches:
+            if mode == "high" and m.confidence != "high":
+                continue
+            self._checked_match_ids.add(m.match_id)
+        self._populate_cleaner_list()
+
     def _select_high_confidence_matches(self):
         self._checked_match_ids = {m.match_id for m in self._spam_matches if m.confidence == "high"}
         self._populate_cleaner_list()
@@ -439,12 +497,17 @@ class BookInspectorDialog(QDialog):
     def _update_cleaner_actions_state(self):
         sel_count = len(self._checked_match_ids)
         total_count = len(self._spam_matches)
+        has_visible = self.cleaner_list.count() > 0
+        has_high = any(m.confidence == "high" for m in self._spam_matches)
         if total_count > 0:
             self.lbl_cleaner_selected.setText(
                 tr("inspector.cleaner_selected_count", selected=sel_count, total=total_count)
             )
         else:
             self.lbl_cleaner_selected.setText("")
+        self.btn_clean_select_all.setEnabled(has_visible)
+        self.btn_clean_select_high.setEnabled(has_high)
+        self.btn_clean_unselect_all.setEnabled(sel_count > 0)
         self.btn_apply_clean.setEnabled(sel_count > 0)
         self.btn_apply_clean.setVisible(total_count > 0)
         self.btn_save_clean.setEnabled(sel_count > 0 or self._content_modified)
