@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ logger = get_logger("ai_tts")
 
 __all__ = [
     "AudiobookChapter",
+    "AudiobookProgress",
     "AudiobookResult",
     "DEFAULT_TTS_CHUNK_CHARS",
     "DEFAULT_TTS_MODELS",
@@ -286,6 +288,23 @@ class AudiobookChapter:
     title: str
     start_ms: int
     end_ms: int
+
+
+@dataclass(frozen=True)
+class AudiobookProgress:
+    """Detailed progress snapshot for audiobook synthesis and M4B muxing."""
+
+    stage: str  # "synthesizing" | "cached" | "muxing" | "done"
+    chapter_index: int
+    chapters_total: int
+    chapter_title: str
+    chunk_index: int
+    chapter_chunks: int
+    chunks_done: int
+    chunks_total: int
+    percent: float
+    elapsed_sec: float
+    eta_sec: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1031,6 +1050,7 @@ def export_book_to_m4b(
     resume_dir: str | Path | None = None,
     resume: bool | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
+    detail_progress_callback: Callable[[AudiobookProgress], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> AudiobookResult:
     """Convert an FB2 book into a chaptered ``.m4b`` audiobook with cover art."""
@@ -1125,6 +1145,68 @@ def export_book_to_m4b(
     is_ru = (book_lang or "ru").lower().startswith("ru")
     total_ch = len(selected)
     resumed_chapters = 0
+
+    # Pre-plan chapter chunks so progress bar & ETA know the exact workload up front.
+    planned: list[tuple[ChapterChunk, Path | None, list[str], bool]] = []
+    for ch in selected:
+        cached_ch_wav = (cache_job_dir / f"chapter_{ch.index:04d}.wav") if cache_job_dir is not None else None
+        if cached_ch_wav is not None and cached_ch_wav.is_file() and cached_ch_wav.stat().st_size > 44:
+            planned.append((ch, cached_ch_wav, [], True))
+            continue
+        narration_text = f"{ch.title}.\n{ch.text}" if ch.title else ch.text
+        if is_ru and eff_norm_ru:
+            narration_text = normalize_russian_text_for_tts(narration_text, apply_ruaccent=False)
+        ch_chunks = split_text_for_tts(narration_text, max_chars=eff_max_chars)
+        planned.append((ch, cached_ch_wav, ch_chunks, False))
+
+    total_chunks = sum(len(chunks) for _, _, chunks, is_cached in planned if not is_cached)
+    total_synth_chars = sum(sum(len(c) for c in chunks) for _, _, chunks, is_cached in planned if not is_cached)
+    started_at = time.monotonic()
+    done_chunks = 0
+    done_synth_chars = 0
+    synth_time_sec = 0.0
+
+    def _emit_detail(
+        stage: str,
+        ch_idx: int,
+        ch_title: str,
+        chunk_idx: int,
+        ch_chunks: int,
+    ) -> None:
+        if detail_progress_callback is None:
+            return
+        elapsed = max(0.0, time.monotonic() - started_at)
+        if stage == "muxing":
+            pct = 97.0
+            eta: float | None = None
+        elif stage == "done":
+            pct = 100.0
+            eta = 0.0
+        else:
+            ratio = (done_chunks / total_chunks) if total_chunks > 0 else (ch_idx / max(1, total_ch))
+            pct = min(96.0, max(0.0, ratio * 96.0))
+            if done_synth_chars > 0 and synth_time_sec > 0.05 and total_synth_chars > done_synth_chars:
+                eta = (total_synth_chars - done_synth_chars) * (synth_time_sec / done_synth_chars)
+            elif total_synth_chars > 0 and done_synth_chars >= total_synth_chars:
+                eta = 0.0
+            else:
+                eta = None
+        detail_progress_callback(
+            AudiobookProgress(
+                stage=stage,
+                chapter_index=ch_idx,
+                chapters_total=total_ch,
+                chapter_title=ch_title,
+                chunk_index=chunk_idx,
+                chapter_chunks=ch_chunks,
+                chunks_done=done_chunks,
+                chunks_total=total_chunks,
+                percent=pct,
+                elapsed_sec=elapsed,
+                eta_sec=eta,
+            )
+        )
+
     with tempfile.TemporaryDirectory(prefix="fbc_tts_") as tmp_str:
         tmp_dir = Path(tmp_str)
         pause_wav: Path | None = None
@@ -1133,28 +1215,37 @@ def export_book_to_m4b(
 
         chapter_wavs: list[tuple[ChapterChunk, Path, int]] = []
 
-        for idx, ch in enumerate(selected, start=1):
+        for idx, (ch, cached_ch_wav, chunks, is_cached) in enumerate(planned, start=1):
             if cancel_event is not None and cancel_event.is_set():
                 raise AiCancelledError("Audiobook export cancelled")
             if progress_callback is not None:
                 progress_callback(idx, total_ch, ch.title)
 
-            cached_ch_wav = (cache_job_dir / f"chapter_{ch.index:04d}.wav") if cache_job_dir is not None else None
-            if cached_ch_wav is not None and cached_ch_wav.is_file() and cached_ch_wav.stat().st_size > 44:
+            if is_cached and cached_ch_wav is not None:
                 dur_ms = measure_audio_duration_ms(cached_ch_wav, ffprobe_bin=ffprobe_bin)
                 chapter_wavs.append((ch, cached_ch_wav, dur_ms))
                 resumed_chapters += 1
+                _emit_detail("cached", idx, ch.title, 0, 0)
                 continue
 
-            narration_text = f"{ch.title}.\n{ch.text}" if ch.title else ch.text
-            if is_ru and eff_norm_ru:
-                narration_text = normalize_russian_text_for_tts(narration_text, apply_ruaccent=eff_ruaccent)
-            chunks = split_text_for_tts(narration_text, max_chars=eff_max_chars)
             if not chunks:
                 continue
 
+            _emit_detail("synthesizing", idx, ch.title, 0, len(chunks))
+
             chunk_files: list[Path] = []
-            for c_idx, chunk_txt in enumerate(chunks, start=1):
+            for c_idx, raw_chunk in enumerate(chunks, start=1):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise AiCancelledError("Audiobook export cancelled")
+                chunk_txt = raw_chunk
+                if is_ru and eff_norm_ru and eff_ruaccent:
+                    acc = _get_ruaccent_instance()
+                    if acc is not None:
+                        try:
+                            chunk_txt = str(acc.process_all(chunk_txt) or chunk_txt)
+                        except Exception as e:
+                            logger.debug("RUAccent chunk processing failed: %s", e)
+                t0 = time.monotonic()
                 cf = synthesize_text_chunk(
                     chunk_txt,
                     tmp_dir,
@@ -1172,7 +1263,11 @@ def export_book_to_m4b(
                     cfg_weight=cfg_weight,
                     cancel_event=cancel_event,
                 )
+                synth_time_sec += max(0.0, time.monotonic() - t0)
                 chunk_files.append(cf)
+                done_chunks += 1
+                done_synth_chars += len(raw_chunk)
+                _emit_detail("synthesizing", idx, ch.title, c_idx, len(chunks))
 
             ch_wav = tmp_dir / f"chapter_{idx:04d}.wav"
             if len(chunk_files) == 1 and chunk_files[0].suffix.lower() == ".wav":
@@ -1286,6 +1381,7 @@ def export_book_to_m4b(
             ])
             return cmd
 
+        _emit_detail("muxing", total_ch, selected[-1].title, 0, 0)
         try:
             res = _run_subprocess_cancellable(_build_mux_cmd(eff_loudnorm), cancel_event=cancel_event, timeout=600.0)
             if (res.returncode != 0 or not tmp_out.is_file()) and eff_loudnorm:
@@ -1305,6 +1401,8 @@ def export_book_to_m4b(
 
     if cache_job_dir is not None and cache_job_dir.exists():
         shutil.rmtree(cache_job_dir, ignore_errors=True)
+
+    _emit_detail("done", total_ch, selected[-1].title, 0, 0)
 
     return AudiobookResult(
         output_path=dest,

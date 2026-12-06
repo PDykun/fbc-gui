@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -25,6 +26,7 @@ from core.ai.http import AiCancelledError
 from core.ai.tts import (
     DEFAULT_TTS_URLS,
     TTS_BITRATES,
+    AudiobookProgress,
     AudiobookResult,
     export_book_to_m4b,
     fetch_tts_voices,
@@ -38,10 +40,20 @@ from ui.dialogs.common import apply_themed_dialog_style, show_themed_confirm, sh
 from ui.theme import FormatComboBox
 
 
+def _format_duration(seconds: float) -> str:
+    total_s = max(0, int(round(seconds)))
+    h, rem = divmod(total_s, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
 class _AudiobookWorker(QThread):
     """Фоновый поток озвучки книги и сборки .m4b."""
 
     progress = pyqtSignal(int, int, str)
+    detail_progress = pyqtSignal(object)  # AudiobookProgress
     finished_m4b = pyqtSignal(object, bool, str)  # AudiobookResult | None, cancelled, error
 
     def __init__(
@@ -102,6 +114,7 @@ class _AudiobookWorker(QThread):
                 resume_dir=self._resume_dir,
                 resume=self._resume,
                 progress_callback=lambda cur, tot, title: self.progress.emit(cur, tot, title),
+                detail_progress_callback=lambda p: self.detail_progress.emit(p),
                 cancel_event=self._cancel_event,
             )
             if not self._cancel_event.is_set() and not self.isInterruptionRequested():
@@ -139,6 +152,13 @@ class AudiobookDialog(QDialog):
         self._worker: _AudiobookWorker | None = None
         self._voices_worker: BackgroundTaskWorker | None = None
         self._result: AudiobookResult | None = None
+        self._export_started_at: float = 0.0
+        self._last_eta_sec: float | None = None
+        self._last_eta_at: float = 0.0
+        self._last_stage: str = ""
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._refresh_elapsed_label)
 
         try:
             _title, _lang, self._chapters = extract_fb2_chapters(xml_bytes)
@@ -301,11 +321,14 @@ class AudiobookDialog(QDialog):
 
         # Прогресс и статус
         self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, max(1, len(self._chapters)))
+        self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(0)
+        self.progress_bar.setFormat("%p%")
         self.progress_bar.setVisible(False)
         root.addWidget(self.progress_bar)
 
+        status_row = QHBoxLayout()
+        status_row.setSpacing(12)
         ffmpeg_path = find_ffmpeg_binary()
         status_init = (
             tr("audiobook.status_ready", ffmpeg=ffmpeg_path)
@@ -315,7 +338,12 @@ class AudiobookDialog(QDialog):
         self.lbl_status = QLabel(status_init)
         self.lbl_status.setObjectName("RowDesc")
         self.lbl_status.setWordWrap(True)
-        root.addWidget(self.lbl_status)
+        self.lbl_time = QLabel("")
+        self.lbl_time.setObjectName("RowDesc")
+        self.lbl_time.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        status_row.addWidget(self.lbl_status, 1)
+        status_row.addWidget(self.lbl_time)
+        root.addLayout(status_row)
 
         footer = QHBoxLayout()
         footer.addStretch(1)
@@ -484,11 +512,17 @@ class AudiobookDialog(QDialog):
             if not out_path:
                 return
 
-        self.progress_bar.setRange(0, len(indices))
+        self._export_started_at = time.monotonic()
+        self._last_eta_sec = None
+        self._last_eta_at = self._export_started_at
+        self._last_stage = "synthesizing"
+        self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(True)
         self.btn_start.setText(tr("audiobook.btn_stop"))
         self.lbl_status.setText(tr("audiobook.status_running"))
+        self.lbl_time.setText(tr("audiobook.time_elapsed_estimating", elapsed="00:00"))
+        self._elapsed_timer.start()
 
         voices_dir = str(get_voice_profiles_dir(self._base_dir or ".")) if self._base_dir else None
         resume_dir = os.path.join(os.path.dirname(os.path.abspath(out_path)), ".fbc_tts_cache") if self.chk_resume.isChecked() else None
@@ -510,17 +544,55 @@ class AudiobookDialog(QDialog):
             parent=self,
         )
         self._worker = worker
-        worker.progress.connect(self._on_progress)
+        worker.detail_progress.connect(self._on_detail_progress)
         worker.finished_m4b.connect(self._on_ready)
         worker.finished.connect(self._on_worker_finished)
         worker.start()
 
-    def _on_progress(self, cur: int, total: int, title: str) -> None:
+    def _refresh_elapsed_label(self) -> None:
+        if self._closing or self._export_started_at <= 0:
+            return
+        now = time.monotonic()
+        elapsed_str = _format_duration(now - self._export_started_at)
+        if self._last_stage in ("muxing", "done"):
+            self.lbl_time.setText(tr("audiobook.time_elapsed_only", elapsed=elapsed_str))
+        elif self._last_eta_sec is not None:
+            rem = max(0.0, self._last_eta_sec - (now - self._last_eta_at))
+            self.lbl_time.setText(tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=_format_duration(rem)))
+        else:
+            self.lbl_time.setText(tr("audiobook.time_elapsed_estimating", elapsed=elapsed_str))
+
+    def _on_detail_progress(self, prog: AudiobookProgress) -> None:
         if self._closing:
             return
-        self.progress_bar.setRange(0, max(1, total))
-        self.progress_bar.setValue(max(0, min(cur, total)))
-        self.lbl_status.setText(tr("audiobook.status_progress", cur=cur, total=total, name=title))
+        self._last_stage = prog.stage
+        self._last_eta_sec = prog.eta_sec
+        self._last_eta_at = time.monotonic()
+        self.progress_bar.setRange(0, 1000)
+        self.progress_bar.setValue(max(0, min(1000, int(round(prog.percent * 10.0)))))
+        if prog.stage == "muxing":
+            self.lbl_status.setText(tr("audiobook.status_muxing"))
+        elif prog.chunks_total > 0:
+            self.lbl_status.setText(
+                tr(
+                    "audiobook.status_chunk_progress",
+                    ch=prog.chapter_index,
+                    ch_total=prog.chapters_total,
+                    name=prog.chapter_title,
+                    done=prog.chunks_done,
+                    total=prog.chunks_total,
+                )
+            )
+        else:
+            self.lbl_status.setText(
+                tr(
+                    "audiobook.status_progress",
+                    cur=prog.chapter_index,
+                    total=prog.chapters_total,
+                    name=prog.chapter_title,
+                )
+            )
+        self._refresh_elapsed_label()
 
     def _on_ready(self, res: AudiobookResult | None, cancelled: bool, error: str) -> None:
         if self._closing:
@@ -546,6 +618,7 @@ class AudiobookDialog(QDialog):
         self.accept()
 
     def _on_worker_finished(self) -> None:
+        self._elapsed_timer.stop()
         worker = self.sender()
         if self._worker is worker:
             self._worker = None
@@ -559,6 +632,7 @@ class AudiobookDialog(QDialog):
 
     def _stop_worker(self) -> None:
         self._closing = True
+        self._elapsed_timer.stop()
         for attr, lbl in (("_worker", "_AudiobookWorker"), ("_voices_worker", "_AudiobookVoicesWorker")):
             worker = getattr(self, attr, None)
             setattr(self, attr, None)

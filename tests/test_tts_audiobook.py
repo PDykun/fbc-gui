@@ -557,6 +557,53 @@ class TestTtsAudiobook(unittest.TestCase):
             with self.assertRaises(TtsInstallerError):
                 generate_tts_server_bundle("nonexistent_preset", Path(tmp) / "bad")
 
+    def test_detail_progress_callback_chunks_and_eta(self):
+        from core.ai.tts import AudiobookProgress
+
+        long_para = " ".join(f"Предложение номер {i} для проверки пофрагментного прогресса озвучки." for i in range(1, 25))
+        fb2_long = f"""<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description><title-info><book-title>Тест</book-title><lang>ru</lang></title-info></description>
+  <body><section><title><p>Глава 1</p></title><p>{long_para}</p></section></body>
+</FictionBook>""".encode()
+
+        wav_data = _make_wav_bytes(300)
+        events: list[AudiobookProgress] = []
+
+        def _fake_subproc(cmd, **_kwargs):
+            Path(cmd[-1]).write_bytes(b"FAKE_M4B_PROG")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_m4b = Path(tmp) / "prog.m4b"
+            with (
+                patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+                patch("core.ai.tts.find_ffprobe_binary", return_value=""),
+                patch("core.ai.tts.ai_http_bytes", return_value=(200, {"content-type": "audio/wav"}, wav_data)),
+                patch("core.ai.tts._run_subprocess_cancellable", side_effect=_fake_subproc),
+            ):
+                export_book_to_m4b(
+                    fb2_long,
+                    out_m4b,
+                    app_settings={"ai_tts_engine": "f5_tts", "ai_allow_local_endpoints": "true"},
+                    chapter_indices=[1],
+                    detail_progress_callback=events.append,
+                )
+
+        self.assertGreaterEqual(len(events), 4)
+        # First event must start at 0% (not 100%!) for a single selected chapter
+        self.assertEqual(events[0].stage, "synthesizing")
+        self.assertEqual(events[0].chunks_done, 0)
+        self.assertGreater(events[0].chunks_total, 1)
+        self.assertEqual(events[0].percent, 0.0)
+        # Percentages must be monotonically non-decreasing up to 100%
+        pcts = [e.percent for e in events]
+        self.assertEqual(pcts, sorted(pcts))
+        self.assertEqual(events[-2].stage, "muxing")
+        self.assertEqual(events[-1].stage, "done")
+        self.assertEqual(events[-1].percent, 100.0)
+        self.assertEqual(events[-1].eta_sec, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
