@@ -7,10 +7,12 @@ import zipfile
 
 from core.config import cleanup_stale_temp_dirs
 from core.fb2.cleaner import (
+    apply_batch_spam_cleanup,
     apply_spam_cleanup,
     cleanup_session_cleaned_dir,
     export_cleaned_fb2,
     save_cleaned_xml_to_source,
+    scan_books_for_spam_batch,
     scan_fb2_for_spam,
     write_session_cleaned_fb2,
 )
@@ -455,6 +457,80 @@ class TestFb2CleanerEngine(unittest.TestCase):
             with open(res_path, "rb") as fh:
                 self.assertEqual(fh.read(), cleaned_xml)
 
+    def test_batch_scan_and_apply_all_high_and_selected_modes(self):
+        import threading
+
+        xml_high_and_med = _build_sample_fb2()
+        xml_med_only = xml_high_and_med.replace(
+            "Скачано с сайта royallib.com — бесплатная электронная библиотека.".encode(),
+            "Обычный абзац без рекламы.".encode(),
+        )
+        xml_clean = xml_med_only.replace("Приятного чтения!".encode(), "Конец главы.".encode())
+
+        with tempfile.TemporaryDirectory() as td:
+            p1 = os.path.join(td, "b1.fb2")
+            p2 = os.path.join(td, "b2.fb2")
+            p3 = os.path.join(td, "b3.fb2")
+            for fp, raw in ((p1, xml_high_and_med), (p2, xml_med_only), (p3, xml_clean)):
+                with open(fp, "wb") as fh:
+                    fh.write(raw)
+
+            targets = [
+                ("1", {"path": p1, "display_name": "b1.fb2", "meta": {"title": "Книга 1", "last": "А1"}}, 1),
+                ("2", {"path": p2, "display_name": "b2.fb2", "meta": {"title": "Книга 2", "last": "А2"}}, 1),
+                ("3", {"path": p3, "display_name": "b3.fb2", "meta": {"title": "Книга 3", "last": "А3"}}, 1),
+            ]
+
+            prog_events = []
+            scan_res = scan_books_for_spam_batch(
+                targets,
+                lang="ru",
+                progress_callback=lambda cur, tot, name: prog_events.append((cur, tot, name)),
+            )
+            self.assertEqual(len(prog_events), 3)
+            self.assertEqual(scan_res["books_with_matches"], 2)
+            self.assertGreaterEqual(scan_res["total_matches"], 3)
+            self.assertEqual(scan_res["errors"], [])
+
+            # Отмена до старта прерывает сканирование
+            cancel_ev = threading.Event()
+            cancel_ev.set()
+            cancelled_scan = scan_books_for_spam_batch(targets, cancel_event=cancel_ev)
+            self.assertEqual(cancelled_scan["items"], [])
+
+            # Режим 'high': очищается только книга 1, книги 2 (medium) и 3 (чистая) пропущены
+            res_high = apply_batch_spam_cleanup(targets, mode="high", lang="ru")
+            self.assertEqual(len(res_high["cleaned_items"]), 1)
+            self.assertEqual(res_high["cleaned_items"][0]["item_id"], "1")
+            self.assertEqual(res_high["skipped_clean"], 2)
+            ovl1 = res_high["cleaned_items"][0]["overlay_path"]
+            with open(ovl1, "rb") as fh:
+                ovl1_txt = fh.read().decode("utf-8")
+            self.assertNotIn("royallib.com", ovl1_txt)
+            self.assertIn("Приятного чтения!", ovl1_txt)
+
+            # Режим 'all': очищаются книги 1 и 2, книга 3 пропущена
+            res_all = apply_batch_spam_cleanup(targets, mode="all", lang="ru")
+            self.assertEqual([c["item_id"] for c in res_all["cleaned_items"]], ["1", "2"])
+            self.assertEqual(res_all["skipped_clean"], 1)
+            with open(res_all["cleaned_items"][1]["overlay_path"], "rb") as fh:
+                ovl2_txt = fh.read().decode("utf-8")
+            self.assertNotIn("Приятного чтения!", ovl2_txt)
+
+            # Режим 'selected' с save_to_source=True обновляет исходный файл b2.fb2
+            m2 = scan_res["items"][1]["matches"]
+            res_sel = apply_batch_spam_cleanup(
+                targets,
+                mode="selected",
+                selected_by_item_id={"2": [m2[0].match_id]},
+                matches_by_item_id={"2": m2},
+                save_to_source=True,
+                lang="ru",
+            )
+            self.assertEqual([c["item_id"] for c in res_sel["cleaned_items"]], ["2"])
+            with open(p2, "rb") as fh:
+                self.assertNotIn("Приятного чтения!", fh.read().decode("utf-8"))
+
 
 class TestBookInspectorCleanerUi(unittest.TestCase):
     @classmethod
@@ -612,6 +688,160 @@ class TestBookInspectorCleanerUi(unittest.TestCase):
         finally:
             dlg.close()
             dlg.deleteLater()
+
+    def test_batch_cleaner_dialog_tabs_selection_and_source_guard(self):
+        from ui.dialogs.inspector import BatchCleanerDialog
+
+        xml_bytes = _build_sample_fb2()
+        matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        scan_items = [
+            {
+                "item_id": "1",
+                "display_name": "clean.fb2",
+                "title": "Чистая книга",
+                "source_format": "FB2",
+                "matches": [],
+                "error": "",
+            },
+            {
+                "item_id": "2",
+                "display_name": "spam.fb2",
+                "title": "Книга со спамом",
+                "source_format": "FB2",
+                "matches": matches,
+                "error": "",
+            },
+            {
+                "item_id": "3",
+                "display_name": "book.epub",
+                "title": "EPUB книга",
+                "source_format": "EPUB",
+                "matches": matches,
+                "error": "",
+            },
+        ]
+        dlg = BatchCleanerDialog(None, scan_items)
+        try:
+            self.assertEqual(dlg.tabs.count(), 3)
+            # Первая вкладка с находками (индекс 1) открывается автоматически
+            self.assertEqual(dlg.tabs.currentIndex(), 1)
+            # По умолчанию отмечены high-совпадения в книгах 2 и 3 (EPUB -> В исходник отключена)
+            sel_init = dlg.get_selected_by_item_id()
+            self.assertEqual(set(sel_init.keys()), {"2", "3"})
+            self.assertTrue(dlg.btn_apply.isEnabled())
+            self.assertFalse(dlg.btn_save_source.isEnabled())
+
+            # Снимаем выбор в книге 3 (EPUB) -> остаётся только FB2 книга 2 -> В исходник активна
+            dlg._panels[2][1].clear_selection()
+            self.assertEqual(set(dlg.get_selected_by_item_id().keys()), {"2"})
+            self.assertTrue(dlg.btn_save_source.isEnabled())
+
+            # Глобальная кнопка «Выбрать все (везде)» выбирает все совпадения в обеих книгах
+            dlg._select_all_across_books()
+            sel_all = dlg.get_selected_by_item_id()
+            self.assertEqual(len(sel_all["2"]), len(matches))
+            self.assertEqual(len(sel_all["3"]), len(matches))
+            self.assertFalse(dlg.btn_save_source.isEnabled())
+
+            # Глобальная «Снять всё (везде)» отключает Apply
+            dlg._clear_all_across_books()
+            self.assertEqual(dlg.get_selected_by_item_id(), {})
+            self.assertFalse(dlg.btn_apply.isEnabled())
+
+            # Возвращаем надёжные и подтверждаем Apply
+            dlg._select_high_across_books()
+            dlg._on_apply_clicked()
+            self.assertEqual(dlg.clean_action, "apply_queue")
+            self.assertTrue(dlg.remove_orphan_binaries)
+        finally:
+            dlg.deleteLater()
+
+    def test_queue_controller_batch_clean_single_undo_and_lan_sync(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QUndoStack
+        from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem
+
+        from ui.controllers.queue_controller import QueueController
+
+        class _FakeBatchHost(QueueController):
+            def __init__(self):
+                self.app_settings = {"output_format": "epub2"}
+                self.undo_stack = QUndoStack()
+                self.lan_syncs = 0
+                self.files_data = {
+                    "1": {
+                        "path": "/tmp/b1.fb2",
+                        "display_name": "b1.fb2",
+                        "meta": {"title": "B1", "last": "A1", "first": "", "mid": "", "series": "", "num": ""},
+                        "converted_outputs": ["/tmp/b1.epub"],
+                    },
+                    "2": {
+                        "path": "/tmp/b2.fb2",
+                        "display_name": "b2.fb2",
+                        "meta": {"title": "B2", "last": "A2", "first": "", "mid": "", "series": "", "num": ""},
+                        "converted_outputs": ["/tmp/b2.epub"],
+                    },
+                }
+                self.table = QTableWidget(2, 9)
+                for row_i, iid in enumerate(("1", "2")):
+                    it0 = QTableWidgetItem(self.files_data[iid]["display_name"])
+                    it0.setData(Qt.ItemDataRole.UserRole, iid)
+                    self.table.setItem(row_i, 0, it0)
+
+            def is_lan_server_running(self):
+                return True
+
+            def sync_lan_server_queue_snapshot(self):
+                self.lan_syncs += 1
+
+            def on_table_selection_changed(self):
+                pass
+
+        host = _FakeBatchHost()
+        batch_res = {
+            "cleaned_items": [
+                {
+                    "item_id": "1",
+                    "display_name": "b1.fb2",
+                    "action": "apply_queue",
+                    "overlay_path": "/tmp/ovl1.fb2",
+                    "rev": 1,
+                    "stats": {"total_removed": 2, "removed_orphan_binaries": 0},
+                },
+                {
+                    "item_id": "2",
+                    "display_name": "b2.fb2",
+                    "action": "apply_queue",
+                    "overlay_path": "/tmp/ovl2.fb2",
+                    "rev": 1,
+                    "stats": {"total_removed": 1, "removed_orphan_binaries": 1},
+                },
+            ],
+            "skipped_clean": 0,
+            "errors": [],
+            "total_removed": 3,
+            "total_orphans": 1,
+            "save_to_source": False,
+        }
+        with patch("ui.controllers.queue_controller.show_themed_message") as mock_msg:
+            host._apply_batch_clean_results(batch_res, mode="all", total_targets=2)
+            mock_msg.assert_called_once()
+
+        self.assertEqual(host.undo_stack.count(), 1)
+        self.assertTrue(host.files_data["1"]["content_modified"])
+        self.assertTrue(host.files_data["2"]["content_modified"])
+        self.assertEqual(host.files_data["1"]["converted_outputs"], [])
+        self.assertEqual(host.files_data["2"]["converted_outputs"], [])
+        self.assertGreaterEqual(host.lan_syncs, 1)
+
+        # Один Undo откатывает сразу обе книги
+        host.undo_stack.undo()
+        self.assertFalse(host.files_data["1"]["content_modified"])
+        self.assertFalse(host.files_data["2"]["content_modified"])
+        self.assertEqual(host.files_data["1"]["cleaned_xml_path"], "")
+        self.assertEqual(host.files_data["2"]["cleaned_xml_path"], "")
 
 
 if __name__ == "__main__":

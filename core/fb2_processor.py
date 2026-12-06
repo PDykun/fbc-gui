@@ -2,10 +2,12 @@
 
 from core.fb2.cleaner import (
     CleanerMatch,
+    apply_batch_spam_cleanup,
     apply_spam_cleanup,
     cleanup_session_cleaned_dir,
     export_cleaned_fb2,
     save_cleaned_xml_to_source,
+    scan_books_for_spam_batch,
     scan_fb2_for_spam,
     write_session_cleaned_fb2,
 )
@@ -197,6 +199,7 @@ __all__ = [
     "_split_output_name",
     "CleanerMatch",
     "CleanerRule",
+    "apply_batch_spam_cleanup",
     "apply_spam_cleanup",
     "book_matches_filter",
     "build_fbc_output_name_template",
@@ -206,6 +209,7 @@ __all__ = [
     "is_safe_regex_pattern",
     "load_cleaner_rules",
     "save_cleaned_xml_to_source",
+    "scan_books_for_spam_batch",
     "scan_fb2_for_spam",
     "sync_bundled_cleaner_rules",
     "write_session_cleaned_fb2",

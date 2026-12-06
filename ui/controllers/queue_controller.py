@@ -9,6 +9,7 @@ from core.cover_studio import CoverSpec
 from core.fb2_genres import normalize_genre_list
 from core.fb2_processor import (
     COVER_PREVIEW_SIZE,
+    apply_batch_spam_cleanup,
     apply_spam_cleanup,
     book_matches_filter,
     copy_meta_dict,
@@ -25,6 +26,7 @@ from core.fb2_processor import (
     repair_book_in_source,
     save_book_changes_to_source,
     save_cleaned_xml_to_source,
+    scan_books_for_spam_batch,
     scan_fb2_for_spam,
     simulate_fbc_target,
     write_session_cleaned_fb2,
@@ -39,6 +41,7 @@ from core.undo_commands import (
 )
 from core.workers import BackgroundTaskWorker, FileImportWorker, ProgressTaskWorker
 from ui.dialogs import (
+    BatchCleanerDialog,
     BatchEditDialog,
     BookEditDialog,
     BookInspectorDialog,
@@ -805,6 +808,10 @@ class QueueController:
             act_convert_sel = menu.addAction(tr("converter.ctx_convert_selected"))
             act_debug = menu.addAction(tr("converter.ctx_debug_convert"))
             act_inspect = menu.addAction(tr("converter.ctx_inspect"))
+            clean_menu = menu.addMenu(tr("converter.ctx_clean_menu"))
+            act_clean_review = clean_menu.addAction(tr("converter.ctx_clean_review"))
+            act_clean_all = clean_menu.addAction(tr("converter.ctx_clean_all"))
+            act_clean_high = clean_menu.addAction(tr("converter.ctx_clean_high"))
             menu.addSeparator()
             act_edit = menu.addAction(tr("converter.ctx_edit"))
             act_lookup = menu.addAction(tr("converter.ctx_lookup_metadata"))
@@ -823,6 +830,12 @@ class QueueController:
                 self.convert_selected(debug=True)
             elif chosen == act_inspect:
                 self.inspect_book_row(row, item_id)
+            elif chosen == act_clean_review:
+                self.clean_books_rows([row], mode="review")
+            elif chosen == act_clean_all:
+                self.clean_books_rows([row], mode="all")
+            elif chosen == act_clean_high:
+                self.clean_books_rows([row], mode="high")
             elif chosen == act_edit:
                 self.edit_book_row(row, item_id)
             elif chosen == act_lookup:
@@ -845,6 +858,10 @@ class QueueController:
             cnt = len(selected_rows)
             act_convert_sel = menu.addAction(tr("converter.ctx_convert_selected_multi", count=cnt))
             act_debug = menu.addAction(tr("converter.ctx_debug_convert"))
+            clean_menu = menu.addMenu(tr("converter.ctx_clean_menu_multi", count=cnt))
+            act_clean_review = clean_menu.addAction(tr("converter.ctx_clean_review"))
+            act_clean_all = clean_menu.addAction(tr("converter.ctx_clean_all"))
+            act_clean_high = clean_menu.addAction(tr("converter.ctx_clean_high"))
             menu.addSeparator()
             act_batch = menu.addAction(tr("converter.ctx_batch_edit", count=cnt))
             act_cover_studio = menu.addAction(tr("converter.ctx_cover_studio_multi", count=cnt))
@@ -861,6 +878,12 @@ class QueueController:
                 self.convert_selected()
             elif chosen == act_debug:
                 self.convert_selected(debug=True)
+            elif chosen == act_clean_review:
+                self.clean_books_rows(selected_rows, mode="review")
+            elif chosen == act_clean_all:
+                self.clean_books_rows(selected_rows, mode="all")
+            elif chosen == act_clean_high:
+                self.clean_books_rows(selected_rows, mode="high")
             elif chosen == act_batch:
                 self.batch_edit_rows(selected_rows)
             elif chosen == act_cover_studio:
@@ -1582,6 +1605,259 @@ class QueueController:
                 )
 
         self._run_queue_bg_task(_work, _done)
+
+    def clean_books_rows(self, rows, mode="review"):
+        """Очистка 1 или N выбранных книг в режимах 'review' (окно с вкладками), 'all' или 'high'."""
+        if not rows or not hasattr(self, "table"):
+            return
+        if mode not in ("review", "all", "high"):
+            return
+        targets = []
+        for r in sorted(set(rows)):
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if data is not None:
+                next_rev = int(data.get("_clean_rev", 0) or 0) + 1
+                targets.append((item_id, self._snapshot_book_for_bg_task(data), next_rev))
+        if not targets:
+            return
+
+        bundled_rules_fp, user_rules_fp = self._get_cleaner_rules_paths()
+        ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
+
+        if mode == "review":
+            def _scan_work(progress_cb, cancel_event):
+                rules = load_cleaner_rules(bundled_path=bundled_rules_fp, user_rules_path=user_rules_fp)
+                return scan_books_for_spam_batch(
+                    targets,
+                    rules=rules,
+                    lang=ui_lang,
+                    progress_callback=progress_cb,
+                    cancel_event=cancel_event,
+                )
+
+            def _on_scan_done(scan_res, cancelled, err):
+                if err is not None:
+                    logger.error("Ошибка пакетного сканирования Чистильщика: %s", err)
+                    show_themed_message(self, tr("common.error"), tr("inspector.err_clean", e=err), "error")
+                    return
+                if cancelled or not isinstance(scan_res, dict):
+                    return
+                scan_items = list(scan_res.get("items") or [])
+                scan_errors = list(scan_res.get("errors") or [])
+                if not scan_items:
+                    return
+                if int(scan_res.get("total_matches", 0) or 0) == 0 and not scan_errors:
+                    show_themed_message(
+                        self,
+                        tr("common.info"),
+                        tr("inspector.batch_clean_msg_nothing_found", total=len(scan_items)),
+                        "info",
+                    )
+                    return
+                dlg = BatchCleanerDialog(self, scan_items)
+                try:
+                    if dlg.exec() != QDialog.DialogCode.Accepted:
+                        return
+                    clean_action = str(dlg.clean_action or "")
+                    selected_map = dlg.get_selected_by_item_id()
+                    matches_map = dlg.get_matches_by_item_id()
+                    remove_orphans = bool(dlg.remove_orphan_binaries)
+                finally:
+                    dlg.deleteLater()
+                if not clean_action or not selected_map:
+                    return
+                # Обновляем снимки и ревизии только для реально выбранных книг
+                apply_targets = []
+                for item_id in selected_map:
+                    live = self.files_data.get(item_id)
+                    if live is not None:
+                        next_rev = int(live.get("_clean_rev", 0) or 0) + 1
+                        apply_targets.append((item_id, self._snapshot_book_for_bg_task(live), next_rev))
+                if not apply_targets:
+                    return
+                self._run_batch_clean_apply(
+                    apply_targets,
+                    mode="selected",
+                    selected_by_item_id=selected_map,
+                    matches_by_item_id=matches_map,
+                    remove_orphan_binaries=remove_orphans,
+                    save_to_source=(clean_action == "save_source"),
+                )
+
+            self._run_queue_progress_task(
+                _scan_work,
+                _on_scan_done,
+                title=tr("inspector.batch_clean_title"),
+                initial_status=tr("inspector.batch_clean_progress_scan"),
+                icon="✦",
+            )
+            return
+
+        self._run_batch_clean_apply(targets, mode=mode, remove_orphan_binaries=True, save_to_source=False)
+
+    def _run_batch_clean_apply(
+        self,
+        targets,
+        *,
+        mode="high",
+        selected_by_item_id=None,
+        matches_by_item_id=None,
+        remove_orphan_binaries=True,
+        save_to_source=False,
+    ):
+        bundled_rules_fp, user_rules_fp = self._get_cleaner_rules_paths()
+        ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
+
+        def _apply_work(progress_cb, cancel_event):
+            rules = load_cleaner_rules(bundled_path=bundled_rules_fp, user_rules_path=user_rules_fp)
+            return apply_batch_spam_cleanup(
+                targets,
+                mode=mode,
+                selected_by_item_id=selected_by_item_id,
+                matches_by_item_id=matches_by_item_id,
+                rules=rules,
+                remove_orphan_binaries=remove_orphan_binaries,
+                save_to_source=save_to_source,
+                lang=ui_lang,
+                progress_callback=progress_cb,
+                cancel_event=cancel_event,
+            )
+
+        def _on_apply_done(res, cancelled, err):
+            if err is not None:
+                logger.error("Ошибка пакетного Чистильщика: %s", err)
+                show_themed_message(self, tr("common.error"), tr("inspector.err_clean", e=err), "error")
+                return
+            if isinstance(res, dict):
+                self._apply_batch_clean_results(
+                    res,
+                    mode=mode,
+                    total_targets=len(targets),
+                    cancelled=cancelled,
+                )
+
+        return self._run_queue_progress_task(
+            _apply_work,
+            _on_apply_done,
+            title=tr("inspector.batch_clean_title"),
+            initial_status=tr("inspector.batch_clean_progress_apply"),
+            icon="✦",
+        )
+
+    def _apply_batch_clean_results(self, res, *, mode="high", total_targets=0, cancelled=False):
+        cleaned_items = list(res.get("cleaned_items") or [])
+        skipped_clean = int(res.get("skipped_clean", 0) or 0)
+        errors = list(res.get("errors") or [])
+        total_removed = int(res.get("total_removed", 0) or 0)
+        total_orphans = int(res.get("total_orphans", 0) or 0)
+        save_to_source = bool(res.get("save_to_source", False))
+
+        queue_changes = []
+        source_updated_ids = []
+
+        for entry in cleaned_items:
+            iid = entry.get("item_id")
+            live_data = self.files_data.get(iid)
+            if live_data is None:
+                continue
+            stats = entry.get("stats") or {}
+            if entry.get("action") == "apply_queue":
+                live_data["_clean_rev"] = int(entry.get("rev", 1) or 1)
+                prev_sum = live_data.get("clean_summary") or {}
+                merged_sum = {
+                    "total_removed": int(prev_sum.get("total_removed", 0) or 0)
+                    + int(stats.get("total_removed", 0) or 0),
+                    "removed_orphan_binaries": int(prev_sum.get("removed_orphan_binaries", 0) or 0)
+                    + int(stats.get("removed_orphan_binaries", 0) or 0),
+                }
+                before = snapshot_book_state(live_data)
+                after = {
+                    **before,
+                    "cleaned_xml_path": entry.get("overlay_path", ""),
+                    "content_modified": True,
+                    "clean_summary": merged_sum,
+                }
+                queue_changes.append({"item_id": iid, "before": before, "after": after})
+            elif entry.get("action") == "save_source":
+                updated = self._apply_bg_book_updates(iid, entry.get("updates"))
+                if updated is not None:
+                    updated["converted_outputs"] = []
+                    source_updated_ids.append(iid)
+
+        if queue_changes:
+            undo_txt = (
+                tr("converter.undo_clean_content")
+                if len(queue_changes) == 1
+                else tr("converter.undo_clean_batch", count=len(queue_changes))
+            )
+            self.undo_stack.push(UpdateBooksCommand(self, queue_changes, undo_txt))
+
+        if source_updated_ids:
+            if hasattr(self, "table"):
+                self._updating_table_items = True
+                try:
+                    for iid in source_updated_ids:
+                        live_data = self.files_data.get(iid)
+                        cur_row = self._find_table_row_by_item_id(iid)
+                        if live_data is not None and cur_row is not None and not live_data.get("status"):
+                            self.table.setItem(
+                                cur_row,
+                                8,
+                                self._make_status_item(
+                                    "",
+                                    "",
+                                    live_data.get("warnings"),
+                                    live_data.get("is_duplicate", False),
+                                    content_modified=bool(live_data.get("content_modified", False)),
+                                    clean_summary=live_data.get("clean_summary"),
+                                ),
+                            )
+                finally:
+                    self._updating_table_items = False
+            self.apply_table_filter()
+            self.on_table_selection_changed()
+            self._sync_lan_server_if_running()
+
+        if cancelled:
+            return
+
+        cleaned_count = len(queue_changes) + len(source_updated_ids)
+        err_lines = "\n".join(f"• {name}: {msg}" for name, msg in errors[:10])
+        if cleaned_count == 0 and not errors:
+            msg_key = (
+                "inspector.batch_clean_msg_nothing_high"
+                if mode == "high"
+                else "inspector.batch_clean_msg_nothing_found"
+            )
+            show_themed_message(
+                self,
+                tr("common.info"),
+                tr(msg_key, total=total_targets or skipped_clean),
+                "info",
+            )
+            return
+
+        parts = []
+        if cleaned_count > 0:
+            msg_key = "inspector.batch_clean_msg_source_ok" if save_to_source else "inspector.batch_clean_msg_queue_ok"
+            parts.append(
+                tr(
+                    msg_key,
+                    cleaned=cleaned_count,
+                    removed=total_removed,
+                    orphans=total_orphans,
+                    skipped=skipped_clean,
+                )
+            )
+        if errors:
+            parts.append(tr("inspector.batch_clean_msg_errors", count=len(errors), errors=err_lines))
+        kind = "warning" if errors else "info"
+        title = tr("common.warning") if errors else tr("common.success")
+        show_themed_message(self, title, "\n\n".join(parts), kind)
 
     def lookup_selected_book_metadata(self):
         if not hasattr(self, "table"):
