@@ -25,7 +25,9 @@ from core.zip_security import ZipReadBudget, validate_zip_entries_count
 
 _SESSION_CLEAN_DIR = ""
 _WS_RE = re.compile(r"\s+")
+_DIVIDER_LINE_RE = re.compile(r"^[\s*\-—–_=~•·✦❖◆◇#]+$")
 _CONTENT_TAGS = frozenset({"p", "poem", "cite", "image", "table", "section", "epigraph"})
+_CHAPTER_TAIL_TEXT_TAGS = frozenset({"p", "subtitle", "cite", "poem"})
 
 
 @dataclass(frozen=True)
@@ -36,7 +38,7 @@ class CleanerMatch:
     rule_id: str
     rule_name: str
     category: str
-    scope: str          # "section" | "paragraph" | "annotation"
+    scope: str          # "section" | "chapter_tail" | "paragraph" | "annotation"
     position: str       # "head" | "tail" | "body"
     confidence: str     # "high" | "medium"
     preview_text: str
@@ -45,6 +47,8 @@ class CleanerMatch:
     char_count: int
     paragraph_count: int
     element_path: tuple[int, ...]
+    extra_element_paths: tuple[tuple[int, ...], ...] = ()
+    chapter_title: str = ""
 
 
 def _normalize_text(text):
@@ -124,6 +128,29 @@ def _section_text_summary(sec_el):
     return full_text, preview, max(p_count, 1 if full_text else 0)
 
 
+def _is_divider_or_empty(el):
+    tag = _local_tag(el)
+    if tag == "empty-line":
+        return True
+    if tag in ("p", "subtitle"):
+        txt = _element_plain_text(el)
+        if not txt:
+            return True
+        if len(txt) <= 40 and _DIVIDER_LINE_RE.fullmatch(txt):
+            return True
+    return False
+
+
+def _extract_section_title(sec_el):
+    for ch in sec_el:
+        if _local_tag(ch) == "title":
+            parts = [_element_plain_text(p) for p in ch if _local_tag(p) == "p"]
+            title = " — ".join(p for p in parts if p)
+            if title:
+                return _truncate(title, 60)
+    return ""
+
+
 def _position_matches(rule_pos, actual_pos):
     if rule_pos == "any":
         return True
@@ -146,7 +173,7 @@ def _classify_index_position(idx, total, head_window=2, tail_window=2):
 
 
 def scan_fb2_for_spam(xml_bytes, rules=None, *, root=None, lang="ru"):
-    """Выполняет dry-run сканирование FB2 на спам-секции, рекламные абзацы и спам в аннотации."""
+    """Выполняет dry-run сканирование FB2 на спам-секции, обращения в конце глав, абзацы и спам в аннотации."""
     if root is None:
         if not xml_bytes:
             return []
@@ -159,6 +186,7 @@ def scan_fb2_for_spam(xml_bytes, rules=None, *, root=None, lang="ru"):
         return []
 
     sec_rules = [r for r in active_rules if r.scope == "section"]
+    tail_rules = [r for r in active_rules if r.scope == "chapter_tail"]
     para_rules = [r for r in active_rules if r.scope == "paragraph"]
     anno_rules = [r for r in active_rules if r.scope == "annotation"]
 
@@ -263,6 +291,108 @@ def scan_fb2_for_spam(xml_bytes, rules=None, *, root=None, lang="ru"):
                     matched_section_paths.add(sec_path)
                     break
 
+    covered_element_paths = set()
+    if tail_rules and sections:
+        for sec_path, sec_el in sections:
+            if sec_path in matched_section_paths:
+                continue
+            children = list(sec_el)
+            if len(children) < 2:
+                continue
+            # Находим первый и последний содержательный элемент главы (исключая <title> и пустые строки)
+            first_content_idx = None
+            for idx_c, ch in enumerate(children):
+                if _local_tag(ch) in _CHAPTER_TAIL_TEXT_TAGS and not _is_divider_or_empty(ch):
+                    first_content_idx = idx_c
+                    break
+            if first_content_idx is None:
+                continue
+            last_non_empty_idx = len(children) - 1
+            while last_non_empty_idx > first_content_idx and _is_divider_or_empty(children[last_non_empty_idx]):
+                last_non_empty_idx -= 1
+            if last_non_empty_idx <= first_content_idx:
+                continue
+
+            window_start = max(first_content_idx + 1, last_non_empty_idx - 18)
+            matched_tail = False
+            for rule in tail_rules:
+                for cand_idx in range(window_start, last_non_empty_idx + 1):
+                    cand_el = children[cand_idx]
+                    if _local_tag(cand_el) not in _CHAPTER_TAIL_TEXT_TAGS or _is_divider_or_empty(cand_el):
+                        continue
+                    cand_txt = _element_plain_text(cand_el)
+                    if rule.start_compiled is not None and not rule.start_compiled.search(cand_txt):
+                        continue
+                    tail_slice = children[cand_idx : last_non_empty_idx + 1]
+                    tail_lines = [_element_plain_text(el) for el in tail_slice if _element_plain_text(el)]
+                    if not tail_lines:
+                        continue
+                    block_text = "\n".join(tail_lines)
+                    para_cnt = sum(
+                        1
+                        for el in tail_slice
+                        if _local_tag(el) in _CHAPTER_TAIL_TEXT_TAGS and not _is_divider_or_empty(el)
+                    )
+                    if len(block_text) > rule.max_chars or para_cnt > rule.max_paragraphs:
+                        continue
+                    if not rule.compiled.search(block_text):
+                        continue
+
+                    # Захватываем предшествующий разделитель (* * *, - * *) и пустые строки перед обращением
+                    block_start = cand_idx
+                    steps_back = 0
+                    while (
+                        steps_back < 3
+                        and block_start - 1 > first_content_idx
+                        and _is_divider_or_empty(children[block_start - 1])
+                    ):
+                        block_start -= 1
+                        steps_back += 1
+
+                    # Гарантируем, что до блока в главе остаётся хотя бы 1 настоящий текстовый абзац
+                    ctx_before = ""
+                    for prev_i in range(block_start - 1, first_content_idx - 1, -1):
+                        prev_el = children[prev_i]
+                        if _local_tag(prev_el) in _CHAPTER_TAIL_TEXT_TAGS and not _is_divider_or_empty(prev_el):
+                            ctx_before = _truncate(_element_plain_text(prev_el), 220)
+                            break
+                    if not ctx_before:
+                        continue
+
+                    block_paths = tuple(sec_path + (i,) for i in range(block_start, len(children)))
+                    preview_lines = [
+                        _element_plain_text(el)
+                        for el in children[block_start : len(children)]
+                        if _element_plain_text(el)
+                    ]
+                    preview_joined = "\n".join(preview_lines[:12])
+                    if len(preview_lines) > 12:
+                        preview_joined += "\n…"
+                    matches.append(
+                        CleanerMatch(
+                            match_id=_next_id(),
+                            rule_id=rule.id,
+                            rule_name=rule.localized_name(lang),
+                            category=rule.category,
+                            scope="chapter_tail",
+                            position="tail",
+                            confidence=rule.confidence,
+                            preview_text=_truncate(preview_joined, 1000),
+                            context_before=ctx_before,
+                            context_after="",
+                            char_count=len(block_text),
+                            paragraph_count=max(para_cnt, 1),
+                            element_path=block_paths[0],
+                            extra_element_paths=block_paths[1:],
+                            chapter_title=_extract_section_title(sec_el),
+                        )
+                    )
+                    covered_element_paths.update(block_paths)
+                    matched_tail = True
+                    break
+                if matched_tail:
+                    break
+
     if para_rules and sections:
         # Собираем абзацы всех несматченных секций для определения глобального head/tail и контекста
         para_records = []
@@ -272,10 +402,13 @@ def scan_fb2_for_spam(xml_bytes, rules=None, *, root=None, lang="ru"):
             direct_ps = [(c_idx, ch) for c_idx, ch in enumerate(sec_el) if _local_tag(ch) == "p"]
             sec_p_total = len(direct_ps)
             for local_i, (c_idx, p_el) in enumerate(direct_ps):
+                p_full_path = sec_path + (c_idx,)
+                if p_full_path in covered_element_paths:
+                    continue
                 txt = _element_plain_text(p_el)
                 if not txt:
                     continue
-                para_records.append((sec_path + (c_idx,), txt, local_i, sec_p_total))
+                para_records.append((p_full_path, txt, local_i, sec_p_total))
 
         total_ps = len(para_records)
         for g_idx, (p_path, txt, local_i, sec_p_total) in enumerate(para_records):
@@ -427,29 +560,41 @@ def apply_spam_cleanup(
             "new_size": len(xml_bytes),
         }
 
-    # Исключаем дочерние совпадения, если их родительский элемент уже выбран к удалению
-    all_paths = [m.element_path for m in chosen]
-    effective = [
-        m for m in chosen
-        if not any(_is_prefix_path(other_p, m.element_path) for other_p in all_paths)
+    # Собираем все пути (включая многоабзацные блоки chapter_tail) и исключаем вложенные в уже удаляемого родителя
+    path_to_match = {}
+    for m in chosen:
+        for p in (m.element_path,) + tuple(m.extra_element_paths or ()):
+            if p not in path_to_match:
+                path_to_match[p] = m
+    all_paths = list(path_to_match.keys())
+    effective_paths = [
+        p for p in all_paths
+        if not any(_is_prefix_path(other_p, p) for other_p in all_paths)
     ]
 
     # Сортируем в обратном порядке путей, чтобы индексы в родителях не смещались при удалении
-    effective.sort(key=lambda m: m.element_path, reverse=True)
+    effective_paths.sort(reverse=True)
 
     removed_image_refs = set()
     removed_sections = 0
+    removed_chapter_tails = 0
     removed_paragraphs = 0
     removed_anno_paragraphs = 0
+    counted_tail_ids = set()
 
-    for m in effective:
-        parent, child = _resolve_parent_and_child(root, m.element_path)
+    for path in effective_paths:
+        parent, child = _resolve_parent_and_child(root, path)
         if parent is None or child is None:
             continue
         removed_image_refs.update(_collect_image_href_ids(child))
         parent.remove(child)
+        m = path_to_match[path]
         if m.scope == "section":
             removed_sections += 1
+        elif m.scope == "chapter_tail":
+            if m.match_id not in counted_tail_ids:
+                counted_tail_ids.add(m.match_id)
+                removed_chapter_tails += 1
         elif m.scope == "annotation":
             removed_anno_paragraphs += 1
         else:
@@ -484,9 +629,10 @@ def apply_spam_cleanup(
                     removed_orphan_binaries += 1
 
     cleaned_bytes = serialize_fb2_root(root)
-    total_removed = removed_sections + removed_paragraphs + removed_anno_paragraphs
+    total_removed = removed_sections + removed_chapter_tails + removed_paragraphs + removed_anno_paragraphs
     stats = {
         "removed_sections": removed_sections,
+        "removed_chapter_tails": removed_chapter_tails,
         "removed_paragraphs": removed_paragraphs,
         "removed_annotation_paragraphs": removed_anno_paragraphs,
         "removed_orphan_binaries": removed_orphan_binaries,

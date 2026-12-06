@@ -381,6 +381,7 @@ class BookInspectorDialog(QDialog):
     def _scope_label(self, scope):
         mapping = {
             "section": tr("inspector.cleaner_scope_section"),
+            "chapter_tail": tr("inspector.cleaner_scope_chapter_tail"),
             "paragraph": tr("inspector.cleaner_scope_paragraph"),
             "annotation": tr("inspector.cleaner_scope_annotation"),
         }
@@ -408,8 +409,9 @@ class BookInspectorDialog(QDialog):
                 if mode == "high" and m.confidence != "high":
                     continue
                 conf_badge = "●" if m.confidence == "high" else "○"
+                loc_detail = m.chapter_title if m.chapter_title else self._position_label(m.position)
                 label = (
-                    f"{conf_badge} [{self._scope_label(m.scope)} • {self._position_label(m.position)}] "
+                    f"{conf_badge} [{self._scope_label(m.scope)} • {loc_detail}] "
                     f"{m.rule_name}"
                 )
                 item = QListWidgetItem(label)

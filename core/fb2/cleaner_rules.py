@@ -10,7 +10,7 @@ RULES_SCHEMA_VERSION = 1
 MAX_RULES_FILE_BYTES = 2 * 1024 * 1024
 MAX_REGEX_PATTERN_LEN = 512
 
-VALID_SCOPES = frozenset({"section", "paragraph", "annotation"})
+VALID_SCOPES = frozenset({"section", "chapter_tail", "paragraph", "annotation"})
 VALID_POSITIONS = frozenset({"head", "tail", "any"})
 VALID_CONFIDENCES = frozenset({"high", "medium"})
 
@@ -37,6 +37,8 @@ class CleanerRule:
     enabled: bool
     pattern: str
     compiled: re.Pattern
+    start_pattern: str = ""
+    start_compiled: re.Pattern | None = None
     is_builtin: bool = True
 
     def localized_name(self, lang="ru"):
@@ -92,13 +94,26 @@ def _parse_rule_entry(entry, *, is_builtin=True):
         logger.warning("Не удалось скомпилировать правило %r: %s", rule_id, e)
         return None
 
-    default_max_chars = 3000 if scope == "section" else 600
+    start_pattern = str(entry.get("start_pattern") or "").strip()
+    start_compiled = None
+    if start_pattern:
+        ok_s, reason_s = is_safe_regex_pattern(start_pattern)
+        if not ok_s:
+            logger.warning("Пропущено правило чистильщика %r (start_pattern): %s", rule_id, reason_s)
+            return None
+        try:
+            start_compiled = re.compile(start_pattern)
+        except re.error as e:
+            logger.warning("Не удалось скомпилировать start_pattern правила %r: %s", rule_id, e)
+            return None
+
+    default_max_chars = 3000 if scope in ("section", "chapter_tail") else 600
     try:
         max_chars = max(40, min(20000, int(entry.get("max_chars", default_max_chars))))
     except (TypeError, ValueError):
         max_chars = default_max_chars
 
-    default_max_paras = 30 if scope == "section" else 1
+    default_max_paras = 30 if scope == "section" else (16 if scope == "chapter_tail" else 1)
     try:
         max_paragraphs = max(1, min(200, int(entry.get("max_paragraphs", default_max_paras))))
     except (TypeError, ValueError):
@@ -122,6 +137,8 @@ def _parse_rule_entry(entry, *, is_builtin=True):
         enabled=enabled,
         pattern=pattern,
         compiled=compiled,
+        start_pattern=start_pattern,
+        start_compiled=start_compiled,
         is_builtin=is_builtin,
     )
 
@@ -227,6 +244,8 @@ def load_cleaner_rules(bundled_path=None, user_rules_path=None):
                     enabled=new_enabled,
                     pattern=base.pattern,
                     compiled=base.compiled,
+                    start_pattern=base.start_pattern,
+                    start_compiled=base.start_compiled,
                     is_builtin=True,
                 )
             else:

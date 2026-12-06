@@ -223,6 +223,115 @@ class TestFb2CleanerEngine(unittest.TestCase):
         self.assertNotIn(b"<ns0:FictionBook", mixed_bytes)
         self.assertIn(b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.1"', mixed_bytes)
 
+    def test_author_today_chapter_tail_notes_detected_and_removed(self):
+        chapters = """
+        <section>
+          <title><p>Глава 1</p></title>
+          <p>Герой шагнул в портал и оказался на площади древнего города.</p>
+          <p>Ветер донёс запах озона и далёкий звон колоколов.</p>
+          <p>- * *</p>
+          <p>От автора:</p>
+          <p>Дорогие читатели!</p>
+          <p>Напоминаю, что начиная с сегодняшнего дня мы вновь переходим на ежедневный режим выкладки. Пока никаких выходных!:)</p>
+          <p>Не забудьте добавить книгу в библиотеку и подписаться на автора, чтобы не пропустить обновления. Ну и конечно же, прошу не забывать ставить лайки и оставлять комментарии!</p>
+          <p>💖 Еще раз благодарю вас за поддержку! 💖</p>
+        </section>
+        <section>
+          <title><p>Глава 2</p></title>
+          <p>Во второй главе герои встретились со стражниками у северных ворот.</p>
+          <empty-line/>
+          <subtitle>* * *</subtitle>
+          <p>От автора:</p>
+          <p>Дорогие читатели!</p>
+          <p>В ожидании продолжения рекомендую свой собственный цикл «Истинный дворянин». Цикл полностью закончен! Надеюсь, вам понравятся приключения Владимира Соколова и Тосика:)</p>
+          <p>Прошу: https://author.today/reader/235589/2118956</p>
+        </section>
+        <section>
+          <title><p>Глава 3</p></title>
+          <p>В третьей главе отряд переправился через реку перед самым рассветом.</p>
+          <p>- * *</p>
+          <p>От автора:</p>
+          <p>Дорогие читатели!</p>
+          <p>В ожидании продолжения рекомендую свой собственный цикл «Самоцветы». Цикл полностью закончен! Это мой первый цикл, можно сказать, проба пера. Однако, на мой взгляд, получилось довольно-таки неплохо.</p>
+          <p>Крепкая дружба и верность, приключения и непримиримые враги… В этой истории есть все это и еще немного больше. В первой книге большое количество бесплатных глав для ознакомления, так что прошу приступать к чтению. Надеюсь, вам понравятся приключения Макса Соболева:)</p>
+          <p>Прошу: https://author.today/reader/165861/1378278</p>
+        </section>
+        <section>
+          <title><p>Глава 11</p></title>
+          <p>Клинок блеснул в темноте, и поединок завершился в одно мгновение.</p>
+          <p>- * *</p>
+          <p>От автора:</p>
+          <p>Дорогие мои читатели! Очень скромный автор просит вас поставить лайк тех, кто дошел уже до конца 11 главы, но этого не сделал. Вас так много читает, а лайков (сердечек) как-то меньше, поэтому я просто уверен, что многие попросту забыли про него) Я знаю, такое очень часто бывает))</p>
+          <p>💖 Спасибо вам огромное! Благодарю за поддержку! 💖</p>
+        </section>
+        <section>
+          <title><p>Глава 12</p></title>
+          <p>Он сложил письмо и перечитал последнюю приписку от сестры.</p>
+          <p>P.S. Я скоро вернусь домой, береги себя.</p>
+        </section>
+        """
+        xml_bytes = f"""<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author><last-name>Автор</last-name></author>
+      <book-title>Сетевой роман</book-title>
+      <lang>ru</lang>
+    </title-info>
+  </description>
+  <body>
+    {chapters}
+  </body>
+</FictionBook>
+""".encode()
+
+        matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        tail_matches = [m for m in matches if m.scope == "chapter_tail"]
+        self.assertEqual(len(tail_matches), 4)
+        self.assertEqual([m.chapter_title for m in tail_matches], ["Глава 1", "Глава 2", "Глава 3", "Глава 11"])
+        for m in tail_matches:
+            self.assertEqual(m.confidence, "high")
+            self.assertEqual(m.rule_id, "ru_author_note_chapter_tail")
+            self.assertGreaterEqual(len(m.extra_element_paths), 3)
+            self.assertTrue(m.context_before)
+
+        # Нет дублирующих paragraph-совпадений внутри уже найденных chapter_tail блоков
+        self.assertEqual(len(matches), 4)
+
+        cleaned_bytes, stats = apply_spam_cleanup(
+            xml_bytes,
+            [m.match_id for m in tail_matches],
+            matches=matches,
+        )
+        cleaned_text = cleaned_bytes.decode("utf-8")
+        self.assertEqual(stats["removed_chapter_tails"], 4)
+        self.assertEqual(stats["total_removed"], 4)
+
+        # Все обращения «От автора», ссылки, разделители и серединные абзацы рекламы удалены
+        for unwanted in (
+            "От автора:",
+            "ежедневный режим выкладки",
+            "Истинный дворянин",
+            "Самоцветы",
+            "Крепкая дружба и верность",
+            "Очень скромный автор",
+            "author.today",
+            "- * *",
+            "* * *",
+        ):
+            self.assertNotIn(unwanted, cleaned_text)
+
+        # Художественный текст всех 5 глав и сюжетный P.S. в главе 12 полностью сохранены
+        for kept in (
+            "Герой шагнул в портал",
+            "Ветер донёс запах озона",
+            "Во второй главе герои встретились",
+            "В третьей главе отряд переправился",
+            "Клинок блеснул в темноте",
+            "P.S. Я скоро вернусь домой, береги себя.",
+        ):
+            self.assertIn(kept, cleaned_text)
+
     def test_session_overlay_and_conversion_skip_guard(self):
         with tempfile.TemporaryDirectory() as td:
             src_fb2 = os.path.join(td, "book.fb2")

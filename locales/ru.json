@@ -931,6 +931,7 @@
     "cleaner_empty": "✓ Типовой спам, рекламные страницы и водяные знаки библиотек не обнаружены.",
     "cleaner_chk_remove_orphans": "Удалять неиспользуемые изображения из удалённых рекламных блоков",
     "cleaner_scope_section": "Раздел",
+    "cleaner_scope_chapter_tail": "Конец главы",
     "cleaner_scope_paragraph": "Абзац",
     "cleaner_scope_annotation": "Аннотация",
     "cleaner_pos_head": "Начало",

@@ -931,6 +931,7 @@
     "cleaner_empty": "✓ No typical spam, promotional pages, or library watermarks detected.",
     "cleaner_chk_remove_orphans": "Remove unused images referenced only by deleted promo blocks",
     "cleaner_scope_section": "Section",
+    "cleaner_scope_chapter_tail": "Chapter end",
     "cleaner_scope_paragraph": "Paragraph",
     "cleaner_scope_annotation": "Annotation",
     "cleaner_pos_head": "Start",
