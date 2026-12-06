@@ -22,6 +22,18 @@ from core.ai.http import (
     ai_http_bytes,
     ai_http_json,
 )
+from core.ai.xray import (
+    WordWiseHint,
+    WordWiseResult,
+    XRayEntity,
+    XRayError,
+    XRayGlossary,
+    export_kindle_xray_sqlite,
+    extract_fb2_chapters,
+    generate_wordwise_hints,
+    generate_xray_glossary,
+    inject_xray_and_wordwise_into_fb2,
+)
 
 __all__ = [
     "AiCache",
@@ -37,9 +49,19 @@ __all__ = [
     "LLM_PROVIDERS",
     "LOCAL_IMAGE_PROVIDERS",
     "LOCAL_LLM_PROVIDERS",
+    "WordWiseHint",
+    "WordWiseResult",
+    "XRayEntity",
+    "XRayError",
+    "XRayGlossary",
     "ai_http_bytes",
     "ai_http_json",
     "chat_completion",
+    "export_kindle_xray_sqlite",
+    "extract_fb2_chapters",
+    "generate_wordwise_hints",
+    "generate_xray_glossary",
+    "inject_xray_and_wordwise_into_fb2",
     "resolve_ai_secret",
     "test_image_connection",
     "test_llm_connection",

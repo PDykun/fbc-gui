@@ -256,12 +256,12 @@ flowchart LR
 ```text
 fbc-gui/
 ├── fbc_gui.py              # Thin MainWindow coordinator, menu actions, QFileOpenEvent & app entry point
-├── fbc_cli.py              # Qt-free Headless CLI for Linux / Docker / NAS (convert, watch, serve, ai-check)
+├── fbc_cli.py              # Qt-free Headless CLI for Linux / Docker / NAS (convert, watch, serve, ai-check, xray)
 ├── requirements-headless.txt # Minimal runtime dependencies without PyQt6
 ├── pyproject.toml          # Unified ruff lint configuration (E9, F, I, B, UP)
 ├── core/
 │   ├── version.py          # Single source of truth for app version, build number & metadata
-│   ├── ai/                 # Optional intelligent layer foundation (SSRF-safe HTTP, ai_cache.sqlite, LLM & Image provider adapters)
+│   ├── ai/                 # Optional intelligent layer (SSRF-safe HTTP, ai_cache.sqlite, LLM/Image adapters, spoiler-free X-Ray & Word Wise)
 │   ├── fb2/                # Domain FB2 package (common, xml_io, templates, metadata, diagnostics, cleaner, cleaner_rules, structure_editor, typography, converter, organizer, omnibus)
 │   ├── fb2_processor.py    # Backward-compatible facade re-exporting core/fb2/*
 │   ├── epub_importer.py    # Zero-dep EPUB 2/3 -> FB2 2.1 importer, DRM check & atomic OCF OPF/cover write-back
@@ -311,7 +311,7 @@ fbc-gui/
 ├── cleaner_rules_defaults/ # Built-in RU/EN ad/spam & watermark cleaner rules
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 526 unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, Headless CLI, controllers, UI, and workers
+└── tests/                  # 533 unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, X-Ray/Word Wise, Headless CLI, controllers, UI, and workers
 ```
 
 </details>

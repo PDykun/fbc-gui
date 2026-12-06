@@ -30,6 +30,7 @@ from ui.dialogs.setup_update import (
     UpdateDownloadDialog,
 )
 from ui.dialogs.watch_folder import WatchFolderRuleDialog
+from ui.dialogs.xray_dialog import XRayDialog
 
 __all__ = [
     "_format_bytes_human",
@@ -53,4 +54,5 @@ __all__ = [
     "WatchFolderRuleDialog",
     "CoverStudioDialog",
     "apply_cover_studio_to_books",
+    "XRayDialog",
 ]

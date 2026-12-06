@@ -50,6 +50,7 @@ from ui.dialogs import (
     ImportProgressDialog,
     MetadataLookupDialog,
     OrganizeBooksDialog,
+    XRayDialog,
     apply_cover_studio_to_books,
     show_themed_message,
 )
@@ -817,6 +818,7 @@ class QueueController:
             act_edit = menu.addAction(tr("converter.ctx_edit"))
             act_lookup = menu.addAction(tr("converter.ctx_lookup_metadata"))
             act_cover_studio = menu.addAction(tr("converter.ctx_cover_studio"))
+            act_xray = menu.addAction(tr("converter.ctx_xray_wordwise"))
             act_save_src = menu.addAction(tr("converter.ctx_save_source"))
             act_organize = menu.addAction(tr("converter.ctx_organize_fb2"))
             act_autonum = menu.addAction(tr("converter.ctx_autonumber_series", count=1))
@@ -843,6 +845,8 @@ class QueueController:
                 self.lookup_book_metadata_row(row, item_id)
             elif chosen == act_cover_studio:
                 self.open_cover_studio_rows([row])
+            elif chosen == act_xray:
+                self.open_xray_dialog_row(row, item_id)
             elif chosen == act_save_src:
                 self.save_rows_to_source([row])
             elif chosen == act_organize:
@@ -1970,6 +1974,88 @@ class QueueController:
             background=True,
             on_finished=lambda _cnt, _canc: self.on_table_selection_changed(),
         )
+
+    def open_xray_dialog_row(self, row, item_id):
+        """Открывает диалог генерации X-Ray (глоссарий без спойлеров) и Word Wise для выбранной книги."""
+        data = self.files_data.get(item_id)
+        if not data:
+            return
+        try:
+            xml_bytes = get_book_xml(data)
+        except Exception as e:
+            logger.error("Ошибка чтения FB2 для X-Ray (%s): %s", data.get("display_name") or data.get("path"), e)
+            show_themed_message(self, tr("common.error"), str(e), "error")
+            return
+        if not xml_bytes:
+            show_themed_message(self, tr("common.error"), tr("xray.status_error", e="empty FB2"), "error")
+            return
+
+        book_label = (
+            (data.get("meta") or {}).get("title")
+            or data.get("display_name")
+            or os.path.basename(data.get("path", ""))
+        )
+        dlg = XRayDialog(
+            self,
+            book_label,
+            xml_bytes,
+            app_settings=self.app_settings,
+            base_dir=getattr(self, "base_dir", None),
+        )
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            glossary, wordwise = dlg.get_results()
+        finally:
+            dlg.deleteLater()
+
+        has_xray = glossary is not None and bool(glossary.entities)
+        has_ww = wordwise is not None and bool(wordwise.hints)
+        if not has_xray and not has_ww:
+            return
+
+        from core.ai.xray import inject_xray_and_wordwise_into_fb2
+
+        ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
+        try:
+            updated_xml = inject_xray_and_wordwise_into_fb2(
+                xml_bytes,
+                glossary=glossary if has_xray else None,
+                wordwise=wordwise if has_ww else None,
+                lang=ui_lang,
+            )
+            live_data = self.files_data.get(item_id)
+            if live_data is None:
+                return
+            rev_counter = int(live_data.get("_clean_rev", 0) or 0) + 1
+            ovl_path = write_session_cleaned_fb2(updated_xml, item_id=item_id, revision=rev_counter)
+            live_data["_clean_rev"] = rev_counter
+            before = snapshot_book_state(live_data)
+            after = {
+                **before,
+                "cleaned_xml_path": ovl_path,
+                "content_modified": True,
+            }
+            self.undo_stack.push(
+                UpdateBooksCommand(
+                    self,
+                    [{"item_id": item_id, "before": before, "after": after}],
+                    tr("converter.undo_xray_inject"),
+                )
+            )
+            show_themed_message(
+                self,
+                tr("common.success"),
+                tr(
+                    "xray.msg_applied_queue",
+                    xray=len(glossary.entities) if has_xray else 0,
+                    ww=len(wordwise.hints) if has_ww else 0,
+                ),
+                "info",
+            )
+        except Exception as e:
+            logger.error("Ошибка встраивания X-Ray/Word Wise в FB2: %s", e)
+            show_themed_message(self, tr("common.error"), tr("xray.status_error", e=e), "error")
 
     def lookup_book_metadata_row(self, row, item_id):
         data = self.files_data.get(item_id)

@@ -529,6 +529,69 @@ def cmd_ai_check(args: argparse.Namespace) -> int:
     return 0 if all_ok else 1
 
 
+def cmd_xray(args: argparse.Namespace) -> int:
+    from core.ai.cache import DEFAULT_AI_CACHE_FILENAME
+    from core.ai.xray import (
+        export_kindle_xray_sqlite,
+        generate_wordwise_hints,
+        generate_xray_glossary,
+        inject_xray_and_wordwise_into_fb2,
+    )
+    rt = load_cli_runtime(data_dir=args.data_dir)
+    xml_bytes = b""
+    try:
+        for _key, _entry, _disp, chunk_xml in iter_fb2_from_file(args.book):
+            if chunk_xml:
+                xml_bytes = chunk_xml
+                break
+    except Exception as e:
+        print(f"Error: failed to load book '{args.book}': {e}", file=sys.stderr)
+        return 1
+    if not xml_bytes:
+        print(f"Error: failed to load book: {args.book}", file=sys.stderr)
+        return 1
+
+    cache_path = os.path.join(rt["base_dir"], DEFAULT_AI_CACHE_FILENAME)
+    use_llm = not bool(args.no_llm)
+    glossary = generate_xray_glossary(
+        xml_bytes,
+        rt["app_settings"],
+        lang=args.lang,
+        use_llm=use_llm,
+        cache_path=cache_path,
+    )
+    print(
+        f"X-Ray: {len(glossary.entities)} entries "
+        f"({glossary.chapters_analyzed} chapter(s), mode={'LLM' if glossary.used_llm else 'offline'})"
+    )
+
+    wordwise = None
+    if args.wordwise:
+        wordwise = generate_wordwise_hints(
+            xml_bytes,
+            rt["app_settings"],
+            target_lang=args.lang,
+            use_llm=use_llm,
+            difficulty=args.difficulty,
+            cache_path=cache_path,
+        )
+        print(f"Word Wise: {len(wordwise.hints)} rare word(s) (src={wordwise.source_lang})")
+
+    if args.kindle_asc:
+        saved = export_kindle_xray_sqlite(glossary, args.kindle_asc, asin=args.asin)
+        print(f"Kindle X-Ray SQLite saved: {saved}")
+
+    if args.out_fb2:
+        out_xml = inject_xray_and_wordwise_into_fb2(xml_bytes, glossary=glossary, wordwise=wordwise, lang=args.lang)
+        out_path = os.path.abspath(args.out_fb2)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        with open(out_path, "wb") as f:
+            f.write(out_xml)
+        print(f"FB2 with glossary saved: {out_path}")
+
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fbc-cli",
@@ -571,6 +634,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_ai = sub.add_parser("ai-check", help="Test configured LLM and Image AI provider endpoints")
     p_ai.add_argument("--target", choices=("llm", "image", "all"), default="all", help="Which AI provider to test")
     p_ai.set_defaults(func=cmd_ai_check)
+
+    p_xray = sub.add_parser("xray", help="Generate spoiler-free X-Ray glossary and optional Word Wise hints")
+    p_xray.add_argument("book", help="Input book file (.fb2, .zip, .epub, .mobi, .docx, .md, .txt)")
+    p_xray.add_argument("--lang", default="ru", help="Output language for glossary & hints (default: ru)")
+    p_xray.add_argument("--wordwise", action="store_true", help="Also generate Word Wise rare-word glossary")
+    p_xray.add_argument("--difficulty", choices=("medium", "advanced"), default="medium", help="Word Wise difficulty")
+    p_xray.add_argument("--out-fb2", default="", help="Write FB2 with injected glossary appendix to this path")
+    p_xray.add_argument("--kindle-asc", default="", help="Export Kindle X-Ray SQLite sidecar (.asc)")
+    p_xray.add_argument("--asin", default="FBCXRAY001", help="ASIN identifier for Kindle X-Ray sidecar")
+    p_xray.add_argument("--no-llm", action="store_true", help="Use deterministic offline extractor without LLM")
+    p_xray.set_defaults(func=cmd_xray)
 
     return parser
 
