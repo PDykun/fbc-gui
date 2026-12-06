@@ -22,6 +22,8 @@
 [Download Installers](https://github.com/PDykun/fbc-gui/releases) •
 [User Guide (EN)](docs/USER_GUIDE_EN.md) •
 [Руководство (RU)](docs/USER_GUIDE_RU.md) •
+[AI Guide (EN)](docs/AI_GUIDE_EN.md) •
+[AI-гид (RU)](docs/AI_GUIDE_RU.md) •
 [Release Notes](docs/README.md) •
 [Screenshots](#screenshots) •
 [Why FBC GUI?](#why-fbc-gui) •

@@ -2,6 +2,8 @@
 
 - **🇷🇺 [Руководство пользователя (Русский)](USER_GUIDE_RU.md)**
 - **🇬🇧 [User Guide (English)](USER_GUIDE_EN.md)**
+- **✨ [AI в FBC GUI: пошаговое руководство (Русский)](AI_GUIDE_RU.md)**
+- **✨ [AI in FBC GUI: Step-by-Step Guide (English)](AI_GUIDE_EN.md)**
 
 ## История релизов / Release Notes
 

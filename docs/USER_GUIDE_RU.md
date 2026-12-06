@@ -1,6 +1,6 @@
 # 📚 Руководство пользователя FBC GUI
 
-**English version:** [User Guide (EN)](USER_GUIDE_EN.md) • **История релизов:** [docs/README.md](README.md)
+**English version:** [User Guide (EN)](USER_GUIDE_EN.md) • **✨ AI-руководство:** [AI_GUIDE_RU.md](AI_GUIDE_RU.md) • **История релизов:** [docs/README.md](README.md)
 
 **FBC GUI** — настольная студия для macOS (Apple Silicon и Intel) и Windows (x64 и ARM64) для пакетной конвертации, редактирования метаданных, визуальной настройки стилей и отправки электронных книг **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT** и **Markdown** на базе движка `fb2cng`.
 
@@ -128,7 +128,7 @@
 - **Доставка:** прямая и сетевая доставка на ридер (`MTP`, `USB`, `Папка + Kobo DB`, `reMarkable`, `WebDAV`, `SFTP`, `KOReader Wi-Fi`), встроенный Wi-Fi / LAN + OPDS-сервер и отправка по электронной почте (`SMTP`).
 - **Автоконвертация и поиск:** папки наблюдения (Watch Folders), иконка трея / строки меню и онлайн-подбор метаданных и обложек.
 - **Библиотека:** включение вкладки «Библиотека», папка вывода, база трекера чтения `user_state.db`, бэкап/экспорт и управление полками.
-- **AI и плагины:** опциональный интеллектуальный слой — подключение локальных серверов (**Ollama**, **LM Studio**, **ComfyUI**, **Automatic1111 / Forge**) или облачных API (**OpenAI**, **OpenRouter**, **Google Gemini**), проверка соединения, хранение API-ключей в системном хранилище (или переменных окружения в консольном режиме) и управление пересобираемым кэшем `ai_cache.sqlite`.
+- **AI и плагины:** опциональный интеллектуальный слой — подключение локальных серверов (**Ollama**, **LM Studio**, **ComfyUI / Flux**, **Automatic1111 / Forge**), облачных API (**OpenAI**, **OpenRouter**, **Google Gemini**) и движков озвучки **TTS → `.m4b`** (**Kokoro**, **Piper**, **Silero**, **Edge-TTS**, системный TTS), проверка соединения, хранение API-ключей в системном хранилище (или переменных окружения в консольном режиме) и управление кэшем `ai_cache.sqlite`. Подробная пошаговая инструкция по установке и подключению моделей — в **[AI_GUIDE_RU.md](AI_GUIDE_RU.md)**.
 
 Для серверов **Linux / Docker / NAS** без графической оболочки также доступен консольный интерфейс **`fbc_cli.py`** (`requirements-headless.txt`, без зависимости от `PyQt6`) с командами `convert`, `watch`, `serve` (LAN/OPDS), `ai-check`, `xray` и `tts`.
 

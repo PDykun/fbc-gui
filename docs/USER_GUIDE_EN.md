@@ -1,6 +1,6 @@
 # 📚 FBC GUI User Guide
 
-**Русская версия:** [Руководство пользователя (RU)](USER_GUIDE_RU.md) • **Release History:** [docs/README.md](README.md)
+**Русская версия:** [Руководство пользователя (RU)](USER_GUIDE_RU.md) • **✨ AI Guide:** [AI_GUIDE_EN.md](AI_GUIDE_EN.md) • **Release History:** [docs/README.md](README.md)
 
 **FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, and **Markdown** e-books using the `fb2cng` engine.
 
@@ -128,7 +128,7 @@ The Settings tab is organized into an **8-category sidebar** with an **instant c
 - **Delivery:** direct and network device delivery (`MTP`, `USB`, `Folder + Kobo DB`, `reMarkable`, `WebDAV`, `SFTP`, `KOReader Wi-Fi`), built-in Wi-Fi / LAN + OPDS server, and email delivery (`SMTP`).
 - **Auto-Convert & Lookup:** watch folders, system tray / Menu Bar icon, and online metadata & cover lookup.
 - **Library:** Library tab toggle, Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.
-- **AI & Plugins:** optional intelligent layer — configure local servers (**Ollama**, **LM Studio**, **ComfyUI**, **Automatic1111 / Forge**) or cloud APIs (**OpenAI**, **OpenRouter**, **Google Gemini**), test connections, store API keys in OS keychain (or environment variables in headless mode), and manage the rebuildable `ai_cache.sqlite` cache.
+- **AI & Plugins:** optional intelligent layer — configure local servers (**Ollama**, **LM Studio**, **ComfyUI / Flux**, **Automatic1111 / Forge**), cloud APIs (**OpenAI**, **OpenRouter**, **Google Gemini**), and **TTS → `.m4b`** audiobook engines (**Kokoro**, **Piper**, **Silero**, **Edge-TTS**, OS System TTS), test connections, store API keys in OS keychain (or environment variables in headless mode), and manage the `ai_cache.sqlite` cache. For step-by-step setup and model installation instructions, see **[AI_GUIDE_EN.md](AI_GUIDE_EN.md)**.
 
 For **Linux / Docker / NAS** headless servers, **`fbc_cli.py`** (`requirements-headless.txt`, zero `PyQt6` dependency) provides `convert`, `watch`, `serve` (LAN/OPDS), `ai-check`, `xray`, and `tts` subcommands.
 
