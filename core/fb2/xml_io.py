@@ -3,12 +3,14 @@ import html
 import io
 import os
 import re
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
 from xml.parsers import expat as _xml_expat
 
 from core.fb2.common import (
     COVER_TARGET_SIZE,
+    FB2_NS,
     HAS_LXML,
     HAS_PIL,
     LXML_ET,
@@ -542,6 +544,29 @@ def _get_root_ns_uri(root):
     if root is not None and root.tag.startswith('{'):
         return root.tag[1:].split('}', 1)[0]
     return ""
+
+
+_XML_SERIALIZE_LOCK = threading.Lock()
+
+
+def serialize_fb2_root(root):
+    """Сериализует дерево FB2 в UTF-8 XML без префикса ns0: у <FictionBook> (совместимо с fb2cng)."""
+    root_ns = _get_root_ns_uri(root)
+    with _XML_SERIALIZE_LOCK:
+        if not root_ns or root_ns == FB2_NS:
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        # Python ET.tostring(..., default_namespace=...) падает на неквалифицированных атрибутах
+        # (id, content-type и т.п.), поэтому временно регистрируем root_ns как default под блокировкой.
+        prev_mapping = ET._namespace_map.get(root_ns)
+        ET.register_namespace("", root_ns)
+        try:
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        finally:
+            if prev_mapping is None:
+                ET._namespace_map.pop(root_ns, None)
+            else:
+                ET._namespace_map[root_ns] = prev_mapping
+            ET.register_namespace("", FB2_NS)
 
 
 def _qtag(ns_uri, local_name):

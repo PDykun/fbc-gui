@@ -5,7 +5,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from core.fb2.common import FB2_NS, MAX_FB2_XML_BYTES, XLINK_NS, logger
-from core.fb2.xml_io import _find_title_info, _local_tag, _parse_fb2_root, _qtag, get_book_xml
+from core.fb2.xml_io import _find_title_info, _local_tag, _parse_fb2_root, _qtag, get_book_xml, serialize_fb2_root
 from core.fs_utils import atomic_replace
 
 
@@ -215,7 +215,7 @@ def merge_fb2_books_to_omnibus(
     for bin_el in all_binaries:
         out_root.append(bin_el)
 
-    xml_out = ET.tostring(out_root, encoding="utf-8", xml_declaration=True)
+    xml_out = serialize_fb2_root(out_root)
     if max_xml_bytes and len(xml_out) > max_xml_bytes:
         raise ValueError(
             f"Merged omnibus exceeds maximum FB2 size limit ({len(xml_out)} > {max_xml_bytes} bytes)"

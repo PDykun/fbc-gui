@@ -27,6 +27,7 @@ from core.fb2.xml_io import (
     _read_zip_entry_limited,
     extract_cover_from_fb2,
     get_book_xml,
+    serialize_fb2_root,
 )
 from core.fs_utils import atomic_replace
 from core.image_optimizer import open_raster_image_safely
@@ -511,7 +512,7 @@ def repair_and_optimize_fb2(xml_bytes, max_image_bytes=OVERSIZED_IMAGE_BYTES, ma
                 root.remove(bin_el)
                 removed_binaries += 1
 
-    repaired_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    repaired_bytes = serialize_fb2_root(root)
     stats = {
         "xml_fixed": not was_strict_valid,
         "removed_binaries": removed_binaries,

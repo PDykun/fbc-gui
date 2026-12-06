@@ -18,7 +18,13 @@ from core.fb2.common import (
 )
 from core.fb2.metadata import apply_updates_to_fb2_root, update_fb2_xml
 from core.fb2.organizer import _sanitize_fs_component
-from core.fb2.xml_io import MAX_FB2_ARCHIVE_TOTAL_BYTES, _parse_fb2_root, _read_zip_entry_limited, get_book_xml
+from core.fb2.xml_io import (
+    MAX_FB2_ARCHIVE_TOTAL_BYTES,
+    _parse_fb2_root,
+    _read_zip_entry_limited,
+    get_book_xml,
+    serialize_fb2_root,
+)
 from core.fs_utils import atomic_replace
 from core.zip_security import ZipReadBudget, validate_zip_entries_count
 
@@ -447,8 +453,6 @@ def convert_book_file(
                 orig_meta=orig_meta,
             )
         else:
-            import xml.etree.ElementTree as ET
-
             from core.image_optimizer import optimize_fb2_root_binaries
 
             root = _parse_fb2_root(xml_bytes)
@@ -469,7 +473,7 @@ def convert_book_file(
                     custom_profile=image_color_profile_custom,
                     fast_encode=True,
                 )
-                new_xml_bytes = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+                new_xml_bytes = serialize_fb2_root(root)
             else:
                 new_xml_bytes = update_fb2_xml(
                     xml_bytes, data['meta'],

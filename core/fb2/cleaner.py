@@ -4,7 +4,6 @@ import re
 import shutil
 import stat
 import tempfile
-import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
 
@@ -19,6 +18,7 @@ from core.fb2.xml_io import (
     _parse_fb2_root,
     _qtag,
     _read_zip_entry_limited,
+    serialize_fb2_root,
 )
 from core.fs_utils import atomic_replace
 from core.zip_security import ZipReadBudget, validate_zip_entries_count
@@ -483,7 +483,7 @@ def apply_spam_cleanup(
                     root.remove(bin_el)
                     removed_orphan_binaries += 1
 
-    cleaned_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    cleaned_bytes = serialize_fb2_root(root)
     total_removed = removed_sections + removed_paragraphs + removed_anno_paragraphs
     stats = {
         "removed_sections": removed_sections,

@@ -30,6 +30,7 @@ from core.fb2.xml_io import (
     _read_zip_entry_limited,
     _sanitize_fb2_xml_text,
     get_book_xml,
+    serialize_fb2_root,
 )
 from core.fb2_genres import normalize_genre_list
 from core.fs_utils import atomic_replace
@@ -519,7 +520,7 @@ def update_fb2_xml(xml_bytes, meta, cover_bytes=None, cover_mime="image/jpeg", c
         orig_meta=orig_meta,
         xml_bytes=xml_bytes,
     )
-    return ET.tostring(root, encoding='utf-8', xml_declaration=True)
+    return serialize_fb2_root(root)
 
 
 def _compute_save_updates(data, refreshed_xml):

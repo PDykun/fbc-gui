@@ -199,6 +199,30 @@ class TestFb2CleanerEngine(unittest.TestCase):
         section_matches = [m for m in matches if m.scope == "section"]
         self.assertEqual(section_matches, [], "Long real chapter must never match section spam rule")
 
+    def test_nonstandard_namespace_serializes_without_ns0_prefix(self):
+        import xml.etree.ElementTree as ET
+
+        from core.fb2.xml_io import serialize_fb2_root
+
+        # Нестандартный namespace (FB2 2.1 / https), который раньше давал <ns0:FictionBook> и ошибку fbc
+        fb2_21 = _build_sample_fb2().replace(
+            b"http://www.gribuser.ru/xml/fictionbook/2.0",
+            b"http://www.gribuser.ru/xml/fictionbook/2.1",
+        )
+        matches = scan_fb2_for_spam(fb2_21, lang="ru")
+        high_ids = [m.match_id for m in matches if m.confidence == "high"]
+        self.assertGreaterEqual(len(high_ids), 1)
+        cleaned_bytes, _stats = apply_spam_cleanup(fb2_21, high_ids, matches=matches)
+        self.assertNotIn(b"<ns0:FictionBook", cleaned_bytes)
+        self.assertIn(b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.1"', cleaned_bytes)
+
+        # Смешанное дерево: элемент без namespace внутри namespaced-корня
+        root = ET.fromstring(fb2_21)
+        ET.SubElement(root, "custom-unnamespaced").text = "ok"
+        mixed_bytes = serialize_fb2_root(root)
+        self.assertNotIn(b"<ns0:FictionBook", mixed_bytes)
+        self.assertIn(b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.1"', mixed_bytes)
+
     def test_session_overlay_and_conversion_skip_guard(self):
         with tempfile.TemporaryDirectory() as td:
             src_fb2 = os.path.join(td, "book.fb2")

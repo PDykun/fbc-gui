@@ -6,7 +6,6 @@ import hashlib
 import io
 import json
 import threading
-import xml.etree.ElementTree as ET
 from collections import OrderedDict
 
 from core.logger import get_logger
@@ -727,7 +726,7 @@ def optimize_fb2_binaries_for_profile(
     if not prof.get("optimize") or prof.get("mode") == "original":
         return xml_bytes
 
-    from core.fb2.xml_io import _parse_fb2_root
+    from core.fb2.xml_io import _parse_fb2_root, serialize_fb2_root
 
     root = _parse_fb2_root(xml_bytes)
     if root is None:
@@ -742,4 +741,4 @@ def optimize_fb2_binaries_for_profile(
     )
     if not changed:
         return xml_bytes
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return serialize_fb2_root(root)
