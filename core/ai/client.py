@@ -12,10 +12,10 @@ from core.logger import get_logger
 logger = get_logger("ai_client")
 
 LLM_PROVIDERS = ("ollama", "openai_compat", "openai", "openrouter", "gemini")
-IMAGE_PROVIDERS = ("comfyui", "a1111", "openai_images")
+IMAGE_PROVIDERS = ("comfyui", "comfyui_flux", "a1111", "forge", "openai_images")
 
 LOCAL_LLM_PROVIDERS = frozenset({"ollama", "openai_compat"})
-LOCAL_IMAGE_PROVIDERS = frozenset({"comfyui", "a1111"})
+LOCAL_IMAGE_PROVIDERS = frozenset({"comfyui", "comfyui_flux", "a1111", "forge"})
 
 DEFAULT_LLM_URLS = {
     "ollama": "http://localhost:11434",
@@ -27,7 +27,9 @@ DEFAULT_LLM_URLS = {
 
 DEFAULT_IMAGE_URLS = {
     "comfyui": "http://localhost:8188",
+    "comfyui_flux": "http://localhost:8188",
     "a1111": "http://localhost:7860",
+    "forge": "http://localhost:7860",
     "openai_images": "https://api.openai.com/v1",
 }
 
@@ -154,7 +156,7 @@ def test_image_connection(app_settings: dict[str, Any], *, cancel_event=None) ->
     timeout = min(15.0, _get_timeout(cfg, 15.0))
 
     try:
-        if provider == "comfyui":
+        if provider in ("comfyui", "comfyui_flux"):
             data = ai_http_json(
                 f"{base_url}/system_stats",
                 timeout=timeout,
@@ -166,9 +168,10 @@ def test_image_connection(app_settings: dict[str, Any], *, cancel_event=None) ->
                 sys_info = data.get("system") or {}
                 if isinstance(sys_info, dict):
                     ver = str(sys_info.get("comfyui_version") or "").strip()
-            return True, f"ComfyUI OK{f' (v{ver})' if ver else ''}"
+            label = "Flux (ComfyUI)" if provider == "comfyui_flux" else "ComfyUI"
+            return True, f"{label} OK{f' (v{ver})' if ver else ''}"
 
-        if provider == "a1111":
+        if provider in ("a1111", "forge"):
             data = ai_http_json(
                 f"{base_url}/sdapi/v1/sd-models",
                 timeout=timeout,
@@ -176,7 +179,8 @@ def test_image_connection(app_settings: dict[str, Any], *, cancel_event=None) ->
                 cancel_event=cancel_event,
             )
             count = len(data) if isinstance(data, list) else 0
-            return True, f"Automatic1111 / Forge OK ({count} checkpoint(s))"
+            label = "SD WebUI Forge" if provider == "forge" else "Automatic1111"
+            return True, f"{label} OK ({count} checkpoint(s))"
 
         if not api_key:
             return False, "Missing API key for OpenAI Images"

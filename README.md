@@ -311,7 +311,7 @@ fbc-gui/
 ├── cleaner_rules_defaults/ # Built-in RU/EN ad/spam & watermark cleaner rules
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 525 unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, Headless CLI, controllers, UI, and workers
+└── tests/                  # 526 unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, Headless CLI, controllers, UI, and workers
 ```
 
 </details>

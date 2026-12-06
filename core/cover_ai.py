@@ -302,6 +302,8 @@ def _generate_a1111(
     base_url: str,
     prompt: str,
     *,
+    model: str = "",
+    is_forge: bool = False,
     seed: int,
     width: int,
     height: int,
@@ -310,16 +312,21 @@ def _generate_a1111(
     cancel_event: threading.Event | None,
 ) -> bytes:
     url = f"{base_url.rstrip('/')}/sdapi/v1/txt2img"
-    payload = {
+    is_flux_model = is_forge and ("flux" in (model or "").lower())
+    payload: dict[str, Any] = {
         "prompt": prompt,
-        "negative_prompt": _NEGATIVE_PROMPT,
+        "negative_prompt": "" if is_flux_model else _NEGATIVE_PROMPT,
         "width": int(width),
         "height": int(height),
-        "steps": 20,
-        "cfg_scale": 6.5,
+        "steps": 4 if (is_flux_model and "schnell" in (model or "").lower()) else 20,
+        "cfg_scale": 1.0 if is_flux_model else 6.5,
         "seed": int(seed),
         "batch_size": 1,
     }
+    if is_flux_model:
+        payload["distilled_cfg_scale"] = 3.5
+    if model:
+        payload["override_settings"] = {"sd_model_checkpoint": model}
     resp = ai_http_json(
         url,
         method="POST",
@@ -330,25 +337,37 @@ def _generate_a1111(
     )
     images = resp.get("images") if isinstance(resp, dict) else None
     if not isinstance(images, list) or not images or not isinstance(images[0], str):
-        raise CoverAiError("Automatic1111 response contains no images")
+        raise CoverAiError("SD WebUI response contains no images")
     raw_b64 = images[0].split(",", 1)[-1]
     try:
         return base64.b64decode(raw_b64)
     except Exception as e:
-        raise CoverAiError(f"Failed to decode Automatic1111 base64 image: {e}") from e
+        raise CoverAiError(f"Failed to decode SD WebUI base64 image: {e}") from e
 
 
-def _build_comfyui_workflow(prompt: str, *, model: str, seed: int, width: int, height: int) -> dict[str, Any]:
-    ckpt_name = (model or "").strip() or "v1-5-pruned-emaonly.safetensors"
+def _build_comfyui_workflow(
+    prompt: str,
+    *,
+    model: str,
+    seed: int,
+    width: int,
+    height: int,
+    is_flux: bool = False,
+) -> dict[str, Any]:
+    default_ckpt = "flux1-schnell-fp8.safetensors" if is_flux else "v1-5-pruned-emaonly.safetensors"
+    ckpt_name = (model or "").strip() or default_ckpt
+    steps = 4 if (is_flux and "dev" not in ckpt_name.lower()) else 20
+    cfg = 1.0 if is_flux else 6.5
+    scheduler = "simple" if is_flux else "normal"
     return {
         "3": {
             "class_type": "KSampler",
             "inputs": {
                 "seed": int(seed),
-                "steps": 20,
-                "cfg": 6.5,
+                "steps": steps,
+                "cfg": cfg,
                 "sampler_name": "euler",
-                "scheduler": "normal",
+                "scheduler": scheduler,
                 "denoise": 1.0,
                 "model": ["4", 0],
                 "positive": ["6", 0],
@@ -388,6 +407,7 @@ def _generate_comfyui(
     prompt: str,
     *,
     model: str,
+    is_flux: bool = False,
     seed: int,
     width: int,
     height: int,
@@ -396,7 +416,9 @@ def _generate_comfyui(
     cancel_event: threading.Event | None,
 ) -> bytes:
     root = base_url.rstrip("/")
-    workflow = _build_comfyui_workflow(prompt, model=model, seed=seed, width=width, height=height)
+    workflow = _build_comfyui_workflow(
+        prompt, model=model, seed=seed, width=width, height=height, is_flux=is_flux
+    )
     submit = ai_http_json(
         f"{root}/prompt",
         method="POST",
@@ -571,10 +593,12 @@ def generate_cover_background(
             logger.debug("Ошибка чтения AI-кэша обложек: %s", e)
 
     try:
-        if provider == "a1111":
+        if provider in ("a1111", "forge"):
             raw_bytes = _generate_a1111(
                 base_url,
                 clean_prompt,
+                model=model,
+                is_forge=(provider == "forge"),
                 seed=eff_seed,
                 width=width,
                 height=height,
@@ -582,11 +606,12 @@ def generate_cover_background(
                 allow_local=allow_local,
                 cancel_event=cancel_event,
             )
-        elif provider == "comfyui":
+        elif provider in ("comfyui", "comfyui_flux"):
             raw_bytes = _generate_comfyui(
                 base_url,
                 clean_prompt,
                 model=model,
+                is_flux=(provider == "comfyui_flux"),
                 seed=eff_seed,
                 width=width,
                 height=height,

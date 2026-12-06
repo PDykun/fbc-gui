@@ -221,6 +221,43 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         headers = mock_json.call_args.kwargs.get("headers") or {}
         self.assertEqual(headers.get("Authorization"), "Bearer demo-img-token")
 
+    @mock.patch("core.cover_ai.ai_http_bytes")
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_flux_and_forge_providers(self, mock_json, mock_bytes):
+        sample_png = _make_sample_png_bytes((256, 384), (60, 90, 120))
+        mock_json.side_effect = [
+            {"prompt_id": "flux-1"},
+            {"flux-1": {"outputs": {"9": {"images": [{"filename": "flux.png", "subfolder": "", "type": "output"}]}}}},
+            {"images": [base64.b64encode(sample_png).decode("ascii")]},
+        ]
+        mock_bytes.return_value = sample_png
+
+        flux_settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "comfyui_flux",
+            "ai_image_base_url": "http://localhost:8188",
+        }
+        png_flux, _ = generate_cover_background("epic castle", flux_settings, seed=11)
+        self.assertTrue(png_flux.startswith(b"\x89PNG"))
+        submitted_wf = mock_json.call_args_list[0].kwargs["payload"]["prompt"]
+        self.assertEqual(submitted_wf["3"]["inputs"]["cfg"], 1.0)
+        self.assertEqual(submitted_wf["3"]["inputs"]["scheduler"], "simple")
+
+        forge_settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "forge",
+            "ai_image_base_url": "http://localhost:7860",
+            "ai_image_model": "flux1-schnell-bnb-nf4.safetensors",
+        }
+        png_forge, _ = generate_cover_background("epic castle", forge_settings, seed=12)
+        self.assertTrue(png_forge.startswith(b"\x89PNG"))
+        forge_payload = mock_json.call_args_list[2].kwargs["payload"]
+        self.assertEqual(forge_payload["cfg_scale"], 1.0)
+        self.assertEqual(forge_payload["distilled_cfg_scale"], 3.5)
+        self.assertEqual(forge_payload["steps"], 4)
+
 
 class TestEInkContrastGuardAndStudioIntegration(unittest.TestCase):
     def test_wcag_luminance_and_contrast_basics(self):

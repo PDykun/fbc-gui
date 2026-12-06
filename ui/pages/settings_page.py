@@ -2108,7 +2108,9 @@ def _build_ai_section(win, s_layout):
     win.ai_image_provider_combo.setMinimumWidth(240)
     for lbl_k, val in (
         ("settings.opt_ai_img_comfyui", "comfyui"),
+        ("settings.opt_ai_img_flux", "comfyui_flux"),
         ("settings.opt_ai_img_a1111", "a1111"),
+        ("settings.opt_ai_img_forge", "forge"),
         ("settings.opt_ai_img_openai", "openai_images"),
     ):
         win.ai_image_provider_combo.addItem(tr(lbl_k), val)
