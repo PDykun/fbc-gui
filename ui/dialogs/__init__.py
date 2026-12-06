@@ -30,6 +30,7 @@ from ui.dialogs.setup_update import (
     FbcSetupDialog,
     UpdateDownloadDialog,
 )
+from ui.dialogs.voice_profiles_dialog import VoiceProfilesDialog
 from ui.dialogs.watch_folder import WatchFolderRuleDialog
 from ui.dialogs.xray_dialog import XRayDialog
 
@@ -57,4 +58,5 @@ __all__ = [
     "apply_cover_studio_to_books",
     "XRayDialog",
     "AudiobookDialog",
+    "VoiceProfilesDialog",
 ]

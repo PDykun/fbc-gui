@@ -2094,6 +2094,7 @@ class QueueController:
             cover_bytes=data.get("cover_bytes"),
             app_settings=self.app_settings,
             fonts_dir=getattr(self, "fonts_dir", None),
+            base_dir=getattr(self, "base_dir", None),
         )
         try:
             dlg.exec()

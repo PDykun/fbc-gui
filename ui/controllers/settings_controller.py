@@ -1171,6 +1171,11 @@ class SettingsController:
             "ai_tts_normalize_ru",
             "ai_tts_ruaccent",
             "ai_tts_loudnorm",
+            "ai_tts_voice_profile",
+            "ai_tts_instruct",
+            "ai_tts_exaggeration",
+            "ai_tts_cfg_weight",
+            "ai_tts_resume_enabled",
         }
         if key not in allowed:
             return
@@ -1227,11 +1232,39 @@ class SettingsController:
             return
 
         self.app_settings[key] = clean
-        if key in ("ai_enabled", "ai_allow_local_endpoints", "ai_tts_normalize_ru", "ai_tts_ruaccent", "ai_tts_loudnorm"):
+        if key in ("ai_enabled", "ai_allow_local_endpoints", "ai_tts_normalize_ru", "ai_tts_ruaccent", "ai_tts_loudnorm", "ai_tts_resume_enabled"):
             self.save_app_settings()
             self.refresh_settings_visibility()
         else:
             self._schedule_settings_save(update_fbc_config=False)
+
+    def manage_ai_tts_voice_profiles_clicked(self):
+        from PyQt6.QtWidgets import QDialog
+
+        from core.ai.tts_voices import get_voice_profiles_dir
+        from ui.dialogs import VoiceProfilesDialog
+
+        voices_dir = get_voice_profiles_dir(getattr(self, "base_dir", "."))
+        cur_slug = str(self.app_settings.get("ai_tts_voice_profile") or "").strip()
+        dlg = VoiceProfilesDialog(
+            self,
+            voices_dir,
+            app_settings=self.app_settings,
+            selected_slug=cur_slug,
+        )
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                slug = dlg.selected_profile_slug()
+                self.app_settings["ai_tts_voice_profile"] = slug
+                if hasattr(self, "lbl_ai_tts_voice_profile"):
+                    self.lbl_ai_tts_voice_profile.setText(
+                        tr("settings.ai_tts_profile_active", slug=slug)
+                        if slug
+                        else tr("settings.ai_tts_profile_none")
+                    )
+                self.save_app_settings()
+        finally:
+            dlg.deleteLater()
 
     def fetch_ai_tts_voices_clicked(self):
         if getattr(self, "_ai_voices_worker", None) is not None and self._ai_voices_worker.isRunning():

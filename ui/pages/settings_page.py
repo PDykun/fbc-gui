@@ -2193,6 +2193,7 @@ def _build_ai_section(win, s_layout):
     for lbl_k, val in (
         ("settings.opt_ai_tts_kokoro", "kokoro"),
         ("settings.opt_ai_tts_qwen3", "qwen3_tts"),
+        ("settings.opt_ai_tts_f5", "f5_tts"),
         ("settings.opt_ai_tts_chatterbox", "chatterbox"),
         ("settings.opt_ai_tts_xtts_v2", "xtts_v2"),
         ("settings.opt_ai_tts_piper", "piper"),
@@ -2249,6 +2250,66 @@ def _build_ai_section(win, s_layout):
         tr("settings.desc_ai_tts_voice"),
         tts_voice_widget,
         cond=ai_on,
+    )
+
+    tts_clone_widget = QWidget()
+    tts_clone_lay = QHBoxLayout(tts_clone_widget)
+    tts_clone_lay.setContentsMargins(0, 0, 0, 0)
+    tts_clone_lay.setSpacing(8)
+    cur_prof = str(win.app_settings.get("ai_tts_voice_profile") or "").strip()
+    win.lbl_ai_tts_voice_profile = QLabel(
+        tr("settings.ai_tts_profile_active", slug=cur_prof) if cur_prof else tr("settings.ai_tts_profile_none")
+    )
+    win.lbl_ai_tts_voice_profile.setObjectName("RowDesc")
+    tts_clone_lay.addWidget(win.lbl_ai_tts_voice_profile, 1)
+    win.btn_ai_tts_voice_profiles = QPushButton(tr("settings.btn_ai_tts_voice_profiles"))
+    win.btn_ai_tts_voice_profiles.setObjectName("SecondaryButton")
+    win.btn_ai_tts_voice_profiles.setProperty("variant", "secondary")
+    win.btn_ai_tts_voice_profiles.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_tts_voice_profiles.clicked.connect(win.manage_ai_tts_voice_profiles_clicked)
+    tts_clone_lay.addWidget(win.btn_ai_tts_voice_profiles)
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_voice_profile"),
+        tr("settings.desc_ai_tts_voice_profile"),
+        tts_clone_widget,
+        cond=lambda: ai_on() and cur_tts_eng() in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2"),
+    )
+
+    win.ai_tts_instruct_edit = QLineEdit(str(win.app_settings.get("ai_tts_instruct", "")))
+    win.ai_tts_instruct_edit.setPlaceholderText(tr("settings.ph_ai_tts_instruct"))
+    win.ai_tts_instruct_edit.setMinimumWidth(260)
+    win.ai_tts_instruct_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_tts_instruct", v))
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_instruct"),
+        tr("settings.desc_ai_tts_instruct"),
+        win.ai_tts_instruct_edit,
+        cond=lambda: ai_on() and cur_tts_eng() == "qwen3_tts",
+    )
+
+    cb_params_widget = QWidget()
+    cb_params_lay = QHBoxLayout(cb_params_widget)
+    cb_params_lay.setContentsMargins(0, 0, 0, 0)
+    cb_params_lay.setSpacing(8)
+    cb_params_lay.addWidget(QLabel(tr("settings.lbl_ai_tts_exaggeration")))
+    win.ai_tts_exag_edit = QLineEdit(str(win.app_settings.get("ai_tts_exaggeration", "0.5")))
+    win.ai_tts_exag_edit.setFixedWidth(64)
+    win.ai_tts_exag_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.ai_tts_exag_edit.textEdited.connect(lambda v: win.on_ai_setting_changed("ai_tts_exaggeration", v))
+    cb_params_lay.addWidget(win.ai_tts_exag_edit)
+    cb_params_lay.addWidget(QLabel(tr("settings.lbl_ai_tts_cfg_weight")))
+    win.ai_tts_cfg_edit = QLineEdit(str(win.app_settings.get("ai_tts_cfg_weight", "0.5")))
+    win.ai_tts_cfg_edit.setFixedWidth(64)
+    win.ai_tts_cfg_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.ai_tts_cfg_edit.textEdited.connect(lambda v: win.on_ai_setting_changed("ai_tts_cfg_weight", v))
+    cb_params_lay.addWidget(win.ai_tts_cfg_edit)
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_chatterbox_params"),
+        tr("settings.desc_ai_tts_chatterbox_params"),
+        cb_params_widget,
+        cond=lambda: ai_on() and cur_tts_eng() == "chatterbox",
     )
 
     win.ai_tts_model_edit = QLineEdit(str(win.app_settings.get("ai_tts_model", "")))
@@ -2312,6 +2373,19 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_loudnorm"),
         tr("settings.desc_ai_tts_loudnorm"),
         win.ai_tts_loudnorm_selector,
+        cond=ai_on,
+    )
+
+    win.ai_tts_resume_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("ai_tts_resume_enabled", "true")),
+        callback=lambda v: win.on_ai_setting_changed("ai_tts_resume_enabled", v),
+    )
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_resume"),
+        tr("settings.desc_ai_tts_resume"),
+        win.ai_tts_resume_selector,
         cond=ai_on,
     )
 

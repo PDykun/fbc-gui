@@ -30,6 +30,7 @@ from core.ai.tts import (
     fetch_tts_voices,
     find_ffmpeg_binary,
 )
+from core.ai.tts_voices import get_voice_profiles_dir
 from core.ai.xray import ChapterChunk, extract_fb2_chapters
 from core.i18n import tr
 from core.workers import BackgroundTaskWorker, stop_qthread_safely
@@ -57,6 +58,9 @@ class _AudiobookWorker(QThread):
         cover_bytes: bytes | None,
         use_cover_studio: bool,
         fonts_dir: str | None,
+        voices_dir: str | None = None,
+        resume_dir: str | None = None,
+        resume: bool = True,
         parent=None,
     ):
         super().__init__(parent)
@@ -71,6 +75,9 @@ class _AudiobookWorker(QThread):
         self._cover_bytes = cover_bytes
         self._use_cover_studio = bool(use_cover_studio)
         self._fonts_dir = fonts_dir
+        self._voices_dir = voices_dir
+        self._resume_dir = resume_dir
+        self._resume = bool(resume)
         self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -91,6 +98,9 @@ class _AudiobookWorker(QThread):
                 cover_bytes=self._cover_bytes,
                 use_cover_studio_if_missing=self._use_cover_studio,
                 fonts_dir=self._fonts_dir,
+                voices_dir=self._voices_dir,
+                resume_dir=self._resume_dir,
+                resume=self._resume,
                 progress_callback=lambda cur, tot, title: self.progress.emit(cur, tot, title),
                 cancel_event=self._cancel_event,
             )
@@ -116,6 +126,7 @@ class AudiobookDialog(QDialog):
         cover_bytes: bytes | None = None,
         app_settings: dict | None = None,
         fonts_dir: str | None = None,
+        base_dir: str | None = None,
     ):
         super().__init__(parent)
         self._book_label = book_label or ""
@@ -123,6 +134,7 @@ class AudiobookDialog(QDialog):
         self._cover_bytes = cover_bytes
         self._app_settings = dict(app_settings or {})
         self._fonts_dir = fonts_dir
+        self._base_dir = base_dir or ""
         self._closing = False
         self._worker: _AudiobookWorker | None = None
         self._voices_worker: BackgroundTaskWorker | None = None
@@ -164,6 +176,7 @@ class AudiobookDialog(QDialog):
         for lbl_k, val in (
             ("settings.opt_ai_tts_kokoro", "kokoro"),
             ("settings.opt_ai_tts_qwen3", "qwen3_tts"),
+            ("settings.opt_ai_tts_f5", "f5_tts"),
             ("settings.opt_ai_tts_chatterbox", "chatterbox"),
             ("settings.opt_ai_tts_xtts_v2", "xtts_v2"),
             ("settings.opt_ai_tts_piper", "piper"),
@@ -187,11 +200,17 @@ class AudiobookDialog(QDialog):
         self.btn_fetch_voices.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_fetch_voices.clicked.connect(self._on_fetch_voices)
 
+        self.btn_voice_profiles = QPushButton(tr("audiobook.btn_voice_profiles"))
+        self.btn_voice_profiles.setToolTip(tr("audiobook.tip_voice_profiles"))
+        self.btn_voice_profiles.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_voice_profiles.clicked.connect(self._on_manage_voice_profiles)
+
         row1.addWidget(lbl_eng)
         row1.addWidget(self.combo_engine, 1)
         row1.addWidget(lbl_voice)
         row1.addWidget(self.edit_voice, 1)
         row1.addWidget(self.btn_fetch_voices)
+        row1.addWidget(self.btn_voice_profiles)
         root.addLayout(row1)
 
         # Строка 2: Скорость + Битрейт + Cover Studio
@@ -226,6 +245,19 @@ class AudiobookDialog(QDialog):
         row2.addSpacing(8)
         row2.addWidget(self.chk_cover_studio, 1)
         root.addLayout(row2)
+
+        row_opts = QHBoxLayout()
+        row_opts.setSpacing(10)
+        self.chk_resume = QCheckBox(tr("audiobook.chk_resume"))
+        self.chk_resume.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_resume.setChecked(str(self._app_settings.get("ai_tts_resume_enabled", "true")).strip().lower() == "true")
+        row_opts.addWidget(self.chk_resume)
+        cur_prof = str(self._app_settings.get("ai_tts_voice_profile") or "").strip()
+        self.lbl_clone_badge = QLabel(tr("audiobook.profile_active", slug=cur_prof) if cur_prof else "")
+        self.lbl_clone_badge.setObjectName("RowDesc")
+        row_opts.addStretch(1)
+        row_opts.addWidget(self.lbl_clone_badge)
+        root.addLayout(row_opts)
 
         # Строка 3: Файл вывода .m4b
         row3 = QHBoxLayout()
@@ -361,6 +393,27 @@ class AudiobookDialog(QDialog):
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
+    def _on_manage_voice_profiles(self) -> None:
+        from ui.dialogs.voice_profiles_dialog import VoiceProfilesDialog
+
+        voices_dir = get_voice_profiles_dir(self._base_dir or ".")
+        cur_slug = str(self._app_settings.get("ai_tts_voice_profile") or "").strip()
+        eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
+        dlg = VoiceProfilesDialog(
+            self,
+            voices_dir,
+            app_settings=self._app_settings,
+            selected_slug=cur_slug,
+            engine_override=eng,
+        )
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                slug = dlg.selected_profile_slug()
+                self._app_settings["ai_tts_voice_profile"] = slug
+                self.lbl_clone_badge.setText(tr("audiobook.profile_active", slug=slug) if slug else "")
+        finally:
+            dlg.deleteLater()
+
     def _set_all_chapters_checked(self, checked: bool) -> None:
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
         for i in range(self.chapters_list.count()):
@@ -414,6 +467,8 @@ class AudiobookDialog(QDialog):
         self.btn_start.setText(tr("audiobook.btn_stop"))
         self.lbl_status.setText(tr("audiobook.status_running"))
 
+        voices_dir = str(get_voice_profiles_dir(self._base_dir or ".")) if self._base_dir else None
+        resume_dir = os.path.join(os.path.dirname(os.path.abspath(out_path)), ".fbc_tts_cache") if self.chk_resume.isChecked() else None
         worker = _AudiobookWorker(
             self._xml_bytes,
             out_path,
@@ -426,6 +481,9 @@ class AudiobookDialog(QDialog):
             cover_bytes=self._cover_bytes,
             use_cover_studio=self.chk_cover_studio.isChecked(),
             fonts_dir=self._fonts_dir,
+            voices_dir=voices_dir,
+            resume_dir=resume_dir,
+            resume=self.chk_resume.isChecked(),
             parent=self,
         )
         self._worker = worker

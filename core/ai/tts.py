@@ -10,6 +10,7 @@ chunking, paragraph pauses, and EBU R128 ``loudnorm`` normalization.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -26,6 +27,7 @@ from typing import Any
 
 from core.ai.client import ENV_LLM_API_KEY, resolve_ai_secret
 from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes
+from core.ai.tts_voices import VoiceProfile, encode_profile_wav_base64, load_voice_profile
 from core.ai.xray import ChapterChunk, extract_fb2_chapters
 from core.fb2_processor import extract_cover_from_fb2, parse_metadata
 from core.logger import get_logger
@@ -60,6 +62,7 @@ __all__ = [
 TTS_ENGINES = (
     "kokoro",
     "qwen3_tts",
+    "f5_tts",
     "chatterbox",
     "xtts_v2",
     "piper",
@@ -68,11 +71,12 @@ TTS_ENGINES = (
     "system",
 )
 
-OPENAI_COMPAT_TTS_ENGINES = ("kokoro", "qwen3_tts", "chatterbox", "xtts_v2")
+OPENAI_COMPAT_TTS_ENGINES = ("kokoro", "qwen3_tts", "f5_tts", "chatterbox", "xtts_v2")
 
 DEFAULT_TTS_URLS: dict[str, str] = {
     "kokoro": "http://localhost:8880",
     "qwen3_tts": "http://localhost:8880",
+    "f5_tts": "http://localhost:7860",
     "chatterbox": "http://localhost:8004",
     "xtts_v2": "http://localhost:8000",
     "silero": "http://localhost:8010",
@@ -84,6 +88,7 @@ DEFAULT_TTS_URLS: dict[str, str] = {
 DEFAULT_TTS_MODELS: dict[str, str] = {
     "kokoro": "kokoro",
     "qwen3_tts": "qwen3-tts",
+    "f5_tts": "F5TTS_v1_Base_v2",
     "chatterbox": "chatterbox",
     "xtts_v2": "tts-1-hd",
     "silero": "",
@@ -95,6 +100,7 @@ DEFAULT_TTS_MODELS: dict[str, str] = {
 DEFAULT_TTS_VOICES: dict[str, str] = {
     "kokoro": "af_heart",
     "qwen3_tts": "Ryan",
+    "f5_tts": "default",
     "chatterbox": "default",
     "xtts_v2": "alloy",
     "silero": "aidar",
@@ -106,6 +112,7 @@ DEFAULT_TTS_VOICES: dict[str, str] = {
 DEFAULT_TTS_CHUNK_CHARS: dict[str, int] = {
     "kokoro": 900,
     "qwen3_tts": 420,
+    "f5_tts": 300,
     "chatterbox": 350,
     "xtts_v2": 320,
     "piper": 900,
@@ -117,6 +124,7 @@ DEFAULT_TTS_CHUNK_CHARS: dict[str, int] = {
 _ENGINE_LABELS: dict[str, str] = {
     "kokoro": "Kokoro TTS",
     "qwen3_tts": "Qwen3-TTS",
+    "f5_tts": "F5-TTS Russian",
     "chatterbox": "Chatterbox TTS",
     "xtts_v2": "XTTS v2 / OpenedAI-Speech",
 }
@@ -290,6 +298,7 @@ class AudiobookResult:
     total_duration_ms: int
     has_cover: bool
     used_cover_studio: bool = False
+    resumed_chapters: int = 0
 
 
 def _find_binary(name: str) -> str:
@@ -686,6 +695,14 @@ def _run_subprocess_cancellable(
                     pass
 
 
+def _float_setting(cfg: Mapping[str, Any], key: str, default: float, lo: float, hi: float) -> float:
+    try:
+        val = float(cfg.get(key, default))
+    except (TypeError, ValueError):
+        val = default
+    return max(lo, min(hi, val))
+
+
 def synthesize_text_chunk(
     text: str,
     out_dir: Path,
@@ -697,6 +714,11 @@ def synthesize_text_chunk(
     model: str = "",
     speed: float = 1.0,
     lang: str = "ru",
+    voice_profile: VoiceProfile | None = None,
+    voices_dir: str | Path | None = None,
+    instruct: str = "",
+    exaggeration: float | None = None,
+    cfg_weight: float | None = None,
     cancel_event: threading.Event | None = None,
 ) -> Path:
     """Synthesize a single text chunk to an audio file (WAV/MP3/AIFF) in ``out_dir``."""
@@ -710,6 +732,24 @@ def synthesize_text_chunk(
     eff_model = (model or str(cfg.get("ai_tts_model") or "") or DEFAULT_TTS_MODELS.get(eng, "")).strip()
     eff_speed = max(0.5, min(2.0, float(speed or 1.0)))
 
+    eff_profile = voice_profile
+    if eff_profile is None and voices_dir:
+        prof_slug = str(cfg.get("ai_tts_voice_profile") or "").strip()
+        if prof_slug:
+            eff_profile = load_voice_profile(voices_dir, prof_slug)
+
+    eff_instruct = (instruct or str(cfg.get("ai_tts_instruct") or "")).strip()
+    eff_exag = (
+        max(0.0, min(1.5, float(exaggeration)))
+        if exaggeration is not None
+        else _float_setting(cfg, "ai_tts_exaggeration", 0.5, 0.0, 1.5)
+    )
+    eff_cfg_w = (
+        max(0.0, min(1.0, float(cfg_weight)))
+        if cfg_weight is not None
+        else _float_setting(cfg, "ai_tts_cfg_weight", 0.5, 0.0, 1.0)
+    )
+
     if eng in OPENAI_COMPAT_TTS_ENGINES:
         label = _ENGINE_LABELS.get(eng, eng)
         base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS[eng]).strip().rstrip("/")
@@ -719,15 +759,27 @@ def synthesize_text_chunk(
         api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
+        voice_field = eff_voice or DEFAULT_TTS_VOICES.get(eng, "af_heart")
+        if eff_profile is not None and eng == "qwen3_tts" and not (voice or str(cfg.get("ai_tts_voice") or "").strip()):
+            voice_field = f"clone:{eff_profile.name}"
         payload: dict[str, Any] = {
             "model": eff_model or DEFAULT_TTS_MODELS.get(eng, "kokoro"),
             "input": text,
-            "voice": eff_voice or DEFAULT_TTS_VOICES.get(eng, "af_heart"),
+            "voice": voice_field,
             "speed": eff_speed,
             "response_format": "wav",
         }
-        if eng in ("qwen3_tts", "chatterbox", "xtts_v2") and lang:
+        if eng in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2") and lang:
             payload["language"] = lang.split("-")[0].lower()
+        if eng == "qwen3_tts" and eff_instruct:
+            payload["instruct"] = eff_instruct
+        if eng == "chatterbox":
+            payload["exaggeration"] = eff_exag
+            payload["cfg_weight"] = eff_cfg_w
+        if eff_profile is not None and eng in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2"):
+            payload["ref_audio"] = encode_profile_wav_base64(eff_profile)
+            if eff_profile.ref_text:
+                payload["ref_text"] = eff_profile.ref_text
         headers["Content-Type"] = "application/json; charset=utf-8"
         _status, resp_hdrs, body = ai_http_bytes(
             f"{base_url}/v1/audio/speech",
@@ -971,6 +1023,13 @@ def export_book_to_m4b(
     use_ruaccent: bool | None = None,
     loudnorm: bool | None = None,
     paragraph_pause_ms: int = 300,
+    voice_profile: VoiceProfile | None = None,
+    voices_dir: str | Path | None = None,
+    instruct: str = "",
+    exaggeration: float | None = None,
+    cfg_weight: float | None = None,
+    resume_dir: str | Path | None = None,
+    resume: bool | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> AudiobookResult:
@@ -998,7 +1057,14 @@ def export_book_to_m4b(
     eff_norm_ru = _is_setting_true(cfg, "ai_tts_normalize_ru", True) if normalize_ru is None else bool(normalize_ru)
     eff_ruaccent = _is_setting_true(cfg, "ai_tts_ruaccent", False) if use_ruaccent is None else bool(use_ruaccent)
     eff_loudnorm = _is_setting_true(cfg, "ai_tts_loudnorm", True) if loudnorm is None else bool(loudnorm)
+    eff_resume = _is_setting_true(cfg, "ai_tts_resume_enabled", True) if resume is None else bool(resume)
     eff_max_chars = DEFAULT_TTS_CHUNK_CHARS.get(eff_engine, 900)
+
+    eff_profile = voice_profile
+    if eff_profile is None and voices_dir:
+        prof_slug = str(cfg.get("ai_tts_voice_profile") or "").strip()
+        if prof_slug:
+            eff_profile = load_voice_profile(voices_dir, prof_slug)
 
     meta = parse_metadata(xml_bytes)
     _title, book_lang, all_chapters = extract_fb2_chapters(xml_bytes)
@@ -1034,8 +1100,31 @@ def export_book_to_m4b(
         dest = dest.with_suffix(".m4b")
     dest.parent.mkdir(parents=True, exist_ok=True)
 
+    cache_job_dir: Path | None = None
+    if eff_resume and resume_dir:
+        fp_payload = json.dumps(
+            {
+                "book": hashlib.sha256(xml_bytes).hexdigest()[:24],
+                "engine": eff_engine,
+                "voice": (voice or str(cfg.get("ai_tts_voice") or "")).strip(),
+                "model": (model or str(cfg.get("ai_tts_model") or "")).strip(),
+                "speed": round(eff_speed, 2),
+                "profile": eff_profile.slug if eff_profile else "",
+                "instruct": (instruct or str(cfg.get("ai_tts_instruct") or "")).strip(),
+                "exag": exaggeration if exaggeration is not None else str(cfg.get("ai_tts_exaggeration", "0.5")),
+                "cfg_w": cfg_weight if cfg_weight is not None else str(cfg.get("ai_tts_cfg_weight", "0.5")),
+                "norm_ru": eff_norm_ru,
+                "ruaccent": eff_ruaccent,
+            },
+            sort_keys=True,
+        )
+        job_key = hashlib.sha256(fp_payload.encode("utf-8")).hexdigest()[:16]
+        cache_job_dir = Path(resume_dir) / job_key
+        cache_job_dir.mkdir(parents=True, exist_ok=True)
+
     is_ru = (book_lang or "ru").lower().startswith("ru")
     total_ch = len(selected)
+    resumed_chapters = 0
     with tempfile.TemporaryDirectory(prefix="fbc_tts_") as tmp_str:
         tmp_dir = Path(tmp_str)
         pause_wav: Path | None = None
@@ -1049,6 +1138,13 @@ def export_book_to_m4b(
                 raise AiCancelledError("Audiobook export cancelled")
             if progress_callback is not None:
                 progress_callback(idx, total_ch, ch.title)
+
+            cached_ch_wav = (cache_job_dir / f"chapter_{ch.index:04d}.wav") if cache_job_dir is not None else None
+            if cached_ch_wav is not None and cached_ch_wav.is_file() and cached_ch_wav.stat().st_size > 44:
+                dur_ms = measure_audio_duration_ms(cached_ch_wav, ffprobe_bin=ffprobe_bin)
+                chapter_wavs.append((ch, cached_ch_wav, dur_ms))
+                resumed_chapters += 1
+                continue
 
             narration_text = f"{ch.title}.\n{ch.text}" if ch.title else ch.text
             if is_ru and eff_norm_ru:
@@ -1069,6 +1165,11 @@ def export_book_to_m4b(
                     model=model,
                     speed=eff_speed,
                     lang=book_lang or "ru",
+                    voice_profile=eff_profile,
+                    voices_dir=voices_dir,
+                    instruct=instruct,
+                    exaggeration=exaggeration,
+                    cfg_weight=cfg_weight,
                     cancel_event=cancel_event,
                 )
                 chunk_files.append(cf)
@@ -1107,6 +1208,12 @@ def export_book_to_m4b(
                 if res.returncode != 0 or not ch_wav.is_file():
                     err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
                     raise TtsError(f"ffmpeg chapter merge failed: {err_txt}")
+
+            if cached_ch_wav is not None:
+                tmp_cache = cached_ch_wav.with_suffix(".tmp.wav")
+                shutil.copy2(ch_wav, tmp_cache)
+                os.replace(tmp_cache, cached_ch_wav)
+                ch_wav = cached_ch_wav
 
             dur_ms = measure_audio_duration_ms(ch_wav, ffprobe_bin=ffprobe_bin)
             chapter_wavs.append((ch, ch_wav, dur_ms))
@@ -1196,6 +1303,9 @@ def export_book_to_m4b(
                 pass
             raise
 
+    if cache_job_dir is not None and cache_job_dir.exists():
+        shutil.rmtree(cache_job_dir, ignore_errors=True)
+
     return AudiobookResult(
         output_path=dest,
         engine=eff_engine,
@@ -1203,4 +1313,5 @@ def export_book_to_m4b(
         total_duration_ms=cursor_ms,
         has_cover=bool(eff_cover),
         used_cover_studio=used_cover_studio,
+        resumed_chapters=resumed_chapters,
     )

@@ -373,6 +373,11 @@ def get_default_app_settings():
         "ai_tts_normalize_ru": "true",
         "ai_tts_ruaccent": "false",
         "ai_tts_loudnorm": "true",
+        "ai_tts_voice_profile": "",
+        "ai_tts_instruct": "",
+        "ai_tts_exaggeration": "0.5",
+        "ai_tts_cfg_weight": "0.5",
+        "ai_tts_resume_enabled": "true",
         "debug_logging": "false",
         "last_update_check": 0
     }

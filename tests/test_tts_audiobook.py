@@ -327,6 +327,143 @@ class TestTtsAudiobook(unittest.TestCase):
             self.assertTrue(any("-af" in c for c in recorded_cmds))
             self.assertNotIn("-af", recorded_cmds[-1])
 
+    def test_voice_profiles_crud_and_cloning_payloads(self):
+        import json
+
+        from core.ai.tts_voices import (
+            delete_voice_profile,
+            list_voice_profiles,
+            load_voice_profile,
+            save_voice_profile,
+            update_voice_profile_meta,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            voices_dir = tmp_dir / "clones"
+            src_wav = tmp_dir / "narrator.wav"
+            src_wav.write_bytes(_make_wav_bytes(duration_ms=1000, sample_rate=24000))
+
+            prof = save_voice_profile(voices_dir, "Диктор Иван", src_wav, ref_text="Пример речи.", lang="ru")
+            self.assertTrue(prof.wav_path.is_file())
+            self.assertEqual(prof.ref_text, "Пример речи.")
+            self.assertEqual(prof.duration_ms, 1000)
+
+            loaded = load_voice_profile(voices_dir, prof.slug)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.name, "Диктор Иван")
+
+            updated = update_voice_profile_meta(voices_dir, prof.slug, ref_text="Обновлённый текст.")
+            self.assertEqual(updated.ref_text, "Обновлённый текст.")
+            self.assertEqual(len(list_voice_profiles(voices_dir)), 1)
+
+            # Verify F5-TTS, Qwen3-TTS (instruct), and Chatterbox (exaggeration/cfg_weight) payloads
+            wav_data = _make_wav_bytes(200)
+            out_dir = tmp_dir / "out"
+            out_dir.mkdir()
+            with patch("core.ai.tts.ai_http_bytes", return_value=(200, {"content-type": "audio/wav"}, wav_data)) as m:
+                synthesize_text_chunk(
+                    "Тест F5.",
+                    out_dir,
+                    "f5",
+                    engine="f5_tts",
+                    app_settings={"ai_allow_local_endpoints": "true"},
+                    voice_profile=updated,
+                    lang="ru",
+                )
+                body_f5 = json.loads(m.call_args[1]["data"].decode("utf-8"))
+                self.assertIn("ref_audio", body_f5)
+                self.assertEqual(body_f5["ref_text"], "Обновлённый текст.")
+                self.assertEqual(body_f5["model"], "F5TTS_v1_Base_v2")
+
+                synthesize_text_chunk(
+                    "Тест Qwen3.",
+                    out_dir,
+                    "q3",
+                    engine="qwen3_tts",
+                    app_settings={"ai_allow_local_endpoints": "true"},
+                    voice_profile=updated,
+                    instruct="Спокойный дикторский голос",
+                    lang="ru",
+                )
+                body_q3 = json.loads(m.call_args[1]["data"].decode("utf-8"))
+                self.assertEqual(body_q3["instruct"], "Спокойный дикторский голос")
+                self.assertTrue(body_q3["voice"].startswith("clone:"))
+
+                synthesize_text_chunk(
+                    "Тест Chatterbox.",
+                    out_dir,
+                    "cb",
+                    engine="chatterbox",
+                    app_settings={"ai_allow_local_endpoints": "true"},
+                    exaggeration=0.75,
+                    cfg_weight=0.4,
+                    lang="ru",
+                )
+                body_cb = json.loads(m.call_args[1]["data"].decode("utf-8"))
+                self.assertAlmostEqual(body_cb["exaggeration"], 0.75)
+                self.assertAlmostEqual(body_cb["cfg_weight"], 0.4)
+
+            self.assertTrue(delete_voice_profile(voices_dir, prof.slug))
+            self.assertEqual(list_voice_profiles(voices_dir), [])
+
+    def test_export_book_to_m4b_resumes_cached_chapters_and_cleans_cache(self):
+        wav_data = _make_wav_bytes(400)
+        http_calls = 0
+
+        def _fake_http_fail_on_second(*_args, **_kwargs):
+            nonlocal http_calls
+            http_calls += 1
+            if http_calls == 2:
+                raise RuntimeError("Simulated mid-book failure on chapter 2")
+            return (200, {"content-type": "audio/wav"}, wav_data)
+
+        def _fake_subproc_ok(cmd, **_kwargs):
+            Path(cmd[-1]).write_bytes(b"FAKE_M4B_RESUMED")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            resume_dir = tmp_dir / ".fbc_tts_cache"
+            out_m4b = tmp_dir / "resumed.m4b"
+            cfg = {"ai_tts_engine": "kokoro", "ai_allow_local_endpoints": "true"}
+
+            # First run: chapter 1 succeeds and caches, chapter 2 fails
+            with (
+                patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+                patch("core.ai.tts.find_ffprobe_binary", return_value=""),
+                patch("core.ai.tts.ai_http_bytes", side_effect=_fake_http_fail_on_second),
+                patch("core.ai.tts._run_subprocess_cancellable", side_effect=_fake_subproc_ok),
+            ):
+                with self.assertRaises(RuntimeError):
+                    export_book_to_m4b(SAMPLE_FB2_AUDIO, out_m4b, app_settings=cfg, resume_dir=resume_dir, resume=True)
+
+            self.assertEqual(http_calls, 2)
+            cached_wavs = list(resume_dir.rglob("chapter_*.wav"))
+            self.assertEqual(len(cached_wavs), 1)
+
+            # Second run: chapter 1 is reused from cache (only 1 new HTTP call for chapter 2!)
+            http_calls_run2 = 0
+
+            def _fake_http_ok(*_args, **_kwargs):
+                nonlocal http_calls_run2
+                http_calls_run2 += 1
+                return (200, {"content-type": "audio/wav"}, wav_data)
+
+            with (
+                patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+                patch("core.ai.tts.find_ffprobe_binary", return_value=""),
+                patch("core.ai.tts.ai_http_bytes", side_effect=_fake_http_ok),
+                patch("core.ai.tts._run_subprocess_cancellable", side_effect=_fake_subproc_ok),
+            ):
+                res = export_book_to_m4b(SAMPLE_FB2_AUDIO, out_m4b, app_settings=cfg, resume_dir=resume_dir, resume=True)
+
+            self.assertTrue(out_m4b.is_file())
+            self.assertEqual(res.resumed_chapters, 1)
+            self.assertEqual(http_calls_run2, 1)
+            # Cache folder for the completed job should be cleaned up
+            self.assertEqual(list(resume_dir.rglob("chapter_*.wav")), [])
+
 
 if __name__ == "__main__":
     unittest.main()
