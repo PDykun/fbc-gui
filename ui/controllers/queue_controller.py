@@ -9,21 +9,27 @@ from core.cover_studio import CoverSpec
 from core.fb2_genres import normalize_genre_list
 from core.fb2_processor import (
     COVER_PREVIEW_SIZE,
+    apply_spam_cleanup,
     book_matches_filter,
     copy_meta_dict,
     detect_source_format,
     execute_organize_fb2_plan,
+    export_cleaned_fb2,
     find_duplicate_item_ids,
     fit_image_to_cover_size,
     get_book_xml,
     inspect_fb2,
+    load_cleaner_rules,
     merge_fb2_books_to_omnibus,
     refresh_book_warnings,
     repair_book_in_source,
     save_book_changes_to_source,
+    save_cleaned_xml_to_source,
+    scan_fb2_for_spam,
     simulate_fbc_target,
+    write_session_cleaned_fb2,
 )
-from core.i18n import tr
+from core.i18n import LOCALE, tr
 from core.logger import get_logger
 from core.undo_commands import (
     RemoveBooksCommand,
@@ -183,24 +189,45 @@ class QueueController:
         }
         return mapping.get(status_code or "", "")
 
-    def _make_status_item(self, status_code="", error_msg="", warnings=None, is_duplicate=False, on_reader=False):
+    def _make_status_item(
+        self,
+        status_code="",
+        error_msg="",
+        warnings=None,
+        is_duplicate=False,
+        on_reader=False,
+        content_modified=False,
+        clean_summary=None,
+    ):
         txt = self._format_status_text(status_code)
         tooltip_parts = [str(error_msg)] if error_msg else []
         if not status_code:
             if warnings:
                 txt = tr("converter.status_warnings", count=len(warnings))
                 tooltip_parts.extend(f"⚠ {tr(f'inspector.warn_{code}', count=1)}" for code in warnings)
+            elif content_modified:
+                txt = tr("converter.status_cleaned")
             elif is_duplicate:
                 txt = tr("converter.status_duplicate")
             elif on_reader:
                 txt = tr("reader.badge_on_reader")
             if is_duplicate:
                 tooltip_parts.append(f"≈ {tr('converter.tooltip_duplicate')}")
+        if content_modified:
+            removed_cnt = int((clean_summary or {}).get("total_removed", 0) or 0)
+            tooltip_parts.append(f"✦ {tr('converter.tooltip_cleaned', count=removed_cnt)}")
         if on_reader:
             tooltip_parts.append(tr("reader.tooltip_on_reader"))
         it = QTableWidgetItem(txt)
         it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-        if on_reader and not status_code and not warnings and not is_duplicate and hasattr(self, "_get_reader_highlight_color"):
+        if (
+            on_reader
+            and not status_code
+            and not warnings
+            and not content_modified
+            and not is_duplicate
+            and hasattr(self, "_get_reader_highlight_color")
+        ):
             it.setForeground(self._get_reader_highlight_color())
         if tooltip_parts:
             it.setToolTip("\n".join(tooltip_parts))
@@ -232,7 +259,15 @@ class QueueController:
                     self.table.setItem(
                         r,
                         8,
-                        self._make_status_item("", "", data.get("warnings"), data.get("is_duplicate", False), on_reader=on_reader),
+                        self._make_status_item(
+                            "",
+                            "",
+                            data.get("warnings"),
+                            data.get("is_duplicate", False),
+                            on_reader=on_reader,
+                            content_modified=bool(data.get("content_modified", False)),
+                            clean_summary=data.get("clean_summary"),
+                        ),
                     )
         finally:
             self._updating_table_items = False
@@ -414,6 +449,13 @@ class QueueController:
                 data["cover_bytes"] = snap.get("cover_bytes")
                 data["cover_mime"] = snap.get("cover_mime")
                 data["cover_modified"] = bool(snap.get("cover_modified", False))
+                if "cleaned_xml_path" in snap:
+                    data["cleaned_xml_path"] = str(snap.get("cleaned_xml_path") or "")
+                if "content_modified" in snap:
+                    data["content_modified"] = bool(snap.get("content_modified", False))
+                if "clean_summary" in snap:
+                    csum = snap.get("clean_summary")
+                    data["clean_summary"] = dict(csum) if isinstance(csum, dict) else None
                 refresh_book_warnings(data)
                 r = row_by_id.get(item_id)
                 if r is not None:
@@ -427,7 +469,17 @@ class QueueController:
                     it_target.setFlags(it_target.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     self.table.setItem(r, 7, it_target)
                     if not data.get("status"):
-                        self.table.setItem(r, 8, self._make_status_item("", "", data.get("warnings")))
+                        self.table.setItem(
+                            r,
+                            8,
+                            self._make_status_item(
+                                "",
+                                "",
+                                data.get("warnings"),
+                                content_modified=bool(data.get("content_modified", False)),
+                                clean_summary=data.get("clean_summary"),
+                            ),
+                        )
         finally:
             self._updating_table_items = False
         self._refresh_duplicates_state()
@@ -812,6 +864,7 @@ class QueueController:
 
     @staticmethod
     def _snapshot_book_for_bg_task(data):
+        csum = data.get("clean_summary")
         snap = {
             "path": data.get("path", ""),
             "archive_entry": data.get("archive_entry"),
@@ -826,6 +879,9 @@ class QueueController:
             "orig_cover_mime": data.get("orig_cover_mime"),
             "cover_modified": bool(data.get("cover_modified", False)),
             "warnings": list(data.get("warnings") or []),
+            "cleaned_xml_path": str(data.get("cleaned_xml_path") or ""),
+            "content_modified": bool(data.get("content_modified", False)),
+            "clean_summary": dict(csum) if isinstance(csum, dict) else None,
         }
         if "xml" in data:
             snap["xml"] = data["xml"]
@@ -835,13 +891,24 @@ class QueueController:
         data = self.files_data.get(item_id)
         if data is None or not isinstance(updates, dict):
             return None
-        for key in ("orig_meta", "orig_cover_bytes", "orig_cover_mime", "cover_modified", "warnings"):
+        for key in (
+            "orig_meta",
+            "orig_cover_bytes",
+            "orig_cover_mime",
+            "cover_modified",
+            "warnings",
+            "cleaned_xml_path",
+            "content_modified",
+            "clean_summary",
+        ):
             if key in updates:
                 val = updates[key]
                 if key == "orig_meta" and isinstance(val, dict):
                     data[key] = copy_meta_dict(val)
                 elif key == "warnings" and isinstance(val, list):
                     data[key] = list(val)
+                elif key == "clean_summary" and isinstance(val, dict):
+                    data[key] = dict(val)
                 else:
                     data[key] = val
         if "xml" in updates and "xml" in data:
@@ -1147,6 +1214,15 @@ class QueueController:
 
         self._run_queue_bg_task(_work, _done)
 
+    def _get_cleaner_rules_paths(self):
+        base_dir = getattr(self, "base_dir", "") or ""
+        if not base_dir:
+            return None, None
+        rules_dir = os.path.join(base_dir, "cleaner_rules")
+        bundled_fp = os.path.join(rules_dir, "builtin_rules.json")
+        user_fp = os.path.join(rules_dir, "user_rules.json")
+        return (bundled_fp if os.path.isfile(bundled_fp) else None), user_fp
+
     def inspect_book_row(self, row, item_id):
         data = self.files_data.get(item_id)
         if not data:
@@ -1158,12 +1234,16 @@ class QueueController:
         if workers_set is None:
             workers_set = set()
             self._inspect_workers = workers_set
+        bundled_rules_fp, user_rules_fp = self._get_cleaner_rules_paths()
+        ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
 
         def _load_report():
             xml_bytes = get_book_xml(snap)
             report = inspect_fb2(xml_bytes, meta=snap.get("meta"), cover_bytes=snap.get("cover_bytes"))
             src_fmt = snap.get("source_format") or detect_source_format(snap.get("path", ""), snap.get("archive_entry"))
-            return report, src_fmt
+            rules = load_cleaner_rules(bundled_path=bundled_rules_fp, user_rules_path=user_rules_fp)
+            spam_matches = scan_fb2_for_spam(xml_bytes, rules=rules, lang=ui_lang)
+            return report, src_fmt, spam_matches
 
         from PyQt6.QtWidgets import QWidget
         parent_w = self if isinstance(self, QWidget) else None
@@ -1181,7 +1261,9 @@ class QueueController:
                 logger.error("Ошибка инспектора книги (%s): %s", snap.get("display_name") or snap.get("path"), err)
                 show_themed_message(self, tr("common.error"), str(err), "error")
                 return
-            report, src_fmt = res
+            report, src_fmt, spam_matches = res
+            if isinstance(report, dict):
+                report = {**report, "spam_matches": spam_matches}
             self._open_book_inspector_dialog(iid, live_data, report, src_fmt)
 
         worker.finished_task.connect(_on_report_ready)
@@ -1189,17 +1271,24 @@ class QueueController:
         worker.start()
         return worker
 
-    def _open_book_inspector_dialog(self, item_id, data, report, src_fmt):
+    def _open_book_inspector_dialog(self, item_id, data, report, src_fmt, *, spam_matches=None):
+        if spam_matches is None and isinstance(report, dict):
+            spam_matches = report.get("spam_matches")
         dlg = BookInspectorDialog(
             self,
             data.get("display_name") or os.path.basename(data.get("path", "")),
             report,
             source_format=src_fmt,
+            spam_matches=spam_matches,
+            content_modified=bool(data.get("content_modified", False)),
         )
         try:
             dlg.exec()
             debug_req = bool(dlg.debug_requested)
             repair_req = bool(dlg.repair_requested)
+            clean_action = str(dlg.clean_action or "")
+            selected_match_ids = list(dlg.selected_match_ids or [])
+            remove_orphans = bool(dlg.remove_orphan_binaries)
         finally:
             dlg.deleteLater()
         if debug_req:
@@ -1223,7 +1312,18 @@ class QueueController:
                 if live_data is not None and cur_row is not None and not live_data.get("status"):
                     self._updating_table_items = True
                     try:
-                        self.table.setItem(cur_row, 8, self._make_status_item("", "", live_data.get("warnings"), live_data.get("is_duplicate", False)))
+                        self.table.setItem(
+                            cur_row,
+                            8,
+                            self._make_status_item(
+                                "",
+                                "",
+                                live_data.get("warnings"),
+                                live_data.get("is_duplicate", False),
+                                content_modified=bool(live_data.get("content_modified", False)),
+                                clean_summary=live_data.get("clean_summary"),
+                            ),
+                        )
                     finally:
                         self._updating_table_items = False
                 self.apply_table_filter()
@@ -1246,6 +1346,192 @@ class QueueController:
                 )
 
             self._run_queue_bg_task(_work, _done)
+        elif clean_action:
+            self._execute_inspector_clean_action(
+                item_id,
+                clean_action,
+                selected_match_ids,
+                spam_matches=spam_matches,
+                remove_orphan_binaries=remove_orphans,
+            )
+
+    def _execute_inspector_clean_action(
+        self,
+        item_id,
+        clean_action,
+        selected_match_ids,
+        *,
+        spam_matches=None,
+        remove_orphan_binaries=True,
+    ):
+        live = self.files_data.get(item_id)
+        if not live:
+            return
+        if clean_action == "reset_clean":
+            before = snapshot_book_state(live)
+            after = {
+                **before,
+                "cleaned_xml_path": "",
+                "content_modified": False,
+                "clean_summary": None,
+            }
+            if before != after:
+                self.undo_stack.push(
+                    UpdateBooksCommand(
+                        self,
+                        [{"item_id": item_id, "before": before, "after": after}],
+                        tr("converter.undo_reset_clean"),
+                    )
+                )
+            return
+
+        export_dest = ""
+        if clean_action == "export_fb2":
+            src_path = live.get("path") or ""
+            base_dir = os.path.dirname(os.path.abspath(src_path)) if src_path else os.path.expanduser("~")
+            raw_stem = os.path.splitext(os.path.basename(src_path or "book"))[0] or "book"
+            default_out = os.path.join(base_dir, f"{raw_stem}_cleaned.fb2")
+            export_dest, _ = QFileDialog.getSaveFileName(
+                self,
+                tr("inspector.dlg_export_clean_fb2"),
+                default_out,
+                "FictionBook 2 (*.fb2)",
+            )
+            if not export_dest:
+                return
+            if not export_dest.lower().endswith(".fb2"):
+                export_dest += ".fb2"
+
+        snap = self._snapshot_book_for_bg_task(live)
+        rev_counter = int(live.get("_clean_rev", 0) or 0) + 1
+        bundled_rules_fp, user_rules_fp = self._get_cleaner_rules_paths()
+        ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
+
+        def _work():
+            xml_bytes = get_book_xml(snap)
+            if not xml_bytes:
+                raise RuntimeError("Не удалось прочитать исходный FB2")
+            if selected_match_ids:
+                rules = load_cleaner_rules(bundled_path=bundled_rules_fp, user_rules_path=user_rules_fp)
+                cleaned_bytes, stats = apply_spam_cleanup(
+                    xml_bytes,
+                    selected_match_ids,
+                    rules=rules,
+                    matches=spam_matches,
+                    remove_orphan_binaries=remove_orphan_binaries,
+                    lang=ui_lang,
+                )
+            else:
+                cleaned_bytes = xml_bytes
+                prev_sum = snap.get("clean_summary") or {}
+                stats = {
+                    "removed_sections": int(prev_sum.get("removed_sections", 0) or 0),
+                    "removed_paragraphs": int(prev_sum.get("removed_paragraphs", 0) or 0),
+                    "removed_annotation_paragraphs": int(prev_sum.get("removed_annotation_paragraphs", 0) or 0),
+                    "removed_orphan_binaries": int(prev_sum.get("removed_orphan_binaries", 0) or 0),
+                    "total_removed": int(prev_sum.get("total_removed", 0) or 0),
+                    "old_size": len(xml_bytes),
+                    "new_size": len(xml_bytes),
+                }
+
+            if clean_action == "apply_queue":
+                ovl_path = write_session_cleaned_fb2(cleaned_bytes, item_id=item_id, revision=rev_counter)
+                return {"action": "apply_queue", "overlay_path": ovl_path, "stats": stats, "rev": rev_counter}
+            if clean_action == "save_source":
+                updates = save_cleaned_xml_to_source(snap, cleaned_bytes, mutate=False)
+                return {"action": "save_source", "updates": updates, "stats": stats}
+            saved_path = export_cleaned_fb2(cleaned_bytes, export_dest)
+            return {"action": "export_fb2", "export_path": saved_path, "stats": stats}
+
+        def _done(res, err):
+            if err is not None:
+                logger.error("Ошибка чистильщика книг (%s): %s", snap.get("display_name") or snap.get("path"), err)
+                show_themed_message(self, tr("common.error"), tr("inspector.err_clean", e=err), "error")
+                return
+            live_data = self.files_data.get(item_id)
+            if live_data is None:
+                return
+            action = res.get("action")
+            stats = res.get("stats") or {}
+            old_kb = f"{stats.get('old_size', 0) / 1024:.1f} KB"
+            new_kb = f"{stats.get('new_size', 0) / 1024:.1f} KB"
+            if action == "apply_queue":
+                live_data["_clean_rev"] = res.get("rev", rev_counter)
+                prev_sum = live_data.get("clean_summary") or {}
+                merged_sum = {
+                    "total_removed": int(prev_sum.get("total_removed", 0) or 0) + int(stats.get("total_removed", 0) or 0),
+                    "removed_orphan_binaries": int(prev_sum.get("removed_orphan_binaries", 0) or 0)
+                    + int(stats.get("removed_orphan_binaries", 0) or 0),
+                }
+                before = snapshot_book_state(live_data)
+                after = {
+                    **before,
+                    "cleaned_xml_path": res["overlay_path"],
+                    "content_modified": True,
+                    "clean_summary": merged_sum,
+                }
+                self.undo_stack.push(
+                    UpdateBooksCommand(
+                        self,
+                        [{"item_id": item_id, "before": before, "after": after}],
+                        tr("converter.undo_clean_content"),
+                    )
+                )
+                show_themed_message(
+                    self,
+                    tr("common.success"),
+                    tr(
+                        "inspector.msg_clean_queue_ok",
+                        removed=stats.get("total_removed", 0),
+                        orphans=stats.get("removed_orphan_binaries", 0),
+                        old_size=old_kb,
+                        new_size=new_kb,
+                    ),
+                    "info",
+                )
+            elif action == "save_source":
+                updated = self._apply_bg_book_updates(item_id, res.get("updates"))
+                cur_row = self._find_table_row_by_item_id(item_id)
+                if updated is not None and cur_row is not None and not updated.get("status"):
+                    self._updating_table_items = True
+                    try:
+                        self.table.setItem(
+                            cur_row,
+                            8,
+                            self._make_status_item(
+                                "",
+                                "",
+                                updated.get("warnings"),
+                                updated.get("is_duplicate", False),
+                                content_modified=bool(updated.get("content_modified", False)),
+                                clean_summary=updated.get("clean_summary"),
+                            ),
+                        )
+                    finally:
+                        self._updating_table_items = False
+                self.apply_table_filter()
+                self.on_table_selection_changed()
+                show_themed_message(
+                    self,
+                    tr("common.success"),
+                    tr(
+                        "inspector.msg_clean_source_ok",
+                        removed=stats.get("total_removed", 0),
+                        orphans=stats.get("removed_orphan_binaries", 0),
+                        old_size=old_kb,
+                        new_size=new_kb,
+                    ),
+                    "info",
+                )
+            elif action == "export_fb2":
+                show_themed_message(
+                    self,
+                    tr("common.success"),
+                    tr("inspector.msg_clean_export_ok", path=res.get("export_path", "")),
+                    "info",
+                )
+
+        self._run_queue_bg_task(_work, _done)
 
     def lookup_selected_book_metadata(self):
         if not hasattr(self, "table"):

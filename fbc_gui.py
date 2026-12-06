@@ -46,7 +46,11 @@ from core.config import (
 )
 from core.css_preview import VALID_FONT_EXTENSIONS
 from core.fb2.xml_io import SUPPORTED_BOOK_EXTENSIONS
-from core.fb2_processor import collect_startup_paths
+from core.fb2_processor import (
+    cleanup_session_cleaned_dir,
+    collect_startup_paths,
+    sync_bundled_cleaner_rules,
+)
 from core.fbc_manager import resolve_local_fbc
 from core.i18n import LOCALE, get_theme_choices, init_locale, tr
 from core.logger import get_logger, init_logging, set_debug_logging
@@ -113,6 +117,9 @@ def setup_app_environment():
     bundled_presets_dir = os.path.join(bundle_dir, "presets_defaults")
     os.makedirs(presets_dir, exist_ok=True)
     sync_bundled_presets(bundled_presets_dir, presets_dir)
+    cleaner_rules_dir = os.path.join(user_data_dir, "cleaner_rules")
+    bundled_cleaner_dir = os.path.join(bundle_dir, "cleaner_rules_defaults")
+    sync_bundled_cleaner_rules(bundled_cleaner_dir, cleaner_rules_dir)
 
     if bundle_dir != user_data_dir:
         for fname in ("config.yaml", "ebook_styles.css"):
@@ -482,6 +489,7 @@ class MainWindow(
         if hasattr(self, "_close_user_state_store"):
             self._close_user_state_store()
         self._detach_preview_native_view()
+        cleanup_session_cleaned_dir()
         self.save_app_settings()
         super().closeEvent(event)
 

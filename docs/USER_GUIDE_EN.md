@@ -94,6 +94,7 @@ Right-click any book and select **FB2 Inspector...** for a full audit:
 - **Summary & Checks:** declared encoding, XML size, strict/recovered XML status, chapter/paragraph/footnote counts, and diagnostic warnings.
 - **Table of Contents (TOC):** full nested chapter tree.
 - **Images:** table of embedded `<binary>` items with pixel dimensions, file size, and badges (`cover`, `> 2 MB`, `Corrupted`).
+- **Cleaner (N):** detects typical promotional sample stubs (“Thank you for downloading this free sample”, LitRes / MyBook / Author.Today promos), online library watermarks, and annotation spam with surrounding context preview and false-positive size/position guards. Supports **Apply to Queue** (non-destructive session overlay with `✦ Cleaned` badge and Undo/Redo), **Save to Source** (for `.fb2` / `.fb2.zip`), **Export FB2...** (for EPUB/DOCX/TXT/MD/MOBI), and optional removal of unused images referenced only by deleted promo blocks.
 - **Repair & Optimize FB2:** when broken XML, corrupted `<binary>` entries, or `> 2 MB` images are detected, click **Repair & Optimize FB2** to repair XML to clean UTF-8, remove empty/corrupted attachments, downsize oversized images, and atomically write back to the source file.
 - **Convert with `--debug`:** runs conversion with `--debug` to produce a `*_fbc-report.zip` diagnostic archive next to the output file.
 

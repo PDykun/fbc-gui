@@ -1,5 +1,21 @@
 """Фасад совместимости для доменных модулей обработки FB2 (core/fb2/*)."""
 
+from core.fb2.cleaner import (
+    CleanerMatch,
+    apply_spam_cleanup,
+    cleanup_session_cleaned_dir,
+    export_cleaned_fb2,
+    save_cleaned_xml_to_source,
+    scan_fb2_for_spam,
+    write_session_cleaned_fb2,
+)
+from core.fb2.cleaner_rules import (
+    CleanerRule,
+    get_bundled_cleaner_rules_dir,
+    is_safe_regex_pattern,
+    load_cleaner_rules,
+    sync_bundled_cleaner_rules,
+)
 from core.fb2.common import (
     _AUTHOR_XSD_ORDER,
     _DESCRIPTION_XSD_ORDER,
@@ -174,8 +190,20 @@ __all__ = [
     "_sanitize_fs_component",
     "_save_debug_report_if_present",
     "_split_output_name",
+    "CleanerMatch",
+    "CleanerRule",
+    "apply_spam_cleanup",
     "book_matches_filter",
     "build_fbc_output_name_template",
+    "cleanup_session_cleaned_dir",
+    "export_cleaned_fb2",
+    "get_bundled_cleaner_rules_dir",
+    "is_safe_regex_pattern",
+    "load_cleaner_rules",
+    "save_cleaned_xml_to_source",
+    "scan_fb2_for_spam",
+    "sync_bundled_cleaner_rules",
+    "write_session_cleaned_fb2",
     "collect_book_paths",
     "detect_source_format",
     "collect_startup_paths",

@@ -1,0 +1,366 @@
+import base64
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+
+from core.config import cleanup_stale_temp_dirs
+from core.fb2.cleaner import (
+    apply_spam_cleanup,
+    cleanup_session_cleaned_dir,
+    export_cleaned_fb2,
+    save_cleaned_xml_to_source,
+    scan_fb2_for_spam,
+    write_session_cleaned_fb2,
+)
+from core.fb2.cleaner_rules import (
+    get_bundled_cleaner_rules_dir,
+    is_safe_regex_pattern,
+    load_cleaner_rules,
+    sync_bundled_cleaner_rules,
+)
+from core.fb2.converter import should_skip_existing_conversion
+from core.fb2.diagnostics import inspect_fb2
+from core.fb2.xml_io import get_book_xml
+from core.undo_commands import snapshot_book_state
+
+_TINY_PNG_B64 = base64.b64encode(
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00"
+    b"\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+).decode("ascii")
+
+
+def _build_sample_fb2(extra_sections="", extra_annotation="", extra_binaries=""):
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <genre>sf_fantasy</genre>
+      <author><first-name>Иван</first-name><last-name>Петров</last-name></author>
+      <book-title>Тестовая книга</book-title>
+      <annotation>
+        <p>Захватывающее начало приключений в далёкой галактике.</p>
+        {extra_annotation}
+      </annotation>
+      <coverpage><image l:href="#cover.png"/></coverpage>
+      <lang>ru</lang>
+    </title-info>
+  </description>
+  <body>
+    <section>
+      <title><p>Глава 1</p></title>
+      <p>Скачано с сайта royallib.com — бесплатная электронная библиотека.</p>
+      <p>Настоящий первый абзац художественного текста книги.</p>
+      <image l:href="#story_img.png"/>
+    </section>
+    <section>
+      <title><p>Глава 2</p></title>
+      <p>Продолжение сюжета с героями и событиями.</p>
+      <p>Приятного чтения!</p>
+    </section>
+    {extra_sections}
+  </body>
+  <binary id="cover.png" content-type="image/png">{_TINY_PNG_B64}</binary>
+  <binary id="story_img.png" content-type="image/png">{_TINY_PNG_B64}</binary>
+  {extra_binaries}
+</FictionBook>
+""".encode()
+
+
+class TestFb2CleanerRules(unittest.TestCase):
+    def test_builtin_rules_load_and_valid(self):
+        bundled_dir = get_bundled_cleaner_rules_dir()
+        self.assertTrue(os.path.isdir(bundled_dir))
+        rules = load_cleaner_rules()
+        self.assertGreaterEqual(len(rules), 15)
+        ids = [r.id for r in rules]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate rule IDs in builtin_rules.json")
+        for r in rules:
+            ok, reason = is_safe_regex_pattern(r.pattern)
+            self.assertTrue(ok, f"Rule {r.id} failed safety check: {reason}")
+            self.assertTrue(r.localized_name("ru"))
+            self.assertTrue(r.localized_name("en"))
+
+    def test_redos_and_invalid_regex_rejected(self):
+        self.assertFalse(is_safe_regex_pattern("")[0])
+        self.assertFalse(is_safe_regex_pattern("[unclosed")[0])
+        self.assertFalse(is_safe_regex_pattern(r"(a+)+$")[0])
+        self.assertFalse(is_safe_regex_pattern(r"(\w*)*foo")[0])
+        self.assertFalse(is_safe_regex_pattern(r"(abc)\1")[0])
+        self.assertFalse(is_safe_regex_pattern("a" * 600)[0])
+        self.assertTrue(is_safe_regex_pattern(r"(?i)скачано\s+с\s+сайта")[0])
+
+    def test_user_rules_merge_and_sync(self):
+        with tempfile.TemporaryDirectory() as td:
+            dst = sync_bundled_cleaner_rules(get_bundled_cleaner_rules_dir(), td)
+            self.assertIsNotNone(dst)
+            self.assertTrue(os.path.isfile(dst))
+
+            user_fp = os.path.join(td, "user_rules.json")
+            with open(user_fp, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "schema_version": 1,
+                        "rules": [
+                            {"id": "ru_happy_reading_footer_para", "enabled": False},
+                            {
+                                "id": "custom_test_watermark",
+                                "name_ru": "Пользовательский штамп",
+                                "name_en": "Custom stamp",
+                                "category": "site_watermark",
+                                "scope": "paragraph",
+                                "position": "any",
+                                "max_chars": 200,
+                                "confidence": "high",
+                                "enabled": True,
+                                "pattern": r"(?i)CUSTOM_SPAM_MARKER",
+                            },
+                        ],
+                    },
+                    fh,
+                    ensure_ascii=False,
+                )
+
+            rules = load_cleaner_rules(bundled_path=dst, user_rules_path=user_fp)
+            by_id = {r.id: r for r in rules}
+            self.assertFalse(by_id["ru_happy_reading_footer_para"].enabled)
+            self.assertIn("custom_test_watermark", by_id)
+            self.assertFalse(by_id["custom_test_watermark"].is_builtin)
+
+
+class TestFb2CleanerEngine(unittest.TestCase):
+    def tearDown(self):
+        cleanup_session_cleaned_dir()
+
+    def test_scan_and_apply_removes_spam_and_orphan_binaries(self):
+        promo_section = """
+        <section>
+          <title><p>Бесплатный фрагмент</p></title>
+          <p>Спасибо, что скачали бесплатный фрагмент книги!</p>
+          <p>Полную версию этой книги вы можете купить на сайте ЛитРес.</p>
+          <image l:href="#promo_banner.png"/>
+        </section>
+        """
+        promo_anno = "<p>Скачано с сайта royallib.com бесплатно.</p>"
+        promo_bin = f'<binary id="promo_banner.png" content-type="image/png">{_TINY_PNG_B64}</binary>'
+        xml_bytes = _build_sample_fb2(
+            extra_sections=promo_section,
+            extra_annotation=promo_anno,
+            extra_binaries=promo_bin,
+        )
+
+        matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        scopes = {m.scope for m in matches}
+        self.assertIn("section", scopes)
+        self.assertIn("paragraph", scopes)
+        self.assertIn("annotation", scopes)
+
+        # Выбираем только high-confidence совпадения (medium «Приятного чтения!» не трогаем)
+        high_ids = [m.match_id for m in matches if m.confidence == "high"]
+        self.assertGreaterEqual(len(high_ids), 3)
+
+        cleaned_bytes, stats = apply_spam_cleanup(
+            xml_bytes,
+            high_ids,
+            matches=matches,
+            remove_orphan_binaries=True,
+        )
+        cleaned_text = cleaned_bytes.decode("utf-8")
+
+        self.assertEqual(stats["removed_sections"], 1)
+        self.assertGreaterEqual(stats["removed_paragraphs"], 1)
+        self.assertEqual(stats["removed_annotation_paragraphs"], 1)
+        self.assertEqual(stats["removed_orphan_binaries"], 1)
+
+        # Спам и рекламный баннер удалены
+        self.assertNotIn("бесплатный фрагмент", cleaned_text)
+        self.assertNotIn("royallib.com", cleaned_text)
+        self.assertNotIn("promo_banner.png", cleaned_text)
+
+        # Художественный текст, обложка, сюжетная иллюстрация и невыбранный medium-абзац сохранены
+        self.assertIn("Настоящий первый абзац художественного текста", cleaned_text)
+        self.assertIn("cover.png", cleaned_text)
+        self.assertIn("story_img.png", cleaned_text)
+        self.assertIn("Приятного чтения!", cleaned_text)
+
+    def test_max_chars_guard_protects_real_chapter(self):
+        long_story = "Это большая художественная глава. " * 150
+        long_chapter = f"""
+        <section>
+          <title><p>Глава 3</p></title>
+          <p>{long_story}</p>
+          <p>Герой сказал: «Спасибо, что скачали бесплатный фрагмент» — и рассмеялся.</p>
+        </section>
+        """
+        xml_bytes = _build_sample_fb2(extra_sections=long_chapter)
+        matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        section_matches = [m for m in matches if m.scope == "section"]
+        self.assertEqual(section_matches, [], "Long real chapter must never match section spam rule")
+
+    def test_session_overlay_and_conversion_skip_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            src_fb2 = os.path.join(td, "book.fb2")
+            out_epub = os.path.join(td, "book.epub")
+            orig_xml = _build_sample_fb2()
+            with open(src_fb2, "wb") as fh:
+                fh.write(orig_xml)
+            with open(out_epub, "wb") as fh:
+                fh.write(b"dummy epub")
+
+            data = {
+                "path": src_fb2,
+                "archive_entry": None,
+                "meta": {"title": "Тестовая книга"},
+                "orig_meta": {"title": "Тестовая книга"},
+                "cover_modified": False,
+            }
+            self.assertTrue(should_skip_existing_conversion(data, td, "book.epub"))
+
+            matches = scan_fb2_for_spam(orig_xml, lang="ru")
+            high_ids = [m.match_id for m in matches if m.confidence == "high"]
+            cleaned_xml, stats = apply_spam_cleanup(orig_xml, high_ids, matches=matches)
+            ovl_path = write_session_cleaned_fb2(cleaned_xml, item_id="item1", revision=1)
+            self.assertTrue(os.path.isfile(ovl_path))
+
+            data["cleaned_xml_path"] = ovl_path
+            data["content_modified"] = True
+            data["clean_summary"] = stats
+
+            self.assertFalse(should_skip_existing_conversion(data, td, "book.epub"))
+            loaded = get_book_xml(data)
+            self.assertEqual(loaded, cleaned_xml)
+
+            snap = snapshot_book_state(data)
+            self.assertEqual(snap["cleaned_xml_path"], ovl_path)
+            self.assertTrue(snap["content_modified"])
+
+            # Проверка, что cleanup_stale_temp_dirs очищает устаревшие fbc_clean_*
+            stale_dir = os.path.join(td, "fbc_clean_99999_old")
+            os.makedirs(stale_dir)
+            old_ts = 1_000_000
+            os.utime(stale_dir, (old_ts, old_ts))
+            removed = cleanup_stale_temp_dirs(max_age_sec=60, temp_root=td)
+            self.assertEqual(removed, 1)
+            self.assertFalse(os.path.exists(stale_dir))
+
+    def test_save_cleaned_to_source_fb2_and_zip_and_export(self):
+        orig_xml = _build_sample_fb2()
+        matches = scan_fb2_for_spam(orig_xml, lang="ru")
+        high_ids = [m.match_id for m in matches if m.confidence == "high"]
+        cleaned_xml, _ = apply_spam_cleanup(orig_xml, high_ids, matches=matches)
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Plain .fb2
+            fb2_path = os.path.join(td, "plain.fb2")
+            with open(fb2_path, "wb") as fh:
+                fh.write(orig_xml)
+            data_fb2 = {
+                "path": fb2_path,
+                "meta": {"title": "Тестовая книга", "last": "Петров"},
+                "cover_bytes": b"x",
+                "content_modified": True,
+                "cleaned_xml_path": "tmp.fb2",
+            }
+            updates = save_cleaned_xml_to_source(data_fb2, cleaned_xml, mutate=True)
+            self.assertFalse(updates["content_modified"])
+            self.assertEqual(updates["cleaned_xml_path"], "")
+            with open(fb2_path, "rb") as fh:
+                self.assertEqual(fh.read(), cleaned_xml)
+
+            # 2. .fb2.zip
+            zip_path = os.path.join(td, "archive.fb2.zip")
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("inner.fb2", orig_xml)
+                zf.writestr("readme.txt", b"keep me")
+            data_zip = {
+                "path": zip_path,
+                "archive_entry": "inner.fb2",
+                "meta": {"title": "Тестовая книга", "last": "Петров"},
+                "cover_bytes": b"x",
+            }
+            save_cleaned_xml_to_source(data_zip, cleaned_xml, mutate=True)
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                self.assertEqual(zf.read("inner.fb2"), cleaned_xml)
+                self.assertEqual(zf.read("readme.txt"), b"keep me")
+
+            # 3. Export standalone .fb2
+            exp_path = os.path.join(td, "exported.fb2")
+            res_path = export_cleaned_fb2(cleaned_xml, exp_path)
+            self.assertTrue(os.path.isfile(res_path))
+            with open(res_path, "rb") as fh:
+                self.assertEqual(fh.read(), cleaned_xml)
+
+
+class TestBookInspectorCleanerUi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PyQt6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def test_inspector_dialog_cleaner_tab_and_selection(self):
+        from ui.dialogs.inspector import BookInspectorDialog
+
+        xml_bytes = _build_sample_fb2()
+        report = inspect_fb2(xml_bytes)
+        matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        high_ids = [m.match_id for m in matches if m.confidence == "high"]
+
+        dlg = BookInspectorDialog(
+            None,
+            "sample.fb2",
+            report,
+            source_format="FB2",
+            spam_matches=matches,
+            content_modified=False,
+        )
+        try:
+            self.assertEqual(dlg.tabs.count(), 4)
+            self.assertEqual(dlg.cleaner_list.count(), len(matches))
+            self.assertEqual(dlg._checked_match_ids, set(high_ids))
+            self.assertTrue(dlg.btn_apply_clean.isEnabled())
+            self.assertTrue(dlg.btn_save_clean.isEnabled())
+            self.assertFalse(dlg.btn_reset_clean.isVisible())
+
+            # Снятие всех галочек отключает кнопку «Применить к очереди»
+            dlg._clear_selected_matches()
+            self.assertEqual(len(dlg._checked_match_ids), 0)
+            self.assertFalse(dlg.btn_apply_clean.isEnabled())
+
+            # Выбор надёжных возвращает прежний набор
+            dlg._select_high_confidence_matches()
+            self.assertEqual(dlg._checked_match_ids, set(high_ids))
+
+            dlg._on_apply_clean_clicked()
+            self.assertEqual(dlg.clean_action, "apply_queue")
+            self.assertEqual(dlg.selected_match_ids, high_ids)
+        finally:
+            dlg.deleteLater()
+
+    def test_inspector_dialog_epub_uses_export_action(self):
+        from ui.dialogs.inspector import BookInspectorDialog
+
+        xml_bytes = _build_sample_fb2()
+        report = inspect_fb2(xml_bytes)
+        matches = scan_fb2_for_spam(xml_bytes, lang="ru")
+        dlg = BookInspectorDialog(
+            None,
+            "book.epub",
+            report,
+            source_format="EPUB",
+            spam_matches=matches,
+            content_modified=True,
+        )
+        try:
+            self.assertTrue(dlg.btn_repair.isHidden())
+            self.assertFalse(dlg.btn_reset_clean.isHidden())
+            dlg._on_save_or_export_clean_clicked()
+            self.assertEqual(dlg.clean_action, "export_fb2")
+        finally:
+            dlg.deleteLater()
+
+
+if __name__ == "__main__":
+    unittest.main()

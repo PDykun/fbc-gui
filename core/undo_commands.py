@@ -4,17 +4,21 @@ from core.fb2_processor import copy_meta_dict
 
 
 def snapshot_book_state(data):
-    """Создаёт снимок редактируемого состояния книги (метаданные + обложка)."""
+    """Создаёт снимок редактируемого состояния книги (метаданные, обложка и оверлей контента)."""
+    summary = data.get("clean_summary")
     return {
         "meta": copy_meta_dict(data.get("meta") or {}),
         "cover_bytes": data.get("cover_bytes"),
         "cover_mime": data.get("cover_mime"),
         "cover_modified": bool(data.get("cover_modified", False)),
+        "cleaned_xml_path": str(data.get("cleaned_xml_path") or ""),
+        "content_modified": bool(data.get("content_modified", False)),
+        "clean_summary": dict(summary) if isinstance(summary, dict) else None,
     }
 
 
 class UpdateBooksCommand(QUndoCommand):
-    """Отменяет и повторяет изменение метаданных и/или обложки у одной или нескольких книг."""
+    """Отменяет и повторяет изменение метаданных, обложки и/или очищенного контента книги."""
 
     def __init__(self, target, changes, text=""):
         super().__init__(text)
@@ -22,29 +26,23 @@ class UpdateBooksCommand(QUndoCommand):
         self._changes = [
             {
                 "item_id": ch["item_id"],
-                "before": {
-                    "meta": copy_meta_dict(ch["before"]["meta"]),
-                    "cover_bytes": ch["before"].get("cover_bytes"),
-                    "cover_mime": ch["before"].get("cover_mime"),
-                    "cover_modified": bool(ch["before"].get("cover_modified", False)),
-                },
-                "after": {
-                    "meta": copy_meta_dict(ch["after"]["meta"]),
-                    "cover_bytes": ch["after"].get("cover_bytes"),
-                    "cover_mime": ch["after"].get("cover_mime"),
-                    "cover_modified": bool(ch["after"].get("cover_modified", False)),
-                },
+                "before": self._clone_snap(ch["before"]),
+                "after": self._clone_snap(ch["after"]),
             }
             for ch in changes
         ]
 
     @staticmethod
     def _clone_snap(snap):
+        summary = snap.get("clean_summary")
         return {
             "meta": copy_meta_dict(snap["meta"]),
             "cover_bytes": snap.get("cover_bytes"),
             "cover_mime": snap.get("cover_mime"),
             "cover_modified": bool(snap.get("cover_modified", False)),
+            "cleaned_xml_path": str(snap.get("cleaned_xml_path") or ""),
+            "content_modified": bool(snap.get("content_modified", False)),
+            "clean_summary": dict(summary) if isinstance(summary, dict) else None,
         }
 
     def redo(self):

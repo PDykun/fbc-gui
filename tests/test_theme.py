@@ -105,7 +105,7 @@ class TestThemeRegistry(unittest.TestCase):
         }
         dlg = BookInspectorDialog(None, "sample.fb2", report)
         try:
-            self.assertEqual(dlg.tabs.count(), 3)
+            self.assertEqual(dlg.tabs.count(), 4)
             self.assertEqual(dlg.toc_tree.topLevelItemCount(), 1)
             self.assertEqual(dlg.media_table.rowCount(), 1)
             self.assertFalse(dlg.debug_requested)

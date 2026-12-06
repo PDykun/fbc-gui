@@ -408,6 +408,8 @@ def convert_book_file(
     can_use_source_directly = (
         not has_img_opt
         and not meta_or_cover_changed
+        and not data.get("cleaned_xml_path")
+        and not data.get("content_modified")
         and data.get("archive_entry") is None
         and not data.get("xml")
         and bool(src_path)
@@ -658,7 +660,7 @@ def should_skip_existing_conversion(data, dest_dir, target_filename, *, translit
     """Определяет, можно ли пропустить конвертацию: выходной файл существует, не старше исходника и книга не правилась."""
     if not isinstance(data, dict) or not dest_dir or not target_filename:
         return False
-    if data.get("cover_modified"):
+    if data.get("cover_modified") or data.get("content_modified") or data.get("cleaned_xml_path"):
         return False
     orig_meta = data.get("orig_meta")
     if isinstance(orig_meta, dict) and data.get("meta") != orig_meta:

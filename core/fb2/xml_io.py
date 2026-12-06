@@ -340,9 +340,15 @@ def load_book_xml(filepath, archive_entry=None):
 
 
 def get_book_xml(data):
-    """Возвращает XML книги из кэша (если есть) или загружает с диска по требованию."""
+    """Возвращает XML книги из сессионного оверлея, кэша (если есть) или загружает с диска по требованию."""
     if not isinstance(data, dict):
         return None
+    cleaned_path = data.get("cleaned_xml_path")
+    if cleaned_path and os.path.isfile(cleaned_path):
+        try:
+            return _read_plain_file_limited(cleaned_path)
+        except Exception as e:
+            logger.warning("Не удалось прочитать очищенный оверлей FB2 %s: %s", cleaned_path, e)
     cached = data.get('xml')
     if cached:
         return cached

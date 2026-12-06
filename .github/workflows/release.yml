@@ -69,6 +69,7 @@ jobs:
             --add-data "locales:locales" \
             --add-data "themes:themes" \
             --add-data "presets_defaults:presets_defaults" \
+            --add-data "cleaner_rules_defaults:cleaner_rules_defaults" \
             --add-data "icons:icons" \
             --collect-data certifi \
             fbc_gui.py
@@ -246,6 +247,7 @@ jobs:
             --add-data "locales;locales" `
             --add-data "themes;themes" `
             --add-data "presets_defaults;presets_defaults" `
+            --add-data "cleaner_rules_defaults;cleaner_rules_defaults" `
             --add-data "icons;icons" `
             fbc_gui.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

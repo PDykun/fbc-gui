@@ -674,6 +674,10 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
             raise
 
     updates = _compute_save_updates(data, new_xml_bytes)
+    if data.get("content_modified") or data.get("cleaned_xml_path"):
+        updates["cleaned_xml_path"] = ""
+        updates["content_modified"] = False
+        updates["clean_summary"] = None
     if mutate:
         data.update(updates)
     logger.info("Метаданные/обложка сохранены в исходный файл: %s", data.get("display_name") or src_path)

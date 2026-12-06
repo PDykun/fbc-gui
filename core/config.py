@@ -1022,7 +1022,7 @@ def update_fbc_config_file(fbc_config_path, css_path, app_settings):
 
 
 def cleanup_stale_temp_dirs(
-    prefixes=("fbc_preview_", "fbc_gui_update_", "fbc_lan_cache_"),
+    prefixes=("fbc_preview_", "fbc_gui_update_", "fbc_lan_cache_", "fbc_clean_"),
     max_age_sec=86400,
     temp_root=None,
 ):
