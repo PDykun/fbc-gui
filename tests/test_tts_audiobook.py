@@ -217,6 +217,116 @@ class TestTtsAudiobook(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertTrue(out_m4b.is_file())
 
+    def test_openai_compat_presets_qwen3_chatterbox_xtts(self):
+        import json
+
+        from core.ai.tts import DEFAULT_TTS_CHUNK_CHARS
+
+        self.assertLess(DEFAULT_TTS_CHUNK_CHARS["chatterbox"], DEFAULT_TTS_CHUNK_CHARS["kokoro"])
+        self.assertLess(DEFAULT_TTS_CHUNK_CHARS["qwen3_tts"], DEFAULT_TTS_CHUNK_CHARS["kokoro"])
+        self.assertLess(DEFAULT_TTS_CHUNK_CHARS["xtts_v2"], DEFAULT_TTS_CHUNK_CHARS["kokoro"])
+
+        wav_data = _make_wav_bytes(250)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            for eng, exp_port, exp_model in (
+                ("qwen3_tts", ":8880", "qwen3-tts"),
+                ("chatterbox", ":8004", "chatterbox"),
+                ("xtts_v2", ":8000", "tts-1-hd"),
+            ):
+                with patch("core.ai.tts.ai_http_bytes", return_value=(200, {"content-type": "audio/wav"}, wav_data)) as m:
+                    p = synthesize_text_chunk(
+                        "Проверка русской речи.",
+                        out_dir,
+                        f"c_{eng}",
+                        engine=eng,
+                        app_settings={"ai_allow_local_endpoints": "true"},
+                        lang="ru",
+                    )
+                    self.assertTrue(p.is_file())
+                    url_called = m.call_args[0][0]
+                    self.assertIn(exp_port, url_called)
+                    self.assertTrue(url_called.endswith("/v1/audio/speech"))
+                    body = json.loads(m.call_args[1]["data"].decode("utf-8"))
+                    self.assertEqual(body["model"], exp_model)
+                    self.assertEqual(body["language"], "ru")
+
+        with (
+            patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+            patch("core.ai.tts.ai_http_bytes", return_value=(200, {}, b'[{"name":"Ivan"}]')),
+        ):
+            ok, msg = test_tts_connection({"ai_tts_engine": "chatterbox", "ai_allow_local_endpoints": "true"})
+            self.assertTrue(ok)
+            self.assertIn("Chatterbox TTS OK", msg)
+
+    def test_fetch_tts_voices_endpoints(self):
+        from core.ai.tts import fetch_tts_voices
+
+        with patch(
+            "core.ai.tts.ai_http_bytes",
+            return_value=(200, {}, b'{"voices": ["Ryan", "Serena", "clone:Narrator"]}'),
+        ):
+            voices, note = fetch_tts_voices({"ai_tts_engine": "qwen3_tts", "ai_allow_local_endpoints": "true"})
+            self.assertEqual(voices, ["Ryan", "Serena", "clone:Narrator"])
+            self.assertIn("3 voice(s)", note)
+
+        with patch(
+            "core.ai.tts.ai_http_bytes",
+            return_value=(200, {}, b'[{"display_name": "Elena", "filename": "elena.wav"}]'),
+        ):
+            voices, _note = fetch_tts_voices({"ai_tts_engine": "chatterbox", "ai_allow_local_endpoints": "true"})
+            self.assertEqual(voices, ["Elena"])
+
+        voices, _note = fetch_tts_voices({"ai_tts_engine": "edge_tts"})
+        self.assertIn("ru-RU-DmitryNeural", voices)
+
+    def test_normalize_russian_text_for_tts(self):
+        from core.ai.tts import normalize_russian_text_for_tts
+
+        raw = "Глава XIV.\n* * *\nВ XIX в. и в 1984 г. жили люди и т. д., т. е. напр. см. стр. 12. I am fine."
+        out = normalize_russian_text_for_tts(raw, apply_ruaccent=False)
+        self.assertIn("Глава 14.", out)
+        self.assertNotIn("* * *", out)
+        self.assertIn("19 века", out)
+        self.assertIn("1984 года", out)
+        self.assertIn("и так далее", out)
+        self.assertIn("то есть", out)
+        self.assertIn("например", out)
+        self.assertIn("смотри", out)
+        self.assertIn("страница 12", out)
+        self.assertIn("I am fine.", out)
+
+    def test_loudnorm_flag_and_fallback_in_m4b_export(self):
+        wav_data = _make_wav_bytes(500)
+        recorded_cmds: list[list[str]] = []
+
+        def _fake_subproc_fallback(cmd, **_kwargs):
+            recorded_cmds.append(list(cmd))
+            if "-af" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, b"", b"No such filter: loudnorm")
+            Path(cmd[-1]).write_bytes(b"FAKE_M4B_OK")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_m4b = Path(tmp) / "norm.m4b"
+            with (
+                patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+                patch("core.ai.tts.find_ffprobe_binary", return_value=""),
+                patch("core.ai.tts.ai_http_bytes", return_value=(200, {"content-type": "audio/wav"}, wav_data)),
+                patch("core.ai.tts._run_subprocess_cancellable", side_effect=_fake_subproc_fallback),
+            ):
+                res = export_book_to_m4b(
+                    SAMPLE_FB2_AUDIO,
+                    out_m4b,
+                    app_settings={"ai_tts_engine": "qwen3_tts", "ai_allow_local_endpoints": "true"},
+                    chapter_indices=[1],
+                    loudnorm=True,
+                )
+            self.assertTrue(out_m4b.is_file())
+            self.assertEqual(res.engine, "qwen3_tts")
+            self.assertTrue(any("-af" in c for c in recorded_cmds))
+            self.assertNotIn("-af", recorded_cmds[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

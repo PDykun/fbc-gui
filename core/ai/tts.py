@@ -1,9 +1,11 @@
 """Local TTS -> M4B audiobook exporter for FBC GUI (Module 10).
 
 Pure-Python headless module (zero PyQt6 imports) supporting optional neural/local TTS
-backends (Kokoro-FastAPI / OpenAI-compatible, Piper CLI, Silero HTTP API, Edge-TTS,
-and built-in OS System TTS) and chaptered ``.m4b`` assembly via ``ffmpeg`` with
-embedded cover art (including automatic Cover Studio fallback).
+backends (Kokoro-FastAPI / OpenAI-compatible, Qwen3-TTS, Chatterbox Multilingual,
+XTTS v2 / OpenedAI-Speech, Piper CLI, Silero HTTP API, Edge-TTS, and built-in OS
+System TTS) and chaptered ``.m4b`` assembly via ``ffmpeg`` with embedded cover art
+(including automatic Cover Studio fallback), Russian text normalization, adaptive
+chunking, paragraph pauses, and EBU R128 ``loudnorm`` normalization.
 """
 
 from __future__ import annotations
@@ -33,27 +35,58 @@ logger = get_logger("ai_tts")
 __all__ = [
     "AudiobookChapter",
     "AudiobookResult",
+    "DEFAULT_TTS_CHUNK_CHARS",
+    "DEFAULT_TTS_MODELS",
     "DEFAULT_TTS_URLS",
     "DEFAULT_TTS_VOICES",
+    "OPENAI_COMPAT_TTS_ENGINES",
     "TTS_BITRATES",
     "TTS_ENGINES",
     "TtsError",
     "build_ffmetadata",
     "export_book_to_m4b",
+    "fetch_tts_voices",
     "find_ffmpeg_binary",
     "find_ffprobe_binary",
+    "make_silence_wav",
     "measure_audio_duration_ms",
+    "normalize_russian_text_for_tts",
     "parse_chapter_selection",
     "split_text_for_tts",
     "synthesize_text_chunk",
     "test_tts_connection",
 ]
 
-TTS_ENGINES = ("kokoro", "piper", "silero", "edge_tts", "system")
+TTS_ENGINES = (
+    "kokoro",
+    "qwen3_tts",
+    "chatterbox",
+    "xtts_v2",
+    "piper",
+    "silero",
+    "edge_tts",
+    "system",
+)
+
+OPENAI_COMPAT_TTS_ENGINES = ("kokoro", "qwen3_tts", "chatterbox", "xtts_v2")
 
 DEFAULT_TTS_URLS: dict[str, str] = {
     "kokoro": "http://localhost:8880",
+    "qwen3_tts": "http://localhost:8880",
+    "chatterbox": "http://localhost:8004",
+    "xtts_v2": "http://localhost:8000",
     "silero": "http://localhost:8010",
+    "piper": "",
+    "edge_tts": "",
+    "system": "",
+}
+
+DEFAULT_TTS_MODELS: dict[str, str] = {
+    "kokoro": "kokoro",
+    "qwen3_tts": "qwen3-tts",
+    "chatterbox": "chatterbox",
+    "xtts_v2": "tts-1-hd",
+    "silero": "",
     "piper": "",
     "edge_tts": "",
     "system": "",
@@ -61,10 +94,31 @@ DEFAULT_TTS_URLS: dict[str, str] = {
 
 DEFAULT_TTS_VOICES: dict[str, str] = {
     "kokoro": "af_heart",
+    "qwen3_tts": "Ryan",
+    "chatterbox": "default",
+    "xtts_v2": "alloy",
     "silero": "aidar",
     "edge_tts": "ru-RU-DmitryNeural",
     "piper": "",
     "system": "",
+}
+
+DEFAULT_TTS_CHUNK_CHARS: dict[str, int] = {
+    "kokoro": 900,
+    "qwen3_tts": 420,
+    "chatterbox": 350,
+    "xtts_v2": 320,
+    "piper": 900,
+    "silero": 750,
+    "edge_tts": 900,
+    "system": 900,
+}
+
+_ENGINE_LABELS: dict[str, str] = {
+    "kokoro": "Kokoro TTS",
+    "qwen3_tts": "Qwen3-TTS",
+    "chatterbox": "Chatterbox TTS",
+    "xtts_v2": "XTTS v2 / OpenedAI-Speech",
 }
 
 TTS_BITRATES = ("48k", "64k", "96k", "128k")
@@ -76,6 +130,140 @@ _EXTRA_BIN_DIRS = (
 )
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
+
+_RU_ABBREV_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bи\s+т\.\s*д\.", re.IGNORECASE), "и так далее"),
+    (re.compile(r"\bт\.\s*д\.", re.IGNORECASE), "так далее"),
+    (re.compile(r"\bи\s+т\.\s*п\.", re.IGNORECASE), "и тому подобное"),
+    (re.compile(r"\bт\.\s*п\.", re.IGNORECASE), "тому подобное"),
+    (re.compile(r"\bт\.\s*е\.", re.IGNORECASE), "то есть"),
+    (re.compile(r"\bи\s+др\.", re.IGNORECASE), "и другие"),
+    (re.compile(r"\bи\s+пр\.", re.IGNORECASE), "и прочие"),
+    (re.compile(r"\bнапр\.", re.IGNORECASE), "например"),
+    (re.compile(r"\bсм\.", re.IGNORECASE), "смотри"),
+    (re.compile(r"\bстр\.", re.IGNORECASE), "страница"),
+    (re.compile(r"\b(\d{4})\s*г\.(?!\w)", re.IGNORECASE), r"\1 года"),
+    (re.compile(r"\b(\d{4}\s*[–—-]\s*\d{4})\s*гг\.(?!\w)", re.IGNORECASE), r"\1 годов"),
+)
+
+_ROMAN_VALS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+_RU_ROMAN_AFTER_KW_RE = re.compile(
+    r"\b(Глава|Часть|Том|Книга|Раздел|Акт|Сцена|Кн\.|Гл\.)\s+([IVXLCDM]{1,7})\b",
+    re.IGNORECASE,
+)
+_RU_ROMAN_CENTURY_RE = re.compile(
+    r"\b([IVXLCDM]{1,6})\s*(?:в\.(?!\w)|(?:век[аеу]?|веков)\b)",
+)
+_RU_ROMAN_CENTURY_RANGE_RE = re.compile(
+    r"\b([IVXLCDM]{1,6})\s*[–—-]\s*([IVXLCDM]{1,6})\s*вв\.(?!\w)",
+)
+
+_RUACCENT_LOCK = threading.Lock()
+_RUACCENT_INSTANCE: Any = None
+_RUACCENT_CHECKED = False
+
+
+def _roman_to_int(roman: str) -> int | None:
+    s = (roman or "").strip().upper()
+    if not s or any(ch not in _ROMAN_VALS for ch in s):
+        return None
+    total = 0
+    prev = 0
+    for ch in reversed(s):
+        val = _ROMAN_VALS[ch]
+        if val < prev:
+            total -= val
+        else:
+            total += val
+            prev = val
+    return total if 1 <= total <= 3999 else None
+
+
+def _get_ruaccent_instance() -> Any:
+    global _RUACCENT_INSTANCE, _RUACCENT_CHECKED
+    with _RUACCENT_LOCK:
+        if _RUACCENT_CHECKED:
+            return _RUACCENT_INSTANCE
+        _RUACCENT_CHECKED = True
+        try:
+            from ruaccent import RUAccent  # type: ignore[import-not-found]
+
+            acc = RUAccent()
+            acc.load(omograph_model_size="turbo3.1", use_dictionary=True, tiny_mode=False)
+            _RUACCENT_INSTANCE = acc
+        except Exception as e:
+            logger.debug("RUAccent unavailable (optional): %s", e)
+            _RUACCENT_INSTANCE = None
+        return _RUACCENT_INSTANCE
+
+
+def normalize_russian_text_for_tts(text: str, *, apply_ruaccent: bool = False) -> str:
+    """Normalize Russian book text for clearer neural TTS pronunciation.
+
+    Cleans typographic noise (soft hyphens, NBSP, asterisk scene breaks), expands
+    common Russian abbreviations, converts Roman numerals in chapter/century contexts,
+    and optionally runs ``RUAccent`` if installed and requested.
+    """
+    if not text:
+        return ""
+    s = text.replace("\r\n", "\n").replace("\u00ad", "").replace("\u00a0", " ")
+    # Remove decorative asterisk / tilde scene dividers that TTS reads awkwardly
+    s = re.sub(r"(?m)^\s*[*~•·\-–—]{3,}\s*$", "", s)
+    s = re.sub(r"(?m)^\s*\*\s+\*\s+\*\s*$", "", s)
+    s = re.sub(r"\.{3,}", "…", s)
+
+    # Expand Russian Roman-numeral century ranges & centuries
+    def _repl_cent_range(m: re.Match[str]) -> str:
+        a = _roman_to_int(m.group(1))
+        b = _roman_to_int(m.group(2))
+        if a is not None and b is not None:
+            return f"{a}–{b} веков"
+        return m.group(0)
+
+    def _repl_cent(m: re.Match[str]) -> str:
+        val = _roman_to_int(m.group(1))
+        if val is None:
+            return m.group(0)
+        suffix = m.group(0)[len(m.group(1)) :].strip()
+        if suffix == "в.":
+            return f"{val} века"
+        return f"{val} {suffix}"
+
+    def _repl_kw_roman(m: re.Match[str]) -> str:
+        val = _roman_to_int(m.group(2))
+        if val is None:
+            return m.group(0)
+        return f"{m.group(1)} {val}"
+
+    s = _RU_ROMAN_CENTURY_RANGE_RE.sub(_repl_cent_range, s)
+    s = _RU_ROMAN_CENTURY_RE.sub(_repl_cent, s)
+    s = _RU_ROMAN_AFTER_KW_RE.sub(_repl_kw_roman, s)
+
+    for pattern, repl in _RU_ABBREV_RULES:
+        s = pattern.sub(repl, s)
+
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    s = re.sub(r"\n{3,}", "\n\n", s).strip()
+
+    if apply_ruaccent and s:
+        acc = _get_ruaccent_instance()
+        if acc is not None:
+            try:
+                s = str(acc.process_all(s) or s)
+            except Exception as e:
+                logger.debug("RUAccent processing failed; keeping normalized text: %s", e)
+    return s
+
+
+def make_silence_wav(path: Path, duration_ms: int = 300, sample_rate: int = 24000) -> Path:
+    """Create a mono 16-bit PCM silence WAV file using stdlib ``wave``."""
+    n_frames = max(1, int(round(sample_rate * (max(1, int(duration_ms)) / 1000.0))))
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(b"\x00\x00" * n_frames)
+    return path
 
 
 class TtsError(RuntimeError):
@@ -215,6 +403,141 @@ def _allow_local(app_settings: Mapping[str, Any] | None) -> bool:
     return str((app_settings or {}).get("ai_allow_local_endpoints", "true")).strip().lower() == "true"
 
 
+def _is_setting_true(cfg: Mapping[str, Any], key: str, default: bool = False) -> bool:
+    raw = cfg.get(key)
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() in ("true", "1", "yes")
+
+
+def _extract_voice_names_from_json(payload: Any) -> list[str]:
+    """Extract unique voice identifiers from heterogeneous TTS server JSON payloads."""
+    raw_items: list[Any] = []
+    if isinstance(payload, list):
+        raw_items = payload
+    elif isinstance(payload, dict):
+        for key in ("voices", "speakers", "data", "models", "predefined_voices"):
+            val = payload.get(key)
+            if isinstance(val, list):
+                raw_items = val
+                break
+    voices: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        name = ""
+        if isinstance(item, str):
+            name = item.strip()
+        elif isinstance(item, dict):
+            for k in ("id", "voice_id", "name", "display_name", "filename", "speaker"):
+                v = item.get(k)
+                if isinstance(v, str) and v.strip():
+                    name = v.strip()
+                    break
+        if name and name not in seen:
+            seen.add(name)
+            voices.append(name)
+    return voices
+
+
+def fetch_tts_voices(
+    app_settings: Mapping[str, Any] | None = None,
+    *,
+    engine: str = "",
+    base_url: str = "",
+) -> tuple[list[str], str]:
+    """Query available voices from the configured TTS backend.
+
+    Returns ``(voices, note)`` where ``voices`` is a deduplicated list of voice IDs.
+    """
+    cfg = dict(app_settings or {})
+    eng = (engine or str(cfg.get("ai_tts_engine") or "kokoro")).strip().lower()
+    if eng not in TTS_ENGINES:
+        return [], f"Unknown TTS engine: {eng}"
+
+    if eng in OPENAI_COMPAT_TTS_ENGINES:
+        url = (base_url or str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS.get(eng, ""))).strip().rstrip("/")
+        if not url:
+            return [], "TTS server URL is empty"
+        headers: dict[str, str] = {}
+        api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        probes = (
+            ("/get_predefined_voices", "/v1/audio/voices", "/v1/voices", "/voices", "/v1/models")
+            if eng == "chatterbox"
+            else ("/v1/audio/voices", "/v1/voices", "/voices", "/get_predefined_voices", "/v1/models")
+        )
+        for path in probes:
+            try:
+                _st, _hdrs, raw = ai_http_bytes(
+                    f"{url}{path}",
+                    method="GET",
+                    headers=headers,
+                    timeout=8.0,
+                    allow_local=_allow_local(cfg),
+                )
+                parsed = json.loads(raw.decode("utf-8", errors="replace"))
+                voices = _extract_voice_names_from_json(parsed)
+                if voices:
+                    return voices, f"{len(voices)} voice(s) from {path}"
+            except (AiHttpError, ValueError, TypeError):
+                continue
+        return [], f"No voice list endpoint found at {url}"
+
+    if eng == "silero":
+        url = (base_url or str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["silero"])).strip().rstrip("/")
+        if url:
+            for path in ("/speakers", "/v1/audio/voices"):
+                try:
+                    _st, _hdrs, raw = ai_http_bytes(
+                        f"{url}{path}",
+                        method="GET",
+                        timeout=8.0,
+                        allow_local=_allow_local(cfg),
+                    )
+                    parsed = json.loads(raw.decode("utf-8", errors="replace"))
+                    voices = _extract_voice_names_from_json(parsed)
+                    if voices:
+                        return voices, f"{len(voices)} speaker(s) from {path}"
+                except (AiHttpError, ValueError, TypeError):
+                    continue
+        return ["aidar", "baya", "kseniya", "xenia", "eugene"], "Default Silero Russian speakers"
+
+    if eng == "edge_tts":
+        return [
+            "ru-RU-DmitryNeural",
+            "ru-RU-SvetlanaNeural",
+            "en-US-AriaNeural",
+            "en-US-GuyNeural",
+            "en-GB-SoniaNeural",
+            "en-GB-RyanNeural",
+        ], "Built-in Edge-TTS Russian & English voices"
+
+    if eng == "system" and sys.platform == "darwin":
+        say_bin = _find_binary("say")
+        if say_bin:
+            try:
+                res = subprocess.run([say_bin, "-v", "?"], capture_output=True, text=True, timeout=5, check=False)
+                if res.returncode == 0 and res.stdout:
+                    names: list[str] = []
+                    seen: set[str] = set()
+                    for line in res.stdout.splitlines():
+                        parts = line.strip().split()
+                        if parts:
+                            vname = parts[0]
+                            if vname not in seen:
+                                seen.add(vname)
+                                names.append(vname)
+                    if names:
+                        return names, f"{len(names)} macOS say voice(s)"
+            except Exception as e:
+                logger.debug("Failed to list macOS say voices: %s", e)
+
+    return [], "Voice list is not supported for this engine"
+
+
 def test_tts_connection(app_settings: Mapping[str, Any] | None = None) -> tuple[bool, str]:
     """Verify configured TTS engine and ``ffmpeg`` availability."""
     cfg = dict(app_settings or {})
@@ -225,15 +548,21 @@ def test_tts_connection(app_settings: Mapping[str, Any] | None = None) -> tuple[
     ffmpeg_bin = find_ffmpeg_binary()
     ffmpeg_note = f"ffmpeg: {ffmpeg_bin}" if ffmpeg_bin else "ffmpeg: NOT FOUND (install ffmpeg for .m4b export)"
 
-    if engine == "kokoro":
-        base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["kokoro"]).strip().rstrip("/")
+    if engine in OPENAI_COMPAT_TTS_ENGINES:
+        label = _ENGINE_LABELS.get(engine, engine)
+        base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS[engine]).strip().rstrip("/")
         if not base_url:
-            return False, "Kokoro / OpenAI-compatible TTS base URL is empty"
+            return False, f"{label} base URL is empty"
         headers: dict[str, str] = {}
         api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        for probe_path in ("/v1/audio/voices", "/v1/models", "/health"):
+        probes = (
+            ("/get_predefined_voices", "/v1/audio/voices", "/v1/models", "/health")
+            if engine == "chatterbox"
+            else ("/v1/audio/voices", "/v1/models", "/health", "/v1/voices")
+        )
+        for probe_path in probes:
             try:
                 status, _hdrs, _raw = ai_http_bytes(
                     f"{base_url}{probe_path}",
@@ -242,10 +571,10 @@ def test_tts_connection(app_settings: Mapping[str, Any] | None = None) -> tuple[
                     timeout=8.0,
                     allow_local=_allow_local(cfg),
                 )
-                return bool(ffmpeg_bin), f"Kokoro TTS OK ({status}) · {ffmpeg_note}"
+                return bool(ffmpeg_bin), f"{label} OK ({status}) · {ffmpeg_note}"
             except AiHttpError:
                 continue
-        return False, f"Kokoro TTS server unreachable at {base_url} · {ffmpeg_note}"
+        return False, f"{label} server unreachable at {base_url} · {ffmpeg_note}"
 
     if engine == "silero":
         base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["silero"]).strip().rstrip("/")
@@ -378,31 +707,34 @@ def synthesize_text_chunk(
     if eng not in TTS_ENGINES:
         raise TtsError(f"Unsupported TTS engine: {eng}")
     eff_voice = (voice or str(cfg.get("ai_tts_voice") or "") or DEFAULT_TTS_VOICES.get(eng, "")).strip()
-    eff_model = (model or str(cfg.get("ai_tts_model") or "")).strip()
+    eff_model = (model or str(cfg.get("ai_tts_model") or "") or DEFAULT_TTS_MODELS.get(eng, "")).strip()
     eff_speed = max(0.5, min(2.0, float(speed or 1.0)))
 
-    if eng == "kokoro":
-        base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["kokoro"]).strip().rstrip("/")
+    if eng in OPENAI_COMPAT_TTS_ENGINES:
+        label = _ENGINE_LABELS.get(eng, eng)
+        base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS[eng]).strip().rstrip("/")
         if not base_url:
-            raise TtsError("Kokoro TTS base URL is not configured")
+            raise TtsError(f"{label} base URL is not configured")
         headers: dict[str, str] = {}
         api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        payload = {
-            "model": eff_model or "kokoro",
+        payload: dict[str, Any] = {
+            "model": eff_model or DEFAULT_TTS_MODELS.get(eng, "kokoro"),
             "input": text,
-            "voice": eff_voice or "af_heart",
+            "voice": eff_voice or DEFAULT_TTS_VOICES.get(eng, "af_heart"),
             "speed": eff_speed,
             "response_format": "wav",
         }
+        if eng in ("qwen3_tts", "chatterbox", "xtts_v2") and lang:
+            payload["language"] = lang.split("-")[0].lower()
         headers["Content-Type"] = "application/json; charset=utf-8"
         _status, resp_hdrs, body = ai_http_bytes(
             f"{base_url}/v1/audio/speech",
             method="POST",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers=headers,
-            timeout=120.0,
+            timeout=180.0,
             allow_local=_allow_local(cfg),
             max_bytes=64 * 1024 * 1024,
             cancel_event=cancel_event,
@@ -635,6 +967,10 @@ def export_book_to_m4b(
     cover_bytes: bytes | None = None,
     use_cover_studio_if_missing: bool = True,
     fonts_dir: str | None = None,
+    normalize_ru: bool | None = None,
+    use_ruaccent: bool | None = None,
+    loudnorm: bool | None = None,
+    paragraph_pause_ms: int = 300,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> AudiobookResult:
@@ -658,6 +994,11 @@ def export_book_to_m4b(
             eff_speed = 1.0
     else:
         eff_speed = float(speed)
+
+    eff_norm_ru = _is_setting_true(cfg, "ai_tts_normalize_ru", True) if normalize_ru is None else bool(normalize_ru)
+    eff_ruaccent = _is_setting_true(cfg, "ai_tts_ruaccent", False) if use_ruaccent is None else bool(use_ruaccent)
+    eff_loudnorm = _is_setting_true(cfg, "ai_tts_loudnorm", True) if loudnorm is None else bool(loudnorm)
+    eff_max_chars = DEFAULT_TTS_CHUNK_CHARS.get(eff_engine, 900)
 
     meta = parse_metadata(xml_bytes)
     _title, book_lang, all_chapters = extract_fb2_chapters(xml_bytes)
@@ -693,9 +1034,14 @@ def export_book_to_m4b(
         dest = dest.with_suffix(".m4b")
     dest.parent.mkdir(parents=True, exist_ok=True)
 
+    is_ru = (book_lang or "ru").lower().startswith("ru")
     total_ch = len(selected)
     with tempfile.TemporaryDirectory(prefix="fbc_tts_") as tmp_str:
         tmp_dir = Path(tmp_str)
+        pause_wav: Path | None = None
+        if paragraph_pause_ms > 0:
+            pause_wav = make_silence_wav(tmp_dir / "pause.wav", duration_ms=paragraph_pause_ms, sample_rate=24000)
+
         chapter_wavs: list[tuple[ChapterChunk, Path, int]] = []
 
         for idx, ch in enumerate(selected, start=1):
@@ -705,7 +1051,9 @@ def export_book_to_m4b(
                 progress_callback(idx, total_ch, ch.title)
 
             narration_text = f"{ch.title}.\n{ch.text}" if ch.title else ch.text
-            chunks = split_text_for_tts(narration_text)
+            if is_ru and eff_norm_ru:
+                narration_text = normalize_russian_text_for_tts(narration_text, apply_ruaccent=eff_ruaccent)
+            chunks = split_text_for_tts(narration_text, max_chars=eff_max_chars)
             if not chunks:
                 continue
 
@@ -730,10 +1078,12 @@ def export_book_to_m4b(
                 ch_wav = chunk_files[0]
             else:
                 ch_concat = tmp_dir / f"chapter_{idx:04d}_concat.txt"
-                ch_concat.write_text(
-                    "".join(f"file '{_escape_concat_path(p)}'\n" for p in chunk_files),
-                    encoding="utf-8",
-                )
+                concat_lines: list[str] = []
+                for p_i, p in enumerate(chunk_files):
+                    concat_lines.append(f"file '{_escape_concat_path(p)}'\n")
+                    if pause_wav is not None and p_i < len(chunk_files) - 1:
+                        concat_lines.append(f"file '{_escape_concat_path(pause_wav)}'\n")
+                ch_concat.write_text("".join(concat_lines), encoding="utf-8")
                 res = _run_subprocess_cancellable(
                     [
                         ffmpeg_bin,
@@ -791,7 +1141,8 @@ def export_book_to_m4b(
         fd, tmp_out_name = tempfile.mkstemp(prefix=".fbc_m4b_", suffix=".m4b", dir=str(dest.parent))
         os.close(fd)
         tmp_out = Path(tmp_out_name)
-        try:
+
+        def _build_mux_cmd(with_loudnorm: bool) -> list[str]:
             cmd = [
                 ffmpeg_bin,
                 "-y",
@@ -809,6 +1160,8 @@ def export_book_to_m4b(
             cmd.extend(["-map", "0:a"])
             if cover_path is not None:
                 cmd.extend(["-map", "2:v", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
+            if with_loudnorm:
+                cmd.extend(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"])
             cmd.extend([
                 "-map_metadata",
                 "1",
@@ -824,7 +1177,13 @@ def export_book_to_m4b(
                 "ipod",
                 str(tmp_out),
             ])
-            res = _run_subprocess_cancellable(cmd, cancel_event=cancel_event, timeout=600.0)
+            return cmd
+
+        try:
+            res = _run_subprocess_cancellable(_build_mux_cmd(eff_loudnorm), cancel_event=cancel_event, timeout=600.0)
+            if (res.returncode != 0 or not tmp_out.is_file()) and eff_loudnorm:
+                logger.warning("ffmpeg loudnorm failed (exit %s); retrying without loudnorm", res.returncode)
+                res = _run_subprocess_cancellable(_build_mux_cmd(False), cancel_event=cancel_event, timeout=600.0)
             if res.returncode != 0 or not tmp_out.is_file():
                 err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
                 raise TtsError(f"ffmpeg M4B muxing failed (exit {res.returncode}): {err_txt}")

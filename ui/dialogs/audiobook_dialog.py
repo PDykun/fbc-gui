@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -22,13 +23,16 @@ from PyQt6.QtWidgets import (
 
 from core.ai.http import AiCancelledError
 from core.ai.tts import (
+    DEFAULT_TTS_URLS,
     TTS_BITRATES,
     AudiobookResult,
     export_book_to_m4b,
+    fetch_tts_voices,
     find_ffmpeg_binary,
 )
 from core.ai.xray import ChapterChunk, extract_fb2_chapters
 from core.i18n import tr
+from core.workers import BackgroundTaskWorker, stop_qthread_safely
 from ui.dialogs.common import apply_themed_dialog_style, show_themed_message
 from ui.theme import FormatComboBox
 
@@ -121,6 +125,7 @@ class AudiobookDialog(QDialog):
         self._fonts_dir = fonts_dir
         self._closing = False
         self._worker: _AudiobookWorker | None = None
+        self._voices_worker: BackgroundTaskWorker | None = None
         self._result: AudiobookResult | None = None
 
         try:
@@ -150,7 +155,7 @@ class AudiobookDialog(QDialog):
         sub.setWordWrap(True)
         root.addWidget(sub)
 
-        # Строка 1: Движок + Голос
+        # Строка 1: Движок + Голос + загрузка голосов
         row1 = QHBoxLayout()
         row1.setSpacing(10)
         lbl_eng = QLabel(tr("audiobook.lbl_engine"))
@@ -158,6 +163,9 @@ class AudiobookDialog(QDialog):
         self.combo_engine = FormatComboBox()
         for lbl_k, val in (
             ("settings.opt_ai_tts_kokoro", "kokoro"),
+            ("settings.opt_ai_tts_qwen3", "qwen3_tts"),
+            ("settings.opt_ai_tts_chatterbox", "chatterbox"),
+            ("settings.opt_ai_tts_xtts_v2", "xtts_v2"),
             ("settings.opt_ai_tts_piper", "piper"),
             ("settings.opt_ai_tts_silero", "silero"),
             ("settings.opt_ai_tts_edge", "edge_tts"),
@@ -168,16 +176,22 @@ class AudiobookDialog(QDialog):
         idx = self.combo_engine.findData(cur_eng)
         if idx >= 0:
             self.combo_engine.setCurrentIndex(idx)
+        self.combo_engine.currentIndexChanged.connect(self._on_engine_changed)
 
         lbl_voice = QLabel(tr("audiobook.lbl_voice"))
         lbl_voice.setObjectName("RowDesc")
         self.edit_voice = QLineEdit(str(self._app_settings.get("ai_tts_voice") or ""))
         self.edit_voice.setPlaceholderText(tr("settings.ph_ai_tts_voice"))
+        self.btn_fetch_voices = QPushButton(tr("audiobook.btn_fetch_voices"))
+        self.btn_fetch_voices.setToolTip(tr("audiobook.tip_fetch_voices"))
+        self.btn_fetch_voices.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fetch_voices.clicked.connect(self._on_fetch_voices)
 
         row1.addWidget(lbl_eng)
         row1.addWidget(self.combo_engine, 1)
         row1.addWidget(lbl_voice)
         row1.addWidget(self.edit_voice, 1)
+        row1.addWidget(self.btn_fetch_voices)
         root.addLayout(row1)
 
         # Строка 2: Скорость + Битрейт + Cover Studio
@@ -286,6 +300,66 @@ class AudiobookDialog(QDialog):
         self.btn_start.clicked.connect(self._on_toggle_export)
         footer.addWidget(self.btn_start)
         root.addLayout(footer)
+
+    def _on_engine_changed(self, _idx: int) -> None:
+        eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
+        prev_url = str(self._app_settings.get("ai_tts_base_url") or "").strip()
+        new_def = DEFAULT_TTS_URLS.get(eng, "")
+        if new_def and (not prev_url or prev_url in DEFAULT_TTS_URLS.values()):
+            self._app_settings["ai_tts_base_url"] = new_def
+
+    def _on_fetch_voices(self) -> None:
+        if self._closing:
+            return
+        if self._voices_worker is not None and self._voices_worker.isRunning():
+            return
+        eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
+        cfg = dict(self._app_settings)
+        self.btn_fetch_voices.setEnabled(False)
+        self.btn_fetch_voices.setText(tr("settings.btn_ai_tts_fetching"))
+        worker = BackgroundTaskWorker(lambda: fetch_tts_voices(cfg, engine=eng), parent=self)
+        self._voices_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if self._voices_worker is w:
+                self._voices_worker = None
+            if self._closing:
+                return
+            self.btn_fetch_voices.setEnabled(True)
+            self.btn_fetch_voices.setText(tr("audiobook.btn_fetch_voices"))
+            if err is not None:
+                show_themed_message(
+                    self,
+                    tr("settings.dlg_ai_tts_voices_title"),
+                    tr("settings.msg_ai_tts_voices_empty", note=str(err)),
+                    "warning",
+                )
+                return
+            voices, note = res
+            if not voices:
+                show_themed_message(
+                    self,
+                    tr("settings.dlg_ai_tts_voices_title"),
+                    tr("settings.msg_ai_tts_voices_empty", note=note),
+                    "info",
+                )
+                return
+            cur_v = self.edit_voice.text().strip()
+            cur_i = voices.index(cur_v) if cur_v in voices else 0
+            chosen, ok = QInputDialog.getItem(
+                self,
+                tr("settings.dlg_ai_tts_voices_title"),
+                tr("settings.dlg_ai_tts_voices_prompt", note=note),
+                voices,
+                cur_i,
+                False,
+            )
+            if ok and chosen:
+                self.edit_voice.setText(chosen)
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _set_all_chapters_checked(self, checked: bool) -> None:
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
@@ -403,19 +477,18 @@ class AudiobookDialog(QDialog):
                 pass
 
     def _stop_worker(self) -> None:
-        from core.workers import stop_qthread_safely
-
         self._closing = True
-        worker = self._worker
-        self._worker = None
-        if worker is not None:
-            stopped = stop_qthread_safely(worker, timeout_ms=250, label="_AudiobookWorker")
-            if stopped:
-                try:
-                    worker.setParent(None)
-                    worker.deleteLater()
-                except RuntimeError:
-                    pass
+        for attr, lbl in (("_worker", "_AudiobookWorker"), ("_voices_worker", "_AudiobookVoicesWorker")):
+            worker = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if worker is not None:
+                stopped = stop_qthread_safely(worker, timeout_ms=250, label=lbl)
+                if stopped:
+                    try:
+                        worker.setParent(None)
+                        worker.deleteLater()
+                    except RuntimeError:
+                        pass
 
     def done(self, result: int) -> None:
         self._stop_worker()

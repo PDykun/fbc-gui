@@ -2181,7 +2181,7 @@ def _build_ai_section(win, s_layout):
     s_layout.addWidget(card_img_ai)
 
     # 4. Озвучка в аудиокнигу (TTS -> M4B)
-    from core.ai import DEFAULT_TTS_URLS, TTS_BITRATES
+    from core.ai import DEFAULT_TTS_URLS, OPENAI_COMPAT_TTS_ENGINES, TTS_BITRATES
 
     cur_tts_eng = lambda: str(win.app_settings.get("ai_tts_engine", "kokoro") or "kokoro").strip().lower()  # noqa: E731
     title_tts = tr("settings.sec_ai_tts")
@@ -2189,9 +2189,12 @@ def _build_ai_section(win, s_layout):
     _register_card(win, card_tts, "ai", title_tts)
 
     win.ai_tts_engine_combo = FormatComboBox()
-    win.ai_tts_engine_combo.setMinimumWidth(240)
+    win.ai_tts_engine_combo.setMinimumWidth(260)
     for lbl_k, val in (
         ("settings.opt_ai_tts_kokoro", "kokoro"),
+        ("settings.opt_ai_tts_qwen3", "qwen3_tts"),
+        ("settings.opt_ai_tts_chatterbox", "chatterbox"),
+        ("settings.opt_ai_tts_xtts_v2", "xtts_v2"),
         ("settings.opt_ai_tts_piper", "piper"),
         ("settings.opt_ai_tts_silero", "silero"),
         ("settings.opt_ai_tts_edge", "edge_tts"),
@@ -2214,7 +2217,7 @@ def _build_ai_section(win, s_layout):
     )
 
     win.ai_tts_url_edit = QLineEdit(str(win.app_settings.get("ai_tts_base_url", DEFAULT_TTS_URLS["kokoro"])))
-    win.ai_tts_url_edit.setPlaceholderText(DEFAULT_TTS_URLS["kokoro"])
+    win.ai_tts_url_edit.setPlaceholderText(DEFAULT_TTS_URLS.get(cur_tts_eng(), DEFAULT_TTS_URLS["kokoro"]))
     win.ai_tts_url_edit.setMinimumWidth(260)
     win.ai_tts_url_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_tts_base_url", v))
     _register_row(
@@ -2222,18 +2225,29 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_url"),
         tr("settings.desc_ai_tts_url"),
         win.ai_tts_url_edit,
-        cond=lambda: ai_on() and cur_tts_eng() in ("kokoro", "silero"),
+        cond=lambda: ai_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "silero"),
     )
 
+    tts_voice_widget = QWidget()
+    tts_voice_lay = QHBoxLayout(tts_voice_widget)
+    tts_voice_lay.setContentsMargins(0, 0, 0, 0)
+    tts_voice_lay.setSpacing(8)
     win.ai_tts_voice_edit = QLineEdit(str(win.app_settings.get("ai_tts_voice", "")))
     win.ai_tts_voice_edit.setPlaceholderText(tr("settings.ph_ai_tts_voice"))
-    win.ai_tts_voice_edit.setMinimumWidth(240)
+    win.ai_tts_voice_edit.setMinimumWidth(190)
     win.ai_tts_voice_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_tts_voice", v))
+    tts_voice_lay.addWidget(win.ai_tts_voice_edit, 1)
+    win.btn_ai_tts_fetch_voices = QPushButton(tr("settings.btn_ai_tts_fetch_voices"))
+    win.btn_ai_tts_fetch_voices.setObjectName("SecondaryButton")
+    win.btn_ai_tts_fetch_voices.setProperty("variant", "secondary")
+    win.btn_ai_tts_fetch_voices.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_tts_fetch_voices.clicked.connect(win.fetch_ai_tts_voices_clicked)
+    tts_voice_lay.addWidget(win.btn_ai_tts_fetch_voices)
     _register_row(
         win, card_tts, "ai", l_tts,
         tr("settings.lbl_ai_tts_voice"),
         tr("settings.desc_ai_tts_voice"),
-        win.ai_tts_voice_edit,
+        tts_voice_widget,
         cond=ai_on,
     )
 
@@ -2246,7 +2260,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_model"),
         tr("settings.desc_ai_tts_model"),
         win.ai_tts_model_edit,
-        cond=lambda: ai_on() and cur_tts_eng() in ("piper", "kokoro"),
+        cond=lambda: ai_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "piper"),
     )
 
     win.ai_tts_bitrate_selector = PillSelector(
@@ -2259,6 +2273,45 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_bitrate"),
         tr("settings.desc_ai_tts_bitrate"),
         win.ai_tts_bitrate_selector,
+        cond=ai_on,
+    )
+
+    win.ai_tts_norm_ru_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("ai_tts_normalize_ru", "true")),
+        callback=lambda v: win.on_ai_setting_changed("ai_tts_normalize_ru", v),
+    )
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_normalize_ru"),
+        tr("settings.desc_ai_tts_normalize_ru"),
+        win.ai_tts_norm_ru_selector,
+        cond=ai_on,
+    )
+
+    win.ai_tts_ruaccent_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("ai_tts_ruaccent", "false")),
+        callback=lambda v: win.on_ai_setting_changed("ai_tts_ruaccent", v),
+    )
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_ruaccent"),
+        tr("settings.desc_ai_tts_ruaccent"),
+        win.ai_tts_ruaccent_selector,
+        cond=lambda: ai_on() and _is_true(win, "ai_tts_normalize_ru", "true"),
+    )
+
+    win.ai_tts_loudnorm_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("ai_tts_loudnorm", "true")),
+        callback=lambda v: win.on_ai_setting_changed("ai_tts_loudnorm", v),
+    )
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_loudnorm"),
+        tr("settings.desc_ai_tts_loudnorm"),
+        win.ai_tts_loudnorm_selector,
         cond=ai_on,
     )
 

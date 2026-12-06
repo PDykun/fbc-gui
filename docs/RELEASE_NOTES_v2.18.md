@@ -1,10 +1,10 @@
-# FBC GUI v2.18 (build 247)
+# FBC GUI v2.18 (build 248)
 
 ## 🇷🇺 Что нового (Русский)
 
 **✨ Новые возможности**
 - **Локальная озвучка в аудиокнигу (TTS → `.m4b` с главами и обложкой из Cover Studio)** (`core/ai/tts.py`, `ui/dialogs/audiobook_dialog.py`, `ui/controllers/queue_controller.py`, `ui/pages/settings_page.py`, `ui/controllers/settings_controller.py`, `fbc_cli.py`, `locales/ru.json`, `locales/en.json`):
-  - В контекстном меню очереди появился пункт **«Озвучить в аудиокнигу (.m4b)...»**, а в «Настройки → AI и плагины» — секция **«Озвучка в аудиокнигу (TTS → M4B)»** с выбором движка (**Kokoro-FastAPI / OpenAI TTS**, **Piper CLI (ONNX)**, **Silero TTS API**, **Edge-TTS**, а также встроенного системного синтезатора ОС `say` / `System.Speech` / `espeak-ng`), голоса, модели, битрейта AAC (`48k`–`128k`) и проверкой доступности движка + `ffmpeg`.
+  - В контекстном меню очереди появился пункт **«Озвучить в аудиокнигу (.m4b)...»**, а в «Настройки → AI и плагины» — секция **«Озвучка в аудиокнигу (TTS → M4B)»** с выбором движка (**Kokoro-FastAPI / OpenAI TTS**, **Qwen3-TTS (OpenAI / MLX)**, **Chatterbox Multilingual**, **XTTS v2 / OpenedAI-Speech**, **Piper CLI (ONNX)**, **Silero TTS API**, **Edge-TTS**, а также встроенного системного синтезатора ОС `say` / `System.Speech` / `espeak-ng`), динамической загрузкой списка голосов с сервера (**«Голоса...»**), адаптивной длиной чанков, нормализацией русского текста (сокращения, римские цифры в главах/веках, опциональный хук `RUAccent`), паузами между фрагментами, выравниванием громкости EBU R128 (`loudnorm`), битрейтом AAC (`48k`–`128k`) и проверкой доступности движка + `ffmpeg`.
   - Диалог `AudiobookDialog` позволяет выбрать нужные главы книги, скорость речи (`0.8×`–`1.5×`) и включить автогенерацию обложки через **Cover Studio**, если у книги нет встроенной обложки. Сборка `.m4b` выполняется через `ffmpeg` с разбивкой по главам (`FFMETADATA1`), тегами Apple Books (`media_type=2`), встроенной обложкой (`attached_pic`), атомарной записью и поддержкой отмены.
   - В Headless CLI добавлены подкоманда `fbc_cli.py tts <book> [--out ...] [--engine ...] [--voice ...] [--model ...] [--speed ...] [--bitrate ...] [--chapters 1,3-5]` и проверка `fbc_cli.py ai-check --target tts`.
 - **Генерация глоссария X-Ray (без спойлеров) и подсказок Word Wise** (`core/ai/xray.py`, `ui/dialogs/xray_dialog.py`, `ui/controllers/queue_controller.py`, `fbc_cli.py`, `locales/ru.json`, `locales/en.json`):
@@ -20,7 +20,7 @@
 *_Исправления ошибок и техническое обслуживание_*
 - *Исправлено падение приложения (`SIGABRT` в `QThread::~QThread()`) при нажатии **«Отмена»** или закрытии AI-диалогов (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) во время активного сетевого запроса: остановка фоновых потоков переведена на безопасный `stop_qthread_safely` с отсоединением незавершённого потока до его естественного выхода и гарантированной разблокировкой сигнала `finished`.*
 - *Добавлены подробные пошаговые руководства по настройке локальных и облачных AI-моделей (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) со ссылками из `README.md`, `docs/README.md` и руководств пользователя.*
-- *Версия приложения обновлена до `2.18` (`build 247`) в `core/version.py`. Пройдены `ruff check` (0 ошибок) и **542 CI unit-теста** (0 пропусков).*
+- *Версия приложения обновлена до `2.18` (`build 248`) в `core/version.py`. Пройдены `ruff check` (0 ошибок) и **546 CI unit-тестов** (0 пропусков).*
 
 ---
 
@@ -28,7 +28,7 @@
 
 **✨ New Features**
 - **Local TTS Audiobook Export (`.m4b` with Chapters & Cover Studio Art)** (`core/ai/tts.py`, `ui/dialogs/audiobook_dialog.py`, `ui/controllers/queue_controller.py`, `ui/pages/settings_page.py`, `ui/controllers/settings_controller.py`, `fbc_cli.py`, `locales/ru.json`, `locales/en.json`):
-  - Added **Export as Audiobook (.m4b)...** to the queue context menu and an **Audiobook Narration (TTS → M4B)** card under **Settings → AI & Plugins** supporting **Kokoro-FastAPI / OpenAI TTS**, **Piper CLI (ONNX)**, **Silero TTS API**, **Edge-TTS**, and built-in OS System TTS (`say` / `System.Speech` / `espeak-ng`), with voice/model configuration, AAC bitrate (`48k`–`128k`), and engine + `ffmpeg` connectivity testing.
+  - Added **Export as Audiobook (.m4b)...** to the queue context menu and an **Audiobook Narration (TTS → M4B)** card under **Settings → AI & Plugins** supporting **Kokoro-FastAPI / OpenAI TTS**, **Qwen3-TTS (OpenAI / MLX)**, **Chatterbox Multilingual**, **XTTS v2 / OpenedAI-Speech**, **Piper CLI (ONNX)**, **Silero TTS API**, **Edge-TTS**, and built-in OS System TTS (`say` / `System.Speech` / `espeak-ng`), with dynamic server voice fetching (**Voices...**), adaptive per-engine chunk sizing, Russian text normalization (abbreviations, Roman numerals, optional `RUAccent` hook), inter-chunk pauses, EBU R128 loudness normalization (`loudnorm`), AAC bitrate (`48k`–`128k`), and engine + `ffmpeg` connectivity testing.
   - `AudiobookDialog` lets you pick chapters, speech speed (`0.8×`–`1.5×`), and automatic **Cover Studio** cover generation when the book has no cover. Produces chaptered `.m4b` files via `ffmpeg` (`FFMETADATA1` chapters, Apple Books `media_type=2`, `attached_pic` cover art, atomic output write, and cancellation support).
   - Added `fbc_cli.py tts <book> [--out ...] [--engine ...] [--voice ...] [--model ...] [--speed ...] [--bitrate ...] [--chapters 1,3-5]` and `fbc_cli.py ai-check --target tts` to the Headless CLI.
 - **Spoiler-Free X-Ray Glossary & Word Wise Generator** (`core/ai/xray.py`, `ui/dialogs/xray_dialog.py`, `ui/controllers/queue_controller.py`, `fbc_cli.py`, `locales/ru.json`, `locales/en.json`):
@@ -44,4 +44,4 @@
 *_Bug Fixes & Maintenance_*
 - *Fixed a crash (`SIGABRT` in `QThread::~QThread()`) when clicking **Cancel** or closing AI dialogs (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) while an HTTP/TTS request is still in flight: worker teardown now uses `stop_qthread_safely` to detach still-running threads until natural completion and ensures `finished` signals are unblocked for cleanup.*
 - *Added detailed step-by-step AI setup and usage guides (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) linked from `README.md`, `docs/README.md`, and the user guides.*
-- *Updated build number to `2.18` (`build 247`) in `core/version.py`. Verified with `ruff check` (0 errors) and **542 CI unit tests** (0 skipped).*
+- *Updated build number to `2.18` (`build 248`) in `core/version.py`. Verified with `ruff check` (0 errors) and **546 CI unit tests** (0 skipped).*

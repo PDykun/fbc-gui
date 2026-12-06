@@ -1148,7 +1148,7 @@ class SettingsController:
             pass
 
     def on_ai_setting_changed(self, key, val):
-        from core.ai import DEFAULT_IMAGE_URLS, DEFAULT_LLM_URLS, DEFAULT_TTS_URLS
+        from core.ai import DEFAULT_IMAGE_URLS, DEFAULT_LLM_URLS, DEFAULT_TTS_MODELS, DEFAULT_TTS_URLS
 
         allowed = {
             "ai_enabled",
@@ -1168,6 +1168,9 @@ class SettingsController:
             "ai_tts_model",
             "ai_tts_speed",
             "ai_tts_bitrate",
+            "ai_tts_normalize_ru",
+            "ai_tts_ruaccent",
+            "ai_tts_loudnorm",
         }
         if key not in allowed:
             return
@@ -1216,16 +1219,83 @@ class SettingsController:
                     self.ai_tts_url_edit.setText(new_default)
                     self.ai_tts_url_edit.setPlaceholderText(new_default)
                     self.ai_tts_url_edit.blockSignals(False)
+            if hasattr(self, "ai_tts_model_edit"):
+                def_model = DEFAULT_TTS_MODELS.get(clean, "")
+                self.ai_tts_model_edit.setPlaceholderText(def_model or tr("settings.ph_ai_tts_model"))
             self.save_app_settings()
             self.refresh_settings_visibility()
             return
 
         self.app_settings[key] = clean
-        if key in ("ai_enabled", "ai_allow_local_endpoints"):
+        if key in ("ai_enabled", "ai_allow_local_endpoints", "ai_tts_normalize_ru", "ai_tts_ruaccent", "ai_tts_loudnorm"):
             self.save_app_settings()
             self.refresh_settings_visibility()
         else:
             self._schedule_settings_save(update_fbc_config=False)
+
+    def fetch_ai_tts_voices_clicked(self):
+        if getattr(self, "_ai_voices_worker", None) is not None and self._ai_voices_worker.isRunning():
+            return
+        from core.ai import fetch_tts_voices
+
+        cfg_snapshot = dict(self.app_settings)
+        btn = getattr(self, "btn_ai_tts_fetch_voices", None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText(tr("settings.btn_ai_tts_fetching"))
+
+        worker = BackgroundTaskWorker(lambda: fetch_tts_voices(cfg_snapshot), parent=self)
+        self._ai_voices_worker = worker
+
+        def _on_done(res, err, w=worker, b=btn):
+            if getattr(self, "_ai_voices_worker", None) is w:
+                self._ai_voices_worker = None
+            if getattr(self, "_closing", False):
+                return
+            if b is not None:
+                try:
+                    b.setEnabled(True)
+                    b.setText(tr("settings.btn_ai_tts_fetch_voices"))
+                except RuntimeError:
+                    pass
+            if err is not None:
+                show_themed_message(
+                    self,
+                    tr("settings.dlg_ai_tts_voices_title"),
+                    tr("settings.msg_ai_tts_voices_empty", note=str(err)),
+                    "warning",
+                )
+                return
+            voices, note = res
+            if not voices:
+                show_themed_message(
+                    self,
+                    tr("settings.dlg_ai_tts_voices_title"),
+                    tr("settings.msg_ai_tts_voices_empty", note=note),
+                    "info",
+                )
+                return
+            cur_voice = str(self.app_settings.get("ai_tts_voice") or "").strip()
+            cur_idx = voices.index(cur_voice) if cur_voice in voices else 0
+            chosen, ok = QInputDialog.getItem(
+                self,
+                tr("settings.dlg_ai_tts_voices_title"),
+                tr("settings.dlg_ai_tts_voices_prompt", note=note),
+                voices,
+                cur_idx,
+                False,
+            )
+            if ok and chosen:
+                self.app_settings["ai_tts_voice"] = chosen
+                if hasattr(self, "ai_tts_voice_edit"):
+                    self.ai_tts_voice_edit.blockSignals(True)
+                    self.ai_tts_voice_edit.setText(chosen)
+                    self.ai_tts_voice_edit.blockSignals(False)
+                self.save_app_settings()
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
     def _run_ai_connection_test(self, fn, btn_attr):
         if getattr(self, "_ai_test_worker", None) is not None and self._ai_test_worker.isRunning():

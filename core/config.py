@@ -370,6 +370,9 @@ def get_default_app_settings():
         "ai_tts_model": "",
         "ai_tts_speed": "1.0",
         "ai_tts_bitrate": "64k",
+        "ai_tts_normalize_ru": "true",
+        "ai_tts_ruaccent": "false",
+        "ai_tts_loudnorm": "true",
         "debug_logging": "false",
         "last_update_check": 0
     }
