@@ -42,6 +42,7 @@ from core.undo_commands import (
 )
 from core.workers import BackgroundTaskWorker, FileImportWorker, ProgressTaskWorker
 from ui.dialogs import (
+    AudiobookDialog,
     BatchCleanerDialog,
     BatchEditDialog,
     BookEditDialog,
@@ -819,6 +820,7 @@ class QueueController:
             act_lookup = menu.addAction(tr("converter.ctx_lookup_metadata"))
             act_cover_studio = menu.addAction(tr("converter.ctx_cover_studio"))
             act_xray = menu.addAction(tr("converter.ctx_xray_wordwise"))
+            act_audiobook = menu.addAction(tr("converter.ctx_export_audiobook"))
             act_save_src = menu.addAction(tr("converter.ctx_save_source"))
             act_organize = menu.addAction(tr("converter.ctx_organize_fb2"))
             act_autonum = menu.addAction(tr("converter.ctx_autonumber_series", count=1))
@@ -847,6 +849,8 @@ class QueueController:
                 self.open_cover_studio_rows([row])
             elif chosen == act_xray:
                 self.open_xray_dialog_row(row, item_id)
+            elif chosen == act_audiobook:
+                self.open_audiobook_dialog_row(row, item_id)
             elif chosen == act_save_src:
                 self.save_rows_to_source([row])
             elif chosen == act_organize:
@@ -2056,6 +2060,45 @@ class QueueController:
         except Exception as e:
             logger.error("Ошибка встраивания X-Ray/Word Wise в FB2: %s", e)
             show_themed_message(self, tr("common.error"), tr("xray.status_error", e=e), "error")
+
+    def open_audiobook_dialog_row(self, row, item_id):
+        """Открывает диалог озвучки книги в аудиокнигу .m4b с главами и обложкой."""
+        data = self.files_data.get(item_id)
+        if not data:
+            return
+        try:
+            xml_bytes = get_book_xml(data)
+        except Exception as e:
+            logger.error("Ошибка чтения FB2 для TTS (%s): %s", data.get("display_name") or data.get("path"), e)
+            show_themed_message(self, tr("common.error"), str(e), "error")
+            return
+        if not xml_bytes:
+            show_themed_message(self, tr("common.error"), tr("audiobook.status_error", e="empty FB2"), "error")
+            return
+
+        meta = data.get("meta") or {}
+        book_label = meta.get("title") or data.get("display_name") or os.path.basename(data.get("path", ""))
+        safe_stem = "".join(ch for ch in str(book_label) if ch not in '<>:"/\\|?*').strip() or "audiobook"
+        src_path = data.get("path") or ""
+        out_dir = (
+            self.app_settings.get("custom_output_dir")
+            if self.app_settings.get("save_mode") == "custom"
+            else (os.path.dirname(os.path.abspath(src_path)) if src_path else os.path.expanduser("~"))
+        )
+        default_m4b = os.path.join(out_dir or os.path.expanduser("~"), f"{safe_stem}.m4b")
+        dlg = AudiobookDialog(
+            self,
+            book_label,
+            xml_bytes,
+            default_output_path=default_m4b,
+            cover_bytes=data.get("cover_bytes"),
+            app_settings=self.app_settings,
+            fonts_dir=getattr(self, "fonts_dir", None),
+        )
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def lookup_book_metadata_row(self, row, item_id):
         data = self.files_data.get(item_id)

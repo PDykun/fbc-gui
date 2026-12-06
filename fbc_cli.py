@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 
-from core.ai import test_image_connection, test_llm_connection
+from core.ai import TTS_BITRATES, TTS_ENGINES, test_image_connection, test_llm_connection, test_tts_connection
 from core.config import (
     DEFAULT_OUTPUT_FORMAT,
     DEVICE_PROFILES,
@@ -526,7 +526,66 @@ def cmd_ai_check(args: argparse.Namespace) -> int:
         print(f"[{'OK' if ok else 'FAIL'}] Image AI: {details}")
         all_ok = all_ok and ok
 
+    if target == "tts":
+        ok, details = test_tts_connection(settings)
+        print(f"[{'OK' if ok else 'FAIL'}] TTS: {details}")
+        all_ok = all_ok and ok
+
     return 0 if all_ok else 1
+
+
+def cmd_tts(args: argparse.Namespace) -> int:
+    from core.ai.tts import export_book_to_m4b, parse_chapter_selection
+    from core.ai.xray import extract_fb2_chapters
+
+    rt = load_cli_runtime(data_dir=args.data_dir)
+    xml_bytes = b""
+    try:
+        for _key, _entry, _disp, chunk_xml in iter_fb2_from_file(args.book):
+            if chunk_xml:
+                xml_bytes = chunk_xml
+                break
+    except Exception as e:
+        print(f"Error: failed to load book '{args.book}': {e}", file=sys.stderr)
+        return 1
+    if not xml_bytes:
+        print(f"Error: failed to load book: {args.book}", file=sys.stderr)
+        return 1
+
+    chapter_indices = None
+    if args.chapters:
+        _t, _l, all_ch = extract_fb2_chapters(xml_bytes)
+        chapter_indices = parse_chapter_selection(args.chapters, len(all_ch))
+
+    out_path = args.out or (os.path.splitext(os.path.abspath(args.book))[0] + ".m4b")
+    cancel_event = threading.Event()
+    _install_signal_handlers(cancel_event)
+
+    try:
+        res = export_book_to_m4b(
+            xml_bytes,
+            out_path,
+            rt["app_settings"],
+            engine=args.engine,
+            voice=args.voice,
+            model=args.model,
+            speed=args.speed,
+            bitrate=args.bitrate,
+            chapter_indices=chapter_indices,
+            use_cover_studio_if_missing=not bool(args.no_cover_studio),
+            fonts_dir=rt["fonts_dir"],
+            progress_callback=lambda cur, tot, title: print(f"[{cur}/{tot}] {title}"),
+            cancel_event=cancel_event,
+        )
+    except Exception as e:
+        print(f"Error: TTS export failed: {e}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Audiobook saved: {res.output_path} "
+        f"(chapters={len(res.chapters)}, duration_ms={res.total_duration_ms}, cover={res.has_cover})"
+    )
+    return 0
 
 
 def cmd_xray(args: argparse.Namespace) -> int:
@@ -631,8 +690,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--no-opds", action="store_true", help="Disable OPDS 1.2 endpoints")
     p_serve.set_defaults(func=cmd_serve)
 
-    p_ai = sub.add_parser("ai-check", help="Test configured LLM and Image AI provider endpoints")
-    p_ai.add_argument("--target", choices=("llm", "image", "all"), default="all", help="Which AI provider to test")
+    p_ai = sub.add_parser("ai-check", help="Test configured LLM, Image AI, and TTS endpoints")
+    p_ai.add_argument("--target", choices=("llm", "image", "tts", "all"), default="all", help="Which AI provider to test")
     p_ai.set_defaults(func=cmd_ai_check)
 
     p_xray = sub.add_parser("xray", help="Generate spoiler-free X-Ray glossary and optional Word Wise hints")
@@ -645,6 +704,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_xray.add_argument("--asin", default="FBCXRAY001", help="ASIN identifier for Kindle X-Ray sidecar")
     p_xray.add_argument("--no-llm", action="store_true", help="Use deterministic offline extractor without LLM")
     p_xray.set_defaults(func=cmd_xray)
+
+    p_tts = sub.add_parser("tts", help="Narrate a book into a chaptered .m4b audiobook with cover art")
+    p_tts.add_argument("book", help="Input book file (.fb2, .zip, .epub, .mobi, .docx, .md, .txt)")
+    p_tts.add_argument("--out", default="", help="Output .m4b file path")
+    p_tts.add_argument("--engine", choices=TTS_ENGINES, default="", help="TTS backend override")
+    p_tts.add_argument("--voice", default="", help="Voice / speaker identifier")
+    p_tts.add_argument("--model", default="", help="Piper .onnx model path or Kokoro model name")
+    p_tts.add_argument("--speed", type=float, default=None, help="Speech speed multiplier (0.5..2.0)")
+    p_tts.add_argument("--bitrate", choices=TTS_BITRATES, default="", help="AAC audio bitrate")
+    p_tts.add_argument("--chapters", default="", help="1-based chapter selection, e.g. 1,3-5")
+    p_tts.add_argument("--no-cover-studio", action="store_true", help="Disable Cover Studio fallback when cover is missing")
+    p_tts.set_defaults(func=cmd_tts)
 
     return parser
 

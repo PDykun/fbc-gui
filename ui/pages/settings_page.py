@@ -2180,6 +2180,102 @@ def _build_ai_section(win, s_layout):
     )
     s_layout.addWidget(card_img_ai)
 
+    # 4. Озвучка в аудиокнигу (TTS -> M4B)
+    from core.ai import DEFAULT_TTS_URLS, TTS_BITRATES
+
+    cur_tts_eng = lambda: str(win.app_settings.get("ai_tts_engine", "kokoro") or "kokoro").strip().lower()  # noqa: E731
+    title_tts = tr("settings.sec_ai_tts")
+    card_tts, l_tts = create_section_card(title_tts)
+    _register_card(win, card_tts, "ai", title_tts)
+
+    win.ai_tts_engine_combo = FormatComboBox()
+    win.ai_tts_engine_combo.setMinimumWidth(240)
+    for lbl_k, val in (
+        ("settings.opt_ai_tts_kokoro", "kokoro"),
+        ("settings.opt_ai_tts_piper", "piper"),
+        ("settings.opt_ai_tts_silero", "silero"),
+        ("settings.opt_ai_tts_edge", "edge_tts"),
+        ("settings.opt_ai_tts_system", "system"),
+    ):
+        win.ai_tts_engine_combo.addItem(tr(lbl_k), val)
+    tts_idx = win.ai_tts_engine_combo.findData(cur_tts_eng())
+    win.ai_tts_engine_combo.setCurrentIndex(tts_idx if tts_idx >= 0 else 0)
+    win.ai_tts_engine_combo.currentIndexChanged.connect(
+        lambda idx: win.on_ai_setting_changed("ai_tts_engine", win.ai_tts_engine_combo.itemData(idx))
+        if idx >= 0 and win.ai_tts_engine_combo.itemData(idx)
+        else None
+    )
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_engine"),
+        tr("settings.desc_ai_tts_engine"),
+        win.ai_tts_engine_combo,
+        cond=ai_on,
+    )
+
+    win.ai_tts_url_edit = QLineEdit(str(win.app_settings.get("ai_tts_base_url", DEFAULT_TTS_URLS["kokoro"])))
+    win.ai_tts_url_edit.setPlaceholderText(DEFAULT_TTS_URLS["kokoro"])
+    win.ai_tts_url_edit.setMinimumWidth(260)
+    win.ai_tts_url_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_tts_base_url", v))
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_url"),
+        tr("settings.desc_ai_tts_url"),
+        win.ai_tts_url_edit,
+        cond=lambda: ai_on() and cur_tts_eng() in ("kokoro", "silero"),
+    )
+
+    win.ai_tts_voice_edit = QLineEdit(str(win.app_settings.get("ai_tts_voice", "")))
+    win.ai_tts_voice_edit.setPlaceholderText(tr("settings.ph_ai_tts_voice"))
+    win.ai_tts_voice_edit.setMinimumWidth(240)
+    win.ai_tts_voice_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_tts_voice", v))
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_voice"),
+        tr("settings.desc_ai_tts_voice"),
+        win.ai_tts_voice_edit,
+        cond=ai_on,
+    )
+
+    win.ai_tts_model_edit = QLineEdit(str(win.app_settings.get("ai_tts_model", "")))
+    win.ai_tts_model_edit.setPlaceholderText(tr("settings.ph_ai_tts_model"))
+    win.ai_tts_model_edit.setMinimumWidth(240)
+    win.ai_tts_model_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_tts_model", v))
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_model"),
+        tr("settings.desc_ai_tts_model"),
+        win.ai_tts_model_edit,
+        cond=lambda: ai_on() and cur_tts_eng() in ("piper", "kokoro"),
+    )
+
+    win.ai_tts_bitrate_selector = PillSelector(
+        [(b, b) for b in TTS_BITRATES],
+        default=str(win.app_settings.get("ai_tts_bitrate", "64k")),
+        callback=lambda v: win.on_ai_setting_changed("ai_tts_bitrate", v),
+    )
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_bitrate"),
+        tr("settings.desc_ai_tts_bitrate"),
+        win.ai_tts_bitrate_selector,
+        cond=ai_on,
+    )
+
+    win.btn_ai_test_tts = QPushButton(tr("settings.btn_ai_test"))
+    win.btn_ai_test_tts.setObjectName("SecondaryButton")
+    win.btn_ai_test_tts.setProperty("variant", "secondary")
+    win.btn_ai_test_tts.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_test_tts.clicked.connect(win.test_ai_tts_connection_clicked)
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_test"),
+        tr("settings.desc_ai_tts_test"),
+        win.btn_ai_test_tts,
+        cond=ai_on,
+    )
+    s_layout.addWidget(card_tts)
+
     if hasattr(win, "refresh_ai_cache_stats_label"):
         win.refresh_ai_cache_stats_label()
 

@@ -65,6 +65,7 @@ Importing runs in a background thread with lazy on-demand XML loading so large l
 - **Source FB2 Organizer (without conversion):** select one or more books → right-click → **Organize / Rename Source FB2...**. Pick a destination folder, layout (**Author / Series / File**, **Author / File**, or **Flat**), and action (**Copy** or **Move**), review the **Before → After** preview table, and click **Run**.
 - **Merge into Omnibus:** select 2 or more books in the desired order → right-click → **Merge into Omnibus (N)...** to combine them into a single valid `.fb2` volume with a unified table of contents, volume list annotation, and isolated internal IDs, footnotes, and images.
 - **Spoiler-Free X-Ray Glossary & Word Wise:** right-click a book → **X-Ray Glossary & Word Wise...** to analyze chapters via your configured LLM (or offline heuristic) and build a spoiler-free glossary of characters, locations, and terms plus rare-word **Word Wise** reading hints. Embed results idempotently as reference chapters in the queue overlay (Undo/Redo supported across EPUB/KEPUB/AZW3/KFX/PDF) or export a Kindle `XRAY.entities.<ASIN>.asc` sidecar.
+- **Audiobook Narration (TTS → `.m4b`):** right-click a book → **Export as Audiobook (.m4b)...** to narrate selected chapters into a chaptered `.m4b` audiobook (`FFMETADATA1`) with embedded cover art (or automatic Cover Studio fallback) via **Kokoro**, **Piper**, **Silero**, **Edge-TTS**, or built-in OS System TTS (requires `ffmpeg`).
 
 ### Undo / Redo
 Every metadata edit, online lookup, batch update, cover replacement, row reorder, removal, or list clear supports multi-level **Undo / Redo** (`Cmd+Z` / `Ctrl+Z`, `Shift+Cmd+Z` / `Ctrl+Y`, or the **↩ / ↪** buttons).
@@ -129,7 +130,7 @@ The Settings tab is organized into an **8-category sidebar** with an **instant c
 - **Library:** Library tab toggle, Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.
 - **AI & Plugins:** optional intelligent layer — configure local servers (**Ollama**, **LM Studio**, **ComfyUI**, **Automatic1111 / Forge**) or cloud APIs (**OpenAI**, **OpenRouter**, **Google Gemini**), test connections, store API keys in OS keychain (or environment variables in headless mode), and manage the rebuildable `ai_cache.sqlite` cache.
 
-For **Linux / Docker / NAS** headless servers, **`fbc_cli.py`** (`requirements-headless.txt`, zero `PyQt6` dependency) provides `convert`, `watch`, `serve` (LAN/OPDS), `ai-check`, and `xray` subcommands.
+For **Linux / Docker / NAS** headless servers, **`fbc_cli.py`** (`requirements-headless.txt`, zero `PyQt6` dependency) provides `convert`, `watch`, `serve` (LAN/OPDS), `ai-check`, `xray`, and `tts` subcommands.
 
 Irrelevant controls are **hidden automatically** (`AZW3`/`KFX`/`MD` options appear only when that format is selected, Google Books API key and OPDS fields appear only when those providers are checked, the custom output folder appears only in Custom folder mode, and tray / Library sub-options appear only when enabled).
 

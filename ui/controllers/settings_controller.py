@@ -1148,7 +1148,7 @@ class SettingsController:
             pass
 
     def on_ai_setting_changed(self, key, val):
-        from core.ai import DEFAULT_IMAGE_URLS, DEFAULT_LLM_URLS
+        from core.ai import DEFAULT_IMAGE_URLS, DEFAULT_LLM_URLS, DEFAULT_TTS_URLS
 
         allowed = {
             "ai_enabled",
@@ -1162,6 +1162,12 @@ class SettingsController:
             "ai_image_base_url",
             "ai_image_model",
             "ai_image_api_key",
+            "ai_tts_engine",
+            "ai_tts_base_url",
+            "ai_tts_voice",
+            "ai_tts_model",
+            "ai_tts_speed",
+            "ai_tts_bitrate",
         }
         if key not in allowed:
             return
@@ -1195,6 +1201,21 @@ class SettingsController:
                     self.ai_image_url_edit.setText(new_default)
                     self.ai_image_url_edit.setPlaceholderText(new_default or "https://...")
                     self.ai_image_url_edit.blockSignals(False)
+            self.save_app_settings()
+            self.refresh_settings_visibility()
+            return
+
+        if key == "ai_tts_engine":
+            prev_url = str(self.app_settings.get("ai_tts_base_url") or "").strip()
+            new_default = DEFAULT_TTS_URLS.get(clean, "")
+            self.app_settings[key] = clean
+            if new_default and (not prev_url or prev_url in DEFAULT_TTS_URLS.values()):
+                self.app_settings["ai_tts_base_url"] = new_default
+                if hasattr(self, "ai_tts_url_edit"):
+                    self.ai_tts_url_edit.blockSignals(True)
+                    self.ai_tts_url_edit.setText(new_default)
+                    self.ai_tts_url_edit.setPlaceholderText(new_default)
+                    self.ai_tts_url_edit.blockSignals(False)
             self.save_app_settings()
             self.refresh_settings_visibility()
             return
@@ -1255,6 +1276,11 @@ class SettingsController:
         from core.ai import test_image_connection
 
         self._run_ai_connection_test(test_image_connection, "btn_ai_test_image")
+
+    def test_ai_tts_connection_clicked(self):
+        from core.ai import test_tts_connection
+
+        self._run_ai_connection_test(test_tts_connection, "btn_ai_test_tts")
 
     def clear_ai_cache_clicked(self):
         cache_path = self._get_ai_cache_path()

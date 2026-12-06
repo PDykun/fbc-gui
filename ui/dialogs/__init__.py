@@ -1,5 +1,6 @@
 """Диалоговые окна FBC GUI, разбитые по функциональным модулям."""
 
+from ui.dialogs.audiobook_dialog import AudiobookDialog
 from ui.dialogs.book_edit import (
     BatchEditDialog,
     BookEditDialog,
@@ -55,4 +56,5 @@ __all__ = [
     "CoverStudioDialog",
     "apply_cover_studio_to_books",
     "XRayDialog",
+    "AudiobookDialog",
 ]
