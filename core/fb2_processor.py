@@ -93,6 +93,11 @@ from core.fb2.organizer import (
     execute_organize_fb2_plan,
     plan_organize_fb2_files,
 )
+from core.fb2.structure_editor import (
+    StructureEditorSession,
+    TocBlockInfo,
+    TocSectionInfo,
+)
 from core.fb2.templates import (
     _get_tag_values,
     _go_quote,
@@ -237,6 +242,9 @@ __all__ = [
     "repair_and_optimize_fb2",
     "repair_book_in_source",
     "save_book_changes_to_source",
+    "StructureEditorSession",
+    "TocBlockInfo",
+    "TocSectionInfo",
     "should_skip_existing_conversion",
     "simulate_fbc_target",
     "update_fb2_xml",

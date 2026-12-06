@@ -1261,7 +1261,7 @@ class QueueController:
             src_fmt = snap.get("source_format") or detect_source_format(snap.get("path", ""), snap.get("archive_entry"))
             rules = load_cleaner_rules(bundled_path=bundled_rules_fp, user_rules_path=user_rules_fp)
             spam_matches = scan_fb2_for_spam(xml_bytes, rules=rules, lang=ui_lang)
-            return report, src_fmt, spam_matches
+            return report, src_fmt, spam_matches, xml_bytes, rules
 
         from PyQt6.QtWidgets import QWidget
         parent_w = self if isinstance(self, QWidget) else None
@@ -1279,17 +1279,34 @@ class QueueController:
                 logger.error("Ошибка инспектора книги (%s): %s", snap.get("display_name") or snap.get("path"), err)
                 show_themed_message(self, tr("common.error"), str(err), "error")
                 return
-            report, src_fmt, spam_matches = res
+            report, src_fmt, spam_matches, xml_bytes, rules = res
             if isinstance(report, dict):
                 report = {**report, "spam_matches": spam_matches}
-            self._open_book_inspector_dialog(iid, live_data, report, src_fmt)
+            self._open_book_inspector_dialog(
+                iid,
+                live_data,
+                report,
+                src_fmt,
+                xml_bytes=xml_bytes,
+                cleaner_rules=rules,
+            )
 
         worker.finished_task.connect(_on_report_ready)
         worker.finished.connect(worker.deleteLater)
         worker.start()
         return worker
 
-    def _open_book_inspector_dialog(self, item_id, data, report, src_fmt, *, spam_matches=None):
+    def _open_book_inspector_dialog(
+        self,
+        item_id,
+        data,
+        report,
+        src_fmt,
+        *,
+        spam_matches=None,
+        xml_bytes=None,
+        cleaner_rules=None,
+    ):
         if spam_matches is None and isinstance(report, dict):
             spam_matches = report.get("spam_matches")
         dlg = BookInspectorDialog(
@@ -1299,6 +1316,8 @@ class QueueController:
             source_format=src_fmt,
             spam_matches=spam_matches,
             content_modified=bool(data.get("content_modified", False)),
+            xml_bytes=xml_bytes,
+            cleaner_rules=cleaner_rules,
         )
         try:
             dlg.exec()
@@ -1307,6 +1326,9 @@ class QueueController:
             clean_action = str(dlg.clean_action or "")
             selected_match_ids = list(dlg.selected_match_ids or [])
             remove_orphans = bool(dlg.remove_orphan_binaries)
+            toc_modified = bool(dlg.toc_modified)
+            edited_xml_bytes = dlg.edited_xml_bytes
+            final_spam_matches = list(dlg._spam_matches) if toc_modified else spam_matches
         finally:
             dlg.deleteLater()
         if debug_req:
@@ -1369,8 +1391,10 @@ class QueueController:
                 item_id,
                 clean_action,
                 selected_match_ids,
-                spam_matches=spam_matches,
+                spam_matches=final_spam_matches,
                 remove_orphan_binaries=remove_orphans,
+                edited_xml_bytes=edited_xml_bytes,
+                toc_modified=toc_modified,
             )
 
     def _execute_inspector_clean_action(
@@ -1381,6 +1405,8 @@ class QueueController:
         *,
         spam_matches=None,
         remove_orphan_binaries=True,
+        edited_xml_bytes=None,
+        toc_modified=False,
     ):
         live = self.files_data.get(item_id)
         if not live:
@@ -1426,30 +1452,32 @@ class QueueController:
         ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
 
         def _work():
-            xml_bytes = get_book_xml(snap)
-            if not xml_bytes:
+            orig_xml_bytes = get_book_xml(snap)
+            base_xml_bytes = edited_xml_bytes if edited_xml_bytes else orig_xml_bytes
+            if not base_xml_bytes:
                 raise RuntimeError("Не удалось прочитать исходный FB2")
+            old_size_bytes = len(orig_xml_bytes or base_xml_bytes)
             if selected_match_ids:
                 rules = load_cleaner_rules(bundled_path=bundled_rules_fp, user_rules_path=user_rules_fp)
                 cleaned_bytes, stats = apply_spam_cleanup(
-                    xml_bytes,
+                    base_xml_bytes,
                     selected_match_ids,
                     rules=rules,
                     matches=spam_matches,
                     remove_orphan_binaries=remove_orphan_binaries,
                     lang=ui_lang,
                 )
+                stats["old_size"] = old_size_bytes
             else:
-                cleaned_bytes = xml_bytes
-                prev_sum = snap.get("clean_summary") or {}
+                cleaned_bytes = base_xml_bytes
                 stats = {
-                    "removed_sections": int(prev_sum.get("removed_sections", 0) or 0),
-                    "removed_paragraphs": int(prev_sum.get("removed_paragraphs", 0) or 0),
-                    "removed_annotation_paragraphs": int(prev_sum.get("removed_annotation_paragraphs", 0) or 0),
-                    "removed_orphan_binaries": int(prev_sum.get("removed_orphan_binaries", 0) or 0),
-                    "total_removed": int(prev_sum.get("total_removed", 0) or 0),
-                    "old_size": len(xml_bytes),
-                    "new_size": len(xml_bytes),
+                    "removed_sections": 0,
+                    "removed_paragraphs": 0,
+                    "removed_annotation_paragraphs": 0,
+                    "removed_orphan_binaries": 0,
+                    "total_removed": 0,
+                    "old_size": old_size_bytes,
+                    "new_size": len(cleaned_bytes),
                 }
 
             if clean_action == "apply_queue":
@@ -1473,6 +1501,7 @@ class QueueController:
             stats = res.get("stats") or {}
             old_kb = f"{stats.get('old_size', 0) / 1024:.1f} KB"
             new_kb = f"{stats.get('new_size', 0) / 1024:.1f} KB"
+            only_structure = bool(toc_modified and not selected_match_ids)
             if action == "apply_queue":
                 live_data["_clean_rev"] = res.get("rev", rev_counter)
                 prev_sum = live_data.get("clean_summary") or {}
@@ -1495,18 +1524,18 @@ class QueueController:
                         tr("converter.undo_clean_content"),
                     )
                 )
-                show_themed_message(
-                    self,
-                    tr("common.success"),
-                    tr(
+                msg_txt = (
+                    tr("inspector.msg_structure_queue_ok", old_size=old_kb, new_size=new_kb)
+                    if only_structure
+                    else tr(
                         "inspector.msg_clean_queue_ok",
                         removed=stats.get("total_removed", 0),
                         orphans=stats.get("removed_orphan_binaries", 0),
                         old_size=old_kb,
                         new_size=new_kb,
-                    ),
-                    "info",
+                    )
                 )
+                show_themed_message(self, tr("common.success"), msg_txt, "info")
             elif action == "save_source":
                 updated = self._apply_bg_book_updates(item_id, res.get("updates"))
                 if updated is not None:
@@ -1532,18 +1561,18 @@ class QueueController:
                 self.apply_table_filter()
                 self.on_table_selection_changed()
                 self._sync_lan_server_if_running()
-                show_themed_message(
-                    self,
-                    tr("common.success"),
-                    tr(
+                msg_txt = (
+                    tr("inspector.msg_structure_source_ok", old_size=old_kb, new_size=new_kb)
+                    if only_structure
+                    else tr(
                         "inspector.msg_clean_source_ok",
                         removed=stats.get("total_removed", 0),
                         orphans=stats.get("removed_orphan_binaries", 0),
                         old_size=old_kb,
                         new_size=new_kb,
-                    ),
-                    "info",
+                    )
                 )
+                show_themed_message(self, tr("common.success"), msg_txt, "info")
             elif action == "export_fb2":
                 show_themed_message(
                     self,

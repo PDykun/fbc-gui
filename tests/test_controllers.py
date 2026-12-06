@@ -1294,7 +1294,7 @@ class TestControllers(unittest.TestCase):
                 }
                 self.opened = []
 
-            def _open_book_inspector_dialog(self, item_id, data, report, src_fmt):
+            def _open_book_inspector_dialog(self, item_id, data, report, src_fmt, *_args, **_kwargs):
                 self.opened.append((item_id, report.get("tag")))
 
         host = _FakeInspectHost()
