@@ -28,6 +28,8 @@ KEYRING_REMARKABLE_CLOUD_ACCOUNT = "remarkable_cloud_token"
 KEYRING_WEBDAV_ACCOUNT = "webdav_password"
 KEYRING_KOREADER_ACCOUNT = "koreader_password"
 KEYRING_LAN_SERVER_ACCOUNT = "lan_server_password"
+KEYRING_AI_LLM_ACCOUNT = "ai_llm_api_key"
+KEYRING_AI_IMAGE_ACCOUNT = "ai_image_api_key"
 _KEYCHAIN_ACCOUNT_RE = re.compile(r"^[a-z0-9_]+$")
 
 from core.fb2_processor import (
@@ -351,6 +353,17 @@ def get_default_app_settings():
         "library_inpx_path": "",
         "library_output_dir": get_default_library_output_dir(),
         "user_state_db_path": "",
+        "ai_enabled": "false",
+        "ai_allow_local_endpoints": "true",
+        "ai_llm_provider": "ollama",
+        "ai_llm_base_url": "http://localhost:11434",
+        "ai_llm_model": "",
+        "ai_llm_api_key": "",
+        "ai_llm_timeout_sec": "60",
+        "ai_image_provider": "comfyui",
+        "ai_image_base_url": "http://localhost:8188",
+        "ai_image_model": "",
+        "ai_image_api_key": "",
         "debug_logging": "false",
         "last_update_check": 0
     }
@@ -671,6 +684,16 @@ def get_last_plaintext_secret_fields():
     return _LAST_PLAINTEXT_SECRET_FIELDS
 
 
+def get_ai_secret_value(app_settings, field_name, env_var=""):
+    """Возвращает API-ключ AI из настроек (keyring) или переменной окружения (для Headless Linux/Docker)."""
+    val = str((app_settings or {}).get(field_name) or "").strip()
+    if val:
+        return val
+    if env_var:
+        return str(os.environ.get(env_var) or "").strip()
+    return ""
+
+
 def save_app_settings(settings_path, app_settings):
     global _LAST_PLAINTEXT_SECRET_FIELDS
     data_to_save = dict(app_settings)
@@ -683,6 +706,8 @@ def save_app_settings(settings_path, app_settings):
         ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), "пароль WebDAV"),
         ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), "пароль KOReader"),
         ("lan_server_password", lambda s: _save_secret_secure(KEYRING_LAN_SERVER_ACCOUNT, s), "пароль LAN-сервера"),
+        ("ai_llm_api_key", lambda s: _save_secret_secure(KEYRING_AI_LLM_ACCOUNT, s), "API-ключ LLM"),
+        ("ai_image_api_key", lambda s: _save_secret_secure(KEYRING_AI_IMAGE_ACCOUNT, s), "API-ключ генератора изображений"),
     ):
         secret_val = data_to_save.get(field_name, "")
         saved_secure = saver_fn(secret_val)
@@ -727,6 +752,8 @@ def load_app_settings(settings_path, app_settings):
             ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_WEBDAV_ACCOUNT), "пароль WebDAV"),
             ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_KOREADER_ACCOUNT), "пароль KOReader"),
             ("lan_server_password", lambda s: _save_secret_secure(KEYRING_LAN_SERVER_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_LAN_SERVER_ACCOUNT), "пароль LAN-сервера"),
+            ("ai_llm_api_key", lambda s: _save_secret_secure(KEYRING_AI_LLM_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_AI_LLM_ACCOUNT), "API-ключ LLM"),
+            ("ai_image_api_key", lambda s: _save_secret_secure(KEYRING_AI_IMAGE_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_AI_IMAGE_ACCOUNT), "API-ключ генератора изображений"),
         ):
             legacy_val = app_settings.get(field_name, "")
             if legacy_val:

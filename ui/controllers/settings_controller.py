@@ -1117,3 +1117,155 @@ class SettingsController:
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(log_path)))
         else:
             show_themed_message(self, tr("common.info"), tr("about.err_no_log", path=log_path), "info")
+
+    def _get_ai_cache_path(self):
+        from core.ai import DEFAULT_AI_CACHE_FILENAME
+
+        return os.path.join(getattr(self, "base_dir", "."), DEFAULT_AI_CACHE_FILENAME)
+
+    def refresh_ai_cache_stats_label(self):
+        lbl = getattr(self, "lbl_ai_cache_stats", None)
+        if lbl is None:
+            return
+        cache_path = self._get_ai_cache_path()
+        count = 0
+        total_bytes = 0
+        if os.path.isfile(cache_path):
+            from core.ai import AiCache
+
+            try:
+                with AiCache(cache_path) as cache:
+                    st = cache.stats()
+                count = int(st.get("count", 0))
+                total_bytes = int(st.get("total_bytes", 0))
+            except Exception as e:
+                logger.debug("Не удалось прочитать статистику AI-кэша: %s", e)
+        from core.fs_utils import format_bytes_human
+
+        try:
+            lbl.setText(tr("settings.ai_cache_stats", count=count, size=format_bytes_human(total_bytes)))
+        except RuntimeError:
+            pass
+
+    def on_ai_setting_changed(self, key, val):
+        from core.ai import DEFAULT_IMAGE_URLS, DEFAULT_LLM_URLS
+
+        allowed = {
+            "ai_enabled",
+            "ai_allow_local_endpoints",
+            "ai_llm_provider",
+            "ai_llm_base_url",
+            "ai_llm_model",
+            "ai_llm_api_key",
+            "ai_llm_timeout_sec",
+            "ai_image_provider",
+            "ai_image_base_url",
+            "ai_image_model",
+            "ai_image_api_key",
+        }
+        if key not in allowed:
+            return
+
+        secret_keys = ("ai_llm_api_key", "ai_image_api_key")
+        clean = str(val or "") if key in secret_keys else str(val or "").strip()
+
+        if key == "ai_llm_provider":
+            prev_url = str(self.app_settings.get("ai_llm_base_url") or "").strip()
+            new_default = DEFAULT_LLM_URLS.get(clean, "")
+            self.app_settings[key] = clean
+            if not prev_url or prev_url in DEFAULT_LLM_URLS.values():
+                self.app_settings["ai_llm_base_url"] = new_default
+                if hasattr(self, "ai_llm_url_edit"):
+                    self.ai_llm_url_edit.blockSignals(True)
+                    self.ai_llm_url_edit.setText(new_default)
+                    self.ai_llm_url_edit.setPlaceholderText(new_default or "https://...")
+                    self.ai_llm_url_edit.blockSignals(False)
+            self.save_app_settings()
+            self.refresh_settings_visibility()
+            return
+
+        if key == "ai_image_provider":
+            prev_url = str(self.app_settings.get("ai_image_base_url") or "").strip()
+            new_default = DEFAULT_IMAGE_URLS.get(clean, "")
+            self.app_settings[key] = clean
+            if not prev_url or prev_url in DEFAULT_IMAGE_URLS.values():
+                self.app_settings["ai_image_base_url"] = new_default
+                if hasattr(self, "ai_image_url_edit"):
+                    self.ai_image_url_edit.blockSignals(True)
+                    self.ai_image_url_edit.setText(new_default)
+                    self.ai_image_url_edit.setPlaceholderText(new_default or "https://...")
+                    self.ai_image_url_edit.blockSignals(False)
+            self.save_app_settings()
+            self.refresh_settings_visibility()
+            return
+
+        self.app_settings[key] = clean
+        if key in ("ai_enabled", "ai_allow_local_endpoints"):
+            self.save_app_settings()
+            self.refresh_settings_visibility()
+        else:
+            self._schedule_settings_save(update_fbc_config=False)
+
+    def _run_ai_connection_test(self, fn, btn_attr):
+        if getattr(self, "_ai_test_worker", None) is not None and self._ai_test_worker.isRunning():
+            return
+        cfg_snapshot = dict(self.app_settings)
+        btn = getattr(self, btn_attr, None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText(tr("settings.btn_ai_testing"))
+
+        worker = BackgroundTaskWorker(lambda: fn(cfg_snapshot), parent=self)
+        self._ai_test_worker = worker
+
+        def _on_done(res, err, w=worker, b=btn):
+            if getattr(self, "_ai_test_worker", None) is w:
+                self._ai_test_worker = None
+            if getattr(self, "_closing", False):
+                return
+            if b is not None:
+                try:
+                    b.setEnabled(True)
+                    b.setText(tr("settings.btn_ai_test"))
+                except RuntimeError:
+                    pass
+            if err is not None:
+                show_themed_message(self, tr("settings.ai_test_title"), tr("settings.msg_ai_test_err", e=err), "error")
+                return
+            ok, details = res
+            if ok:
+                show_themed_message(
+                    self, tr("settings.ai_test_title"), tr("settings.msg_ai_test_ok", details=details), "info"
+                )
+            else:
+                show_themed_message(
+                    self, tr("settings.ai_test_title"), tr("settings.msg_ai_test_err", e=details), "error"
+                )
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def test_ai_llm_connection_clicked(self):
+        from core.ai import test_llm_connection
+
+        self._run_ai_connection_test(test_llm_connection, "btn_ai_test_llm")
+
+    def test_ai_image_connection_clicked(self):
+        from core.ai import test_image_connection
+
+        self._run_ai_connection_test(test_image_connection, "btn_ai_test_image")
+
+    def clear_ai_cache_clicked(self):
+        cache_path = self._get_ai_cache_path()
+        removed = 0
+        if os.path.isfile(cache_path):
+            from core.ai import AiCache
+
+            try:
+                with AiCache(cache_path) as cache:
+                    removed = cache.clear()
+            except Exception as e:
+                logger.warning("Ошибка очистки AI-кэша: %s", e)
+        self.refresh_ai_cache_stats_label()
+        show_themed_message(self, tr("common.info"), tr("settings.msg_ai_cache_cleared", count=removed), "info")

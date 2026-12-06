@@ -1,7 +1,11 @@
 import json
+import locale
 import os
 
-from PyQt6.QtCore import QLocale
+try:
+    from PyQt6.QtCore import QLocale
+except ImportError:
+    QLocale = None
 
 from core.logger import get_logger
 
@@ -65,7 +69,18 @@ class LocaleManager:
 
     def detect_system_language(self):
         available = {code for _, code in self.discover_locales()}
-        sys_name = (QLocale.system().name() or "").lower()
+        sys_name = ""
+        if QLocale is not None:
+            try:
+                sys_name = (QLocale.system().name() or "").lower()
+            except Exception:
+                sys_name = ""
+        if not sys_name:
+            try:
+                loc = locale.getlocale()[0] or os.environ.get("LC_ALL") or os.environ.get("LANG") or ""
+                sys_name = str(loc).lower()
+            except Exception:
+                sys_name = ""
         if sys_name.startswith("ru") and "ru" in available:
             return "ru"
         if "en" in available:

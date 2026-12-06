@@ -1,0 +1,319 @@
+"""Единый клиент для локальных и облачных LLM и генераторов изображений."""
+
+from __future__ import annotations
+
+import ipaddress
+import urllib.parse
+from typing import Any
+
+from core.ai.http import AiHttpError, ai_http_json
+from core.logger import get_logger
+
+logger = get_logger("ai_client")
+
+LLM_PROVIDERS = ("ollama", "openai_compat", "openai", "openrouter", "gemini")
+IMAGE_PROVIDERS = ("comfyui", "a1111", "openai_images")
+
+LOCAL_LLM_PROVIDERS = frozenset({"ollama", "openai_compat"})
+LOCAL_IMAGE_PROVIDERS = frozenset({"comfyui", "a1111"})
+
+DEFAULT_LLM_URLS = {
+    "ollama": "http://localhost:11434",
+    "openai_compat": "http://localhost:1234/v1",
+    "openai": "https://api.openai.com/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta",
+}
+
+DEFAULT_IMAGE_URLS = {
+    "comfyui": "http://localhost:8188",
+    "a1111": "http://localhost:7860",
+    "openai_images": "https://api.openai.com/v1",
+}
+
+ENV_LLM_API_KEY = "FBC_LLM_API_KEY"
+ENV_IMAGE_API_KEY = "FBC_IMAGE_API_KEY"
+
+
+def resolve_ai_secret(app_settings: dict[str, Any] | None, field_name: str, env_var: str) -> str:
+    """Возвращает API-ключ из настроек (keyring) или переменной окружения (через core.config)."""
+    from core.config import get_ai_secret_value
+
+    return get_ai_secret_value(app_settings, field_name, env_var)
+
+
+def is_local_endpoint_url(url: str) -> bool:
+    """Проверяет, указывает ли URL на loopback или приватную локальную сеть."""
+    parsed = urllib.parse.urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return bool(ip.is_loopback or ip.is_private)
+    except ValueError:
+        return False
+
+
+def _allow_local_for_provider(provider: str, local_providers: frozenset[str], app_settings: dict[str, Any]) -> bool:
+    flag = str(app_settings.get("ai_allow_local_endpoints", "true")).strip().lower() != "false"
+    return flag and (provider in local_providers)
+
+
+def _get_timeout(app_settings: dict[str, Any], default: float = 60.0) -> float:
+    try:
+        val = float(app_settings.get("ai_llm_timeout_sec", default))
+        return max(5.0, min(600.0, val))
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_base_url(raw_url: str, fallback: str) -> str:
+    url = str(raw_url or "").strip().rstrip("/")
+    return url or fallback.rstrip("/")
+
+
+def test_llm_connection(app_settings: dict[str, Any], *, cancel_event=None) -> tuple[bool, str]:
+    """Проверяет доступность настроенного LLM-провайдера и возвращает (ok, details)."""
+    cfg = app_settings or {}
+    provider = str(cfg.get("ai_llm_provider") or "ollama").strip().lower()
+    if provider not in LLM_PROVIDERS:
+        return False, f"Unsupported LLM provider: {provider}"
+
+    base_url = _normalize_base_url(cfg.get("ai_llm_base_url", ""), DEFAULT_LLM_URLS[provider])
+    if not base_url:
+        return False, f"Missing base URL for {provider}"
+    allow_local = _allow_local_for_provider(provider, LOCAL_LLM_PROVIDERS, cfg)
+    api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
+    timeout = min(15.0, _get_timeout(cfg, 15.0))
+
+    try:
+        if provider == "ollama":
+            data = ai_http_json(
+                f"{base_url}/api/tags",
+                timeout=timeout,
+                allow_local=allow_local,
+                cancel_event=cancel_event,
+            )
+            models = data.get("models") if isinstance(data, dict) else []
+            names = [str(m.get("name") or "") for m in (models or []) if isinstance(m, dict) and m.get("name")]
+            preview = ", ".join(names[:4]) if names else "no models installed"
+            return True, f"Ollama OK ({len(names)} model(s): {preview})"
+
+        if provider == "gemini":
+            if not api_key:
+                return False, "Missing Gemini API key"
+            data = ai_http_json(
+                f"{base_url}/models",
+                headers={"x-goog-api-key": api_key},
+                timeout=timeout,
+                allow_local=False,
+                cancel_event=cancel_event,
+            )
+            models = data.get("models") if isinstance(data, dict) else []
+            return True, f"Gemini API OK ({len(models or [])} model(s))"
+
+        headers: dict[str, str] = {}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        elif provider in ("openai", "openrouter"):
+            return False, f"Missing API key for {provider}"
+
+        data = ai_http_json(
+            f"{base_url}/models",
+            headers=headers,
+            timeout=timeout,
+            allow_local=allow_local,
+            cancel_event=cancel_event,
+        )
+        models = data.get("data") if isinstance(data, dict) else []
+        count = len(models) if isinstance(models, list) else 0
+        return True, f"{provider} OK ({count} model(s))"
+    except AiHttpError as e:
+        return False, str(e)
+    except Exception as e:
+        return False, str(e)
+
+
+def test_image_connection(app_settings: dict[str, Any], *, cancel_event=None) -> tuple[bool, str]:
+    """Проверяет доступность настроенного генератора изображений и возвращает (ok, details)."""
+    cfg = app_settings or {}
+    provider = str(cfg.get("ai_image_provider") or "comfyui").strip().lower()
+    if provider not in IMAGE_PROVIDERS:
+        return False, f"Unsupported image provider: {provider}"
+
+    base_url = _normalize_base_url(cfg.get("ai_image_base_url", ""), DEFAULT_IMAGE_URLS[provider])
+    if not base_url:
+        return False, f"Missing base URL for {provider}"
+    allow_local = _allow_local_for_provider(provider, LOCAL_IMAGE_PROVIDERS, cfg)
+    api_key = resolve_ai_secret(cfg, "ai_image_api_key", ENV_IMAGE_API_KEY)
+    timeout = min(15.0, _get_timeout(cfg, 15.0))
+
+    try:
+        if provider == "comfyui":
+            data = ai_http_json(
+                f"{base_url}/system_stats",
+                timeout=timeout,
+                allow_local=allow_local,
+                cancel_event=cancel_event,
+            )
+            ver = ""
+            if isinstance(data, dict):
+                sys_info = data.get("system") or {}
+                if isinstance(sys_info, dict):
+                    ver = str(sys_info.get("comfyui_version") or "").strip()
+            return True, f"ComfyUI OK{f' (v{ver})' if ver else ''}"
+
+        if provider == "a1111":
+            data = ai_http_json(
+                f"{base_url}/sdapi/v1/sd-models",
+                timeout=timeout,
+                allow_local=allow_local,
+                cancel_event=cancel_event,
+            )
+            count = len(data) if isinstance(data, list) else 0
+            return True, f"Automatic1111 / Forge OK ({count} checkpoint(s))"
+
+        if not api_key:
+            return False, "Missing API key for OpenAI Images"
+        data = ai_http_json(
+            f"{base_url}/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=timeout,
+            allow_local=False,
+            cancel_event=cancel_event,
+        )
+        models = data.get("data") if isinstance(data, dict) else []
+        count = len(models) if isinstance(models, list) else 0
+        return True, f"OpenAI Images API OK ({count} model(s))"
+    except AiHttpError as e:
+        return False, str(e)
+    except Exception as e:
+        return False, str(e)
+
+
+def chat_completion(
+    app_settings: dict[str, Any],
+    messages: list[dict[str, str]],
+    *,
+    json_mode: bool = False,
+    temperature: float = 0.2,
+    max_tokens: int | None = None,
+    cancel_event=None,
+) -> str:
+    """Выполняет текстовый запрос к настроенному LLM-провайдеру и возвращает текст ответа."""
+    cfg = app_settings or {}
+    provider = str(cfg.get("ai_llm_provider") or "ollama").strip().lower()
+    if provider not in LLM_PROVIDERS:
+        raise AiHttpError(f"Unsupported LLM provider: {provider}")
+
+    model = str(cfg.get("ai_llm_model") or "").strip()
+    if not model:
+        raise AiHttpError("LLM model name is not configured")
+
+    base_url = _normalize_base_url(cfg.get("ai_llm_base_url", ""), DEFAULT_LLM_URLS[provider])
+    if not base_url:
+        raise AiHttpError(f"Missing base URL for {provider}")
+    allow_local = _allow_local_for_provider(provider, LOCAL_LLM_PROVIDERS, cfg)
+    api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
+    timeout = _get_timeout(cfg, 60.0)
+
+    if provider == "ollama":
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": float(temperature)},
+        }
+        if json_mode:
+            body["format"] = "json"
+        if max_tokens is not None:
+            body["options"]["num_predict"] = int(max_tokens)
+        resp = ai_http_json(
+            f"{base_url}/api/chat",
+            method="POST",
+            payload=body,
+            timeout=timeout,
+            allow_local=allow_local,
+            cancel_event=cancel_event,
+        )
+        if not isinstance(resp, dict):
+            raise AiHttpError("Unexpected Ollama response format")
+        msg = resp.get("message") or {}
+        return str(msg.get("content") or "").strip()
+
+    if provider == "gemini":
+        if not api_key:
+            raise AiHttpError("Missing Gemini API key")
+        contents = []
+        system_parts = []
+        for m in messages:
+            role = str(m.get("role") or "user").lower()
+            text = str(m.get("content") or "")
+            if role == "system":
+                system_parts.append({"text": text})
+            else:
+                g_role = "model" if role == "assistant" else "user"
+                contents.append({"role": g_role, "parts": [{"text": text}]})
+        gen_cfg: dict[str, Any] = {"temperature": float(temperature)}
+        if json_mode:
+            gen_cfg["responseMimeType"] = "application/json"
+        if max_tokens is not None:
+            gen_cfg["maxOutputTokens"] = int(max_tokens)
+        body = {"contents": contents, "generationConfig": gen_cfg}
+        if system_parts:
+            body["systemInstruction"] = {"parts": system_parts}
+        safe_model = urllib.parse.quote(model, safe="")
+        resp = ai_http_json(
+            f"{base_url}/models/{safe_model}:generateContent",
+            method="POST",
+            payload=body,
+            headers={"x-goog-api-key": api_key},
+            timeout=timeout,
+            allow_local=False,
+            cancel_event=cancel_event,
+        )
+        if not isinstance(resp, dict):
+            raise AiHttpError("Unexpected Gemini response format")
+        cands = resp.get("candidates") or []
+        if not cands:
+            raise AiHttpError("Gemini returned no candidates")
+        parts = ((cands[0].get("content") or {}).get("parts")) or []
+        return "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+
+    headers: dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    elif provider in ("openai", "openrouter"):
+        raise AiHttpError(f"Missing API key for {provider}")
+
+    body = {
+        "model": model,
+        "messages": messages,
+        "temperature": float(temperature),
+    }
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    if max_tokens is not None:
+        body["max_tokens"] = int(max_tokens)
+
+    resp = ai_http_json(
+        f"{base_url}/chat/completions",
+        method="POST",
+        payload=body,
+        headers=headers,
+        timeout=timeout,
+        allow_local=allow_local,
+        cancel_event=cancel_event,
+    )
+    if not isinstance(resp, dict):
+        raise AiHttpError("Unexpected OpenAI-compatible response format")
+    choices = resp.get("choices") or []
+    if not choices:
+        raise AiHttpError("LLM returned no choices")
+    msg = choices[0].get("message") or {}
+    return str(msg.get("content") or "").strip()

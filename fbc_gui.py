@@ -272,6 +272,7 @@ class MainWindow(
         self._inpx_index_worker = None
         self._inpx_progress_dlg = None
         self._test_email_worker = None
+        self._ai_test_worker = None
         self._convert_worker = None
         self._device_sync_worker = None
         self._bg_task_worker = None
@@ -359,6 +360,7 @@ class MainWindow(
             "_update_worker",
             "_update_dl_worker",
             "_test_email_worker",
+            "_ai_test_worker",
             "_device_sync_worker",
             "_reader_scan_worker",
             "_reader_op_worker",

@@ -5,6 +5,7 @@
 
 ## История релизов / Release Notes
 
+- [v2.18](RELEASE_NOTES_v2.18.md) — Фундамент интеллектуального слоя (`core/ai/`), настройки «AI и плагины» и Linux / Headless CLI (`fbc_cli.py`) / Intelligent Layer Foundation (`core/ai/`), “AI & Plugins” Settings & Linux / Headless CLI (`fbc_cli.py`)
 - [v2.17](RELEASE_NOTES_v2.17.md) — Усиление безопасности CI, импортёров ZIP/HUFF, проверки `fbc`/хостов и надёжности MTP на Windows / CI, ZIP/HUFF Importer, `fbc`/Host Pinning Security Hardening & Windows MTP Reliability Fixes
 - [v2.16](RELEASE_NOTES_v2.16.md) — Поддержка входного формата EPUB / EPUB 3, обратная запись метаданных/обложки в OPF и защита Watch Folder от зацикливания / EPUB / EPUB 3 Input Format Support, Atomic OPF/Cover Write-Back & Watch Folder Loop Protection
 - [v2.15](RELEASE_NOTES_v2.15.md) — Полный отказ от внешнего `sync2kindle` (`s2k`) и встроенная нативная MTP/USB-доставка книг / Complete Removal of External `sync2kindle` (`s2k`) & Built-in Native MTP/USB Book Delivery

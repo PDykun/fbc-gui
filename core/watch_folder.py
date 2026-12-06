@@ -11,7 +11,19 @@ import uuid
 import zipfile
 from collections import deque
 
-from PyQt6.QtCore import QFile, QFileSystemWatcher, QObject, QThread, QTimer, pyqtSignal
+try:
+    from PyQt6.QtCore import QFile, QFileSystemWatcher, QObject, QThread, QTimer, pyqtSignal
+    HAS_PYQT = True
+except ImportError:
+    QFile = None
+    QFileSystemWatcher = None
+    QObject = object
+    QThread = object
+    QTimer = None
+    HAS_PYQT = False
+
+    def pyqtSignal(*_args, **_kwargs):
+        return None
 
 from core.config import (
     DEFAULT_OUTPUT_FORMAT,
@@ -323,7 +335,7 @@ def apply_post_action(src_path, watch_root, post_action, *, success=True):
         shutil.move(src_path, dst)
         return dst
 
-    if action == "trash":
+    if action == "trash" and QFile is not None:
         try:
             ok, trash_path = QFile.moveToTrash(src_path)
             if ok:

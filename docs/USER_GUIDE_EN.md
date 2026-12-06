@@ -118,14 +118,17 @@ Preview renders either your **currently selected book** (full-bleed cover with s
 
 ## 6. Settings Tab: Device Profiles, Presets & Template Builders
 
-The Settings tab is organized into a **7-category sidebar** with an **instant cross-category search bar** matching titles, descriptions, and section headers:
+The Settings tab is organized into an **8-category sidebar** with an **instant cross-category search bar** matching titles, descriptions, and section headers:
 - **General:** interface appearance (theme and language), user presets, and output file saving.
 - **Profile & Format:** device profile, target format, screen/DPI dimensions, filename template builder, filename transliteration, format-specific options (`AZW3`, `KFX`, `MD`), conversion threads, and legacy ZIP compatibility.
 - **Text & Structure:** three focused cards — *Typography & Footnotes*, *Table of Contents & Annotation*, and *Book Title & Page Map*.
 - **Images & Covers:** raster format, SVG rasterization, transparency removal, image optimization & JPEG quality, illustration scale factor, baseline JPEG, and cover generation/omission.
-- **Delivery:** direct and network device delivery (`MTP`, `USB`, `Folder + Kobo DB`, `reMarkable`, `WebDAV`, `SFTP`, `KOReader Wi-Fi`) and email delivery (`SMTP`).
+- **Delivery:** direct and network device delivery (`MTP`, `USB`, `Folder + Kobo DB`, `reMarkable`, `WebDAV`, `SFTP`, `KOReader Wi-Fi`), built-in Wi-Fi / LAN + OPDS server, and email delivery (`SMTP`).
 - **Auto-Convert & Lookup:** watch folders, system tray / Menu Bar icon, and online metadata & cover lookup.
 - **Library:** Library tab toggle, Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.
+- **AI & Plugins:** optional intelligent layer — configure local servers (**Ollama**, **LM Studio**, **ComfyUI**, **Automatic1111 / Forge**) or cloud APIs (**OpenAI**, **OpenRouter**, **Google Gemini**), test connections, store API keys in OS keychain (or environment variables in headless mode), and manage the rebuildable `ai_cache.sqlite` cache.
+
+For **Linux / Docker / NAS** headless servers, **`fbc_cli.py`** (`requirements-headless.txt`, zero `PyQt6` dependency) provides `convert`, `watch`, `serve` (LAN/OPDS), and `ai-check` subcommands.
 
 Irrelevant controls are **hidden automatically** (`AZW3`/`KFX`/`MD` options appear only when that format is selected, Google Books API key and OPDS fields appear only when those providers are checked, the custom output folder appears only in Custom folder mode, and tray / Library sub-options appear only when enabled).
 
