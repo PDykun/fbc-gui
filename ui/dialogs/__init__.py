@@ -30,6 +30,7 @@ from ui.dialogs.setup_update import (
     FbcSetupDialog,
     UpdateDownloadDialog,
 )
+from ui.dialogs.tts_setup_dialog import TtsSetupDialog
 from ui.dialogs.voice_profiles_dialog import VoiceProfilesDialog
 from ui.dialogs.watch_folder import WatchFolderRuleDialog
 from ui.dialogs.xray_dialog import XRayDialog
@@ -59,4 +60,5 @@ __all__ = [
     "XRayDialog",
     "AudiobookDialog",
     "VoiceProfilesDialog",
+    "TtsSetupDialog",
 ]

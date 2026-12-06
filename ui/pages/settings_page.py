@@ -2389,6 +2389,19 @@ def _build_ai_section(win, s_layout):
         cond=ai_on,
     )
 
+    win.btn_ai_tts_setup = QPushButton(tr("settings.btn_ai_tts_setup"))
+    win.btn_ai_tts_setup.setObjectName("SecondaryButton")
+    win.btn_ai_tts_setup.setProperty("variant", "secondary")
+    win.btn_ai_tts_setup.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_tts_setup.clicked.connect(win.open_ai_tts_setup_clicked)
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_setup"),
+        tr("settings.desc_ai_tts_setup"),
+        win.btn_ai_tts_setup,
+        cond=ai_on,
+    )
+
     win.btn_ai_test_tts = QPushButton(tr("settings.btn_ai_test"))
     win.btn_ai_test_tts.setObjectName("SecondaryButton")
     win.btn_ai_test_tts.setProperty("variant", "secondary")

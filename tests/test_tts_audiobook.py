@@ -464,6 +464,99 @@ class TestTtsAudiobook(unittest.TestCase):
             # Cache folder for the completed job should be cleaned up
             self.assertEqual(list(resume_dir.rglob("chapter_*.wav")), [])
 
+    def test_piper_voice_download_verify_cancel_and_delete(self):
+        import hashlib
+        import threading
+
+        from core.ai.http import AiCancelledError
+        from core.ai.tts_installer import (
+            TtsInstallerError,
+            delete_piper_voice,
+            download_piper_voice,
+            list_installed_piper_voices,
+        )
+
+        fake_onnx = b"FAKE_ONNX_MODEL_DATA_1234567890"
+        fake_cfg = b'{"sample_rate": 22050}'
+        expected_sha = hashlib.sha256(fake_onnx).hexdigest()
+
+        class _FakeResp:
+            def __init__(self, payload: bytes):
+                self._buf = io.BytesIO(payload)
+                self.headers = {"Content-Length": str(len(payload))}
+
+            def read(self, n: int = -1) -> bytes:
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        def _fake_urlopen(req, timeout=60.0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if url.endswith(".onnx.json"):
+                return _FakeResp(fake_cfg)
+            return _FakeResp(fake_onnx)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            voices_dir = Path(tmp) / "piper"
+            progress_hits: list[tuple[int, int]] = []
+
+            with patch("core.ai.tts_installer.urllib.request.urlopen", side_effect=_fake_urlopen):
+                installed = download_piper_voice(
+                    "ru_RU-dmitri-medium",
+                    voices_dir,
+                    expected_sha256=expected_sha,
+                    progress_callback=lambda cur, tot, _lbl: progress_hits.append((cur, tot)),
+                )
+            self.assertTrue(installed.onnx_path.is_file())
+            self.assertTrue(installed.config_path.is_file())
+            self.assertEqual(installed.size_bytes, len(fake_onnx))
+            self.assertGreaterEqual(len(progress_hits), 1)
+            self.assertEqual(len(list_installed_piper_voices(voices_dir)), 1)
+
+            # SHA-256 mismatch must raise TtsInstallerError
+            with (
+                patch("core.ai.tts_installer.urllib.request.urlopen", side_effect=_fake_urlopen),
+                self.assertRaises(TtsInstallerError),
+            ):
+                download_piper_voice("ru_RU-irina-medium", voices_dir, expected_sha256="0" * 64)
+
+            # Pre-cancelled event must raise AiCancelledError
+            cancel_ev = threading.Event()
+            cancel_ev.set()
+            with self.assertRaises(AiCancelledError):
+                download_piper_voice("ru_RU-irina-medium", voices_dir, cancel_event=cancel_ev)
+
+            self.assertTrue(delete_piper_voice(voices_dir, "ru_RU-dmitri-medium"))
+            self.assertEqual(list_installed_piper_voices(voices_dir), [])
+
+    def test_tts_server_bundle_generation_and_tool_detection(self):
+        from core.ai.tts_installer import (
+            TTS_SERVER_PRESETS,
+            TtsInstallerError,
+            detect_local_deploy_tools,
+            generate_tts_server_bundle,
+        )
+
+        tools = detect_local_deploy_tools()
+        self.assertEqual(set(tools.keys()), {"docker", "uv", "python3", "piper", "ffmpeg"})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for preset in TTS_SERVER_PRESETS:
+                dest = Path(tmp) / preset.preset_id
+                bundle = generate_tts_server_bundle(preset.preset_id, dest)
+                self.assertTrue((dest / "README_START.md").is_file())
+                if preset.compose_yaml.strip():
+                    self.assertTrue((dest / "docker-compose.yml").is_file())
+                self.assertEqual(bundle.settings_patch["ai_tts_engine"], preset.engine)
+                self.assertEqual(bundle.settings_patch["ai_tts_base_url"], preset.base_url)
+
+            with self.assertRaises(TtsInstallerError):
+                generate_tts_server_bundle("nonexistent_preset", Path(tmp) / "bad")
+
 
 if __name__ == "__main__":
     unittest.main()

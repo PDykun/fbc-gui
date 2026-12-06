@@ -1238,6 +1238,45 @@ class SettingsController:
         else:
             self._schedule_settings_save(update_fbc_config=False)
 
+    def open_ai_tts_setup_clicked(self):
+        from PyQt6.QtWidgets import QDialog
+
+        from core.ai.tts_installer import get_piper_voices_dir
+        from ui.dialogs import TtsSetupDialog
+
+        piper_dir = get_piper_voices_dir(getattr(self, "base_dir", "."))
+        cur_eng = str(self.app_settings.get("ai_tts_engine") or "kokoro").strip().lower()
+        initial_tab = 0 if cur_eng == "piper" else 1
+        dlg = TtsSetupDialog(self, piper_dir, initial_tab=initial_tab)
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                patch = dlg.applied_settings()
+                if not patch:
+                    return
+                for key, val in patch.items():
+                    self.app_settings[key] = str(val or "").strip()
+                eng = self.app_settings.get("ai_tts_engine", "kokoro")
+                if hasattr(self, "ai_tts_engine_combo"):
+                    idx = self.ai_tts_engine_combo.findData(eng)
+                    if idx >= 0:
+                        self.ai_tts_engine_combo.blockSignals(True)
+                        self.ai_tts_engine_combo.setCurrentIndex(idx)
+                        self.ai_tts_engine_combo.blockSignals(False)
+                for attr, key in (
+                    ("ai_tts_url_edit", "ai_tts_base_url"),
+                    ("ai_tts_model_edit", "ai_tts_model"),
+                    ("ai_tts_voice_edit", "ai_tts_voice"),
+                ):
+                    if key in patch and hasattr(self, attr):
+                        ed = getattr(self, attr)
+                        ed.blockSignals(True)
+                        ed.setText(str(self.app_settings.get(key) or ""))
+                        ed.blockSignals(False)
+                self.save_app_settings()
+                self.refresh_settings_visibility()
+        finally:
+            dlg.deleteLater()
+
     def manage_ai_tts_voice_profiles_clicked(self):
         from PyQt6.QtWidgets import QDialog
 
