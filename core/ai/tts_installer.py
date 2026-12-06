@@ -249,19 +249,19 @@ TTS_SERVER_PRESETS: tuple[TtsServerPreset, ...] = (
         default_voice="anna",
         summary_ru="Нативный запуск Qwen3-TTS на Apple Silicon через MLX без Docker и CUDA.",
         summary_en="Native Apple Silicon MLX server for Qwen3-TTS without Docker or CUDA.",
-        start_command="uvx --from mlx-audio mlx_audio.server --port 8880",
+        start_command="uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880",
         compose_yaml="",
         instructions_md=(
             "# Qwen3-TTS MLX (macOS Apple Silicon)\n\n"
             "1. Install `uv` (`brew install uv`) or use Python 3.11+.\n"
             "2. Start the OpenAI-compatible MLX audio server:\n\n"
             "```bash\n"
-            "uvx --from mlx-audio mlx_audio.server --port 8880\n"
+            "uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880\n"
             "```\n\n"
             "3. Alternatively, create an isolated venv in this folder:\n\n"
             "```bash\n"
             "python3 -m venv .venv\n"
-            ".venv/bin/pip install -U mlx-audio\n"
+            ".venv/bin/pip install -U 'mlx-audio[server,tts]'\n"
             ".venv/bin/python -m mlx_audio.server --port 8880\n"
             "```\n\n"
             "4. In FBC GUI Settings -> AI -> TTS, click **Test** (URL: `http://localhost:8880`).\n"

@@ -296,7 +296,7 @@ Ideal for high-realism neural models with expressive delivery and voice cloning 
    - **Kokoro-FastAPI (Docker CPU/GPU)** — ultra-fast English narration even on CPU.
 3. Pick a target folder (defaults to `~/fbc-tts-servers/<preset>`) and preview the generated `docker-compose.yml` and `README_START.md`.
 4. Click **Generate & Apply to Settings** — FBC GUI writes the files and automatically applies the matching TTS engine, server URL, model, and default voice in Settings.
-5. Click **Copy Start Command**, open a terminal in the generated folder, and run it (e.g., `docker compose up -d` or `uvx --from mlx-audio mlx_audio.server --port 8880`).
+5. Click **Copy Start Command**, open a terminal in the generated folder, and run it (e.g., `docker compose up -d` or `uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880`).
 6. Click **Test** next to **Test TTS & ffmpeg** in Settings.
 
 ### Step 3. Comparing All 9 Built-In TTS Engines
@@ -324,7 +324,7 @@ Ideal for high-realism neural models with expressive delivery and voice cloning 
 - **Qwen3-TTS on Apple Silicon (MLX):**
   ```bash
   brew install uv
-  uvx --from mlx-audio mlx_audio.server --port 8880
+  uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880
   ```
 - **Dynamic voice picker:** click **Voices...** next to **Voice / speaker** (in Settings or the Audiobook dialog) to fetch live voice lists directly from your running TTS server.
 
