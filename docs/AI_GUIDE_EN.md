@@ -359,12 +359,69 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
      .venv/bin/hf download Misha24-10/F5-TTS_RUSSIAN F5TTS_v1_Base_v2/model_last_inference.safetensors --local-dir models
      ```
 
-3. **Run an OpenAI-compatible server on port `7860`:**
-   FBC GUI posts `input`, `ref_audio` (base64 WAV), and `ref_text` to `http://localhost:7860/v1/audio/speech`. You can run an OpenAI-compatible F5-TTS wrapper such as:
-   - `https://github.com/matthewhand/openai-f5-tts`
-   - `https://github.com/asaddi/f5-tts-serve`
+3. **Create `server.py` and start the server on port `7860`:**
+   FBC GUI communicates using the standard OpenAI TTS API (`GET /v1/models` for health checks and `POST /v1/audio/speech` with `input`, base64 `ref_audio`, and `ref_text`). Save this self-contained `server.py` inside `~/fbc-tts-servers/f5_tts_russian` (next to `models/`):
 
-   Point the wrapper to `models/model_last_inference.safetensors` and `models/vocab.txt`, and start it on port `7860` (e.g., `uvicorn server:app --host 127.0.0.1 --port 7860`).
+   ```python
+   import base64, io, os, tempfile
+   import soundfile as sf
+   from fastapi import FastAPI, HTTPException
+   from fastapi.responses import Response
+   from pydantic import BaseModel
+   from f5_tts.api import F5TTS
+
+   app = FastAPI()
+   tts = F5TTS(
+       model="F5TTS_v1_Base",
+       ckpt_file="models/model_last_inference.safetensors",
+       vocab_file="models/vocab.txt",
+   )
+
+   class SpeechReq(BaseModel):
+       input: str
+       voice: str = "default"
+       speed: float = 1.0
+       ref_audio: str = ""
+       ref_text: str = ""
+
+   @app.get("/v1/models")
+   def list_models():
+       return {"data": [{"id": "F5TTS_v1_Base_v2"}]}
+
+   @app.post("/v1/audio/speech")
+   def speech(req: SpeechReq):
+       if not req.ref_audio:
+           raise HTTPException(400, "Select a voice profile in FBC GUI (Clones...)")
+       tmp_path = ""
+       try:
+           with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+               tf.write(base64.b64decode(req.ref_audio))
+               tmp_path = tf.name
+           wav, sr, _ = tts.infer(
+               ref_file=tmp_path,
+               ref_text=req.ref_text,
+               gen_text=req.input,
+               speed=req.speed,
+           )
+           buf = io.BytesIO()
+           sf.write(buf, wav, sr, format="WAV")
+           return Response(content=buf.getvalue(), media_type="audio/wav")
+       finally:
+           if tmp_path and os.path.exists(tmp_path):
+               os.unlink(tmp_path)
+   ```
+
+   Start the server from that folder:
+   ```bash
+   .venv/bin/uvicorn server:app --host 127.0.0.1 --port 7860
+   ```
+   *(On Windows: `.venv\Scripts\uvicorn server:app --host 127.0.0.1 --port 7860`.)*
+
+   Verify it responds:
+   ```bash
+   curl http://localhost:7860/v1/models
+   ```
+   You should see `{"data":[{"id":"F5TTS_v1_Base_v2"}]}`. *(Alternatively, you can use community wrappers such as `https://github.com/matthewhand/openai-f5-tts` or `https://github.com/asaddi/f5-tts-serve`.)*
 
 4. **Connect in FBC GUI:**
    - In **Settings → AI & Plugins → AUDIOBOOK NARRATION**, choose **`F5-TTS Russian (Local)`** with URL `http://localhost:7860`.
