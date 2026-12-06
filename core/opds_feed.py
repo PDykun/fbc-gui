@@ -11,6 +11,7 @@ import os
 import urllib.parse
 import xml.etree.ElementTree as ET
 
+from core.fb2.xml_io import serialize_xml_with_namespaces
 from core.i18n import tr
 
 ATOM_NS = "http://www.w3.org/2005/Atom"
@@ -30,10 +31,6 @@ OPDS_PAGE_SIZE = 50
 OPDS_ALPHA_RU = tuple("АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
 OPDS_ALPHA_EN = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
-ET.register_namespace("", ATOM_NS)
-ET.register_namespace("dc", DC_NS)
-ET.register_namespace("opds", OPDS_NS)
-
 
 def _utc_now_iso() -> str:
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -48,7 +45,12 @@ def _dc_tag(local: str) -> str:
 
 
 def _serialize_xml(root: ET.Element) -> bytes:
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    root_ns = root.tag[1:].split("}", 1)[0] if isinstance(root.tag, str) and root.tag.startswith("{") else ATOM_NS
+    return serialize_xml_with_namespaces(
+        root,
+        default_ns=root_ns,
+        extra_ns={"dc": DC_NS, "opds": OPDS_NS},
+    )
 
 
 def _new_feed(

@@ -24,6 +24,7 @@ from core.epub_importer import (
     _strip_html_tags,
 )
 from core.fb2.common import XLINK_NS, normalize_isbn
+from core.fb2.xml_io import serialize_fb2_root
 from core.fb2_genres import normalize_genre_list
 
 _MAX_MOBI_FILE_BYTES = 150 * 1024 * 1024
@@ -1015,4 +1016,4 @@ def mobi_to_fb2_bytes(filepath: str) -> bytes:
         bin_el = ET.SubElement(fb2, _fb2_tag("binary"), {"id": bin_id, "content-type": mime})
         bin_el.text = base64.b64encode(raw_bytes).decode("ascii")
 
-    return ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
+    return serialize_fb2_root(fb2)

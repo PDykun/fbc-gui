@@ -17,6 +17,7 @@ import zipfile
 from xml.parsers import expat as _xml_expat
 
 from core.fb2.common import FB2_NS, HAS_PIL, XLINK_NS, Image, logger, normalize_isbn
+from core.fb2.xml_io import serialize_fb2_root, serialize_xml_with_namespaces
 from core.fb2_genres import normalize_genre_list
 from core.fs_utils import atomic_replace, decode_bytes_with_fallback
 from core.zip_security import (
@@ -1003,9 +1004,6 @@ class _EpubToFb2Builder:
             a_el.attrib.pop("type", None)
 
     def build_fb2_bytes(self, toc_titles: dict[str, str]) -> bytes:
-        ET.register_namespace("", FB2_NS)
-        ET.register_namespace("l", XLINK_NS)
-
         fb2 = ET.Element(_fb2_tag("FictionBook"))
         desc = ET.SubElement(fb2, _fb2_tag("description"))
         ti = ET.SubElement(desc, _fb2_tag("title-info"))
@@ -1139,7 +1137,7 @@ class _EpubToFb2Builder:
             bin_el = ET.SubElement(fb2, _fb2_tag("binary"), {"id": bin_id, "content-type": mime})
             bin_el.text = base64.b64encode(raw_bytes).decode("ascii")
 
-        return ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
+        return serialize_fb2_root(fb2)
 
 
 def detect_epub_format_badge(filepath: str) -> str:
@@ -1216,10 +1214,6 @@ def _update_opf_metadata_and_cover(
     orig_meta: dict | None = None,
 ) -> tuple[bytes, dict[str, bytes], set[str]]:
     """Обновляет XML OPF, возвращает (opf_bytes, replacements_by_zip_path, removed_zip_paths)."""
-    ET.register_namespace("", _OPF_NS)
-    ET.register_namespace("dc", _DC_NS)
-    ET.register_namespace("opf", _OPF_NS)
-
     root_ns = opf_root.tag[1:].split("}", 1)[0] if opf_root.tag.startswith("{") else ""
     opf_q = (lambda t: f"{{{root_ns}}}{t}") if root_ns else (lambda t: t)
     dc_q = lambda t: f"{{{_DC_NS}}}{t}"
@@ -1455,7 +1449,7 @@ def _update_opf_metadata_and_cover(
             ET.SubElement(metadata_el, opf_q("meta"), {"name": "cover", "content": new_id})
             replacements[new_zip_path] = cover_bytes
 
-    opf_out = ET.tostring(opf_root, encoding="utf-8", xml_declaration=True)
+    opf_out = serialize_xml_with_namespaces(opf_root, extra_ns={"dc": _DC_NS, "opf": _OPF_NS})
     return opf_out, replacements, removed_paths
 
 

@@ -29,7 +29,8 @@ from core.epub_importer import (
     _safe_parse_xml,
     _split_person_name,
 )
-from core.fb2.common import FB2_NS, XLINK_NS, logger
+from core.fb2.common import XLINK_NS, logger
+from core.fb2.xml_io import serialize_fb2_root, serialize_xml_with_namespaces
 from core.fb2_genres import normalize_genre_list
 from core.fs_utils import atomic_replace, decode_bytes_with_fallback, split_ebook_ext
 from core.zip_security import ZipReadBudget, ZipSecurityError, read_zip_entry_streaming
@@ -104,8 +105,6 @@ def _build_fb2_shell(
     publisher: str = "",
     program_used: str = "FBC GUI Importer",
 ) -> tuple[ET.Element, ET.Element]:
-    ET.register_namespace("", FB2_NS)
-    ET.register_namespace("l", XLINK_NS)
 
     fb2 = ET.Element(_fb2_tag("FictionBook"))
     desc = ET.SubElement(fb2, _fb2_tag("description"))
@@ -544,7 +543,7 @@ def docx_to_fb2_bytes(filepath: str) -> bytes:
                 ET.SubElement(body[0], _fb2_tag("p")).text = title
 
             _append_notes_and_binaries(fb2, used_notes, binaries)
-            return ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
+            return serialize_fb2_root(fb2)
     except DocImportError:
         raise
     except zipfile.BadZipFile as e:
@@ -570,10 +569,6 @@ def save_docx_metadata_to_source(docx_path: str, meta: dict) -> str:
     os.close(fd)
 
     try:
-        ET.register_namespace("cp", _CP_NS)
-        ET.register_namespace("dc", _DC_NS)
-        ET.register_namespace("dcterms", _DCTERMS_NS)
-
         with zipfile.ZipFile(docx_path, "r") as zin:
             budget = ZipReadBudget(
                 max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
@@ -606,7 +601,10 @@ def save_docx_metadata_to_source(docx_path: str, meta: dict) -> str:
             if "lang" in meta:
                 _set_dc("language", meta.get("lang", ""))
 
-            new_core_bytes = ET.tostring(core_root, encoding="utf-8", xml_declaration=True)
+            new_core_bytes = serialize_xml_with_namespaces(
+                core_root,
+                extra_ns={"cp": _CP_NS, "dc": _DC_NS, "dcterms": _DCTERMS_NS},
+            )
             wrote_core = False
             with zipfile.ZipFile(tmp_docx, "w") as zout:
                 for info in zin.infolist():
@@ -982,7 +980,7 @@ def md_to_fb2_bytes(filepath: str) -> bytes:
         ET.SubElement(body[0], _fb2_tag("p")).text = title
 
     _append_notes_and_binaries(fb2, footnotes, binaries)
-    return ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
+    return serialize_fb2_root(fb2)
 
 
 def save_md_metadata_to_source(md_path: str, meta: dict) -> str:
@@ -1092,4 +1090,4 @@ def txt_to_fb2_bytes(filepath: str) -> bytes:
             ET.SubElement(body, _fb2_tag("section"))
         ET.SubElement(body[0], _fb2_tag("p")).text = title
 
-    return ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
+    return serialize_fb2_root(fb2)

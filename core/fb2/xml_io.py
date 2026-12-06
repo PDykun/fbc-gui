@@ -10,7 +10,6 @@ from xml.parsers import expat as _xml_expat
 
 from core.fb2.common import (
     COVER_TARGET_SIZE,
-    FB2_NS,
     HAS_LXML,
     HAS_PIL,
     LXML_ET,
@@ -549,24 +548,39 @@ def _get_root_ns_uri(root):
 _XML_SERIALIZE_LOCK = threading.Lock()
 
 
+def serialize_xml_with_namespaces(root, default_ns="", extra_ns=None):
+    """Потокобезопасно сериализует ElementTree в UTF-8 XML с нужными пространствами имён.
+
+    Не допускает взаимного затирания глобального ET._namespace_map между FB2, OPDS и EPUB/DOCX.
+    """
+    desired = {}
+    if default_ns:
+        desired[""] = default_ns
+    if extra_ns:
+        for prefix, uri in extra_ns.items():
+            if uri:
+                desired[prefix] = uri
+    with _XML_SERIALIZE_LOCK:
+        if not desired:
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        saved_map = dict(ET._namespace_map)
+        try:
+            for prefix, uri in desired.items():
+                ET.register_namespace(prefix, uri)
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        finally:
+            ET._namespace_map.clear()
+            ET._namespace_map.update(saved_map)
+
+
 def serialize_fb2_root(root):
     """Сериализует дерево FB2 в UTF-8 XML без префикса ns0: у <FictionBook> (совместимо с fb2cng)."""
     root_ns = _get_root_ns_uri(root)
-    with _XML_SERIALIZE_LOCK:
-        if not root_ns or root_ns == FB2_NS:
-            return ET.tostring(root, encoding="utf-8", xml_declaration=True)
-        # Python ET.tostring(..., default_namespace=...) падает на неквалифицированных атрибутах
-        # (id, content-type и т.п.), поэтому временно регистрируем root_ns как default под блокировкой.
-        prev_mapping = ET._namespace_map.get(root_ns)
-        ET.register_namespace("", root_ns)
-        try:
-            return ET.tostring(root, encoding="utf-8", xml_declaration=True)
-        finally:
-            if prev_mapping is None:
-                ET._namespace_map.pop(root_ns, None)
-            else:
-                ET._namespace_map[root_ns] = prev_mapping
-            ET.register_namespace("", FB2_NS)
+    return serialize_xml_with_namespaces(
+        root,
+        default_ns=root_ns,
+        extra_ns={"l": XLINK_NS},
+    )
 
 
 def _qtag(ns_uri, local_name):

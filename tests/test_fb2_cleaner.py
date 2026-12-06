@@ -223,6 +223,36 @@ class TestFb2CleanerEngine(unittest.TestCase):
         self.assertNotIn(b"<ns0:FictionBook", mixed_bytes)
         self.assertIn(b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.1"', mixed_bytes)
 
+    def test_opds_import_and_render_do_not_corrupt_fb2_default_namespace(self):
+        import xml.etree.ElementTree as ET
+
+        from core import opds_feed
+
+        # Сериализация OPDS и OpenSearch не должна ломать default namespace для FB2
+        opds_xml = opds_feed.render_root_feed("/test", queue_count=1)
+        self.assertIn(b'<feed xmlns="http://www.w3.org/2005/Atom"', opds_xml)
+        self.assertNotIn(b"<ns0:feed", opds_xml)
+
+        opensearch_xml = opds_feed.render_opensearch_xml("/test")
+        self.assertIn(b"<OpenSearchDescription ", opensearch_xml)
+        self.assertNotIn(b"<ns0:OpenSearchDescription", opensearch_xml)
+
+        # Искусственно имитируем перезапись default namespace сторонним модулем
+        saved_map = dict(ET._namespace_map)
+        try:
+            ET.register_namespace("", "urn:fbc:test:other-default-ns")
+            std_fb2 = _build_sample_fb2()
+            matches = scan_fb2_for_spam(std_fb2, lang="ru")
+            high_ids = [m.match_id for m in matches if m.confidence == "high"]
+            self.assertGreaterEqual(len(high_ids), 1)
+            cleaned_bytes, _stats = apply_spam_cleanup(std_fb2, high_ids, matches=matches)
+            self.assertTrue(cleaned_bytes.startswith(b"<?xml"))
+            self.assertIn(b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"', cleaned_bytes)
+            self.assertNotIn(b"<ns0:FictionBook", cleaned_bytes)
+        finally:
+            ET._namespace_map.clear()
+            ET._namespace_map.update(saved_map)
+
     def test_author_today_chapter_tail_notes_detected_and_removed(self):
         chapters = """
         <section>
