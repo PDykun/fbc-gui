@@ -72,7 +72,7 @@ class TestConfig(unittest.TestCase):
             prof = DEVICE_PROFILES[key]
             self.assertEqual(prof.get("grayscale"), "none", f"{key} should keep grayscale='none'")
 
-        presets_dir = os.path.join(PROJECT_ROOT, "presets")
+        presets_dir = os.path.join(PROJECT_ROOT, "presets_defaults")
         preset_files = [f for f in sorted(os.listdir(presets_dir)) if f.endswith(".fbcpreset.json")]
         self.assertGreaterEqual(len(preset_files), 8)
         for fname in preset_files:

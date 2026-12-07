@@ -33,7 +33,7 @@
     "jpeg_quality_level": "95",
     "baseline_jpeg": "false",
     "fit_to_screen": "true",
-    "grayscale": "none",
+    "grayscale": "luma",
     "cover_resize": "keepAR",
     "css_ui_state": {
       "font_para": "PT-Astra-Serif_Regular.ttf",

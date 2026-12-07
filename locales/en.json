@@ -1890,5 +1890,15 @@
     "status_cmd_copied": "Command copied: {cmd}",
     "err_empty_dir": "Please specify a target folder for TTS server files.",
     "msg_bundle_created": "Server files created in:\n{path}\n({files})\n\nMatching TTS engine and URL have been applied in FBC GUI Settings. To start the server, run in that folder:\n{cmd}"
+  },
+  "migration": {
+    "toast_summary": "Updated after upgrade: {count} file(s) enriched while preserving your settings.",
+    "btn_details": "Details",
+    "details_title": "Settings & Presets Upgraded",
+    "details_header": "Your files were safely enriched with new defaults from this FBC GUI release:",
+    "item_added": "added: {keys}",
+    "item_updated": "updated: {keys}",
+    "item_conflicts": "kept your edits: {keys}",
+    "details_backup": "Original files were backed up to:\n{path}"
   }
 }

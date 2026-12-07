@@ -53,8 +53,8 @@ from core.fb2_processor import (
 from core.fbc_manager import resolve_local_fbc
 from core.i18n import LOCALE, get_theme_choices, init_locale, tr
 from core.logger import get_logger, init_logging, set_debug_logging
+from core.migrations import run_startup_migrations
 from core.notifier import set_windows_app_user_model_id
-from core.presets import sync_bundled_presets
 from core.updater import DEFAULT_RELEASES_URL, is_safe_http_url
 from core.workers import SingleInstanceManager
 from ui.controllers import (
@@ -99,6 +99,7 @@ from ui.theme import (
 
 logger = get_logger("app")
 _RUNTIME_INITIALIZED = False
+LAST_MIGRATION_REPORT = None
 BASE_DIR = FBC_CMD = FBC_DETECTED_VERSION = FBC_CONFIG = CSS_PATH = BUNDLED_CSS_PATH = ""
 FONTS_DIR = ICONS_DIR = SETTINGS_PATH = LOCALES_DIR = BUNDLED_LOCALES_DIR = ""
 THEMES_DIR = BUNDLED_THEMES_DIR = PRESETS_DIR = BUNDLED_PRESETS_DIR = LOG_PATH = ""
@@ -118,11 +119,11 @@ def setup_app_environment():
         bundle_dir = os.path.dirname(os.path.abspath(__file__))
         user_data_dir = bundle_dir
 
+    global LAST_MIGRATION_REPORT
     os.makedirs(user_data_dir, exist_ok=True)
     presets_dir = os.path.join(user_data_dir, "presets")
     bundled_presets_dir = os.path.join(bundle_dir, "presets_defaults")
     os.makedirs(presets_dir, exist_ok=True)
-    sync_bundled_presets(bundled_presets_dir, presets_dir)
     cleaner_rules_dir = os.path.join(user_data_dir, "cleaner_rules")
     bundled_cleaner_dir = os.path.join(bundle_dir, "cleaner_rules_defaults")
     sync_bundled_cleaner_rules(bundled_cleaner_dir, cleaner_rules_dir)
@@ -153,7 +154,17 @@ def setup_app_environment():
     cfg_path = os.path.join(user_data_dir, "config.yaml")
     css_path = os.path.join(user_data_dir, "ebook_styles.css")
     bundled_css_path = os.path.join(bundle_dir, "ebook_styles.css")
+    settings_path = os.path.join(user_data_dir, "settings.json")
     migrate_fbc_config_211(cfg_path, css_path)
+    LAST_MIGRATION_REPORT = run_startup_migrations(
+        user_data_dir,
+        bundled_presets_dir,
+        presets_dir,
+        settings_path=settings_path,
+        fbc_config_path=cfg_path,
+        css_path=css_path,
+        current_build=BUILD_NUMBER,
+    )
 
     return (
         user_data_dir,
@@ -355,6 +366,15 @@ class MainWindow(
         self._startup_update_timer.timeout.connect(self._schedule_startup_update_check)
         self._startup_update_timer.start()
 
+        self._startup_migration_report = LAST_MIGRATION_REPORT
+        self._startup_migration_timer = None
+        if self._startup_migration_report is not None and self._startup_migration_report.has_user_visible_changes():
+            self._startup_migration_timer = QTimer(self)
+            self._startup_migration_timer.setSingleShot(True)
+            self._startup_migration_timer.setInterval(650)
+            self._startup_migration_timer.timeout.connect(self._show_startup_migration_toast)
+            self._startup_migration_timer.start()
+
     def _setup_shortcuts(self):
         self._sc_open = QShortcut(QKeySequence.StandardKey.Open, self)
         self._sc_open.activated.connect(self.load_files)
@@ -540,6 +560,7 @@ class MainWindow(
         for timer_attr in (
             "_startup_fbc_timer",
             "_startup_update_timer",
+            "_startup_migration_timer",
             "_settings_save_timer",
             "_preview_refresh_timer",
             "_import_dlg_timer",
@@ -797,6 +818,24 @@ class MainWindow(
                 self.refresh_tray_menu()
         finally:
             self._applying_language = False
+
+    def _show_startup_migration_toast(self):
+        report = getattr(self, "_startup_migration_report", None)
+        if getattr(self, "_closing", False) or report is None or not report.has_user_visible_changes():
+            return
+        self.show_toast(
+            report.format_summary(tr),
+            kind="info",
+            timeout_ms=9000,
+            action_text=tr("migration.btn_details"),
+            action_callback=self._show_migration_report_dialog,
+        )
+
+    def _show_migration_report_dialog(self):
+        report = getattr(self, "_startup_migration_report", None)
+        if report is None:
+            return
+        show_themed_message(self, tr("migration.details_title"), report.format_details(tr), "info")
 
     def show_toast(self, text, kind="success", timeout_ms=4500, action_text=None, action_callback=None):
         """Показывает неблокирующее уведомление в правом нижнем углу окна."""

@@ -310,8 +310,21 @@ def apply_preset_to_settings(app_settings, payload, *, reset_default_tokens=Fals
                 app_settings[tok_key] = copy.deepcopy(raw_settings[tok_key])
 
 
+def _deep_fill_missing(dst_dict, src_dict):
+    """Рекурсивно добавляет отсутствующие ключи из src_dict в dst_dict, не затирая существующие значения."""
+    changed = False
+    for k, v in src_dict.items():
+        if k not in dst_dict:
+            dst_dict[k] = copy.deepcopy(v)
+            changed = True
+        elif isinstance(dst_dict[k], dict) and isinstance(v, dict):
+            if _deep_fill_missing(dst_dict[k], v):
+                changed = True
+    return changed
+
+
 def sync_bundled_presets(bundled_dir, presets_dir):
-    """Копирует отсутствующие встроенные пресеты и мягко дописывает новые ключи настроек без перезаписи правок пользователя."""
+    """Копирует отсутствующие встроенные пресеты и рекурсивно дописывает новые ключи настроек без перезаписи правок пользователя."""
     if not bundled_dir or not presets_dir or not os.path.isdir(bundled_dir):
         return []
     os.makedirs(presets_dir, exist_ok=True)
@@ -328,7 +341,7 @@ def sync_bundled_presets(bundled_dir, presets_dir):
                 atomic_write_text(dst_fp, sf.read())
             copied.append(dst_fp)
             continue
-        # Мягкая миграция: добавляем только отсутствующие новые ключи из эталона, не трогая существующие значения
+        # Мягкая миграция: рекурсивно добавляем отсутствующие новые ключи из эталона, не трогая существующие значения
         try:
             with open(src_fp, encoding="utf-8") as sf:
                 src_data = json.load(sf)
@@ -337,12 +350,7 @@ def sync_bundled_presets(bundled_dir, presets_dir):
             src_settings = src_data.get("settings") if isinstance(src_data, dict) else None
             dst_settings = dst_data.get("settings") if isinstance(dst_data, dict) else None
             if isinstance(src_settings, dict) and isinstance(dst_settings, dict):
-                added_missing = False
-                for k, v in src_settings.items():
-                    if k not in dst_settings:
-                        dst_settings[k] = copy.deepcopy(v)
-                        added_missing = True
-                if added_missing:
+                if _deep_fill_missing(dst_settings, src_settings):
                     atomic_write_text(dst_fp, json.dumps(dst_data, ensure_ascii=False, indent=2))
         except Exception as e:
             logger.debug("Пропущена мягкая миграция пресета %s: %s", fname, e)
