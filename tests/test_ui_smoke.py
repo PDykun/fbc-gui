@@ -1035,9 +1035,10 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self.assertIsNotNone(win._toast_widget)
                 self.assertTrue(win._toast_widget.isVisible())
 
-                win.switch_page(1)
-                win.btn_open_preview.click()
-                self.assertEqual(win.pages.currentIndex(), 2)
+                # Превью встроено в «Стили» (Split View), вкладка 2 убрана из навигации, switch_page(2) ведёт на 1
+                self.assertNotIn(2, win.nav_buttons)
+                win.switch_page(2)
+                self.assertEqual(win.pages.currentIndex(), 1)
 
                 # 2. Вкладка «Превью»: переключатель книг очереди виден при 2+ книгах в режиме «Выбранная книга»
                 win.preview_source_mode = "book"
@@ -1653,6 +1654,84 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self.assertTrue(win.btn_toggle_css_code.isChecked())
                 self.assertEqual(win.search_edit.text(), "дюна")
                 self.assertEqual([b["id"] for b in win._collect_checked_books()], [42])
+            finally:
+                LOCALE.set_language(prev_lang)
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
+
+    def test_styles_preview_split_view_fullscreen_debounce_and_persistence(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QKeyEvent
+        from PyQt6.QtWidgets import QSplitter
+
+        import fbc_gui
+        from core.i18n import LOCALE
+
+        prev_lang = LOCALE.lang_code
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                win.show()
+                self._app.processEvents()
+
+                # 1. Навигация без отдельной вкладки «Превью», Split View внутри «Стилей»
+                self.assertNotIn(2, win.nav_buttons)
+                self.assertIsInstance(win.styles_preview_splitter, QSplitter)
+                self.assertIs(win.styles_preview_splitter.widget(0), win.styles_editor_pane)
+                self.assertIs(win.styles_preview_splitter.widget(1), win.page_preview)
+
+                # 2. На другой вкладке refresh_preview() откладывается (_preview_dirty=True) и срабатывает при открытии «Стилей»
+                win.switch_page(0)
+                win._preview_dirty = False
+                win.refresh_preview()
+                self.assertTrue(win._preview_dirty)
+
+                win.switch_page(1)
+                self._app.processEvents()
+                self.assertFalse(win._preview_dirty)
+
+                # 3. Дебаунс 280 мс при изменении параметра стиля
+                win.on_style_param_changed()
+                self.assertIsNotNone(getattr(win, "_preview_refresh_timer", None))
+                self.assertTrue(win._preview_refresh_timer.isActive())
+                self.assertGreaterEqual(win._preview_refresh_timer.interval(), 250)
+
+                # 4. Режим «На весь экран» скрывает редактор, Esc возвращает Split View
+                self.assertFalse(win.styles_editor_pane.isHidden())
+                win.btn_preview_fullscreen.click()
+                self._app.processEvents()
+                self.assertTrue(win._preview_fullscreen)
+                self.assertTrue(win.styles_editor_pane.isHidden())
+
+                esc_ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+                win.keyPressEvent(esc_ev)
+                self._app.processEvents()
+                self.assertFalse(win._preview_fullscreen)
+                self.assertFalse(win.styles_editor_pane.isHidden())
+
+                # 5. Сохранение сплиттера в settings и сохранение fullscreen через apply_language()
+                win.styles_preview_splitter.setSizes([580, 520])
+                win._save_ui_layout_state()
+                self.assertTrue(bool(win.app_settings["styles_preview_splitter_state"]))
+
+                win.set_preview_fullscreen(True)
+                target_lang = "en" if LOCALE.lang_code != "en" else "ru"
+                win.apply_language(target_lang, save=False)
+                self._app.processEvents()
+                self.assertEqual(win.pages.currentIndex(), 1)
+                self.assertTrue(win._preview_fullscreen)
+                self.assertTrue(win.styles_editor_pane.isHidden())
             finally:
                 LOCALE.set_language(prev_lang)
                 win._force_quit = True

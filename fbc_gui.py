@@ -428,6 +428,7 @@ class MainWindow(
         for attr, key in (
             ("lib_main_splitter", "library_main_splitter_state"),
             ("lib_right_splitter", "library_right_splitter_state"),
+            ("styles_preview_splitter", "styles_preview_splitter_state"),
         ):
             sp = getattr(self, attr, None)
             if sp is not None:
@@ -477,6 +478,7 @@ class MainWindow(
         for attr, key in (
             ("lib_main_splitter", "library_main_splitter_state"),
             ("lib_right_splitter", "library_right_splitter_state"),
+            ("styles_preview_splitter", "styles_preview_splitter_state"),
         ):
             sp = getattr(self, attr, None)
             if sp is not None:
@@ -945,7 +947,6 @@ class MainWindow(
             (tr("nav.reader"), PAGE_READER_INDEX),
             (tr("nav.converter"), 0),
             (tr("nav.styles"), 1),
-            (tr("nav.preview"), 2),
             (tr("nav.settings"), 3),
         ]
         self.nav_buttons = {}
@@ -981,9 +982,9 @@ class MainWindow(
         self.create_visual_css_page(self.page_css)
         self.pages.addWidget(self.page_css)
 
-        self.page_preview = QWidget()
-        self.create_preview_page(self.page_preview)
-        self.pages.addWidget(self.page_preview)
+        # Индекс 2 оставлен пустой заглушкой для стабильности индексов страниц (3..6); превью встроено в Стили (Split View)
+        self._page_preview_legacy_slot = QWidget()
+        self.pages.addWidget(self._page_preview_legacy_slot)
 
         self.page_settings = QWidget()
         self.create_settings_page(self.page_settings)
@@ -1042,6 +1043,8 @@ class MainWindow(
             lbl.setToolTip(info_txt)
 
     def switch_page(self, idx):
+        if idx == 2:
+            idx = 1
         for i, btn in self.nav_buttons.items():
             is_active = (i == idx)
             btn.setProperty("active", is_active)
@@ -1050,12 +1053,25 @@ class MainWindow(
             btn.style().polish(btn)
             btn.update()
         self.pages.setCurrentIndex(idx)
-        if idx == 2:
-            self.refresh_preview()
+        if idx == 1:
+            if getattr(self, "_preview_dirty", False):
+                self.refresh_preview(force=True)
         elif idx == PAGE_LIBRARY_INDEX:
             self.on_library_page_opened()
         elif idx == PAGE_READER_INDEX:
             self.on_reader_page_opened()
+
+    def keyPressEvent(self, event):
+        if (
+            event.key() == Qt.Key.Key_Escape
+            and hasattr(self, "pages")
+            and self.pages.currentIndex() == 1
+            and getattr(self, "_preview_fullscreen", False)
+        ):
+            self.set_preview_fullscreen(False)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def create_library_page(self, parent):
         build_library_page(self, parent)

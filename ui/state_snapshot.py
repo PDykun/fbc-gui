@@ -20,6 +20,7 @@ class UiStateSnapshot:
     settings_search: str = ""
     settings_scroll: int = 0
     css_code_expanded: bool = False
+    preview_fullscreen: bool = False
     reader_scope: str | None = None
     reader_search: str = ""
     library_left_mode: str = "authors"
@@ -59,6 +60,7 @@ def capture_ui_state(win) -> UiStateSnapshot:
 
     if hasattr(win, "btn_toggle_css_code"):
         snap.css_code_expanded = bool(win.btn_toggle_css_code.isChecked())
+    snap.preview_fullscreen = bool(getattr(win, "_preview_fullscreen", False))
 
     if hasattr(win, "reader_scope_combo"):
         snap.reader_scope = win.reader_scope_combo.currentData()
@@ -125,9 +127,11 @@ def restore_ui_state(win, snap: UiStateSnapshot) -> None:
     if getattr(win, "_reader_books", None) and hasattr(win, "_populate_reader_table"):
         win._populate_reader_table(win._reader_books)
 
-    # 3. Стили: состояние раскрытия блока CSS-кода
+    # 3. Стили: состояние раскрытия блока CSS-кода и полноэкранного предпросмотра
     if snap.css_code_expanded and hasattr(win, "btn_toggle_css_code"):
         win.btn_toggle_css_code.setChecked(True)
+    if snap.preview_fullscreen and hasattr(win, "set_preview_fullscreen"):
+        win.set_preview_fullscreen(True)
 
     # 4. Настройки: активная категория, поиск и прокрутка
     win._settings_active_category = snap.settings_category

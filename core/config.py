@@ -277,6 +277,7 @@ def get_default_app_settings():
         "converter_header_state": "",
         "library_main_splitter_state": "",
         "library_right_splitter_state": "",
+        "styles_preview_splitter_state": "",
         "filename_mode": "default",
         "filename_tokens": [dict(t) for t in DEFAULT_FILENAME_TOKENS],
         "title_template_mode": "filename",
@@ -808,6 +809,7 @@ def load_app_settings(settings_path, app_settings):
             "converter_header_state",
             "library_main_splitter_state",
             "library_right_splitter_state",
+            "styles_preview_splitter_state",
         ):
             if not isinstance(app_settings.get(layout_key), str):
                 app_settings[layout_key] = ""

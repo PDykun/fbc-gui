@@ -146,7 +146,8 @@ class TestControllers(unittest.TestCase):
                 self.assertIn(str(fbc_gui.BUILD_NUMBER), win.lbl_app_version.text())
                 for idx in range(5):
                     win.switch_page(idx)
-                    self.assertEqual(win.pages.currentIndex(), idx)
+                    expected_idx = 1 if idx == 2 else idx
+                    self.assertEqual(win.pages.currentIndex(), expected_idx)
             finally:
                 win.close()
                 app.processEvents()

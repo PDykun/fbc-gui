@@ -138,7 +138,7 @@ class PreviewController:
         os.makedirs(self.fonts_dir, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(self.fonts_dir)))
 
-    def _schedule_refresh_preview(self, delay_ms=120):
+    def _schedule_refresh_preview(self, delay_ms=280):
         if getattr(self, "_closing", False):
             return
         timer = getattr(self, "_preview_refresh_timer", None)
@@ -154,7 +154,26 @@ class PreviewController:
         if getattr(self, '_loading_css', False):
             return
         self.save_visual_css(show_alert=False)
-        self._schedule_refresh_preview(120)
+        self._schedule_refresh_preview(280)
+
+    def set_preview_fullscreen(self, enabled: bool):
+        """Разворачивает правую панель предпросмотра на всю ширину вкладки «Стили» или возвращает Split View."""
+        flag = bool(enabled)
+        self._preview_fullscreen = flag
+        editor = getattr(self, "styles_editor_pane", None)
+        if editor is not None:
+            editor.setVisible(not flag)
+        btn = getattr(self, "btn_preview_fullscreen", None)
+        if btn is not None:
+            btn.blockSignals(True)
+            btn.setChecked(flag)
+            btn.setText(tr("preview.btn_exit_fullscreen") if flag else tr("preview.btn_fullscreen"))
+            btn.blockSignals(False)
+        if flag and getattr(self, "_preview_dirty", False):
+            self.refresh_preview(force=True)
+
+    def toggle_preview_fullscreen(self):
+        self.set_preview_fullscreen(not bool(getattr(self, "_preview_fullscreen", False)))
 
     def _notify_preview_info(self, title, text):
         if hasattr(self, "show_toast"):
@@ -374,9 +393,13 @@ class PreviewController:
             image_color_profile_custom=self.app_settings.get("image_color_profile_custom"),
         )
 
-    def refresh_preview(self):
+    def refresh_preview(self, force: bool = False):
         if getattr(self, "_closing", False) or not hasattr(self, 'preview_browser'):
             return
+        if not force and hasattr(self, "pages") and self.pages.currentIndex() != 1:
+            self._preview_dirty = True
+            return
+        self._preview_dirty = False
         try:
             html = self._build_full_preview_html(for_browser=False)
             if hasattr(self.preview_browser, "set_preview_html"):
