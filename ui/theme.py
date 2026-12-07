@@ -472,6 +472,7 @@ from ui.widgets import (  # noqa: E402, F401
     FlowLayout,
     FontPreviewDelegate,
     FormatComboBox,
+    NavTabButton,
     PillSelector,
     RoundedRowDelegate,
     ThemeModeButton,

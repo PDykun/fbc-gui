@@ -13,7 +13,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -83,6 +82,7 @@ from ui.pages.settings_page import build_settings_page
 from ui.theme import (
     LEGACY_THEME_MAP,
     AboutIconButton,
+    NavTabButton,
     ThemeToggleWidget,
     ToastNotification,
     apply_base_app_font,
@@ -969,7 +969,7 @@ class MainWindow(
         ]
         self.nav_buttons = {}
         for text, idx in nav_items:
-            btn = QPushButton(text)
+            btn = NavTabButton(text)
             btn.setProperty("nav", True)
             btn.setProperty("active", idx == 0)
             btn.setObjectName("NavPillActive" if idx == 0 else "NavPill")
@@ -1032,8 +1032,9 @@ class MainWindow(
         if btn is None:
             return
         cnt = len(getattr(self, "files_data", None) or {})
-        base = tr("nav.converter")
-        btn.setText(f"{base} ({cnt})" if cnt > 0 else base)
+        btn.setText(tr("nav.converter"))
+        if hasattr(btn, "set_badge_count"):
+            btn.set_badge_count(cnt)
 
     def update_header_status(self):
         self._update_converter_nav_badge()

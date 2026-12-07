@@ -844,9 +844,11 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.show()
                 self._app.processEvents()
 
-                # 1. Изначально очередь пуста: панель выбора скрыта, бейдж без счётчика
+                # 1. Изначально очередь пуста: панель выбора скрыта, чип-бейдж = 0
                 self.assertTrue(win.selection_action_bar.isHidden())
+                self.assertEqual(win.nav_buttons[0].badge_count, 0)
                 self.assertNotIn("(", win.nav_buttons[0].text())
+                base_conv_w = win.nav_buttons[0].sizeHint().width()
 
                 # Добавляем 2 книги в очередь
                 win.files_data = {
@@ -866,8 +868,11 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win._repopulate_table_from_files_data("1")
                 self._app.processEvents()
 
-                # Живой бейдж на вкладке Конвертер показывает (2)
-                self.assertIn("(2)", win.nav_buttons[0].text())
+                # Живой чип-бейдж на вкладке Конвертер показывает 2 без скобок в тексте
+                self.assertEqual(win.nav_buttons[0].badge_count, 2)
+                self.assertNotIn("(", win.nav_buttons[0].text())
+                self.assertGreater(win.nav_buttons[0].sizeHint().width(), base_conv_w)
+                self.assertFalse(win.nav_buttons[0].grab().isNull())
 
                 # При выборе 1 книги: видна панель, кнопка AI видна, Omnibus скрыта
                 self.assertFalse(win.selection_action_bar.isHidden())
@@ -924,7 +929,13 @@ class TestUiDialogsSmoke(unittest.TestCase):
                     win.dragLeaveEvent(QDragLeaveEvent())
                     self.assertFalse(win._drop_overlay.isVisible())
 
-                # 4. Живой индикатор подключения на вкладке Ридер
+                # 4. Живой индикатор подключения на вкладке Ридер и чип-бейдж выбранных книг Библиотеки
+                from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
+                win._update_library_nav_badge(4)
+                self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 4)
+                win._update_library_nav_badge(0)
+                self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 0)
+
                 win._connected_readers = [ReaderConnectionInfo(kind="folder", name="Kindle", path="/tmp", device_id="")]
                 win._update_reader_nav_visibility()
                 self.assertIn("●", win.nav_buttons[PAGE_READER_INDEX].text())

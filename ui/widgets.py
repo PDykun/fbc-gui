@@ -408,6 +408,111 @@ class AboutIconButton(QPushButton):
         painter.end()
 
 
+class NavTabButton(QPushButton):
+    """Кнопка вкладки верхней навигации с опциональным чип-бейджем счётчика справа."""
+
+    _LEFT_PAD = 12
+    _GAP = 7
+    _RIGHT_PAD = 6
+    _BADGE_H = 18
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._badge_count = 0
+
+    @property
+    def badge_count(self) -> int:
+        return self._badge_count
+
+    def set_badge_count(self, count: int):
+        new_val = max(0, int(count or 0))
+        if new_val != self._badge_count:
+            self._badge_count = new_val
+            self.updateGeometry()
+            self.update()
+
+    def _badge_font(self) -> QFont:
+        f = QFont(self.font())
+        f.setPixelSize(11)
+        f.setWeight(QFont.Weight.Medium)
+        return f
+
+    def _badge_width(self) -> int:
+        if self._badge_count <= 0:
+            return 0
+        fm = QFontMetrics(self._badge_font())
+        return max(20, fm.horizontalAdvance(str(self._badge_count)) + 10)
+
+    def sizeHint(self) -> QSize:
+        base = super().sizeHint()
+        if self._badge_count <= 0:
+            return base
+        text_w = QFontMetrics(self.font()).horizontalAdvance(self.text())
+        needed_w = self._LEFT_PAD + text_w + self._GAP + self._badge_width() + self._RIGHT_PAD + 2
+        return QSize(max(base.width(), needed_w), base.height())
+
+    def minimumSizeHint(self) -> QSize:
+        base = super().minimumSizeHint()
+        if self._badge_count <= 0:
+            return base
+        sh = self.sizeHint()
+        return QSize(max(base.width(), sh.width()), max(base.height(), sh.height()))
+
+    def paintEvent(self, event):
+        if self._badge_count <= 0:
+            super().paintEvent(event)
+            return
+
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        text = opt.text
+        opt.text = ""
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self.style().drawControl(QStyle.ControlElement.CE_PushButtonBevel, opt, painter, self)
+
+        badge_w = self._badge_width()
+        badge_h = self._BADGE_H
+
+        text_rect = QRectF(
+            self._LEFT_PAD,
+            0.0,
+            max(0.0, self.width() - self._LEFT_PAD - self._GAP - badge_w - self._RIGHT_PAD),
+            float(self.height()),
+        )
+        painter.setFont(self.font())
+        painter.setPen(opt.palette.color(QPalette.ColorRole.ButtonText))
+        painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), text)
+
+        bx = float(self.width() - self._RIGHT_PAD - badge_w)
+        by = (self.height() - badge_h) / 2.0
+        badge_rect = QRectF(bx, by, float(badge_w), float(badge_h))
+
+        app_pal = QGuiApplication.palette()
+        win_col = app_pal.color(QPalette.ColorRole.Window)
+        base_col = app_pal.color(QPalette.ColorRole.Base)
+        txt_col = app_pal.color(QPalette.ColorRole.WindowText)
+        is_dark = win_col.lightness() < 128
+
+        bg_col = QColor(win_col if is_dark else base_col)
+        border_col = QColor(txt_col)
+        border_col.setAlpha(42 if is_dark else 38)
+        fg_col = QColor(txt_col)
+
+        path = QPainterPath()
+        path.addRoundedRect(badge_rect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0)
+        painter.fillPath(path, bg_col)
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+
+        painter.setFont(self._badge_font())
+        painter.setPen(fg_col)
+        painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), str(self._badge_count))
+        painter.end()
+
+
 class PillSelector(QWidget):
     """Горизонтальный переключатель-пилюля."""
 
