@@ -164,11 +164,29 @@ class SettingsController:
             self.sync_style_color_palettes()
 
     def on_image_color_profile_changed(self, idx=None):
+        from core.image_optimizer import resolve_image_display_profile
+
         self.app_settings.pop("image_color_profile_custom", None)
+        profile_id = self._get_combo_data(self.image_color_profile_cb, "none")
+        prof_mode = resolve_image_display_profile(profile_id).get("mode", "original")
+        cur_gray = str(self.app_settings.get("grayscale", "none") or "none")
+        new_gray = None
+        if prof_mode == "grayscale" and cur_gray == "none":
+            new_gray = "luma"
+        elif prof_mode == "color" and cur_gray != "none":
+            new_gray = "none"
+
+        if new_gray is not None:
+            self.app_settings["grayscale"] = new_gray
+            if hasattr(self, "grayscale_cb"):
+                self.grayscale_cb.blockSignals(True)
+                self._set_combo_by_data(self.grayscale_cb, new_gray)
+                self.grayscale_cb.blockSignals(False)
+
         self._set_setting(
             "image_color_profile",
-            self._get_combo_data(self.image_color_profile_cb, "none"),
-            update_fbc=False,
+            profile_id,
+            update_fbc=(new_gray is not None),
             refresh_preview=True,
         )
         if hasattr(self, "sync_style_color_palettes"):

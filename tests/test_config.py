@@ -59,6 +59,32 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(rm["output_format"], "pdf")
         self.assertEqual((rm["screen_width"], rm["screen_height"], rm["screen_dpi"]), ("1620", "2160", "229"))
 
+    def test_bw_device_profiles_and_bundled_presets_enable_grayscale(self):
+        bw_profiles = ("kindle", "kindle_scribe_2024", "kindle_scribe_2025", "pocketbook", "onyx_boox")
+        color_or_neutral_profiles = ("kindle_scribe_colorsoft", "kobo", "remarkable", "pdf")
+
+        for key in bw_profiles:
+            prof = DEVICE_PROFILES[key]
+            self.assertEqual(prof.get("image_color_profile"), "eink_bw", f"{key} should use eink_bw")
+            self.assertEqual(prof.get("grayscale"), "luma", f"{key} should enable grayscale='luma'")
+
+        for key in color_or_neutral_profiles:
+            prof = DEVICE_PROFILES[key]
+            self.assertEqual(prof.get("grayscale"), "none", f"{key} should keep grayscale='none'")
+
+        presets_dir = os.path.join(PROJECT_ROOT, "presets")
+        preset_files = [f for f in sorted(os.listdir(presets_dir)) if f.endswith(".fbcpreset.json")]
+        self.assertGreaterEqual(len(preset_files), 8)
+        for fname in preset_files:
+            with open(os.path.join(presets_dir, fname), encoding="utf-8") as fh:
+                payload = json.load(fh)
+            st = payload.get("settings") or {}
+            img_prof = st.get("image_color_profile", "none")
+            if img_prof in ("eink_bw", "eink_bw_16_dither"):
+                self.assertEqual(st.get("grayscale"), "luma", f"B&W preset {fname} should have grayscale='luma'")
+            else:
+                self.assertEqual(st.get("grayscale"), "none", f"Color preset {fname} should have grayscale='none'")
+
     def test_migrate_fbc_config_211_and_autoheal(self):
         legacy_yaml = (
             "version: 1\n"
