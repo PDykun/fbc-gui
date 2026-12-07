@@ -9,6 +9,11 @@
    @palette-button: #2F2B26
    @palette-highlight: #D9A441
    @palette-highlight-text: #1A140B
+   @text-secondary: #A69E92
+   @accent: #D9A441
+   @status-ok: #56BD87
+   @status-warn: #E0A84B
+   @status-err: #E06C65
    @halo-primary: rgba(0, 0, 0, 0)
    @halo-secondary: rgba(0, 0, 0, 0)
    @halo-nav: rgba(0, 0, 0, 0)
@@ -112,14 +117,14 @@ QLabel#SectionTitle, QLabel#SectionHeader {
 QFrame#BannerCard {
     background-color: #26231F;
     border: 1px solid rgba(245, 232, 210, 0.09);
-    border-top: 1px solid rgba(255, 240, 214, 0.16);
+    border-top: 1px solid rgba(255, 240, 214, 0.14);
     border-radius: 11px;
 }
 
 QFrame#Card, QFrame#SectionCard, QGroupBox {
     background-color: #26231F;
     border: 1px solid rgba(245, 232, 210, 0.09);
-    border-top: 1px solid rgba(255, 240, 214, 0.16);
+    border-top: 1px solid rgba(255, 240, 214, 0.14);
     border-radius: 11px;
 }
 
@@ -367,7 +372,7 @@ QPushButton[variant="primary"]:pressed, QPushButton#AccentButton:pressed {
 QPushButton#DangerBtn {
     background-color: rgba(224, 108, 101, 0.14);
     border: 1px solid rgba(224, 108, 101, 0.30);
-    color: #EC8B85;
+    color: #E06C65;
     border-radius: 8px;
 }
 
@@ -445,8 +450,8 @@ QComboBox#FormatCombo QAbstractItemView::item {
 
 /* Таблица книг */
 QTableWidget, QTableView {
-    background-color: #1C1A17;
-    alternate-background-color: #1C1A17;
+    background-color: #26231F;
+    alternate-background-color: #26231F;
     color: #EDE8DF;
     border: 1px solid rgba(245, 232, 210, 0.09);
     border-radius: 9px;
@@ -495,7 +500,7 @@ QHeaderView::section:last {
 }
 
 QTextEdit, QPlainTextEdit, QTreeWidget, QListWidget {
-    background-color: #1F1C19;
+    background-color: #26231F;
     color: #EDE8DF;
     border: 1px solid rgba(245, 232, 210, 0.09);
     border-radius: 9px;
@@ -1060,4 +1065,33 @@ QPushButton#AlphaBtn:checked {
     border: 1px solid #D9A441;
     color: #E5B558;
     font-weight: 600;
+}
+
+/* Статусные токены, рейтинг и выбор обложек */
+QLabel[status="ok"] { color: #56BD87; }
+QLabel[status="warn"] { color: #E0A84B; }
+QLabel[status="err"] { color: #E06C65; }
+
+QPushButton#StarRatingBtn {
+    border: none;
+    background: transparent;
+    padding: 0px;
+    min-height: 20px;
+    max-height: 22px;
+    font-size: 14px;
+    color: #A69E92;
+}
+
+QPushButton#StarRatingBtn[active="true"] {
+    color: #E0A84B;
+}
+
+QFrame#CoverChoiceCard {
+    border: 1px solid rgba(245, 232, 210, 0.09);
+    border-radius: 6px;
+}
+
+QFrame#CoverChoiceCard[selected="true"] {
+    border: 2px solid #D9A441;
+    border-radius: 6px;
 }

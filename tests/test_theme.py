@@ -185,6 +185,11 @@ class TestThemeRegistry(unittest.TestCase):
                     "QSplitter::handle",
                     "QPushButton#AlphaBtn",
                     "QFrame#SettingRow",
+                    'QLabel[status="ok"]',
+                    'QLabel[status="warn"]',
+                    'QLabel[status="err"]',
+                    "QPushButton#StarRatingBtn",
+                    "QFrame#CoverChoiceCard",
                 ):
                     self.assertIn(required, qss, f"{fname} missing {required}")
                 self.assertIsNone(
@@ -193,6 +198,89 @@ class TestThemeRegistry(unittest.TestCase):
                 )
                 self.assertNotIn("QLineEdit#TokenSepEdit", qss)
                 self.assertNotIn("QLabel#AppSubtitle", qss)
+
+    def test_all_four_qss_themes_match_target_color_table(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        expected = {
+            "modern_dark.qss": {
+                "mode": "dark",
+                "window": "#14161A",
+                "alt_base": "#1A1D23",
+                "base": "#20242C",
+                "button": "#272C36",
+                "text": "#E6E8EE",
+                "text_secondary": "#9AA2B1",
+                "accent": "#5E9BFF",
+                "status_ok": "#4CC38A",
+                "status_warn": "#E5B567",
+                "status_err": "#E56B6F",
+                "border": "rgba(255, 255, 255, 0.08)",
+                "border_top": "rgba(255, 255, 255, 0.13)",
+                "border_focus": "rgba(255, 255, 255, 0.16)",
+            },
+            "modern_light.qss": {
+                "mode": "light",
+                "window": "#F4F3EF",
+                "alt_base": "#ECEAE4",
+                "base": "#FAF9F6",
+                "button": "#F2F1EC",
+                "text": "#1C1F26",
+                "text_secondary": "#5B6270",
+                "accent": "#2B6BE6",
+                "status_ok": "#1F8A56",
+                "status_warn": "#B27316",
+                "status_err": "#C93B42",
+                "border": "rgba(24, 28, 36, 0.10)",
+                "border_top": "rgba(255, 255, 255, 0.85)",
+                "border_focus": "rgba(24, 28, 36, 0.20)",
+            },
+            "golden_dark.qss": {
+                "mode": "dark",
+                "window": "#181614",
+                "alt_base": "#1F1C19",
+                "base": "#26231F",
+                "button": "#2F2B26",
+                "text": "#EDE8DF",
+                "text_secondary": "#A69E92",
+                "accent": "#D9A441",
+                "status_ok": "#56BD87",
+                "status_warn": "#E0A84B",
+                "status_err": "#E06C65",
+                "border": "rgba(245, 232, 210, 0.09)",
+                "border_top": "rgba(255, 240, 214, 0.14)",
+                "border_focus": "rgba(245, 232, 210, 0.18)",
+            },
+            "golden_light.qss": {
+                "mode": "light",
+                "window": "#F5F1E8",
+                "alt_base": "#ECE6D9",
+                "base": "#FBF9F4",
+                "button": "#F2EDE2",
+                "text": "#262019",
+                "text_secondary": "#665B4D",
+                "accent": "#A6721A",
+                "status_ok": "#287D52",
+                "status_warn": "#A86A14",
+                "status_err": "#BA3B37",
+                "border": "rgba(58, 46, 30, 0.11)",
+                "border_top": "rgba(255, 253, 248, 0.90)",
+                "border_focus": "rgba(58, 46, 30, 0.22)",
+            },
+        }
+        for fname, exp in expected.items():
+            with self.subTest(theme=fname):
+                path = os.path.join(repo_root, "themes", fname)
+                with open(path, encoding="utf-8") as fh:
+                    qss = fh.read()
+                pal = parse_palette_from_qss(qss, mode=exp["mode"])
+                tokens = parse_theme_tokens_from_qss(qss, mode=exp["mode"])
+                for key in ("window", "alt_base", "base", "button", "text"):
+                    self.assertEqual(pal[key].upper(), exp[key].upper(), f"{fname} palette.{key}")
+                self.assertEqual(pal["highlight"].upper(), exp["accent"].upper(), f"{fname} palette.highlight")
+                for key in ("text_secondary", "accent", "status_ok", "status_warn", "status_err"):
+                    self.assertEqual(tokens[key].upper(), exp[key].upper(), f"{fname} token.{key}")
+                for key in ("border", "border_top", "border_focus"):
+                    self.assertIn(exp[key], qss, f"{fname} missing {key}={exp[key]}")
 
     def test_format_combobox_popup_shows_all_items_without_scrolling(self):
         from PyQt6.QtCore import QEvent

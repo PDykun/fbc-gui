@@ -1591,7 +1591,7 @@ def _build_email_section(win, s_layout):
         lbl_kr_warn = QLabel(tr("settings.email_keyring_warning"))
         lbl_kr_warn.setObjectName("RowDesc")
         lbl_kr_warn.setWordWrap(True)
-        lbl_kr_warn.setStyleSheet("color: #f59e0b;")
+        lbl_kr_warn.setProperty("status", "warn")
         l_email.addWidget(lbl_kr_warn)
 
     email_addr_widget = QWidget()
@@ -1851,7 +1851,7 @@ def _build_metadata_lookup_section(win, s_layout):
         lbl_lookup_kr_warn = QLabel(tr("settings.lookup_keyring_warning"))
         lbl_lookup_kr_warn.setObjectName("RowDesc")
         lbl_lookup_kr_warn.setWordWrap(True)
-        lbl_lookup_kr_warn.setStyleSheet("color: #f59e0b;")
+        lbl_lookup_kr_warn.setProperty("status", "warn")
         l_lookup.addWidget(lbl_lookup_kr_warn)
 
     s_layout.addWidget(card_lookup)

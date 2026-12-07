@@ -150,12 +150,16 @@ class LibraryController:
             self._user_state_store = None
 
     def _get_tracker_status_colors(self):
+        tokens = getattr(self, "_current_theme_tokens", None) or {}
         is_dark = getattr(self, "_current_eff_mode", "dark") == "dark"
+        text_sec = QColor(tokens.get("text_secondary") or ("#9AA2B1" if is_dark else "#5B6270"))
+        dropped = QColor(text_sec)
+        dropped.setAlpha(175)
         return {
-            "read": QColor("#7A869A") if is_dark else QColor("#64748B"),
-            "reading": QColor("#38BDF8") if is_dark else QColor("#0284C7"),
-            "want": QColor("#FBBF24") if is_dark else QColor("#D97706"),
-            "dropped": QColor("#6B7280") if is_dark else QColor("#94A3B8"),
+            "read": text_sec,
+            "reading": QColor(tokens.get("accent") or ("#5E9BFF" if is_dark else "#2B6BE6")),
+            "want": QColor(tokens.get("status_warn") or ("#E5B567" if is_dark else "#B27316")),
+            "dropped": dropped,
         }
 
     def _update_library_nav_visibility(self):
@@ -1162,16 +1166,20 @@ class LibraryController:
     def _render_book_details_html(self, book, details=None):
         if not hasattr(self, "lib_book_details"):
             return
+        self._lib_current_book_details = details
+        tokens = getattr(self, "_current_theme_tokens", None) or {}
+        is_dark = getattr(self, "_current_eff_mode", "dark") == "dark"
+        link_color = html.escape(tokens.get("accent") or ("#5E9BFF" if is_dark else "#2B6BE6"), quote=True)
         title = html.escape(book.get("title") or book.get("file") or "")
         authors_raw = [a.strip() for a in str(book.get("author") or "").split(",") if a.strip()]
         authors_html = "; ".join(
-            f'<a href="author:{html.escape(a, quote=True)}" style="color:#4da3ff;text-decoration:none;">{html.escape(a)}</a>'
+            f'<a href="author:{html.escape(a, quote=True)}" style="color:{link_color};text-decoration:none;">{html.escape(a)}</a>'
             for a in authors_raw
         ) or "—"
 
         genres_raw = [g.strip() for g in str(book.get("genres") or "").split(",") if g.strip()]
         genres_html = "; ".join(
-            f'<a href="genre:{html.escape(g, quote=True)}" style="color:#4da3ff;text-decoration:none;">{html.escape(get_genre_label(g, tr))}</a>'
+            f'<a href="genre:{html.escape(g, quote=True)}" style="color:{link_color};text-decoration:none;">{html.escape(get_genre_label(g, tr))}</a>'
             for g in genres_raw
         ) or "—"
 
@@ -1179,7 +1187,7 @@ class LibraryController:
         serno = (book.get("serno") or "").strip()
         if ser:
             ser_label = f"{ser} #{serno}" if serno else ser
-            series_html = f'<a href="series:{html.escape(ser, quote=True)}" style="color:#4da3ff;text-decoration:none;">{html.escape(ser_label)}</a>'
+            series_html = f'<a href="series:{html.escape(ser, quote=True)}" style="color:{link_color};text-decoration:none;">{html.escape(ser_label)}</a>'
         else:
             series_html = "—"
 

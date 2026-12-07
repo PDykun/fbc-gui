@@ -41,13 +41,11 @@ class StarRatingWidget(QWidget):
         self.setToolTip(tr("library.rating_tooltip"))
         for idx in range(1, 6):
             btn = QPushButton("☆")
+            btn.setObjectName("StarRatingBtn")
             btn.setFlat(True)
             btn.setFixedSize(20, 22)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.setStyleSheet(
-                "QPushButton { border: none; background: transparent; padding: 0; font-size: 14px; }"
-            )
             btn.clicked.connect(lambda _chk=False, val=idx: self._on_star_clicked(val))
             lay.addWidget(btn)
             self._buttons.append(btn)
@@ -79,10 +77,10 @@ class StarRatingWidget(QWidget):
         for i, btn in enumerate(self._buttons, start=1):
             active = i <= r
             btn.setText("★" if active else "☆")
-            color = "#F59E0B" if active else "#94A3B8"
-            btn.setStyleSheet(
-                f"QPushButton {{ border: none; background: transparent; padding: 0; font-size: 14px; color: {color}; }}"
-            )
+            btn.setProperty("active", active)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            btn.update()
 
 
 _ALPHA_ROW_RU = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")

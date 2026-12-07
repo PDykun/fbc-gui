@@ -378,19 +378,11 @@ class ItemViewCheckboxProxyStyle(QProxyStyle):
             ).adjusted(0.75, 0.75, -0.75, -0.75)
 
             base_col = option.palette.base().color()
-            is_light = base_col.lightness() > 128
-            hi_col = option.palette.highlight().color()
-            is_golden = hi_col.hue() in range(30, 65) and hi_col.saturation() > 100
+            accent = option.palette.highlight().color()
+            mark_col = option.palette.highlightedText().color()
             is_hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
             is_checked = bool(option.state & QStyle.StateFlag.State_On)
             is_partial = bool(option.state & QStyle.StateFlag.State_NoChange)
-
-            if is_golden:
-                accent = QColor("#D97706") if is_light else QColor("#FBCE58")
-                mark_col = QColor("#FFFFFF") if is_light else QColor("#151525")
-            else:
-                accent = QColor("#0284C7") if is_light else QColor("#38BDF8")
-                mark_col = QColor("#FFFFFF") if is_light else QColor("#0F172A")
 
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -420,10 +412,11 @@ class ItemViewCheckboxProxyStyle(QProxyStyle):
                         QPointF(box.right() - box.width() * 0.24, y),
                     )
             else:
-                fill = QColor("#FFFFFF") if is_light else QColor("#1E2636")
-                border = accent if is_hover else QColor("#64748B")
+                border_col = QColor(option.palette.windowText().color())
+                border_col.setAlpha(120)
+                border = accent if is_hover else border_col
                 painter.setPen(QPen(border, 1.5))
-                painter.setBrush(fill)
+                painter.setBrush(base_col)
                 painter.drawRoundedRect(box, 3.5, 3.5)
 
             painter.restore()

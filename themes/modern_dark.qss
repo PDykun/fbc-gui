@@ -9,6 +9,11 @@
    @palette-button: #272C36
    @palette-highlight: #5E9BFF
    @palette-highlight-text: #0E1726
+   @text-secondary: #9AA2B1
+   @accent: #5E9BFF
+   @status-ok: #4CC38A
+   @status-warn: #E5B567
+   @status-err: #E56B6F
    @halo-primary: rgba(0, 0, 0, 0)
    @halo-secondary: rgba(0, 0, 0, 0)
    @halo-nav: rgba(0, 0, 0, 0)
@@ -111,7 +116,7 @@ QLabel#SectionTitle, QLabel#SectionHeader {
 QFrame#Card, QFrame#SectionCard, QFrame#BannerCard, QGroupBox {
     background-color: #20242C;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-top: 1px solid rgba(255, 255, 255, 0.15);
+    border-top: 1px solid rgba(255, 255, 255, 0.13);
     border-radius: 11px;
 }
 
@@ -330,7 +335,7 @@ QPushButton[variant="primary"]:pressed, QPushButton#AccentButton:pressed {
 QPushButton#DangerBtn {
     background-color: rgba(229, 107, 111, 0.14);
     border: 1px solid rgba(229, 107, 111, 0.30);
-    color: #F28B8E;
+    color: #E56B6F;
     border-radius: 8px;
 }
 
@@ -440,8 +445,8 @@ QComboBox#FormatCombo QAbstractItemView::item {
 
 /* Таблица книг */
 QTableWidget, QTableView {
-    background-color: #181B21;
-    alternate-background-color: #181B21;
+    background-color: #20242C;
+    alternate-background-color: #20242C;
     color: #E6E8EE;
     gridline-color: transparent;
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -490,7 +495,7 @@ QHeaderView::section:last {
 }
 
 QTextEdit, QPlainTextEdit, QTreeWidget, QListWidget {
-    background-color: #1A1D23;
+    background-color: #20242C;
     color: #E6E8EE;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 9px;
@@ -1047,4 +1052,33 @@ QPushButton#AlphaBtn:checked {
     border: 1px solid #5E9BFF;
     color: #82B3FF;
     font-weight: 600;
+}
+
+/* Статусные токены, рейтинг и выбор обложек */
+QLabel[status="ok"] { color: #4CC38A; }
+QLabel[status="warn"] { color: #E5B567; }
+QLabel[status="err"] { color: #E56B6F; }
+
+QPushButton#StarRatingBtn {
+    border: none;
+    background: transparent;
+    padding: 0px;
+    min-height: 20px;
+    max-height: 22px;
+    font-size: 14px;
+    color: #9AA2B1;
+}
+
+QPushButton#StarRatingBtn[active="true"] {
+    color: #E5B567;
+}
+
+QFrame#CoverChoiceCard {
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+}
+
+QFrame#CoverChoiceCard[selected="true"] {
+    border: 2px solid #5E9BFF;
+    border-radius: 6px;
 }

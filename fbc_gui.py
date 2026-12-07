@@ -87,6 +87,7 @@ from ui.theme import (
     build_qpalette_from_qss,
     build_theme_qss,
     init_themes,
+    parse_theme_tokens_from_qss,
     refresh_widget_halos,
     resolve_theme_family_and_mode,
     start_window_crossfade,
@@ -571,9 +572,13 @@ class MainWindow(
             self.setStyleSheet(qss)
             self._current_qss = qss
             self._current_eff_mode = eff_mode
+            self._current_theme_tokens = parse_theme_tokens_from_qss(qss, eff_mode)
             refresh_widget_halos(self, qss, eff_mode)
             if hasattr(self, "_refresh_reader_highlights_everywhere"):
                 self._refresh_reader_highlights_everywhere()
+            cur_lib_book = getattr(self, "_lib_current_book", None)
+            if cur_lib_book is not None and hasattr(self, "_render_book_details_html"):
+                self._render_book_details_html(cur_lib_book, details=getattr(self, "_lib_current_book_details", None))
         finally:
             self._applying_theme = False
 

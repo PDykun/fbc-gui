@@ -9,6 +9,11 @@
    @palette-button: #F2F1EC
    @palette-highlight: #2B6BE6
    @palette-highlight-text: #FAF9F6
+   @text-secondary: #5B6270
+   @accent: #2B6BE6
+   @status-ok: #1F8A56
+   @status-warn: #B27316
+   @status-err: #C93B42
    @halo-primary: rgba(0, 0, 0, 0)
    @halo-secondary: rgba(0, 0, 0, 0)
    @halo-nav: rgba(0, 0, 0, 0)
@@ -111,7 +116,7 @@ QLabel#SectionTitle, QLabel#SectionHeader {
 QFrame#Card, QFrame#SectionCard, QFrame#BannerCard, QGroupBox {
     background-color: #FAF9F6;
     border: 1px solid rgba(24, 28, 36, 0.10);
-    border-top: 1px solid rgba(255, 255, 255, 0.90);
+    border-top: 1px solid rgba(255, 255, 255, 0.85);
     border-radius: 11px;
 }
 
@@ -328,7 +333,7 @@ QPushButton[variant="primary"]:pressed, QPushButton#AccentButton:pressed {
 QPushButton#DangerBtn {
     background-color: rgba(201, 59, 66, 0.10);
     border: 1px solid rgba(201, 59, 66, 0.26);
-    color: #B92E35;
+    color: #C93B42;
     border-radius: 8px;
 }
 
@@ -487,7 +492,7 @@ QHeaderView::section:last {
 }
 
 QTextEdit, QPlainTextEdit, QTreeWidget, QListWidget {
-    background-color: #F2F1EC;
+    background-color: #FAF9F6;
     color: #1C1F26;
     border: 1px solid rgba(24, 28, 36, 0.10);
     border-radius: 9px;
@@ -1044,4 +1049,33 @@ QPushButton#AlphaBtn:checked {
     border: 1px solid #2B6BE6;
     color: #2B6BE6;
     font-weight: 600;
+}
+
+/* Статусные токены, рейтинг и выбор обложек */
+QLabel[status="ok"] { color: #1F8A56; }
+QLabel[status="warn"] { color: #B27316; }
+QLabel[status="err"] { color: #C93B42; }
+
+QPushButton#StarRatingBtn {
+    border: none;
+    background: transparent;
+    padding: 0px;
+    min-height: 20px;
+    max-height: 22px;
+    font-size: 14px;
+    color: #5B6270;
+}
+
+QPushButton#StarRatingBtn[active="true"] {
+    color: #B27316;
+}
+
+QFrame#CoverChoiceCard {
+    border: 1px solid rgba(24, 28, 36, 0.10);
+    border-radius: 6px;
+}
+
+QFrame#CoverChoiceCard[selected="true"] {
+    border: 2px solid #2B6BE6;
+    border-radius: 6px;
 }

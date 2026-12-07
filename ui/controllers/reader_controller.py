@@ -151,8 +151,10 @@ class ReaderController:
         return False
 
     def _get_reader_highlight_color(self) -> QColor:
+        tokens = getattr(self, "_current_theme_tokens", None) or {}
         mode = getattr(self, "_current_eff_mode", "dark")
-        return QColor("#34d399") if mode == "dark" else QColor("#047857")
+        fallback = "#4CC38A" if mode == "dark" else "#1F8A56"
+        return QColor(tokens.get("status_ok") or fallback)
 
     def _refresh_reader_highlights_everywhere(self):
         if hasattr(self, "_refresh_converter_reader_highlights"):

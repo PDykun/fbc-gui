@@ -468,6 +468,7 @@ class MetadataLookupDialog(QDialog):
 
         for idx, cov in enumerate(self._loaded_covers):
             card = QFrame()
+            card.setObjectName("CoverChoiceCard")
             card.setCursor(Qt.CursorShape.PointingHandCursor)
             card.setFixedSize(98, 136)
             cl = QVBoxLayout(card)
@@ -498,10 +499,10 @@ class MetadataLookupDialog(QDialog):
     def _select_cover(self, idx):
         self._selected_cover_idx = idx if (0 <= idx < len(self._loaded_covers)) else -1
         for i, card in enumerate(self._cover_cards):
-            if i == self._selected_cover_idx:
-                card.setStyleSheet("border: 2px solid #38bdf8; border-radius: 6px;")
-            else:
-                card.setStyleSheet("border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 6px;")
+            card.setProperty("selected", i == self._selected_cover_idx)
+            card.style().unpolish(card)
+            card.style().polish(card)
+            card.update()
         if self._selected_cover_idx >= 0:
             cov = self._loaded_covers[self._selected_cover_idx]
             prov = self._PROVIDER_LABELS.get(cov["provider"], cov["provider"])
