@@ -493,6 +493,7 @@ def _build_images_section(win, colors_list, sizes_list, style_options):
 def _build_css_code_section(win):
     c_code, l_code = create_section_card(tr("styles.sec_css_code"))
     win.css_preview_text = QTextEdit()
+    win.css_preview_text.setProperty("mono", True)
     win.css_preview_text.setFixedHeight(110)
     win.css_preview_text.setReadOnly(True)
     l_code.addWidget(win.css_preview_text)

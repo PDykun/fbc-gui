@@ -296,6 +296,7 @@ def _build_save_section(win, s_layout):
 
     win.lbl_custom_dir = QLabel(win.app_settings.get("custom_output_dir", os.path.expanduser("~")))
     win.lbl_custom_dir.setObjectName("RowDesc")
+    win.lbl_custom_dir.setProperty("mono", True)
     dir_layout.addWidget(win.lbl_custom_dir)
 
     win.btn_choose_dir = QPushButton(tr("settings.btn_choose_dir"))
@@ -369,6 +370,7 @@ def _build_format_section(win, s_layout):
     scr_layout.setSpacing(6)
 
     win.screen_w_edit = QLineEdit(str(win.app_settings.get("screen_width", "1264")))
+    win.screen_w_edit.setProperty("mono", True)
     win.screen_w_edit.setFixedWidth(68)
     win.screen_w_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.screen_w_edit.textEdited.connect(lambda v: win.on_screen_param_changed("screen_width", v))
@@ -377,6 +379,7 @@ def _build_format_section(win, s_layout):
     scr_layout.addWidget(QLabel("×"))
 
     win.screen_h_edit = QLineEdit(str(win.app_settings.get("screen_height", "1680")))
+    win.screen_h_edit.setProperty("mono", True)
     win.screen_h_edit.setFixedWidth(68)
     win.screen_h_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.screen_h_edit.textEdited.connect(lambda v: win.on_screen_param_changed("screen_height", v))
@@ -385,6 +388,7 @@ def _build_format_section(win, s_layout):
     scr_layout.addWidget(QLabel(tr("settings.lbl_screen_px_dpi")))
 
     win.screen_dpi_edit = QLineEdit(str(win.app_settings.get("screen_dpi", "300")))
+    win.screen_dpi_edit.setProperty("mono", True)
     win.screen_dpi_edit.setFixedWidth(56)
     win.screen_dpi_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.screen_dpi_edit.textEdited.connect(lambda v: win.on_screen_param_changed("screen_dpi", v))
@@ -777,6 +781,7 @@ def _build_title_pagemap_section(win, s_layout):
     lbl_pm_size = QLabel(tr("settings.lbl_page_map_size"))
     pm_layout.addWidget(lbl_pm_size)
     win.page_map_size_edit = QLineEdit(str(win.app_settings.get("page_map_size", "2300")))
+    win.page_map_size_edit.setProperty("mono", True)
     win.page_map_size_edit.setFixedWidth(64)
     win.page_map_size_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.page_map_size_edit.textEdited.connect(lambda v: win.on_page_map_size_changed(v))
@@ -969,6 +974,7 @@ def _build_device_sync_section(win, s_layout):
     sync_tgt_layout.setContentsMargins(0, 0, 0, 0)
     sync_tgt_layout.setSpacing(8)
     win.device_sync_target_edit = QLineEdit(str(win.app_settings.get("device_sync_target", "documents/books")))
+    win.device_sync_target_edit.setProperty("mono", True)
     win.device_sync_target_edit.setMinimumWidth(220)
     win.device_sync_target_edit.textChanged.connect(win.on_device_sync_target_changed)
     sync_tgt_layout.addWidget(win.device_sync_target_edit)
@@ -1199,6 +1205,7 @@ def _build_device_sync_section(win, s_layout):
     sftp_srv_lay.addWidget(win.sftp_host_edit)
     sftp_srv_lay.addWidget(QLabel(tr("settings.lbl_port")))
     win.sftp_port_edit = QLineEdit(str(win.app_settings.get("sftp_port", "22")))
+    win.sftp_port_edit.setProperty("mono", True)
     win.sftp_port_edit.setPlaceholderText("22")
     win.sftp_port_edit.setFixedWidth(64)
     win.sftp_port_edit.textChanged.connect(lambda v: win.on_network_delivery_field_changed("sftp_port", v))
@@ -1262,6 +1269,7 @@ def _build_device_sync_section(win, s_layout):
     kr_srv_lay.addWidget(win.koreader_host_edit)
     kr_srv_lay.addWidget(QLabel(tr("settings.lbl_port")))
     win.koreader_port_edit = QLineEdit(str(win.app_settings.get("koreader_port", "9090")))
+    win.koreader_port_edit.setProperty("mono", True)
     win.koreader_port_edit.setPlaceholderText("9090")
     win.koreader_port_edit.setFixedWidth(68)
     win.koreader_port_edit.textChanged.connect(lambda v: win.on_network_delivery_field_changed("koreader_port", v))
@@ -1386,6 +1394,7 @@ def _build_lan_server_section(win, s_layout):
     )
 
     win.lan_port_edit = QLineEdit(str(win.app_settings.get("lan_server_port", "8787")))
+    win.lan_port_edit.setProperty("mono", True)
     win.lan_port_edit.setPlaceholderText("8787")
     win.lan_port_edit.setFixedWidth(96)
     win.lan_port_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1533,6 +1542,7 @@ def _build_email_section(win, s_layout):
 
     smtp_srv_layout.addWidget(QLabel(tr("settings.lbl_port")))
     win.smtp_port_edit = QLineEdit(str(win.app_settings.get("smtp_port", "465")))
+    win.smtp_port_edit.setProperty("mono", True)
     win.smtp_port_edit.setPlaceholderText("465")
     win.smtp_port_edit.setFixedWidth(68)
     win.smtp_port_edit.textChanged.connect(lambda v: win.on_email_field_changed("smtp_port", v))
@@ -1731,7 +1741,7 @@ def _build_watch_folder_section(win, s_layout):
         tr("watch.col_status"),
     ])
     win.watch_table.verticalHeader().setVisible(False)
-    win.watch_table.verticalHeader().setDefaultSectionSize(38)
+    win.watch_table.verticalHeader().setDefaultSectionSize(32)
     win.watch_table_row_delegate = RoundedRowDelegate(win.watch_table)
     win.watch_table.setItemDelegate(win.watch_table_row_delegate)
     win.watch_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -1874,6 +1884,7 @@ def _build_library_toggle_section(win, s_layout):
     lib_out_path = str(win.app_settings.get("library_output_dir") or "").strip() or get_default_library_output_dir()
     win.lbl_library_output_dir = QLabel(lib_out_path)
     win.lbl_library_output_dir.setObjectName("RowDesc")
+    win.lbl_library_output_dir.setProperty("mono", True)
     lib_out_layout.addWidget(win.lbl_library_output_dir)
 
     win.btn_choose_library_output_dir = QPushButton(tr("settings.btn_choose_dir"))
@@ -1898,6 +1909,7 @@ def _build_library_toggle_section(win, s_layout):
     cur_ustate = str(win.app_settings.get("user_state_db_path") or "").strip() or default_ustate
     win.lbl_user_state_db_path = QLabel(cur_ustate)
     win.lbl_user_state_db_path.setObjectName("RowDesc")
+    win.lbl_user_state_db_path.setProperty("mono", True)
     ustate_layout.addWidget(win.lbl_user_state_db_path)
 
     win.btn_choose_user_state_db = QPushButton(tr("library.btn_choose_db"))

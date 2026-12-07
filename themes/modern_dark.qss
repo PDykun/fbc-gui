@@ -973,3 +973,72 @@ QComboBox#FormatCombo {
     font-size: 12px;
     font-weight: 500;
 }
+/* Горизонтальный скроллбар, сплиттеры и алфавитная линейка Библиотеки */
+QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 0 4px;
+}
+
+QScrollBar::handle:horizontal {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 4px;
+    min-width: 24px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: rgba(255, 255, 255, 0.26);
+}
+
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: none;
+    width: 0px;
+}
+
+QSplitter::handle {
+    background: transparent;
+}
+
+QSplitter::handle:horizontal {
+    width: 6px;
+    margin: 4px 2px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+QSplitter::handle:vertical {
+    height: 6px;
+    margin: 2px 4px;
+    border-radius: 2px;
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+QSplitter::handle:hover {
+    background-color: rgba(94, 155, 255, 0.45);
+}
+
+QPushButton#AlphaBtn {
+    background-color: #20242C;
+    color: #9AA2B1;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 5px;
+    min-height: 22px;
+    max-height: 24px;
+    padding: 0px 2px;
+    font-size: 11px;
+    font-weight: 400;
+}
+
+QPushButton#AlphaBtn:hover {
+    background-color: #2A303C;
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #E6E8EE;
+}
+
+QPushButton#AlphaBtn:checked {
+    background-color: rgba(94, 155, 255, 0.18);
+    border: 1px solid #5E9BFF;
+    color: #82B3FF;
+    font-weight: 600;
+}

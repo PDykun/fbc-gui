@@ -111,6 +111,7 @@ def build_library_page(win, parent):
 
     win.lib_inpx_path_edit = QLineEdit(str(win.app_settings.get("library_inpx_path", "")))
     win.lib_inpx_path_edit.setReadOnly(True)
+    win.lib_inpx_path_edit.setProperty("mono", True)
     win.lib_inpx_path_edit.setPlaceholderText(tr("library.ph_inpx_path"))
     conn_row.addWidget(win.lib_inpx_path_edit, 1)
 
@@ -360,8 +361,8 @@ def build_library_page(win, parent):
             btn.setFixedHeight(24)
             btn.setMinimumWidth(22)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            btn.setObjectName("AlphaBtn")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet("QPushButton { padding: 1px 2px; font-size: 11px; border-radius: 4px; }")
             btn.clicked.connect(lambda _chk=False, letter=ch: win.on_library_alpha_clicked(letter))
             row_lay.addWidget(btn)
             win.lib_alpha_buttons[ch] = btn

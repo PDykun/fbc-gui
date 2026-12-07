@@ -181,6 +181,9 @@ class TestThemeRegistry(unittest.TestCase):
                     "combobox-popup: 0",
                     '*[mono="true"]',
                     "border-top:",
+                    "QScrollBar:horizontal",
+                    "QSplitter::handle",
+                    "QPushButton#AlphaBtn",
                 ):
                     self.assertIn(required, qss, f"{fname} missing {required}")
                 self.assertIsNone(
