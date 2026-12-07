@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 
 from core.i18n import tr
 from ui.dialogs.common import ItemViewCheckboxProxyStyle
-from ui.theme import FormatComboBox, PillSelector
+from ui.theme import BadgeButton, FormatComboBox, PillSelector
 
 
 class StarRatingWidget(QWidget):
@@ -321,7 +321,7 @@ def build_library_page(win, parent):
     win.lbl_lib_results_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
     actions_row.addWidget(win.lbl_lib_results_info, 1)
 
-    win.btn_lib_clear_checks = QPushButton("")
+    win.btn_lib_clear_checks = BadgeButton(tr("library.btn_clear_checks"))
     win.btn_lib_clear_checks.setObjectName("SecondaryButton")
     win.btn_lib_clear_checks.setProperty("variant", "secondary")
     win.btn_lib_clear_checks.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -330,7 +330,7 @@ def build_library_page(win, parent):
     win.btn_lib_clear_checks.clicked.connect(win.clear_library_checked_books)
     actions_row.addWidget(win.btn_lib_clear_checks)
 
-    win.btn_lib_add_to_converter = QPushButton(tr("library.btn_add_to_converter_empty"))
+    win.btn_lib_add_to_converter = BadgeButton(tr("library.btn_add_to_converter_empty"))
     win.btn_lib_add_to_converter.setObjectName("AccentButton")
     win.btn_lib_add_to_converter.setProperty("variant", "primary")
     win.btn_lib_add_to_converter.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -339,7 +339,7 @@ def build_library_page(win, parent):
     win.btn_lib_add_to_converter.clicked.connect(win.add_selected_library_books_to_converter)
     actions_row.addWidget(win.btn_lib_add_to_converter)
 
-    win.btn_lib_send_to_reader = QPushButton(tr("library.btn_send_to_reader_empty"))
+    win.btn_lib_send_to_reader = BadgeButton(tr("library.btn_send_to_reader_empty"))
     win.btn_lib_send_to_reader.setObjectName("SecondaryButton")
     win.btn_lib_send_to_reader.setProperty("variant", "secondary")
     win.btn_lib_send_to_reader.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -463,7 +463,7 @@ def build_library_page(win, parent):
     win.lib_tracker_rating.rating_changed.connect(win.on_library_card_rating_changed)
     tbar_lay.addWidget(win.lib_tracker_rating)
 
-    win.btn_lib_tracker_shelves = QPushButton(tr("library.btn_shelves"))
+    win.btn_lib_tracker_shelves = BadgeButton(tr("library.btn_shelves"))
     win.btn_lib_tracker_shelves.setObjectName("SecondaryButton")
     win.btn_lib_tracker_shelves.setProperty("variant", "secondary")
     win.btn_lib_tracker_shelves.setCursor(Qt.CursorShape.PointingHandCursor)

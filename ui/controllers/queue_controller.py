@@ -284,7 +284,9 @@ class QueueController:
             data["is_duplicate"] = iid in dup_ids
         if hasattr(self, "btn_remove_duplicates"):
             cnt = len(dup_ids)
-            self.btn_remove_duplicates.setText(tr("converter.btn_remove_duplicates", count=cnt))
+            self.btn_remove_duplicates.setText(tr("converter.btn_remove_duplicates"))
+            if hasattr(self.btn_remove_duplicates, "set_badge_count"):
+                self.btn_remove_duplicates.set_badge_count(cnt)
             self.btn_remove_duplicates.setVisible(cnt > 0)
         if hasattr(self, "table"):
             self._updating_table_items = True
@@ -693,19 +695,19 @@ class QueueController:
         if hasattr(self, "lbl_sel_count"):
             self.lbl_sel_count.setText(tr("converter.sel_count", count=cnt))
         if hasattr(self, "btn_sel_edit"):
-            self.btn_sel_edit.setText(
-                tr("converter.sel_edit") if cnt == 1 else tr("converter.sel_batch_edit", count=cnt)
-            )
+            self.btn_sel_edit.setText(tr("converter.sel_edit") if cnt == 1 else tr("converter.sel_batch_edit"))
+            if hasattr(self.btn_sel_edit, "set_badge_count"):
+                self.btn_sel_edit.set_badge_count(cnt if cnt > 1 else 0)
         if hasattr(self, "btn_sel_inspect"):
-            self.btn_sel_inspect.setText(
-                tr("converter.sel_inspect") if cnt == 1 else tr("converter.sel_clean", count=cnt)
-            )
+            self.btn_sel_inspect.setText(tr("converter.sel_inspect") if cnt == 1 else tr("converter.sel_clean"))
+            if hasattr(self.btn_sel_inspect, "set_badge_count"):
+                self.btn_sel_inspect.set_badge_count(cnt if cnt > 1 else 0)
         if hasattr(self, "btn_sel_ai"):
             self.btn_sel_ai.setVisible(cnt == 1)
         if hasattr(self, "btn_sel_omnibus"):
             self.btn_sel_omnibus.setVisible(cnt >= 2)
-            if cnt >= 2:
-                self.btn_sel_omnibus.setText(tr("converter.sel_omnibus", count=cnt))
+            if hasattr(self.btn_sel_omnibus, "set_badge_count"):
+                self.btn_sel_omnibus.set_badge_count(cnt if cnt >= 2 else 0)
 
     def _on_sel_edit_clicked(self):
         rows = self._get_selected_visible_rows()

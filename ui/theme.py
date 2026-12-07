@@ -467,6 +467,7 @@ def start_window_crossfade(window):
 from ui.widgets import (  # noqa: E402, F401
     AboutIconButton,
     AdaptiveProfileInfoLabel,
+    BadgeButton,
     ColorPickerWidget,
     FilenameTemplateBuilder,
     FlowLayout,

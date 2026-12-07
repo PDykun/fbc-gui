@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import COVER_PREVIEW_SIZE, FORMAT_EXT_MAP
 from core.i18n import tr
-from ui.theme import AdaptiveProfileInfoLabel, FormatComboBox, RoundedRowDelegate
+from ui.theme import AdaptiveProfileInfoLabel, BadgeButton, FormatComboBox, RoundedRowDelegate
 
 CONVERTER_COLUMN_KEYS = ("file", "last", "first", "mid", "series", "num", "title", "target", "status")
 
@@ -59,7 +59,7 @@ def _build_converter_banner(win):
     )
     b_layout.addWidget(win.format_combo)
 
-    win.btn_convert = QPushButton(tr("converter.btn_convert"))
+    win.btn_convert = BadgeButton(tr("converter.btn_convert"))
     win.btn_convert.setObjectName("AccentButton")
     win.btn_convert.setProperty("variant", "primary")
     win.btn_convert.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -123,7 +123,7 @@ def _build_queue_filter_bar(win):
     win.chk_skip_existing.toggled.connect(win.on_skip_existing_toggled)
     filter_bar.addWidget(win.chk_skip_existing)
 
-    win.btn_remove_duplicates = QPushButton(tr("converter.btn_remove_duplicates", count=0))
+    win.btn_remove_duplicates = BadgeButton(tr("converter.btn_remove_duplicates"))
     win.btn_remove_duplicates.setObjectName("SecondaryButton")
     win.btn_remove_duplicates.setProperty("variant", "secondary")
     win.btn_remove_duplicates.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -297,14 +297,14 @@ def _build_selection_action_bar(win):
     win.lbl_sel_count.setProperty("mono", True)
     lay.addWidget(win.lbl_sel_count)
 
-    win.btn_sel_edit = QPushButton(tr("converter.sel_edit"))
+    win.btn_sel_edit = BadgeButton(tr("converter.sel_edit"))
     win.btn_sel_edit.setObjectName("SecondaryButton")
     win.btn_sel_edit.setProperty("variant", "secondary")
     win.btn_sel_edit.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_sel_edit.clicked.connect(win._on_sel_edit_clicked)
     lay.addWidget(win.btn_sel_edit)
 
-    win.btn_sel_inspect = QPushButton(tr("converter.sel_inspect"))
+    win.btn_sel_inspect = BadgeButton(tr("converter.sel_inspect"))
     win.btn_sel_inspect.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_sel_inspect.clicked.connect(win._on_sel_inspect_clicked)
     lay.addWidget(win.btn_sel_inspect)
@@ -314,7 +314,7 @@ def _build_selection_action_bar(win):
     win.btn_sel_ai.clicked.connect(win._on_sel_ai_menu)
     lay.addWidget(win.btn_sel_ai)
 
-    win.btn_sel_omnibus = QPushButton(tr("converter.sel_omnibus", count=2))
+    win.btn_sel_omnibus = BadgeButton(tr("converter.sel_omnibus"))
     win.btn_sel_omnibus.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_sel_omnibus.setVisible(False)
     win.btn_sel_omnibus.clicked.connect(win._on_sel_omnibus_clicked)

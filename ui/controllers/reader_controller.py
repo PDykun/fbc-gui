@@ -494,10 +494,9 @@ class ReaderController:
             self.btn_reader_download.setEnabled(cnt > 0)
         if hasattr(self, "btn_reader_delete"):
             self.btn_reader_delete.setEnabled(cnt > 0)
-            if cnt > 0:
-                self.btn_reader_delete.setText(tr("reader.btn_delete", count=cnt))
-            else:
-                self.btn_reader_delete.setText(tr("reader.btn_delete_empty"))
+            self.btn_reader_delete.setText(tr("reader.btn_delete_empty"))
+            if hasattr(self.btn_reader_delete, "set_badge_count"):
+                self.btn_reader_delete.set_badge_count(cnt)
 
     def on_reader_context_menu(self, pos):
         if not hasattr(self, "reader_table"):

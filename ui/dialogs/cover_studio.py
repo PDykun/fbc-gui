@@ -51,6 +51,7 @@ logger = get_logger("cover_studio_dialog")
 from core.undo_commands import UpdateBooksCommand, snapshot_book_state
 from ui.dialogs.common import _format_bytes_human
 from ui.theme import (
+    BadgeButton,
     ColorPickerWidget,
     FlowLayout,
     FontPreviewDelegate,
@@ -668,11 +669,13 @@ class CoverStudioDialog(QDialog):
             self.btn_apply_missing.clicked.connect(lambda: self._accept_with_mode("missing_only"))
             footer.addWidget(self.btn_apply_missing)
 
-        self.btn_apply = QPushButton(
-            tr("cover_studio.btn_apply_batch", count=self._books_count)
+        self.btn_apply = BadgeButton(
+            tr("cover_studio.btn_apply_batch")
             if self._is_batch
             else tr("cover_studio.btn_apply")
         )
+        if self._is_batch:
+            self.btn_apply.set_badge_count(self._books_count)
         self.btn_apply.setObjectName("AccentButton")
         self.btn_apply.setProperty("variant", "primary")
         self.btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)

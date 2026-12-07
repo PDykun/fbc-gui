@@ -408,13 +408,14 @@ class AboutIconButton(QPushButton):
         painter.end()
 
 
-class NavTabButton(QPushButton):
-    """Кнопка вкладки верхней навигации с опциональным чип-бейджем счётчика справа."""
+class BadgeButton(QPushButton):
+    """Кнопка с опциональным чип-бейджем счётчика справа (как в верхнем меню)."""
 
-    _LEFT_PAD = 12
+    _LEFT_PAD = 14
     _GAP = 7
-    _RIGHT_PAD = 6
+    _RIGHT_PAD = 8
     _BADGE_H = 18
+    _PIN_BADGE_RIGHT = False
 
     def __init__(self, text: str = "", parent=None):
         super().__init__(text, parent)
@@ -474,21 +475,27 @@ class NavTabButton(QPushButton):
 
         badge_w = self._badge_width()
         badge_h = self._BADGE_H
+        fm = QFontMetrics(self.font())
+        avail_text_w = max(0.0, self.width() - self._LEFT_PAD - self._GAP - badge_w - self._RIGHT_PAD)
+        elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(10, int(avail_text_w)))
+        drawn_text_w = min(avail_text_w, float(fm.horizontalAdvance(elided)))
 
-        text_rect = QRectF(
-            self._LEFT_PAD,
-            0.0,
-            max(0.0, self.width() - self._LEFT_PAD - self._GAP - badge_w - self._RIGHT_PAD),
-            float(self.height()),
-        )
+        if self._PIN_BADGE_RIGHT:
+            text_x = float(self._LEFT_PAD)
+            text_w = avail_text_w
+            bx = float(self.width() - self._RIGHT_PAD - badge_w)
+        else:
+            group_w = drawn_text_w + self._GAP + badge_w
+            start_x = max(float(self._LEFT_PAD), (self.width() - group_w) / 2.0)
+            text_x = start_x
+            text_w = drawn_text_w + 2.0
+            bx = start_x + drawn_text_w + self._GAP
+
+        text_rect = QRectF(text_x, 0.0, max(0.0, text_w), float(self.height()))
         painter.setFont(self.font())
         painter.setPen(opt.palette.color(QPalette.ColorRole.ButtonText))
-        elided = QFontMetrics(self.font()).elidedText(
-            text, Qt.TextElideMode.ElideRight, max(10, int(text_rect.width()))
-        )
         painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), elided)
 
-        bx = float(self.width() - self._RIGHT_PAD - badge_w)
         by = (self.height() - badge_h) / 2.0
         badge_rect = QRectF(bx, by, float(badge_w), float(badge_h))
 
@@ -506,6 +513,9 @@ class NavTabButton(QPushButton):
         border_col.setAlpha(38 if is_dark else 36)
         fg_col = QColor(txt_col)
 
+        if not self.isEnabled():
+            painter.setOpacity(0.55)
+
         path = QPainterPath()
         path.addRoundedRect(badge_rect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0)
         painter.fillPath(path, bg_col)
@@ -517,6 +527,14 @@ class NavTabButton(QPushButton):
         painter.setPen(fg_col)
         painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), str(self._badge_count))
         painter.end()
+
+
+class NavTabButton(BadgeButton):
+    """Кнопка вкладки верхней навигации и бокового меню с чип-бейджем справа."""
+
+    _LEFT_PAD = 12
+    _RIGHT_PAD = 6
+    _PIN_BADGE_RIGHT = True
 
 
 class PillSelector(QWidget):

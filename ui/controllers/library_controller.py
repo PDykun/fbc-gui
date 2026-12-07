@@ -1033,8 +1033,9 @@ class LibraryController:
         self._update_library_nav_badge(checked_cnt)
         if hasattr(self, "btn_lib_clear_checks"):
             self.btn_lib_clear_checks.setVisible(checked_cnt > 0)
-            if checked_cnt > 0:
-                self.btn_lib_clear_checks.setText(tr("library.btn_clear_checks", count=checked_cnt))
+            self.btn_lib_clear_checks.setText(tr("library.btn_clear_checks"))
+            if hasattr(self.btn_lib_clear_checks, "set_badge_count"):
+                self.btn_lib_clear_checks.set_badge_count(checked_cnt)
         has_add = hasattr(self, "btn_lib_add_to_converter")
         has_send = hasattr(self, "btn_lib_send_to_reader")
         if not has_add and not has_send:
@@ -1042,16 +1043,14 @@ class LibraryController:
         cnt = len(self._get_target_library_books())
         if has_add:
             self.btn_lib_add_to_converter.setEnabled(cnt > 0)
-            if cnt > 0:
-                self.btn_lib_add_to_converter.setText(tr("library.btn_add_to_converter", count=cnt))
-            else:
-                self.btn_lib_add_to_converter.setText(tr("library.btn_add_to_converter_empty"))
+            self.btn_lib_add_to_converter.setText(tr("library.btn_add_to_converter_empty"))
+            if hasattr(self.btn_lib_add_to_converter, "set_badge_count"):
+                self.btn_lib_add_to_converter.set_badge_count(cnt)
         if has_send:
             self.btn_lib_send_to_reader.setEnabled(cnt > 0)
-            if cnt > 0:
-                self.btn_lib_send_to_reader.setText(tr("library.btn_send_to_reader", count=cnt))
-            else:
-                self.btn_lib_send_to_reader.setText(tr("library.btn_send_to_reader_empty"))
+            self.btn_lib_send_to_reader.setText(tr("library.btn_send_to_reader_empty"))
+            if hasattr(self.btn_lib_send_to_reader, "set_badge_count"):
+                self.btn_lib_send_to_reader.set_badge_count(cnt)
 
     # --- Нижняя карточка описания книги и обложки ---
 
@@ -1087,6 +1086,8 @@ class LibraryController:
                     self.lib_tracker_rating.set_rating(None, emit=False)
                 if hasattr(self, "btn_lib_tracker_shelves"):
                     self.btn_lib_tracker_shelves.setText(tr("library.btn_shelves"))
+                    if hasattr(self.btn_lib_tracker_shelves, "set_badge_count"):
+                        self.btn_lib_tracker_shelves.set_badge_count(0)
                 if hasattr(self, "lib_tracker_note_edit"):
                     self.lib_tracker_note_edit.clear()
                 return
@@ -1104,10 +1105,9 @@ class LibraryController:
             if hasattr(self, "lib_tracker_rating"):
                 self.lib_tracker_rating.set_rating(item.rating if item is not None else None, emit=False)
             if hasattr(self, "btn_lib_tracker_shelves"):
-                if shelf_ids:
-                    self.btn_lib_tracker_shelves.setText(tr("library.btn_shelves_count", count=len(shelf_ids)))
-                else:
-                    self.btn_lib_tracker_shelves.setText(tr("library.btn_shelves"))
+                self.btn_lib_tracker_shelves.setText(tr("library.btn_shelves"))
+                if hasattr(self.btn_lib_tracker_shelves, "set_badge_count"):
+                    self.btn_lib_tracker_shelves.set_badge_count(len(shelf_ids))
             if hasattr(self, "lib_tracker_note_edit"):
                 self.lib_tracker_note_edit.setText(item.user_note if item is not None else "")
         finally:

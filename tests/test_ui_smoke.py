@@ -683,8 +683,8 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 try:
                     build_library_page(win, page)
                     win.lbl_lib_results_info.setText(tr("library.results_count", total=29))
-                    win.btn_lib_add_to_converter.setText(tr("library.btn_add_to_converter", count=29))
-                    win.btn_lib_send_to_reader.setText(tr("library.btn_send_to_reader", count=29))
+                    win.btn_lib_add_to_converter.set_badge_count(29)
+                    win.btn_lib_send_to_reader.set_badge_count(29)
                     page.resize(960, 680)
                     page.show()
                     self._app.processEvents()
@@ -1268,7 +1268,13 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 author_node.child(0).setCheckState(0, Qt.CheckState.Checked)
                 self._app.processEvents()
                 self.assertFalse(win.btn_lib_clear_checks.isHidden())
-                self.assertIn("1", win.btn_lib_clear_checks.text())
+                self.assertEqual(win.btn_lib_clear_checks.badge_count, 1)
+                self.assertNotIn("(", win.btn_lib_clear_checks.text())
+                self.assertEqual(win.btn_lib_add_to_converter.badge_count, 1)
+                self.assertNotIn("(", win.btn_lib_add_to_converter.text())
+                self.assertEqual(win.btn_lib_send_to_reader.badge_count, 1)
+                self.assertNotIn("(", win.btn_lib_send_to_reader.text())
+                self.assertFalse(win.btn_lib_add_to_converter.grab().isNull())
                 self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 1)
 
                 # Повторная отрисовка с _from_filter=True сохраняет отмеченную книгу и PartiallyChecked родителя
@@ -1313,6 +1319,26 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win._populate_reader_table([r_book])
                 win.reader_table.selectRow(0)
                 self._app.processEvents()
+                self.assertEqual(win.btn_reader_delete.badge_count, 1)
+                self.assertNotIn("(", win.btn_reader_delete.text())
+
+                # Конвертер: чип-бейджи на кнопке конвертации и панели выделения
+                win.files_data = {
+                    "1": {"path": "/tmp/b1.fb2", "display_name": "b1.fb2", "source_key": "/tmp/b1.fb2", "meta": {"last": "A", "first": "B", "mid": "", "series": "", "num": "", "title": "T1"}},
+                    "2": {"path": "/tmp/b2.fb2", "display_name": "b2.fb2", "source_key": "/tmp/b2.fb2", "meta": {"last": "A", "first": "B", "mid": "", "series": "", "num": "", "title": "T2"}},
+                }
+                win._repopulate_table_from_files_data("1")
+                self._app.processEvents()
+                self.assertEqual(win.btn_convert.badge_count, 1)
+                self.assertNotIn("(", win.btn_convert.text())
+                win.table.selectAll()
+                self._app.processEvents()
+                self.assertEqual(win.btn_convert.badge_count, 0)
+                self.assertEqual(win.btn_sel_edit.badge_count, 2)
+                self.assertEqual(win.btn_sel_inspect.badge_count, 2)
+                self.assertEqual(win.btn_sel_omnibus.badge_count, 2)
+                for b in (win.btn_sel_edit, win.btn_sel_inspect, win.btn_sel_omnibus):
+                    self.assertNotIn("(", b.text())
 
                 del_ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier)
                 with patch.object(win, "delete_selected_reader_books") as mock_del:

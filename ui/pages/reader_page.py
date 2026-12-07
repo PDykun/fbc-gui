@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
-from ui.theme import RoundedRowDelegate
+from ui.theme import BadgeButton, RoundedRowDelegate
 
 
 def build_reader_page(win, parent):
@@ -137,7 +137,7 @@ def build_reader_page(win, parent):
     win.btn_reader_download.clicked.connect(win.download_selected_reader_books)
     tools_row.addWidget(win.btn_reader_download)
 
-    win.btn_reader_delete = QPushButton(tr("reader.btn_delete_empty"))
+    win.btn_reader_delete = BadgeButton(tr("reader.btn_delete_empty"))
     win.btn_reader_delete.setObjectName("DangerBtn")
     win.btn_reader_delete.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_reader_delete.setEnabled(False)
