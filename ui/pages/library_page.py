@@ -249,14 +249,14 @@ def build_library_page(win, parent):
     right_lay.setContentsMargins(4, 0, 0, 0)
     right_lay.setSpacing(6)
 
-    # Верхняя панель фильтров и отправки в конвертер
-    top_ctrl = QHBoxLayout()
-    top_ctrl.setContentsMargins(0, 0, 0, 0)
-    top_ctrl.setSpacing(8)
+    # 1. Строка фильтров (Язык + Статус + Полка + Скрывать удалённые)
+    filter_row = QHBoxLayout()
+    filter_row.setContentsMargins(0, 0, 0, 0)
+    filter_row.setSpacing(8)
 
     lbl_lang = QLabel(tr("library.lbl_lang"))
     lbl_lang.setObjectName("RowDesc")
-    top_ctrl.addWidget(lbl_lang)
+    filter_row.addWidget(lbl_lang)
 
     win.lib_lang_combo = FormatComboBox()
     win.lib_lang_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
@@ -264,58 +264,16 @@ def build_library_page(win, parent):
     win.lib_lang_combo.setMinimumWidth(0)
     win.lib_lang_combo.addItem(tr("library.lang_all"), "all")
     win.lib_lang_combo.currentIndexChanged.connect(lambda _idx: win.on_library_lang_or_del_changed())
-    top_ctrl.addWidget(win.lib_lang_combo)
-
-    win.chk_lib_hide_deleted = QCheckBox(tr("library.chk_hide_deleted"))
-    win.chk_lib_hide_deleted.setChecked(True)
-    win.chk_lib_hide_deleted.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.chk_lib_hide_deleted.toggled.connect(lambda _chk: win.on_library_lang_or_del_changed())
-    top_ctrl.addWidget(win.chk_lib_hide_deleted)
-
-    top_ctrl.addStretch()
-
-    win.lbl_lib_results_info = QLabel("")
-    win.lbl_lib_results_info.setObjectName("RowDesc")
-    top_ctrl.addWidget(win.lbl_lib_results_info)
-
-    win.btn_lib_add_to_converter = QPushButton(tr("library.btn_add_to_converter_empty"))
-    win.btn_lib_add_to_converter.setObjectName("AccentButton")
-    win.btn_lib_add_to_converter.setProperty("variant", "primary")
-    win.btn_lib_add_to_converter.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_add_to_converter.setEnabled(False)
-    win.btn_lib_add_to_converter.clicked.connect(win.add_selected_library_books_to_converter)
-    top_ctrl.addWidget(win.btn_lib_add_to_converter)
-
-    win.btn_lib_send_to_reader = QPushButton(tr("library.btn_send_to_reader_empty"))
-    win.btn_lib_send_to_reader.setObjectName("SecondaryButton")
-    win.btn_lib_send_to_reader.setProperty("variant", "secondary")
-    win.btn_lib_send_to_reader.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_send_to_reader.setEnabled(False)
-    win.btn_lib_send_to_reader.setToolTip(tr("library.btn_send_to_reader_tip"))
-    win.btn_lib_send_to_reader.clicked.connect(win.send_selected_library_books_to_reader)
-    top_ctrl.addWidget(win.btn_lib_send_to_reader)
-
-    win.btn_lib_lan_opds = QPushButton(tr("library.btn_lan_opds"))
-    win.btn_lib_lan_opds.setObjectName("SecondaryButton")
-    win.btn_lib_lan_opds.setProperty("variant", "secondary")
-    win.btn_lib_lan_opds.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_lan_opds.setToolTip(tr("library.btn_lan_opds_tip"))
-    win.btn_lib_lan_opds.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="opds"))
-    top_ctrl.addWidget(win.btn_lib_lan_opds)
-
-    right_lay.addLayout(top_ctrl)
-
-    # Компактная строка фильтров трекера чтения (статус + пользовательская полка)
-    tracker_flt_row = QHBoxLayout()
-    tracker_flt_row.setContentsMargins(0, 0, 0, 0)
-    tracker_flt_row.setSpacing(8)
+    filter_row.addWidget(win.lib_lang_combo)
 
     lbl_st_flt = QLabel(tr("library.lbl_status_filter"))
     lbl_st_flt.setObjectName("RowDesc")
-    tracker_flt_row.addWidget(lbl_st_flt)
+    filter_row.addWidget(lbl_st_flt)
 
     win.lib_status_filter_combo = FormatComboBox()
-    win.lib_status_filter_combo.setMinimumWidth(145)
+    win.lib_status_filter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    win.lib_status_filter_combo.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.lib_status_filter_combo.setMinimumWidth(0)
     for label_key, val in (
         ("library.filter_status_all", "all"),
         ("library.filter_status_unread", "unread"),
@@ -326,22 +284,72 @@ def build_library_page(win, parent):
     ):
         win.lib_status_filter_combo.addItem(tr(label_key), val)
     win.lib_status_filter_combo.currentIndexChanged.connect(lambda _idx: win.on_library_tracker_filter_changed())
-    tracker_flt_row.addWidget(win.lib_status_filter_combo)
+    filter_row.addWidget(win.lib_status_filter_combo)
 
     win.lbl_lib_shelf_filter = QLabel(tr("library.lbl_shelf_filter"))
     win.lbl_lib_shelf_filter.setObjectName("RowDesc")
-    tracker_flt_row.addWidget(win.lbl_lib_shelf_filter)
+    filter_row.addWidget(win.lbl_lib_shelf_filter)
 
     win.lib_shelf_filter_combo = FormatComboBox()
-    win.lib_shelf_filter_combo.setMinimumWidth(150)
+    win.lib_shelf_filter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    win.lib_shelf_filter_combo.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.lib_shelf_filter_combo.setMinimumWidth(0)
+    win.lib_shelf_filter_combo.setMaximumWidth(180)
     win.lib_shelf_filter_combo.addItem(tr("library.filter_shelf_all"), None)
     win.lib_shelf_filter_combo.currentIndexChanged.connect(lambda _idx: win.on_library_tracker_filter_changed())
-    tracker_flt_row.addWidget(win.lib_shelf_filter_combo)
+    filter_row.addWidget(win.lib_shelf_filter_combo)
     win.lbl_lib_shelf_filter.setVisible(False)
     win.lib_shelf_filter_combo.setVisible(False)
 
-    tracker_flt_row.addStretch()
-    right_lay.addLayout(tracker_flt_row)
+    win.chk_lib_hide_deleted = QCheckBox(tr("library.chk_hide_deleted"))
+    win.chk_lib_hide_deleted.setChecked(True)
+    win.chk_lib_hide_deleted.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.chk_lib_hide_deleted.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.chk_lib_hide_deleted.toggled.connect(lambda _chk: win.on_library_lang_or_del_changed())
+    filter_row.addWidget(win.chk_lib_hide_deleted)
+
+    filter_row.addStretch(1)
+    right_lay.addLayout(filter_row)
+
+    # 2. Строка итогов и действий (счётчик + Добавить в конвертер / На ридер / OPDS)
+    actions_row = QHBoxLayout()
+    actions_row.setContentsMargins(0, 0, 0, 0)
+    actions_row.setSpacing(8)
+
+    win.lbl_lib_results_info = QLabel("")
+    win.lbl_lib_results_info.setObjectName("RowDesc")
+    win.lbl_lib_results_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+    actions_row.addWidget(win.lbl_lib_results_info, 1)
+
+    win.btn_lib_add_to_converter = QPushButton(tr("library.btn_add_to_converter_empty"))
+    win.btn_lib_add_to_converter.setObjectName("AccentButton")
+    win.btn_lib_add_to_converter.setProperty("variant", "primary")
+    win.btn_lib_add_to_converter.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.btn_lib_add_to_converter.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_add_to_converter.setEnabled(False)
+    win.btn_lib_add_to_converter.clicked.connect(win.add_selected_library_books_to_converter)
+    actions_row.addWidget(win.btn_lib_add_to_converter)
+
+    win.btn_lib_send_to_reader = QPushButton(tr("library.btn_send_to_reader_empty"))
+    win.btn_lib_send_to_reader.setObjectName("SecondaryButton")
+    win.btn_lib_send_to_reader.setProperty("variant", "secondary")
+    win.btn_lib_send_to_reader.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.btn_lib_send_to_reader.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_send_to_reader.setEnabled(False)
+    win.btn_lib_send_to_reader.setToolTip(tr("library.btn_send_to_reader_tip"))
+    win.btn_lib_send_to_reader.clicked.connect(win.send_selected_library_books_to_reader)
+    actions_row.addWidget(win.btn_lib_send_to_reader)
+
+    win.btn_lib_lan_opds = QPushButton(tr("library.btn_lan_opds"))
+    win.btn_lib_lan_opds.setObjectName("SecondaryButton")
+    win.btn_lib_lan_opds.setProperty("variant", "secondary")
+    win.btn_lib_lan_opds.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.btn_lib_lan_opds.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_lan_opds.setToolTip(tr("library.btn_lan_opds_tip"))
+    win.btn_lib_lan_opds.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="opds"))
+    actions_row.addWidget(win.btn_lib_lan_opds)
+
+    right_lay.addLayout(actions_row)
 
     # Алфавитная линейка в 2 ряда (RU + * # EN), как в freeLib
     win.lib_alpha_container = QWidget()
@@ -353,13 +361,13 @@ def build_library_page(win, parent):
     for row_letters in (_ALPHA_ROW_RU, _ALPHA_ROW_EN):
         row_lay = QHBoxLayout()
         row_lay.setContentsMargins(0, 0, 0, 0)
-        row_lay.setSpacing(2)
+        row_lay.setSpacing(1)
         for ch in row_letters:
             btn = QPushButton(ch)
             btn.setCheckable(True)
             btn.setChecked(ch == "*")
             btn.setFixedHeight(24)
-            btn.setMinimumWidth(22)
+            btn.setMinimumWidth(16)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             btn.setObjectName("AlphaBtn")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)

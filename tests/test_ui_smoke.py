@@ -685,7 +685,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
                     win.lbl_lib_results_info.setText(tr("library.results_count", total=29))
                     win.btn_lib_add_to_converter.setText(tr("library.btn_add_to_converter", count=29))
                     win.btn_lib_send_to_reader.setText(tr("library.btn_send_to_reader", count=29))
-                    page.resize(1130, 700)
+                    page.resize(960, 680)
                     page.show()
                     self._app.processEvents()
 
@@ -693,6 +693,19 @@ class TestUiDialogsSmoke(unittest.TestCase):
                     self.assertEqual(cb.sizeAdjustPolicy(), QComboBox.SizeAdjustPolicy.AdjustToContents)
                     self.assertEqual(cb.sizePolicy().horizontalPolicy(), QSizePolicy.Policy.Minimum)
                     self.assertGreaterEqual(cb.width(), cb.sizeHint().width())
+
+                    for ctrl in (
+                        win.btn_lib_add_to_converter,
+                        win.btn_lib_send_to_reader,
+                        win.btn_lib_lan_opds,
+                        win.chk_lib_hide_deleted,
+                        win.lib_status_filter_combo,
+                    ):
+                        self.assertGreaterEqual(
+                            ctrl.width(),
+                            ctrl.sizeHint().width(),
+                            f"{lang}: control truncated at narrow width ({ctrl.width()} < {ctrl.sizeHint().width()})",
+                        )
 
                     opt = QStyleOptionComboBox()
                     cb.initStyleOption(opt)
