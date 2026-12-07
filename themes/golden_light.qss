@@ -312,6 +312,10 @@ QComboBox:hover, QLineEdit:focus, QSpinBox:focus, QComboBox:focus {
     border-color: #eab308;
 }
 
+QComboBox {
+    combobox-popup: 0;
+}
+
 QComboBox::drop-down {
     border: 0px;
     width: 20px;

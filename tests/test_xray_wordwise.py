@@ -494,6 +494,43 @@ class TestXRayAndWordWise(unittest.TestCase):
             self.assertIn(XRAY_SECTION_ID, out_txt)
             self.assertIn(WORDWISE_SECTION_ID, out_txt)
 
+    def test_xray_dialog_disables_llm_checkbox_when_unconfigured(self):
+        from PyQt6.QtWidgets import QApplication
+
+        from ui.dialogs.xray_dialog import XRayDialog
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        dlg_off = XRayDialog(None, "Test", SAMPLE_FB2_RU, app_settings={"ai_enabled": "false"})
+        try:
+            self.assertIn(dlg_off.chk_xray_llm.text(), ("Использовать LLM", "Use LLM"))
+            self.assertFalse(dlg_off.chk_xray_llm.isEnabled())
+            self.assertFalse(dlg_off.chk_xray_llm.isChecked())
+            self.assertTrue(bool(dlg_off.chk_xray_llm.toolTip()))
+            self.assertFalse(dlg_off.combo_xray_ctx.isEnabled())
+        finally:
+            dlg_off.close()
+            dlg_off.deleteLater()
+
+        dlg_on = XRayDialog(
+            None,
+            "Test",
+            SAMPLE_FB2_RU,
+            app_settings={
+                "ai_enabled": "true",
+                "ai_llm_provider": "ollama",
+                "ai_llm_model": "qwen2.5:7b",
+            },
+        )
+        try:
+            self.assertTrue(dlg_on.chk_xray_llm.isEnabled())
+            self.assertTrue(dlg_on.chk_xray_llm.isChecked())
+            self.assertTrue(dlg_on.combo_xray_ctx.isEnabled())
+        finally:
+            dlg_on.close()
+            dlg_on.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

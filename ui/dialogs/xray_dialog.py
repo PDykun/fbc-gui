@@ -29,6 +29,8 @@ from core.ai.http import AiCancelledError
 from core.ai.xray import (
     WordWiseResult,
     XRayGlossary,
+    _explain_llm_unready,
+    _is_llm_ready,
     export_kindle_xray_sqlite,
     generate_wordwise_hints,
     generate_xray_glossary,
@@ -257,9 +259,15 @@ class XRayDialog(QDialog):
 
         bar = QHBoxLayout()
         bar.setSpacing(10)
+        llm_ready = _is_llm_ready(self._app_settings)
         self.chk_xray_llm = QCheckBox(tr("xray.chk_use_llm"))
-        self.chk_xray_llm.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.chk_xray_llm.setChecked(str(self._app_settings.get("ai_enabled", "false")).lower() == "true")
+        self.chk_xray_llm.setCursor(
+            Qt.CursorShape.PointingHandCursor if llm_ready else Qt.CursorShape.ArrowCursor
+        )
+        self.chk_xray_llm.setChecked(llm_ready)
+        self.chk_xray_llm.setEnabled(llm_ready)
+        if not llm_ready:
+            self.chk_xray_llm.setToolTip(_explain_llm_unready(self._app_settings, lang=self._lang))
         bar.addWidget(self.chk_xray_llm)
 
         is_ollama = str(self._app_settings.get("ai_llm_provider", "ollama") or "ollama").strip().lower() == "ollama"
@@ -277,7 +285,7 @@ class XRayDialog(QDialog):
         self.lbl_xray_ctx.setVisible(is_ollama)
         self.combo_xray_ctx.setVisible(is_ollama)
         self.chk_xray_llm.toggled.connect(self.combo_xray_ctx.setEnabled)
-        self.combo_xray_ctx.setEnabled(self.chk_xray_llm.isChecked())
+        self.combo_xray_ctx.setEnabled(llm_ready and self.chk_xray_llm.isChecked())
         bar.addWidget(self.lbl_xray_ctx)
         bar.addWidget(self.combo_xray_ctx)
         bar.addStretch(1)

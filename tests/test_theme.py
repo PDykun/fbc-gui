@@ -178,6 +178,7 @@ class TestThemeRegistry(unittest.TestCase):
                     "QTabBar#SegmentedTabBar",
                     "QTabBar#SegmentedTabBar::tab",
                     "QTabBar#SegmentedTabBar::tab:selected",
+                    "combobox-popup: 0",
                 ):
                     self.assertIn(required, qss, f"{fname} missing {required}")
                 self.assertIsNone(
@@ -186,6 +187,42 @@ class TestThemeRegistry(unittest.TestCase):
                 )
                 self.assertNotIn("QLineEdit#TokenSepEdit", qss)
                 self.assertNotIn("QLabel#AppSubtitle", qss)
+
+    def test_format_combobox_popup_shows_all_items_without_scrolling(self):
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout
+
+        from ui.theme import FormatComboBox
+
+        app = QApplication.instance() or QApplication([])
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        qss_path = os.path.join(repo_root, "themes", "modern_dark.qss")
+        dlg = QDialog()
+        with open(qss_path, encoding="utf-8") as fh:
+            dlg.setStyleSheet(fh.read())
+
+        lay = QVBoxLayout(dlg)
+        cb = FormatComboBox(dlg)
+        for item in ("8192", "4096", "2048"):
+            cb.addItem(item)
+        lay.addWidget(cb)
+        try:
+            dlg.show()
+            app.processEvents()
+            cb.showPopup()
+            app.processEvents()
+            view = cb.view()
+            self.assertEqual(view.verticalScrollBar().maximum(), 0)
+            row_h = max(1, view.sizeHintForRow(0))
+            self.assertGreaterEqual(view.viewport().height(), row_h * 3)
+            cb.hidePopup()
+            app.processEvents()
+        finally:
+            dlg.close()
+            dlg.setStyleSheet("")
+            dlg.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
 
 
 if __name__ == "__main__":

@@ -1724,7 +1724,7 @@
     "tab_wordwise": "Word Wise (Rare Words)",
     "btn_export_kindle": "Export Kindle (.asc)...",
     "btn_apply_queue": "Embed into Book (Queue)",
-    "chk_use_llm": "Use LLM (when configured in Settings → AI & Plugins)",
+    "chk_use_llm": "Use LLM",
     "lbl_num_ctx": "Context:",
     "tip_num_ctx": "Ollama context window for X-Ray and Word Wise (default 4096): larger values fit bigger chapter chunks per request, but require more GPU/Metal memory",
     "btn_remove_row": "Remove Selected",
