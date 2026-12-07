@@ -235,7 +235,7 @@ def chat_completion(
             "stream": False,
             "options": {
                 "temperature": float(temperature),
-                "num_ctx": 8192,
+                "num_ctx": 4096,
             },
         }
         if json_mode:
@@ -255,12 +255,33 @@ def chat_completion(
                 cancel_event=cancel_event,
             )
         except AiHttpError as e:
-            if body.get("think") is False and e.status_code == 400 and "think" in str(e).lower():
+            err_low = str(e).lower()
+            if body.get("think") is False and e.status_code == 400 and "think" in err_low:
                 body_fallback = {k: v for k, v in body.items() if k != "think"}
                 resp = ai_http_json(
                     f"{base_url}/api/chat",
                     method="POST",
                     payload=body_fallback,
+                    timeout=eff_timeout,
+                    allow_local=allow_local,
+                    cancel_event=cancel_event,
+                )
+            elif e.status_code == 500 and (
+                "outofmemory" in err_low
+                or "insufficient memory" in err_low
+                or "out of memory" in err_low
+            ):
+                logger.warning("Ollama Metal/GPU OOM при num_ctx=4096 — повтор с num_ctx=2048")
+                low_mem_opts = dict(body["options"])
+                low_mem_opts["num_ctx"] = 2048
+                if "num_predict" in low_mem_opts:
+                    low_mem_opts["num_predict"] = min(int(low_mem_opts["num_predict"]), 900)
+                body_low_mem = dict(body)
+                body_low_mem["options"] = low_mem_opts
+                resp = ai_http_json(
+                    f"{base_url}/api/chat",
+                    method="POST",
+                    payload=body_low_mem,
                     timeout=eff_timeout,
                     allow_local=allow_local,
                     cancel_event=cancel_event,

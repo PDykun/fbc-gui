@@ -103,10 +103,11 @@ _PROPER_PHRASE_RE = re.compile(
 )
 
 _XRAY_CHUNK_CHARS = 9000
-_XRAY_LOCAL_CHUNK_CHARS = 5000
-_XRAY_CHUNK_OVERLAP = 400
+_XRAY_LOCAL_CHUNK_CHARS = 3000
+_XRAY_CHUNK_OVERLAP = 300
 _XRAY_MAX_CHUNKS = 80
 _XRAY_REDUCE_BATCH_SIZE = 50
+_XRAY_LOCAL_REDUCE_BATCH_SIZE = 25
 
 _SYSTEM_PROMPT_XRAY_MAP = (
     "You are a literary analyst building a structured Kindle X-Ray index from a book fragment. "
@@ -915,11 +916,16 @@ def _consolidate_entities_llm(
     if not records:
         return []
 
+    provider = str(app_settings.get("ai_llm_provider") or "ollama").strip().lower()
+    is_local = provider in LOCAL_LLM_PROVIDERS
+    batch_sz = _XRAY_LOCAL_REDUCE_BATCH_SIZE if is_local else _XRAY_REDUCE_BATCH_SIZE
+    reduce_max_tokens = 1800 if is_local else 3200
+
     # Sort so closely-introduced and high-signal entities appear in the same batch
     ordered = sorted(records, key=lambda r: (r.first_chapter, -len(r.facts), r.name.lower()))
     batches = [
-        ordered[i : i + _XRAY_REDUCE_BATCH_SIZE]
-        for i in range(0, len(ordered), _XRAY_REDUCE_BATCH_SIZE)
+        ordered[i : i + batch_sz]
+        for i in range(0, len(ordered), batch_sz)
     ]
 
     # Map known lower-case names/aliases back to minimum first_chapter from Stage 1
@@ -963,7 +969,7 @@ def _consolidate_entities_llm(
             user_prompt,
             expected_key="entities",
             temperature=0.15,
-            max_tokens=3200,
+            max_tokens=reduce_max_tokens,
             cancel_event=cancel_event,
         )
         items = parsed.get("entities")

@@ -144,6 +144,24 @@ class TestAiClientAndSecrets(unittest.TestCase):
             out = chat_completion(cfg, [{"role": "user", "content": "Hello"}], json_mode=True)
         self.assertEqual(out, '{"entities": []}')
         self.assertEqual(mock_http.call_args.kwargs["payload"]["format"], "json")
+        self.assertEqual(mock_http.call_args.kwargs["payload"]["options"]["num_ctx"], 4096)
+
+        # Verify automatic retry with num_ctx=2048 on Metal/GPU OutOfMemory (HTTP 500)
+        oom_err = AiHttpError(
+            "HTTP 500: mlx: [METAL] Insufficient Memory (kIOGPUCommandBufferCallbackErrorOutOfMemory)",
+            status_code=500,
+        )
+        with patch(
+            "core.ai.client.ai_http_json",
+            side_effect=[oom_err, {"message": {"content": '{"hints": []}'}}],
+        ) as mock_oom:
+            out_oom = chat_completion(
+                cfg, [{"role": "user", "content": "Hello"}], json_mode=True, max_tokens=1600
+            )
+        self.assertEqual(out_oom, '{"hints": []}')
+        self.assertEqual(mock_oom.call_count, 2)
+        self.assertEqual(mock_oom.call_args_list[1].kwargs["payload"]["options"]["num_ctx"], 2048)
+        self.assertEqual(mock_oom.call_args_list[1].kwargs["payload"]["options"]["num_predict"], 900)
 
     def test_comfyui_and_a1111_connection_checks(self):
         with patch("core.ai.client.ai_http_json", return_value={"system": {"comfyui_version": "0.3.10"}}):
