@@ -33,6 +33,7 @@ def build_about_page(
         else str(app_version)
     )
     win.lbl_app_version = QLabel(f"<b>{version_text}</b>")
+    win.lbl_app_version.setProperty("mono", True)
     add_setting_row(c_layout, tr("about.lbl_version"), tr("about.desc_version"), win.lbl_app_version)
 
     win.btn_open_docs = QPushButton(tr("about.btn_open_docs"))
@@ -86,6 +87,7 @@ def build_about_page(
     tp_layout.setSpacing(10)
 
     win.lbl_third_party_ver = QLabel(f"<b>{tr('about.third_party_ver', ver=third_party_version)}</b>")
+    win.lbl_third_party_ver.setProperty("mono", True)
     tp_layout.addWidget(win.lbl_third_party_ver)
 
     tp_label = third_party_url.replace("https://", "").replace("http://", "")

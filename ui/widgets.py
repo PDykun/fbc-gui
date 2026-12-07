@@ -133,10 +133,10 @@ class RoundedRowDelegate(QStyledItemDelegate):
         last_rect = self.table.visualRect(model.index(row, col_count - 1))
         cell_rect = option.rect
 
-        row_left = first_rect.left() + 5
-        row_right = last_rect.right() - 5
-        row_top = cell_rect.top() + 3
-        row_bottom = cell_rect.bottom() - 3
+        row_left = first_rect.left() + 3
+        row_right = last_rect.right() - 3
+        row_top = cell_rect.top() + 1
+        row_bottom = cell_rect.bottom() - 1
         row_rect = QRectF(row_left, row_top, max(10, row_right - row_left), max(10, row_bottom - row_top))
 
         is_selected = bool(option.state & QStyle.StateFlag.State_Selected) or (
@@ -147,50 +147,56 @@ class RoundedRowDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setClipRect(cell_rect)
 
-        radius = 8.0
+        radius = 6.0
 
         if is_selected:
-            # Мягкое внешнее гало вокруг выделенной скруглённой строки
-            halo_col = parse_qcolor(self.tokens.get("row_sel_halo", "rgba(217, 165, 95, 70)"))
-            for expand, alpha_mul in ((3.0, 0.22), (2.0, 0.38), (1.0, 0.55)):
-                hc = QColor(halo_col)
-                hc.setAlpha(int(halo_col.alpha() * alpha_mul))
-                halo_path = QPainterPath()
-                halo_path.addRoundedRect(row_rect.adjusted(-expand, -expand, expand, expand), radius + expand, radius + expand)
-                painter.setPen(QPen(hc, 1.2))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(halo_path)
-
             grad = QLinearGradient(row_rect.topLeft(), row_rect.topRight())
-            grad.setColorAt(0.0, parse_qcolor(self.tokens.get("row_sel_start", "#474133")))
-            grad.setColorAt(0.5, parse_qcolor(self.tokens.get("row_sel_mid", "#4D4334")))
-            grad.setColorAt(1.0, parse_qcolor(self.tokens.get("row_sel_end", "#453C33")))
-            border_col = parse_qcolor(self.tokens.get("row_sel_border", "#9E8456"))
-            text_col = parse_qcolor(self.tokens.get("row_sel_text", "#F8FAFC"))
+            grad.setColorAt(0.0, parse_qcolor(self.tokens.get("row_sel_start", "#233047")))
+            grad.setColorAt(0.5, parse_qcolor(self.tokens.get("row_sel_mid", "#25344E")))
+            grad.setColorAt(1.0, parse_qcolor(self.tokens.get("row_sel_end", "#212E44")))
+            border_col = parse_qcolor(self.tokens.get("row_sel_border", "#5E9BFF"))
+            text_col = parse_qcolor(self.tokens.get("row_sel_text", "#F2F5FA"))
+
+            capsule_path = QPainterPath()
+            capsule_path.addRoundedRect(row_rect, radius, radius)
+            painter.fillPath(capsule_path, grad)
+            painter.setPen(QPen(border_col, 1.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(capsule_path)
         else:
             grad = QLinearGradient(row_rect.topLeft(), row_rect.topRight())
-            grad.setColorAt(0.0, parse_qcolor(self.tokens.get("row_bg_start", "#1E2636")))
-            grad.setColorAt(1.0, parse_qcolor(self.tokens.get("row_bg_end", "#222B3C")))
-            border_col = parse_qcolor(self.tokens.get("row_border", "#2E3A4F"))
-            text_col = parse_qcolor(self.tokens.get("row_text", "#E2E8F0"))
+            grad.setColorAt(0.0, parse_qcolor(self.tokens.get("row_bg_start", "#1E222A")))
+            grad.setColorAt(1.0, parse_qcolor(self.tokens.get("row_bg_end", "#20242C")))
+            text_col = parse_qcolor(self.tokens.get("row_text", "#E6E8EE"))
 
-        capsule_path = QPainterPath()
-        capsule_path.addRoundedRect(row_rect, radius, radius)
-        painter.fillPath(capsule_path, grad)
+            capsule_path = QPainterPath()
+            capsule_path.addRoundedRect(row_rect, radius, radius)
+            painter.fillPath(capsule_path, grad)
 
-        pen = QPen(border_col, 1.2)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(capsule_path)
+            # Тонкий нижний разделитель строки без тяжёлой рамки вокруг всей строки
+            sep_col = parse_qcolor(self.tokens.get("row_sep", "rgba(255, 255, 255, 22)"))
+            painter.setPen(QPen(sep_col, 1.0))
+            painter.drawLine(int(cell_rect.left()), int(row_bottom), int(cell_rect.right()), int(row_bottom))
 
-        # Вертикальный разделитель ячеек внутри скруглённой строки
-        if col < col_count - 1:
-            sep_col = parse_qcolor(self.tokens.get("row_sep", "rgba(255, 255, 255, 38)"))
+        # Деликатный вертикальный разделитель ячеек
+        if col < col_count - 1 and is_selected:
+            sep_col = parse_qcolor(self.tokens.get("row_sep", "rgba(255, 255, 255, 22)"))
             painter.setPen(QPen(sep_col, 1.0))
             x_sep = cell_rect.right()
-            painter.drawLine(int(x_sep), int(row_top + 2), int(x_sep), int(row_bottom - 2))
+            painter.drawLine(int(x_sep), int(row_top + 4), int(x_sep), int(row_bottom - 4))
 
         badge_txt = str(index.data(BOOK_FORMAT_BADGE_ROLE) or "").strip().upper() if col == 0 else ""
+
+        badge_w = 0.0
+        badge_h = 0.0
+        if badge_txt:
+            badge_font = QFont(option.font)
+            pt = badge_font.pointSizeF()
+            badge_font.setPointSizeF(max(6.5, min(8.0, pt * 0.65 if pt > 0 else 7.5)))
+            badge_font.setBold(True)
+            bfm = QFontMetrics(badge_font)
+            badge_w = float(bfm.horizontalAdvance(badge_txt) + 10)
+            badge_h = float(max(15, bfm.height() + 3))
 
         # Отрисовка текста ячейки
         text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
@@ -198,30 +204,22 @@ class RoundedRowDelegate(QStyledItemDelegate):
             painter.setPen(text_col)
             font = option.font
             painter.setFont(font)
-            left_pad = 14 if col == 0 else 10
-            right_pad = 14 if col == col_count - 1 else 10
-            top_shift = 5 if (badge_txt and cell_rect.height() >= 30) else 0
-            text_rect = cell_rect.adjusted(left_pad, top_shift, -right_pad, 0)
+            left_pad = 12 if col == 0 else 10
+            right_pad = int(badge_w + 14) if (badge_txt and badge_w > 0) else (12 if col == col_count - 1 else 10)
+            text_rect = cell_rect.adjusted(left_pad, 0, -right_pad, 0)
             fm = QFontMetrics(font)
             elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(10, text_rect.width()))
             painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), elided)
 
-        # Мини-бейдж формата файла в правом верхнем углу ячейки «Исходный файл»
-        if badge_txt:
+        # Мини-бейдж формата файла справа по вертикальному центру ячейки «Исходный файл»
+        if badge_txt and badge_w > 0:
             bg_hex, fg_hex = FORMAT_BADGE_STYLES.get(badge_txt, ("#64748B", "#FFFFFF"))
-            badge_font = option.font
-            pt = badge_font.pointSizeF()
-            badge_font.setPointSizeF(max(6.5, min(7.5, pt * 0.58 if pt > 0 else 7.0)))
-            badge_font.setBold(True)
-            bfm = QFontMetrics(badge_font)
-            bw = bfm.horizontalAdvance(badge_txt) + 8
-            bh = max(12, bfm.height() + 1)
-            bx = float(cell_rect.right() - bw - 5)
-            by = float(row_top + 2)
+            bx = float(cell_rect.right() - badge_w - 6)
+            by = float(row_top + (row_rect.height() - badge_h) / 2.0)
             if bx >= cell_rect.left() + 8:
-                badge_rect = QRectF(bx, by, float(bw), float(bh))
+                badge_rect = QRectF(bx, by, badge_w, badge_h)
                 badge_path = QPainterPath()
-                badge_path.addRoundedRect(badge_rect, 3.0, 3.0)
+                badge_path.addRoundedRect(badge_rect, 4.0, 4.0)
                 painter.fillPath(badge_path, QColor(bg_hex))
                 painter.setFont(badge_font)
                 painter.setPen(QColor(fg_hex))

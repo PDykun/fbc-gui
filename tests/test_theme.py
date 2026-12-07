@@ -179,6 +179,8 @@ class TestThemeRegistry(unittest.TestCase):
                     "QTabBar#SegmentedTabBar::tab",
                     "QTabBar#SegmentedTabBar::tab:selected",
                     "combobox-popup: 0",
+                    '*[mono="true"]',
+                    "border-top:",
                 ):
                     self.assertIn(required, qss, f"{fname} missing {required}")
                 self.assertIsNone(

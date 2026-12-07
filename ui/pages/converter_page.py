@@ -111,6 +111,7 @@ def _build_queue_filter_bar(win):
 
     win.lbl_filter_count = QLabel(tr("converter.filter_count", shown=0, total=0))
     win.lbl_filter_count.setObjectName("RowDesc")
+    win.lbl_filter_count.setProperty("mono", True)
     filter_bar.addWidget(win.lbl_filter_count)
 
     win.chk_skip_existing = QCheckBox(tr("converter.chk_skip_existing"))
@@ -160,7 +161,7 @@ def _build_queue_table(win):
     win.table.setAlternatingRowColors(False)
     win.table.setShowGrid(False)
     win.table.verticalHeader().setVisible(False)
-    win.table.verticalHeader().setDefaultSectionSize(38)
+    win.table.verticalHeader().setDefaultSectionSize(32)
     win.table.setHorizontalHeaderLabels(tr("converter.columns"))
 
     win.table_row_delegate = RoundedRowDelegate(win.table)
@@ -235,6 +236,7 @@ def _build_cover_sidebar(win):
     win.cover_info_label = QLabel(tr("converter.cover_size_empty"))
     win.cover_info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.cover_info_label.setObjectName("RowDesc")
+    win.cover_info_label.setProperty("mono", True)
     cover_box.addWidget(win.cover_info_label)
 
     win.btn_replace_cover = QPushButton(tr("converter.btn_replace_cover"))

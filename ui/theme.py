@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt
-from PyQt6.QtGui import QColor, QGuiApplication, QPalette, QPixmap
+from PyQt6.QtGui import QColor, QFont, QGuiApplication, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
@@ -35,20 +35,20 @@ LEGACY_THEME_MAP = {
 
 DEFAULT_PALETTES = {
     "dark": {
-        "window": "#131822",
-        "text": "#F1F5F9",
-        "base": "#1B2230",
-        "alt_base": "#1E2636",
-        "button": "#252F42",
-        "highlight": "#38BDF8",
-        "highlight_text": "#0F172A",
+        "window": "#14161A",
+        "text": "#E8EBF0",
+        "base": "#1E222A",
+        "alt_base": "#232833",
+        "button": "#272C37",
+        "highlight": "#5E9BFF",
+        "highlight_text": "#0E1726",
     },
     "light": {
-        "window": "#F2F4F7",
+        "window": "#F2F1EC",
         "text": "#1E293B",
-        "base": "#FFFFFF",
-        "alt_base": "#F8FAFC",
-        "button": "#F1F5F9",
+        "base": "#FAF9F6",
+        "alt_base": "#F4F3EE",
+        "button": "#EAE8E1",
         "highlight": "#BAE6FD",
         "highlight_text": "#0F172A",
     },
@@ -196,6 +196,28 @@ def init_themes(themes_dir, bundled_dir=""):
     THEME_REGISTRY.bundled_dir = bundled_dir
 
 
+def apply_base_app_font(app):
+    """Устанавливает единый системный шрифт (13px) с начертанием Light на macOS и HiDPI-экранах."""
+    if app is None:
+        return
+    try:
+        if sys.platform == "darwin":
+            font = QFont(".AppleSystemUIFont")
+            font.setPixelSize(13)
+            font.setWeight(QFont.Weight.Light)
+        else:
+            font = QFont(app.font())
+            if sys.platform == "win32":
+                font.setFamily("Segoe UI")
+            font.setPixelSize(13)
+            screen = app.primaryScreen()
+            dpr = screen.devicePixelRatio() if screen is not None else 1.0
+            font.setWeight(QFont.Weight.Light if dpr >= 1.5 else QFont.Weight.Normal)
+        app.setFont(font)
+    except Exception as e:
+        get_logger("theme").debug("Не удалось применить базовый шрифт приложения: %s", e)
+
+
 def detect_system_dark_mode():
     """Определяет, включена ли в ОС темная тема оформления."""
     if sys.platform == "darwin":
@@ -323,6 +345,9 @@ def build_theme_qss(theme_setting, theme_family="Modern", theme_mode="auto"):
 
 def _apply_halo_effect(widget, qcolor, blur_radius=20):
     if widget is None:
+        return
+    if qcolor is None or not qcolor.isValid() or qcolor.alpha() == 0:
+        widget.setGraphicsEffect(None)
         return
     eff = QGraphicsDropShadowEffect(widget)
     eff.setOffset(0, 0)

@@ -54,6 +54,7 @@ def build_reader_page(win, parent):
     storage_row.setSpacing(10)
     win.lbl_reader_storage = QLabel(tr("reader.storage_unknown"))
     win.lbl_reader_storage.setObjectName("RowDesc")
+    win.lbl_reader_storage.setProperty("mono", True)
     storage_row.addWidget(win.lbl_reader_storage)
 
     win.reader_storage_bar = QProgressBar()
@@ -149,7 +150,7 @@ def build_reader_page(win, parent):
     win.reader_table.setAlternatingRowColors(False)
     win.reader_table.setShowGrid(False)
     win.reader_table.verticalHeader().setVisible(False)
-    win.reader_table.verticalHeader().setDefaultSectionSize(38)
+    win.reader_table.verticalHeader().setDefaultSectionSize(32)
 
     cols = tr("reader.columns")
     if isinstance(cols, list) and len(cols) == 5:
@@ -182,6 +183,7 @@ def build_reader_page(win, parent):
 
     win.lbl_reader_status = QLabel(tr("reader.status_idle"))
     win.lbl_reader_status.setObjectName("RowDesc")
+    win.lbl_reader_status.setProperty("mono", True)
     table_lay.addWidget(win.lbl_reader_status)
 
     layout.addWidget(table_card, 1)

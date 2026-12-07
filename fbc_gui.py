@@ -83,6 +83,7 @@ from ui.pages.settings_page import build_settings_page
 from ui.theme import (
     LEGACY_THEME_MAP,
     ThemeToggleWidget,
+    apply_base_app_font,
     build_qpalette_from_qss,
     build_theme_qss,
     init_themes,
@@ -943,6 +944,7 @@ def main():
     app.aboutToQuit.connect(single_instance.close)
 
     app.setStyle("Fusion")
+    apply_base_app_font(app)
     window = MainWindow()
     app.files_opened.connect(window.activate_and_import)
     single_instance.activation_requested.connect(window.activate_and_import)
