@@ -30,6 +30,7 @@
     "done": "Готово",
     "close": "Закрыть",
     "choose_color": "Выберите цвет",
+    "toast_undo": "Отменить",
     "busy_workers_warning": "Дождитесь завершения текущей фоновой операции (импорта, конвертации или отправки письма) перед выполнением этого действия."
   },
   "converter": {
@@ -251,7 +252,22 @@
     "cover_studio_progress_title": "Cover Studio — Создание обложек",
     "cover_studio_progress_running": "Генерация обложек...",
     "progress_item": "Обработка ({cur} из {total}): {name}",
-    "progress_stopping": "Остановка операции..."
+    "progress_stopping": "Остановка операции...",
+    "sel_count": "Выбрано: {count}",
+    "sel_edit": "Редактировать",
+    "sel_batch_edit": "Пакетно ({count})",
+    "sel_inspect": "Инспектор",
+    "sel_clean": "Очистить ({count})",
+    "sel_ai": "AI ▾",
+    "sel_omnibus": "Омнибус ({count})",
+    "sel_more": "Ещё ▾",
+    "sel_remove_tip": "Удалить выбранные из очереди (Delete)",
+    "drop_books_title": "Отпустите файлы, чтобы добавить в очередь",
+    "drop_books_desc": "Поддерживаются FB2, ZIP, EPUB, MOBI, AZW3, DOCX, TXT, Markdown и папки",
+    "drop_fonts_title": "Отпустите, чтобы установить шрифты",
+    "drop_fonts_desc": "Шрифты TTF, OTF, WOFF и WOFF2 будут добавлены в папку шрифтов",
+    "drop_mixed_title": "Отпустите, чтобы добавить книги и установить шрифты",
+    "drop_mixed_desc": "Книги попадут в очередь конвертера, а шрифты — в папку шрифтов"
   },
   "styles": {
     "info_bar": "Настройка шрифтов, цветов, отступов и иллюстраций книги (автосохранение при изменении)",

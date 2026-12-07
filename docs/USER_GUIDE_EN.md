@@ -47,13 +47,14 @@ Application settings and user assets are stored in the `FBC_GUI` folder inside y
 ## 2. Converter Tab: Queue, Metadata & Covers
 
 ### Adding Books
-- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, or entire folders onto the window.
+- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, font files, or entire folders onto the window — a full-window **Drag-and-drop overlay** highlights the drop target and distinguishes books from fonts.
 - Click **Add Files** (`Cmd+O` / `Ctrl+O`).
 - Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (other input formats are opened inside FBC GUI without registering OS-level file associations).
 
-Importing runs in a background thread with lazy on-demand XML loading so large libraries keep RAM usage low.
+Importing runs in a background thread with lazy on-demand XML loading so large libraries keep RAM usage low. The **Converter (N)** tab displays a live queue count badge, and the **Reader ●** tab shows a live connection indicator whenever an e-reader is connected.
 
 ### Editing Metadata & Genres
+- **Contextual selection action bar:** selecting one or more rows reveals a compact action bar below the table with quick access to **Edit / Batch Edit (N)**, **Inspector / Clean (N)**, **AI ▾** (X-Ray & `.m4b` audiobook), **Omnibus (N)** for 2+ books, **More ▾**, and quick removal. Routine success operations (cleanup, saving to source, organizing, X-Ray, omnibus merge) show non-blocking **Toast notifications** in the bottom-right corner with a one-click **Undo** action where applicable.
 - **Inline table editing:** double-click any editable cell (Last Name, First Name, Middle Name, Series, #, Title).
 - **Edit Book dialog:** right-click a row → **Edit**.
   - **Basic tab:** author, series, number, title, live output filename preview, and cover management.

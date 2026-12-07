@@ -822,5 +822,121 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self._app.processEvents()
 
 
+    def test_stage2_selection_bar_toast_drop_overlay_and_nav_badges(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QMimeData, QPoint, Qt, QUrl
+        from PyQt6.QtGui import QDragEnterEvent, QDragLeaveEvent
+
+        import fbc_gui
+        from core.reader_monitor import ReaderConnectionInfo
+        from ui.controllers.reader_controller import PAGE_READER_INDEX
+
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                win.show()
+                self._app.processEvents()
+
+                # 1. Изначально очередь пуста: панель выбора скрыта, бейдж без счётчика
+                self.assertTrue(win.selection_action_bar.isHidden())
+                self.assertNotIn("(", win.nav_buttons[0].text())
+
+                # Добавляем 2 книги в очередь
+                win.files_data = {
+                    "1": {
+                        "path": "/tmp/book1.fb2",
+                        "display_name": "book1.fb2",
+                        "source_key": "/tmp/book1.fb2",
+                        "meta": {"last": "Толстой", "first": "Лев", "mid": "", "series": "Классика", "num": "1", "title": "Том 1"},
+                    },
+                    "2": {
+                        "path": "/tmp/book2.fb2",
+                        "display_name": "book2.fb2",
+                        "source_key": "/tmp/book2.fb2",
+                        "meta": {"last": "Толстой", "first": "Лев", "mid": "", "series": "Классика", "num": "2", "title": "Том 2"},
+                    },
+                }
+                win._repopulate_table_from_files_data("1")
+                self._app.processEvents()
+
+                # Живой бейдж на вкладке Конвертер показывает (2)
+                self.assertIn("(2)", win.nav_buttons[0].text())
+
+                # При выборе 1 книги: видна панель, кнопка AI видна, Omnibus скрыта
+                self.assertFalse(win.selection_action_bar.isHidden())
+                self.assertFalse(win.btn_sel_ai.isHidden())
+                self.assertTrue(win.btn_sel_omnibus.isHidden())
+
+                # При выборе 2 книг: AI скрыта, Omnibus видна, редактирование -> пакетное
+                win.table.selectAll()
+                self._app.processEvents()
+                self.assertFalse(win.selection_action_bar.isHidden())
+                self.assertTrue(win.btn_sel_ai.isHidden())
+                self.assertFalse(win.btn_sel_omnibus.isHidden())
+
+                # Снятие выделения скрывает панель
+                win.table.clearSelection()
+                self._app.processEvents()
+                self.assertTrue(win.selection_action_bar.isHidden())
+
+                # 2. Неблокирующее Toast-уведомление с кнопкой действия
+                undone = []
+                win.show_toast("Очистка применена", kind="success", timeout_ms=0, action_text="Отменить", action_callback=lambda: undone.append(True))
+                self._app.processEvents()
+                self.assertIsNotNone(win._toast_widget)
+                self.assertTrue(win._toast_widget.isVisible())
+                self.assertFalse(win._toast_widget._action_btn.isHidden())
+                win._toast_widget._action_btn.click()
+                self.assertEqual(undone, [True])
+                self.assertFalse(win._toast_widget.isVisible())
+
+                # 3. Drag-and-drop оверлей для книг и шрифтов
+                with tempfile.TemporaryDirectory() as td:
+                    fb2_path = os.path.join(td, "sample.fb2")
+                    ttf_path = os.path.join(td, "sample.ttf")
+                    with open(fb2_path, "wb") as fh:
+                        fh.write(b"<FictionBook/>")
+                    with open(ttf_path, "wb") as fh:
+                        fh.write(b"TTF")
+
+                    md_book = QMimeData()
+                    md_book.setUrls([QUrl.fromLocalFile(fb2_path)])
+                    ev_book = QDragEnterEvent(QPoint(10, 10), Qt.DropAction.CopyAction, md_book, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+                    win.dragEnterEvent(ev_book)
+                    self.assertTrue(ev_book.isAccepted())
+                    self.assertTrue(win._drop_overlay.isVisible())
+                    book_title = win._drop_overlay_title.text()
+
+                    md_font = QMimeData()
+                    md_font.setUrls([QUrl.fromLocalFile(ttf_path)])
+                    ev_font = QDragEnterEvent(QPoint(10, 10), Qt.DropAction.CopyAction, md_font, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+                    win.dragEnterEvent(ev_font)
+                    self.assertTrue(ev_font.isAccepted())
+                    self.assertNotEqual(win._drop_overlay_title.text(), book_title)
+
+                    win.dragLeaveEvent(QDragLeaveEvent())
+                    self.assertFalse(win._drop_overlay.isVisible())
+
+                # 4. Живой индикатор подключения на вкладке Ридер
+                win._connected_readers = [ReaderConnectionInfo(kind="folder", name="Kindle", path="/tmp", device_id="")]
+                win._update_reader_nav_visibility()
+                self.assertIn("●", win.nav_buttons[PAGE_READER_INDEX].text())
+                win._connected_readers = []
+                win._update_reader_nav_visibility()
+                self.assertNotIn("●", win.nav_buttons[PAGE_READER_INDEX].text())
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()

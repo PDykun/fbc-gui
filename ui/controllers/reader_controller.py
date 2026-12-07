@@ -171,8 +171,10 @@ class ReaderController:
         if btn is not None:
             btn.setVisible(visible)
             if visible:
+                btn.setText(f"{tr('nav.reader')} ●")
                 btn.setToolTip(", ".join(r.name for r in readers))
             else:
+                btn.setText(tr("nav.reader"))
                 btn.setToolTip("")
         if not visible and hasattr(self, "pages") and self.pages.currentIndex() == PAGE_READER_INDEX:
             self.switch_page(0)
@@ -693,12 +695,11 @@ class ReaderController:
                     return
                 show_themed_message(self, tr("common.error"), tr("reader.err_download", e=err), "error")
                 return
-            show_themed_message(
-                self,
-                tr("common.success"),
-                tr("reader.msg_download_ok", count=len(res)),
-                "info",
-            )
+            msg_txt = tr("reader.msg_download_ok", count=len(res))
+            if hasattr(self, "show_toast"):
+                self.show_toast(msg_txt, kind="success")
+            else:
+                show_themed_message(self, tr("common.success"), msg_txt, "info")
 
         worker.finished_task.connect(_on_done)
         worker.finished.connect(worker.deleteLater)

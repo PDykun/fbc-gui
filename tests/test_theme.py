@@ -191,6 +191,13 @@ class TestThemeRegistry(unittest.TestCase):
                     "QPushButton#StarRatingBtn",
                     "QFrame#CoverChoiceCard",
                     'QPushButton[about_icon="true"]',
+                    "QFrame#SelectionBar",
+                    "QFrame#ToastCard",
+                    "QPushButton#ToastActionBtn",
+                    "QPushButton#ToastCloseBtn",
+                    "QFrame#DropOverlay",
+                    "QLabel#DropOverlayTitle",
+                    "QLabel#DropOverlayDesc",
                 ):
                     self.assertIn(required, qss, f"{fname} missing {required}")
                 self.assertIsNone(

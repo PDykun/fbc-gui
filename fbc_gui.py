@@ -84,6 +84,7 @@ from ui.theme import (
     LEGACY_THEME_MAP,
     AboutIconButton,
     ThemeToggleWidget,
+    ToastNotification,
     apply_base_app_font,
     build_qpalette_from_qss,
     build_theme_qss,
@@ -280,6 +281,8 @@ class MainWindow(
         self._device_sync_worker = None
         self._bg_task_worker = None
         self._lan_server = None
+        self._toast_widget = None
+        self._drop_overlay = None
         self._closing = False
         self._pending_settings_save = False
         self._pending_fbc_config_save = False
@@ -544,6 +547,13 @@ class MainWindow(
                 except RuntimeError:
                     pass
 
+        toast = getattr(self, "_toast_widget", None)
+        if toast is not None:
+            try:
+                toast.stop_timer()
+            except RuntimeError:
+                pass
+
         for dlg_attr in ("_convert_progress_dlg", "_import_progress_dlg", "_inpx_progress_dlg", "_bg_progress_dlg", "_fbc_setup_dlg", "_device_sync_dlg", "_update_dl_dlg"):
             dlg = getattr(self, dlg_attr, None)
             if dlg is not None:
@@ -805,15 +815,109 @@ class MainWindow(
         finally:
             self._applying_language = False
 
+    def show_toast(self, text, kind="success", timeout_ms=4500, action_text=None, action_callback=None):
+        """Показывает неблокирующее уведомление в правом нижнем углу окна."""
+        if getattr(self, "_closing", False):
+            return
+        parent = self.centralWidget() or self
+        toast = getattr(self, "_toast_widget", None)
+        if toast is None or toast.parentWidget() is not parent:
+            toast = ToastNotification(parent)
+            self._toast_widget = toast
+        toast.show_message(
+            text,
+            kind=kind,
+            timeout_ms=timeout_ms,
+            action_text=action_text,
+            action_callback=action_callback,
+        )
+
+    def _build_drop_overlay(self, central):
+        overlay = QFrame(central)
+        overlay.setObjectName("DropOverlay")
+        overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        overlay.setVisible(False)
+        ov_lay = QVBoxLayout(overlay)
+        ov_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        card = QFrame(overlay)
+        card.setObjectName("DropOverlayCard")
+        card_lay = QVBoxLayout(card)
+        card_lay.setContentsMargins(28, 22, 28, 22)
+        card_lay.setSpacing(6)
+        card_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._drop_overlay_title = QLabel(tr("converter.drop_books_title"), card)
+        self._drop_overlay_title.setObjectName("DropOverlayTitle")
+        self._drop_overlay_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_lay.addWidget(self._drop_overlay_title)
+
+        self._drop_overlay_desc = QLabel(tr("converter.drop_books_desc"), card)
+        self._drop_overlay_desc.setObjectName("DropOverlayDesc")
+        self._drop_overlay_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._drop_overlay_desc.setWordWrap(True)
+        card_lay.addWidget(self._drop_overlay_desc)
+
+        ov_lay.addWidget(card)
+        self._drop_overlay = overlay
+        return overlay
+
+    def _show_drop_overlay(self, has_books: bool, has_fonts: bool):
+        overlay = getattr(self, "_drop_overlay", None)
+        central = self.centralWidget()
+        if overlay is None or central is None:
+            return
+        if has_fonts and has_books:
+            title_key, desc_key = "converter.drop_mixed_title", "converter.drop_mixed_desc"
+        elif has_fonts:
+            title_key, desc_key = "converter.drop_fonts_title", "converter.drop_fonts_desc"
+        else:
+            title_key, desc_key = "converter.drop_books_title", "converter.drop_books_desc"
+        self._drop_overlay_title.setText(tr(title_key))
+        self._drop_overlay_desc.setText(tr(desc_key))
+        overlay.setGeometry(central.rect())
+        overlay.show()
+        overlay.raise_()
+
+    def _hide_drop_overlay(self):
+        overlay = getattr(self, "_drop_overlay", None)
+        if overlay is not None:
+            overlay.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        central = self.centralWidget()
+        overlay = getattr(self, "_drop_overlay", None)
+        if overlay is not None and central is not None:
+            overlay.setGeometry(central.rect())
+        toast = getattr(self, "_toast_widget", None)
+        if toast is not None and toast.isVisible():
+            toast.reposition()
+
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():
+            has_books = False
+            has_fonts = False
             for url in event.mimeData().urls():
                 p = url.toLocalFile()
-                if p and (os.path.isdir(p) or p.lower().endswith(SUPPORTED_BOOK_EXTENSIONS + VALID_FONT_EXTENSIONS)):
-                    event.acceptProposedAction()
-                    return
+                if not p:
+                    continue
+                low = p.lower()
+                if os.path.isfile(p) and low.endswith(VALID_FONT_EXTENSIONS):
+                    has_fonts = True
+                elif os.path.isdir(p) or low.endswith(SUPPORTED_BOOK_EXTENSIONS):
+                    has_books = True
+            if has_books or has_fonts:
+                self._show_drop_overlay(has_books, has_fonts)
+                event.acceptProposedAction()
+                return
+
+    def dragLeaveEvent(self, event):
+        self._hide_drop_overlay()
+        super().dragLeaveEvent(event)
 
     def dropEvent(self, event: QDropEvent):
+        self._hide_drop_overlay()
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile()]
         font_paths = [p for p in paths if os.path.isfile(p) and p.lower().endswith(VALID_FONT_EXTENSIONS)]
         book_paths = [p for p in paths if p not in font_paths]
@@ -824,6 +928,8 @@ class MainWindow(
 
     def create_widgets(self):
         self._detach_preview_native_view()
+        self._toast_widget = None
+        self._drop_overlay = None
         central = QWidget()
         central.setObjectName("MainContainer")
         central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -914,13 +1020,23 @@ class MainWindow(
         self.create_reader_page(self.page_reader)
         self.pages.addWidget(self.page_reader)
 
+        self._build_drop_overlay(central)
         self._update_library_nav_visibility()
         self._update_reader_nav_visibility()
         self.update_convert_button_text()
         self.update_header_status()
         self._restore_widgets_layout_state()
 
+    def _update_converter_nav_badge(self):
+        btn = getattr(self, "nav_buttons", {}).get(0)
+        if btn is None:
+            return
+        cnt = len(getattr(self, "files_data", None) or {})
+        base = tr("nav.converter")
+        btn.setText(f"{base} ({cnt})" if cnt > 0 else base)
+
     def update_header_status(self):
+        self._update_converter_nav_badge()
         lbl = getattr(self, "lbl_banner_profile_info", None)
         if lbl is None:
             return

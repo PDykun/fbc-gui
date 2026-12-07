@@ -1093,3 +1093,97 @@ QFrame#CoverChoiceCard[selected="true"] {
     border: 2px solid #A6721A;
     border-radius: 6px;
 }
+
+/* Контекстная панель действий, Toast-уведомления и Drag-and-Drop оверлей */
+QLabel[status="info"] { color: #A6721A; }
+
+QFrame#SelectionBar {
+    background-color: #ECE6D9;
+    border: 1px solid rgba(58, 46, 30, 0.11);
+    border-top: 1px solid rgba(255, 253, 248, 0.90);
+    border-radius: 9px;
+}
+
+QFrame#SelectionBar QPushButton {
+    min-height: 26px;
+    max-height: 26px;
+    padding: 0px 10px;
+}
+
+QFrame#ToastCard {
+    background-color: #FBF9F4;
+    border: 1px solid rgba(58, 46, 30, 0.16);
+    border-top: 1px solid rgba(255, 253, 248, 0.95);
+    border-radius: 10px;
+}
+
+QLabel#ToastIcon {
+    font-size: 14px;
+    font-weight: 600;
+    min-width: 16px;
+}
+
+QLabel#ToastText {
+    color: #262019;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+QPushButton#ToastActionBtn {
+    background-color: rgba(166, 114, 26, 0.11);
+    border: 1px solid rgba(166, 114, 26, 0.30);
+    color: #8F6012;
+    border-radius: 6px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0px 10px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#ToastActionBtn:hover {
+    background-color: rgba(166, 114, 26, 0.18);
+    color: #764E0C;
+}
+
+QPushButton#ToastCloseBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 6px;
+    min-width: 22px;
+    max-width: 22px;
+    min-height: 22px;
+    max-height: 22px;
+    padding: 0px;
+    color: #665B4D;
+    font-size: 12px;
+}
+
+QPushButton#ToastCloseBtn:hover {
+    background-color: rgba(58, 46, 30, 0.08);
+    color: #262019;
+}
+
+QFrame#DropOverlay {
+    background-color: rgba(245, 241, 232, 0.88);
+    border: 2px dashed #A6721A;
+    border-radius: 12px;
+}
+
+QFrame#DropOverlayCard {
+    background-color: #FBF9F4;
+    border: 1px solid rgba(166, 114, 26, 0.34);
+    border-radius: 12px;
+}
+
+QLabel#DropOverlayTitle {
+    color: #262019;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+QLabel#DropOverlayDesc {
+    color: #665B4D;
+    font-size: 12px;
+    font-weight: 400;
+}

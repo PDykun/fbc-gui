@@ -393,6 +393,7 @@ class QueueController:
         if hasattr(self, "lbl_filter_count"):
             self.lbl_filter_count.setText(tr("converter.filter_count", shown=shown, total=total))
         self._update_convert_selected_button()
+        self._update_selection_action_bar(self._get_selected_visible_rows())
 
     def _update_undo_redo_ui(self, *_args):
         stack = getattr(self, "undo_stack", None)
@@ -666,9 +667,141 @@ class QueueController:
         if hasattr(self, "update_convert_button_text"):
             self.update_convert_button_text()
 
+    def _notify_success(self, title, text, *, kind="success", action_text=None, action_callback=None):
+        if hasattr(self, "show_toast"):
+            self.show_toast(text, kind=kind, action_text=action_text, action_callback=action_callback)
+        else:
+            show_themed_message(self, title, text, "info")
+
+    def _get_selected_visible_rows(self):
+        if not hasattr(self, "table") or self.table.selectionModel() is None:
+            return []
+        return sorted({
+            idx.row()
+            for idx in self.table.selectionModel().selectedRows()
+            if not self.table.isRowHidden(idx.row())
+        })
+
+    def _update_selection_action_bar(self, rows):
+        bar = getattr(self, "selection_action_bar", None)
+        if bar is None:
+            return
+        cnt = len(rows)
+        bar.setVisible(cnt > 0)
+        if cnt <= 0:
+            return
+        if hasattr(self, "lbl_sel_count"):
+            self.lbl_sel_count.setText(tr("converter.sel_count", count=cnt))
+        if hasattr(self, "btn_sel_edit"):
+            self.btn_sel_edit.setText(
+                tr("converter.sel_edit") if cnt == 1 else tr("converter.sel_batch_edit", count=cnt)
+            )
+        if hasattr(self, "btn_sel_inspect"):
+            self.btn_sel_inspect.setText(
+                tr("converter.sel_inspect") if cnt == 1 else tr("converter.sel_clean", count=cnt)
+            )
+        if hasattr(self, "btn_sel_ai"):
+            self.btn_sel_ai.setVisible(cnt == 1)
+        if hasattr(self, "btn_sel_omnibus"):
+            self.btn_sel_omnibus.setVisible(cnt >= 2)
+            if cnt >= 2:
+                self.btn_sel_omnibus.setText(tr("converter.sel_omnibus", count=cnt))
+
+    def _on_sel_edit_clicked(self):
+        rows = self._get_selected_visible_rows()
+        if not rows:
+            return
+        if len(rows) == 1:
+            it0 = self.table.item(rows[0], 0)
+            if it0:
+                self.edit_book_row(rows[0], it0.data(Qt.ItemDataRole.UserRole))
+        else:
+            self.batch_edit_rows(rows)
+
+    def _on_sel_inspect_clicked(self):
+        rows = self._get_selected_visible_rows()
+        if not rows:
+            return
+        if len(rows) == 1:
+            it0 = self.table.item(rows[0], 0)
+            if it0:
+                self.inspect_book_row(rows[0], it0.data(Qt.ItemDataRole.UserRole))
+        else:
+            self.clean_books_rows(rows, mode="review")
+
+    def _on_sel_ai_menu(self):
+        rows = self._get_selected_visible_rows()
+        if len(rows) != 1:
+            return
+        it0 = self.table.item(rows[0], 0)
+        if not it0:
+            return
+        item_id = it0.data(Qt.ItemDataRole.UserRole)
+        menu = QMenu(self)
+        act_xray = menu.addAction(tr("converter.ctx_xray_wordwise"))
+        act_audio = menu.addAction(tr("converter.ctx_export_audiobook"))
+        btn = getattr(self, "btn_sel_ai", None)
+        anchor = btn.mapToGlobal(btn.rect().topLeft()) if btn is not None else self.mapToGlobal(self.rect().center())
+        chosen = menu.exec(anchor)
+        if chosen == act_xray:
+            self.open_xray_dialog_row(rows[0], item_id)
+        elif chosen == act_audio:
+            self.open_audiobook_dialog_row(rows[0], item_id)
+
+    def _on_sel_omnibus_clicked(self):
+        rows = self._get_selected_visible_rows()
+        if len(rows) >= 2:
+            self.merge_omnibus_rows(rows)
+
+    def _on_sel_more_menu(self):
+        rows = self._get_selected_visible_rows()
+        if not rows:
+            return
+        cnt = len(rows)
+        menu = QMenu(self)
+        act_clean_review = act_clean_all = act_clean_high = None
+        if cnt == 1:
+            clean_menu = menu.addMenu(tr("converter.ctx_clean_menu"))
+            act_clean_review = clean_menu.addAction(tr("converter.ctx_clean_review"))
+            act_clean_all = clean_menu.addAction(tr("converter.ctx_clean_all"))
+            act_clean_high = clean_menu.addAction(tr("converter.ctx_clean_high"))
+            menu.addSeparator()
+        act_save_src = menu.addAction(
+            tr("converter.ctx_save_source") if cnt == 1 else tr("converter.ctx_save_source_multi", count=cnt)
+        )
+        act_organize = menu.addAction(tr("converter.ctx_organize_fb2"))
+        act_autonum = menu.addAction(tr("converter.ctx_autonumber_series", count=cnt))
+        menu.addSeparator()
+        act_debug = menu.addAction(tr("converter.ctx_debug_convert"))
+        btn = getattr(self, "btn_sel_more", None)
+        anchor = btn.mapToGlobal(btn.rect().topLeft()) if btn is not None else self.mapToGlobal(self.rect().center())
+        chosen = menu.exec(anchor)
+        if chosen is None:
+            return
+        if chosen == act_clean_review:
+            self.clean_books_rows(rows, mode="review")
+        elif chosen == act_clean_all:
+            self.clean_books_rows(rows, mode="all")
+        elif chosen == act_clean_high:
+            self.clean_books_rows(rows, mode="high")
+        elif chosen == act_save_src:
+            self.save_rows_to_source(rows)
+        elif chosen == act_organize:
+            self.organize_fb2_rows(rows)
+        elif chosen == act_autonum:
+            self.autonumber_series_rows(rows)
+        elif chosen == act_debug:
+            self.convert_selected(debug=True)
+
+    def _on_sel_remove_clicked(self):
+        rows = self._get_selected_visible_rows()
+        if rows:
+            self.remove_book_rows(rows)
+
     def on_table_selection_changed(self):
         rows = [idx for idx in self.table.selectionModel().selectedRows() if not self.table.isRowHidden(idx.row())]
         self._update_convert_selected_button(len(rows))
+        self._update_selection_action_bar(sorted({idx.row() for idx in rows}))
         if not rows:
             self.btn_replace_cover.setEnabled(False)
             self.btn_reset_cover.setEnabled(False)
@@ -1175,11 +1308,9 @@ class QueueController:
                 show_themed_message(self, tr("common.error"), tr("converter.err_merge_omnibus", e=err), "error")
                 return
             self.process_files([res["path"]])
-            show_themed_message(
-                self,
+            self._notify_success(
                 tr("common.success"),
                 tr("converter.msg_merge_omnibus_ok", count=res["books_count"], path=os.path.basename(res["path"])),
-                "info",
             )
 
         self._run_queue_bg_task(_work, _done)
@@ -1264,7 +1395,7 @@ class QueueController:
                 err_txt = "\n".join(f"{name}: {msg}" for name, msg in errors)
                 show_themed_message(self, tr("common.error"), tr("converter.organize_err", e=err_txt), "error")
             elif not cancelled and count > 0:
-                show_themed_message(self, tr("common.success"), tr("converter.organize_msg_ok", count=count), "info")
+                self._notify_success(tr("common.success"), tr("converter.organize_msg_ok", count=count))
 
         self._run_queue_progress_task(
             _work,
@@ -1327,7 +1458,7 @@ class QueueController:
             if errors:
                 show_themed_message(self, tr("common.error"), tr("converter.err_save_source", e="\n".join(errors)), "error")
             elif saved_updates:
-                show_themed_message(self, tr("common.success"), tr("converter.msg_save_source_ok", count=len(saved_updates)), "info")
+                self._notify_success(tr("common.success"), tr("converter.msg_save_source_ok", count=len(saved_updates)))
 
         self._run_queue_bg_task(_work, _done)
 
@@ -1478,8 +1609,7 @@ class QueueController:
                 old_kb = f"{stats['old_size'] / 1024:.1f} KB"
                 new_kb = f"{stats['new_size'] / 1024:.1f} KB"
                 xml_flag = tr("settings.opt_on") if stats["xml_fixed"] else tr("settings.opt_off")
-                show_themed_message(
-                    self,
+                self._notify_success(
                     tr("common.success"),
                     tr(
                         "inspector.msg_repair_ok",
@@ -1489,7 +1619,6 @@ class QueueController:
                         old_size=old_kb,
                         new_size=new_kb,
                     ),
-                    "info",
                 )
 
             self._run_queue_bg_task(_work, _done)
@@ -1661,7 +1790,12 @@ class QueueController:
                         old_size=old_kb,
                         new_size=new_kb,
                     )
-                show_themed_message(self, tr("common.success"), msg_txt, "info")
+                self._notify_success(
+                    tr("common.success"),
+                    msg_txt,
+                    action_text=tr("common.toast_undo"),
+                    action_callback=self.undo_last_action,
+                )
             elif action == "save_source":
                 updated = self._apply_bg_book_updates(item_id, res.get("updates"))
                 if updated is not None:
@@ -1707,13 +1841,11 @@ class QueueController:
                         old_size=old_kb,
                         new_size=new_kb,
                     )
-                show_themed_message(self, tr("common.success"), msg_txt, "info")
+                self._notify_success(tr("common.success"), msg_txt)
             elif action == "export_fb2":
-                show_themed_message(
-                    self,
+                self._notify_success(
                     tr("common.success"),
                     tr("inspector.msg_clean_export_ok", path=res.get("export_path", "")),
-                    "info",
                 )
 
         self._run_queue_bg_task(_work, _done)
@@ -1763,11 +1895,10 @@ class QueueController:
                 if not scan_items:
                     return
                 if int(scan_res.get("total_matches", 0) or 0) == 0 and not scan_errors:
-                    show_themed_message(
-                        self,
+                    self._notify_success(
                         tr("common.info"),
                         tr("inspector.batch_clean_msg_nothing_found", total=len(scan_items)),
-                        "info",
+                        kind="info",
                     )
                     return
                 dlg = BatchCleanerDialog(self, scan_items)
@@ -1945,11 +2076,10 @@ class QueueController:
                 if mode == "high"
                 else "inspector.batch_clean_msg_nothing_found"
             )
-            show_themed_message(
-                self,
+            self._notify_success(
                 tr("common.info"),
                 tr(msg_key, total=total_targets or skipped_clean),
-                "info",
+                kind="info",
             )
             return
 
@@ -1967,9 +2097,14 @@ class QueueController:
             )
         if errors:
             parts.append(tr("inspector.batch_clean_msg_errors", count=len(errors), errors=err_lines))
-        kind = "warning" if errors else "info"
-        title = tr("common.warning") if errors else tr("common.success")
-        show_themed_message(self, title, "\n\n".join(parts), kind)
+            show_themed_message(self, tr("common.warning"), "\n\n".join(parts), "warning")
+            return
+        self._notify_success(
+            tr("common.success"),
+            "\n\n".join(parts),
+            action_text=tr("common.toast_undo") if queue_changes else None,
+            action_callback=self.undo_last_action if queue_changes else None,
+        )
 
     def lookup_selected_book_metadata(self):
         if not hasattr(self, "table"):
@@ -2114,15 +2249,15 @@ class QueueController:
                     tr("converter.undo_xray_inject"),
                 )
             )
-            show_themed_message(
-                self,
+            self._notify_success(
                 tr("common.success"),
                 tr(
                     "xray.msg_applied_queue",
                     xray=len(glossary.entities) if has_xray else 0,
                     ww=len(wordwise.hints) if has_ww else 0,
                 ),
-                "info",
+                action_text=tr("common.toast_undo"),
+                action_callback=self.undo_last_action,
             )
         except Exception as e:
             logger.error("Ошибка встраивания X-Ray/Word Wise в FB2: %s", e)

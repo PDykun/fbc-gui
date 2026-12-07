@@ -30,6 +30,7 @@
     "done": "Done",
     "close": "Close",
     "choose_color": "Choose color",
+    "toast_undo": "Undo",
     "busy_workers_warning": "Please wait for the current background operation (import, conversion, or email sending) to finish before performing this action."
   },
   "converter": {
@@ -251,7 +252,22 @@
     "cover_studio_progress_title": "Cover Studio — Generating Covers",
     "cover_studio_progress_running": "Generating covers...",
     "progress_item": "Processing ({cur} of {total}): {name}",
-    "progress_stopping": "Stopping operation..."
+    "progress_stopping": "Stopping operation...",
+    "sel_count": "Selected: {count}",
+    "sel_edit": "Edit",
+    "sel_batch_edit": "Batch Edit ({count})",
+    "sel_inspect": "Inspector",
+    "sel_clean": "Clean ({count})",
+    "sel_ai": "AI ▾",
+    "sel_omnibus": "Omnibus ({count})",
+    "sel_more": "More ▾",
+    "sel_remove_tip": "Remove selected from queue (Delete)",
+    "drop_books_title": "Drop files to add to the queue",
+    "drop_books_desc": "Supports FB2, ZIP, EPUB, MOBI, AZW3, DOCX, TXT, Markdown, and folders",
+    "drop_fonts_title": "Drop to install fonts",
+    "drop_fonts_desc": "TTF, OTF, WOFF, and WOFF2 fonts will be added to your fonts folder",
+    "drop_mixed_title": "Drop to add books and install fonts",
+    "drop_mixed_desc": "Books will be added to the queue and fonts installed into your fonts folder"
   },
   "styles": {
     "info_bar": "Configure book fonts, colors, indents, and illustrations (auto-saved on change)",

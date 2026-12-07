@@ -475,6 +475,7 @@ from ui.widgets import (  # noqa: E402, F401
     RoundedRowDelegate,
     ThemeModeButton,
     ThemeToggleWidget,
+    ToastNotification,
     _ActiveTagChip,
     _DragGripDots,
     _make_closed_hand_cursor_pixmap,

@@ -3,7 +3,7 @@
 import math
 import os
 
-from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QDrag,
@@ -1897,3 +1897,120 @@ class FilenameTemplateBuilder(QWidget):
         self._tokens = [dict(t) for t in preset_tokens]
         self._rebuild_chips()
         self._emit_changed()
+
+
+class ToastNotification(QFrame):
+    """Неблокирующее всплывающее уведомление (toast) в правом нижнем углу окна."""
+
+    _KIND_META = {
+        "success": ("✓", "ok"),
+        "info": ("ℹ", "info"),
+        "warning": ("⚠", "warn"),
+        "error": ("✕", "err"),
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ToastCard")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._action_callback = None
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.dismiss)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 9, 10, 9)
+        lay.setSpacing(10)
+
+        self._icon_lbl = QLabel("✓", self)
+        self._icon_lbl.setObjectName("ToastIcon")
+        self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self._icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._text_lbl = QLabel("", self)
+        self._text_lbl.setObjectName("ToastText")
+        self._text_lbl.setWordWrap(True)
+        self._text_lbl.setMaximumWidth(400)
+        lay.addWidget(self._text_lbl, 1, Qt.AlignmentFlag.AlignVCenter)
+
+        self._action_btn = QPushButton("", self)
+        self._action_btn.setObjectName("ToastActionBtn")
+        self._action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._action_btn.setVisible(False)
+        self._action_btn.clicked.connect(self._on_action_clicked)
+        lay.addWidget(self._action_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._close_btn = QPushButton("✕", self)
+        self._close_btn.setObjectName("ToastCloseBtn")
+        self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._close_btn.setFixedSize(22, 22)
+        self._close_btn.clicked.connect(self.dismiss)
+        lay.addWidget(self._close_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.hide()
+
+    def show_message(
+        self,
+        text: str,
+        *,
+        kind: str = "success",
+        timeout_ms: int = 4500,
+        action_text: str | None = None,
+        action_callback=None,
+    ):
+        icon_txt, status_val = self._KIND_META.get(kind, ("✓", "ok"))
+        self._icon_lbl.setText(icon_txt)
+        self._icon_lbl.setProperty("status", status_val)
+        self._icon_lbl.style().unpolish(self._icon_lbl)
+        self._icon_lbl.style().polish(self._icon_lbl)
+        self._icon_lbl.update()
+
+        self._text_lbl.setText(str(text or "").strip())
+
+        if action_text and callable(action_callback):
+            self._action_callback = action_callback
+            self._action_btn.setText(str(action_text))
+            self._action_btn.setVisible(True)
+        else:
+            self._action_callback = None
+            self._action_btn.setVisible(False)
+
+        self.adjustSize()
+        self.reposition()
+        self.show()
+        self.raise_()
+
+        if timeout_ms and timeout_ms > 0:
+            self._timer.start(int(timeout_ms))
+        else:
+            self._timer.stop()
+
+    def _on_action_clicked(self):
+        cb = self._action_callback
+        self.dismiss()
+        if callable(cb):
+            cb()
+
+    def reposition(self):
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.adjustSize()
+        margin = 20
+        max_w = max(220, parent.width() - margin * 2)
+        w = min(self.sizeHint().width(), max_w)
+        h = self.sizeHint().height()
+        self.resize(w, h)
+        x = max(margin, parent.width() - w - margin)
+        y = max(margin, parent.height() - h - margin)
+        self.move(x, y)
+
+    def stop_timer(self):
+        if self._timer.isActive():
+            self._timer.stop()
+
+    def dismiss(self):
+        self.stop_timer()
+        self._action_callback = None
+        self.hide()

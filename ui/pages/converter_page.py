@@ -284,6 +284,62 @@ def _build_cover_sidebar(win):
     return cover_box
 
 
+def _build_selection_action_bar(win):
+    bar = QFrame()
+    bar.setObjectName("SelectionBar")
+    bar.setVisible(False)
+    lay = QHBoxLayout(bar)
+    lay.setContentsMargins(10, 6, 10, 6)
+    lay.setSpacing(6)
+
+    win.lbl_sel_count = QLabel(tr("converter.sel_count", count=0))
+    win.lbl_sel_count.setObjectName("RowDesc")
+    win.lbl_sel_count.setProperty("mono", True)
+    lay.addWidget(win.lbl_sel_count)
+
+    win.btn_sel_edit = QPushButton(tr("converter.sel_edit"))
+    win.btn_sel_edit.setObjectName("SecondaryButton")
+    win.btn_sel_edit.setProperty("variant", "secondary")
+    win.btn_sel_edit.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_sel_edit.clicked.connect(win._on_sel_edit_clicked)
+    lay.addWidget(win.btn_sel_edit)
+
+    win.btn_sel_inspect = QPushButton(tr("converter.sel_inspect"))
+    win.btn_sel_inspect.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_sel_inspect.clicked.connect(win._on_sel_inspect_clicked)
+    lay.addWidget(win.btn_sel_inspect)
+
+    win.btn_sel_ai = QPushButton(tr("converter.sel_ai"))
+    win.btn_sel_ai.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_sel_ai.clicked.connect(win._on_sel_ai_menu)
+    lay.addWidget(win.btn_sel_ai)
+
+    win.btn_sel_omnibus = QPushButton(tr("converter.sel_omnibus", count=2))
+    win.btn_sel_omnibus.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_sel_omnibus.setVisible(False)
+    win.btn_sel_omnibus.clicked.connect(win._on_sel_omnibus_clicked)
+    lay.addWidget(win.btn_sel_omnibus)
+
+    win.btn_sel_more = QPushButton(tr("converter.sel_more"))
+    win.btn_sel_more.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_sel_more.clicked.connect(win._on_sel_more_menu)
+    lay.addWidget(win.btn_sel_more)
+
+    lay.addStretch(1)
+
+    win.btn_sel_remove = QPushButton("✕")
+    win.btn_sel_remove.setObjectName("DangerBtn")
+    win.btn_sel_remove.setFixedWidth(28)
+    win.btn_sel_remove.setStyleSheet("padding: 0px;")
+    win.btn_sel_remove.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_sel_remove.setToolTip(tr("converter.sel_remove_tip"))
+    win.btn_sel_remove.clicked.connect(win._on_sel_remove_clicked)
+    lay.addWidget(win.btn_sel_remove)
+
+    win.selection_action_bar = bar
+    return bar
+
+
 def build_converter_page(win, parent):
     layout = QVBoxLayout(parent)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -302,6 +358,7 @@ def build_converter_page(win, parent):
     table_col.setSpacing(10)
     table_col.addLayout(_build_queue_filter_bar(win))
     table_col.addWidget(_build_queue_table(win), 1)
+    table_col.addWidget(_build_selection_action_bar(win))
     c_layout.addLayout(table_col, 1)
 
     c_layout.addLayout(_build_cover_sidebar(win))
