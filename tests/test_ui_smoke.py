@@ -1090,6 +1090,101 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.deleteLater()
                 self._app.processEvents()
 
+    def test_library_checkbox_selected_color_and_preserved_across_tab_switches(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QRect, Qt
+        from PyQt6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPixmap
+        from PyQt6.QtWidgets import QStyle, QStyleOptionViewItem
+
+        import fbc_gui
+        from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
+        from ui.dialogs.common import ItemViewCheckboxProxyStyle
+
+        # 1. Чекбокс на выделенной строке рисуется цветом акцента темы, а не фоном выделенной строки QSS
+        prev_pal = QGuiApplication.palette()
+        try:
+            pal = QPalette(prev_pal)
+            pal.setColor(QPalette.ColorRole.Base, QColor("#20242C"))
+            pal.setColor(QPalette.ColorRole.Highlight, QColor("#5E9BFF"))
+            pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#0E1726"))
+            QGuiApplication.setPalette(pal)
+
+            proxy = ItemViewCheckboxProxyStyle()
+            opt = QStyleOptionViewItem()
+            opt.rect = QRect(0, 0, 20, 20)
+            opt.state = QStyle.StateFlag.State_On | QStyle.StateFlag.State_Selected
+            # Имитируем переопределение option.palette из QTreeWidget::item:selected
+            row_pal = QPalette(pal)
+            row_pal.setColor(QPalette.ColorRole.Highlight, QColor("#233047"))
+            row_pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#F2F5FA"))
+            opt.palette = row_pal
+
+            pm = QPixmap(20, 20)
+            pm.fill(QColor("#233047"))
+            painter = QPainter(pm)
+            try:
+                proxy.drawPrimitive(QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck, opt, painter, None)
+            finally:
+                painter.end()
+
+            # Внутри рамки чекбокса (угол заливки) должен быть акцентный #5E9BFF, а не фон строки #233047
+            px = pm.toImage().pixelColor(5, 5)
+            self.assertEqual(px.name().lower(), "#5e9bff")
+        finally:
+            QGuiApplication.setPalette(prev_pal)
+
+        # 2. Отмеченные чекбоксы и бейдж Библиотеки сохраняются при переключении на другую вкладку и обратно
+        with tempfile.TemporaryDirectory() as td:
+            fake_inpx = os.path.join(td, "lib.inpx")
+            with open(fake_inpx, "wb") as fh:
+                fh.write(b"PK")
+
+            class _FakeIndex:
+                def needs_reindex(self, _p):
+                    return False
+
+                def get_meta(self):
+                    return {"collection_name": "TestLib", "total_books": 2, "version": "1"}
+
+            with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+                fbc_gui.MainWindow, "init_reader_monitor"
+            ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+                fbc_gui.MainWindow, "_schedule_startup_update_check"
+            ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+                fbc_gui.MainWindow, "update_fbc_config_file"
+            ):
+                win = fbc_gui.MainWindow()
+                try:
+                    win.app_settings["library_enabled"] = "true"
+                    win.app_settings["library_inpx_path"] = fake_inpx
+                    win._lib_loaded_inpx_path = os.path.abspath(fake_inpx)
+                    win._populate_library_book_tree([
+                        {"id": 10, "author": "Автор", "series": "", "title": "Книга 1", "file": "10", "ext": "fb2"},
+                        {"id": 11, "author": "Автор", "series": "", "title": "Книга 2", "file": "11", "ext": "fb2"},
+                    ])
+                    author_node = win.lib_book_tree.topLevelItem(0)
+                    author_node.setCheckState(0, Qt.CheckState.Checked)
+                    self._app.processEvents()
+                    self.assertEqual(len(win._collect_checked_books()), 2)
+                    self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 2)
+
+                    with patch.object(win, "_get_library_index", return_value=_FakeIndex()), patch.object(
+                        win, "_reload_library_left_list"
+                    ) as mock_reload:
+                        win.switch_page(0)
+                        win.switch_page(PAGE_LIBRARY_INDEX)
+                        self._app.processEvents()
+                        mock_reload.assert_not_called()
+
+                    self.assertEqual(len(win._collect_checked_books()), 2)
+                    self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 2)
+                finally:
+                    win._force_quit = True
+                    win.close()
+                    win.deleteLater()
+                    self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -377,9 +377,10 @@ class ItemViewCheckboxProxyStyle(QProxyStyle):
                 side,
             ).adjusted(0.75, 0.75, -0.75, -0.75)
 
-            base_col = option.palette.base().color()
-            accent = option.palette.highlight().color()
-            mark_col = option.palette.highlightedText().color()
+            app_pal = QGuiApplication.palette()
+            base_col = app_pal.base().color()
+            accent = app_pal.highlight().color()
+            mark_col = app_pal.highlightedText().color()
             is_hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
             is_checked = bool(option.state & QStyle.StateFlag.State_On)
             is_partial = bool(option.state & QStyle.StateFlag.State_NoChange)

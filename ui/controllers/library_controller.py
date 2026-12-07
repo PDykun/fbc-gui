@@ -192,13 +192,28 @@ class LibraryController:
             self._clear_library_views()
             return
 
+        abs_inpx = os.path.abspath(inpx_path)
         index = self._get_library_index()
         if index.needs_reindex(inpx_path):
+            self._lib_loaded_inpx_path = None
             self._start_library_indexing(inpx_path)
         else:
             self._refresh_library_status_from_meta(index.get_meta())
-            self._refresh_library_languages()
-            self._reload_library_left_list()
+            already_loaded = (
+                getattr(self, "_lib_loaded_inpx_path", None) == abs_inpx
+                and (
+                    (hasattr(self, "lib_entity_list") and self.lib_entity_list.count() > 0)
+                    or (hasattr(self, "lib_book_tree") and self.lib_book_tree.topLevelItemCount() > 0)
+                    or self._get_library_mode() == "search"
+                )
+            )
+            if already_loaded:
+                self._refresh_library_reader_highlights()
+                self.on_library_selection_changed()
+            else:
+                self._lib_loaded_inpx_path = abs_inpx
+                self._refresh_library_languages()
+                self._reload_library_left_list()
 
     def _set_library_status(self, text):
         if hasattr(self, "lbl_lib_status"):
@@ -342,6 +357,8 @@ class LibraryController:
             show_themed_message(self, tr("common.error"), tr("library.err_index", e=payload), "error")
             return
 
+        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        self._lib_loaded_inpx_path = os.path.abspath(inpx_path) if inpx_path else None
         self._refresh_library_status_from_meta(self._get_library_index().get_meta())
         self._refresh_library_languages()
         self._reload_library_left_list()
@@ -402,6 +419,7 @@ class LibraryController:
             self._reload_library_left_list()
 
     def _clear_library_views(self):
+        self._lib_loaded_inpx_path = None
         if hasattr(self, "lib_entity_list"):
             self.lib_entity_list.clear()
         self._clear_library_book_tree()
