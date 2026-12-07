@@ -303,7 +303,8 @@ In **Settings → Library → Local Library**:
 | Shortcut | Action |
 | :--- | :--- |
 | `Cmd+O` / `Ctrl+O` | Add FB2 / ZIP files |
-| `Cmd+F` / `Ctrl+F` | Focus queue search (`Esc` resets filter) |
+| `Cmd+F` / `Ctrl+F` | Context-aware search on the active tab — Converter, Settings, Library, or Reader (`Esc` clears) |
+| `Cmd+,` / `Ctrl+,` | Open Settings |
 | `Cmd+Z` / `Ctrl+Z` | Undo last action |
 | `Shift+Cmd+Z` / `Ctrl+Y` | Redo |
 | `Alt+↑` / `Alt+↓` | Move selected rows up / down |

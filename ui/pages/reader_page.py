@@ -1,6 +1,6 @@
 """Страница динамической вкладки «Ридер» (просмотр, удаление и скачивание книг с MTP/USB ридера)."""
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QObject, Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -114,6 +114,8 @@ def build_reader_page(win, parent):
     win.reader_search_edit.setClearButtonEnabled(True)
     win.reader_search_edit.setMinimumWidth(220)
     win.reader_search_edit.textChanged.connect(win.apply_reader_filter)
+    if isinstance(win, QObject):
+        win.reader_search_edit.installEventFilter(win)
     tools_row.addWidget(win.reader_search_edit, 1)
 
     win.chk_reader_highlight = QCheckBox(tr("reader.chk_highlight_existing"))

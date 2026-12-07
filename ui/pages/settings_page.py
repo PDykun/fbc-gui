@@ -1,7 +1,7 @@
 import os
 import sys
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QObject, Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -2472,6 +2472,8 @@ def build_settings_page(win, parent):
     win.settings_search_edit = QLineEdit()
     win.settings_search_edit.setPlaceholderText(tr("settings.ph_search"))
     win.settings_search_edit.setClearButtonEnabled(True)
+    if isinstance(win, QObject):
+        win.settings_search_edit.installEventFilter(win)
     win.settings_search_edit.textChanged.connect(
         lambda text: win.on_settings_search_changed(text)
         if hasattr(win, "on_settings_search_changed")

@@ -373,6 +373,41 @@ class ThemeToggleWidget(QFrame):
             self.set_mode(mode)
 
 
+class AboutIconButton(QPushButton):
+    """Компактная векторная кнопка «О программе» (i в кружке) для верхней панели."""
+
+    def __init__(self, parent=None):
+        super().__init__("", parent)
+        self.setProperty("nav", True)
+        self.setProperty("about_icon", True)
+        self.setProperty("active", False)
+        self.setObjectName("NavPill")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(28, 28)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        col = opt.palette.color(QPalette.ColorRole.ButtonText)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+        r = 6.5
+        pen = QPen(col, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QRectF(cx - r, cy - r, r * 2.0, r * 2.0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(col)
+        painter.drawEllipse(QPointF(cx, cy - 3.1), 0.95, 0.95)
+        painter.setPen(pen)
+        painter.drawLine(QPointF(cx, cy - 0.6), QPointF(cx, cy + 3.4))
+        painter.end()
+
+
 class PillSelector(QWidget):
     """Горизонтальный переключатель-пилюля."""
 
@@ -424,7 +459,7 @@ class PillSelector(QWidget):
             btn.style().polish(btn)
             btn.update()
         win = self.window()
-        if win and hasattr(win, "_refresh_halos"):
+        if win and hasattr(win, "_refresh_halos") and getattr(win, "_halos_active", True):
             win._refresh_halos()
 
     def _on_clicked(self, val):

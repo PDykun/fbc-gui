@@ -190,12 +190,14 @@ class TestThemeRegistry(unittest.TestCase):
                     'QLabel[status="err"]',
                     "QPushButton#StarRatingBtn",
                     "QFrame#CoverChoiceCard",
+                    'QPushButton[about_icon="true"]',
                 ):
                     self.assertIn(required, qss, f"{fname} missing {required}")
                 self.assertIsNone(
                     re.search(r"(?m)^\s*QTabBar::tab\b", qss),
                     f"{fname} contains global unscoped QTabBar::tab selector",
                 )
+                self.assertNotIn("font-weight: 300", qss, f"{fname} still uses Light font-weight: 300")
                 self.assertNotIn("QLineEdit#TokenSepEdit", qss)
                 self.assertNotIn("QLabel#AppSubtitle", qss)
 
@@ -316,6 +318,37 @@ class TestThemeRegistry(unittest.TestCase):
             dlg.setStyleSheet("")
             dlg.deleteLater()
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+
+
+    def test_apply_base_app_font_uses_normal_weight_and_halo_early_exit(self):
+        from PyQt6.QtGui import QFont
+        from PyQt6.QtWidgets import QApplication, QMainWindow
+
+        from ui.theme import apply_base_app_font, refresh_widget_halos
+
+        app = QApplication.instance() or QApplication([])
+        apply_base_app_font(app)
+        self.assertEqual(app.font().weight(), QFont.Weight.Normal)
+        self.assertEqual(app.font().pixelSize(), 13)
+
+        win = QMainWindow()
+        try:
+            qss_no_halo = (
+                "/*\n"
+                " * @halo-primary: rgba(0, 0, 0, 0)\n"
+                " * @halo-secondary: rgba(0, 0, 0, 0)\n"
+                " * @halo-nav: rgba(0, 0, 0, 0)\n"
+                " * @halo-pill: rgba(0, 0, 0, 0)\n"
+                " */\n"
+            )
+            refresh_widget_halos(win, qss_no_halo, mode="dark")
+            self.assertFalse(win._halos_active)
+            with mock.patch.object(win, "findChildren", side_effect=AssertionError("findChildren should be skipped")):
+                refresh_widget_halos(win, qss_no_halo, mode="dark")
+        finally:
+            win.close()
+            win.deleteLater()
             app.processEvents()
 
 

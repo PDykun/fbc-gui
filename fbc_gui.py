@@ -4,8 +4,8 @@ import shutil
 import sys
 import webbrowser
 
-from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QUndoStack
+from PyQt6.QtCore import QByteArray, QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QKeySequence, QShortcut, QUndoStack
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -82,6 +82,7 @@ from ui.pages.reader_page import build_reader_page
 from ui.pages.settings_page import build_settings_page
 from ui.theme import (
     LEGACY_THEME_MAP,
+    AboutIconButton,
     ThemeToggleWidget,
     apply_base_app_font,
     build_qpalette_from_qss,
@@ -314,6 +315,7 @@ class MainWindow(
             self.save_visual_css(show_alert=False)
 
         self.apply_theme(self.app_settings["theme"])
+        self._restore_window_geometry()
 
         # Подписка на смену системной темы ОС (для режима "Авто")
         app_inst = QApplication.instance()
@@ -346,11 +348,133 @@ class MainWindow(
         self._sc_open = QShortcut(QKeySequence.StandardKey.Open, self)
         self._sc_open.activated.connect(self.load_files)
         self._sc_find = QShortcut(QKeySequence.StandardKey.Find, self)
-        self._sc_find.activated.connect(self.focus_table_search)
+        self._sc_find.activated.connect(self.focus_active_search)
+        prefs_seq = QKeySequence(QKeySequence.StandardKey.Preferences)
+        if prefs_seq.isEmpty():
+            prefs_seq = QKeySequence("Ctrl+,")
+        self._sc_preferences = QShortcut(prefs_seq, self)
+        self._sc_preferences.activated.connect(lambda: self.switch_page(3))
         self._sc_convert_all = QShortcut(QKeySequence("Ctrl+Return"), self)
         self._sc_convert_all.activated.connect(self.convert_all)
         self._sc_convert_sel = QShortcut(QKeySequence("Ctrl+Shift+Return"), self)
         self._sc_convert_sel.activated.connect(self.convert_selected)
+
+    def focus_active_search(self):
+        """Фокусирует поле поиска на текущей активной странице (или переключается на Конвертер)."""
+        cur_idx = self.pages.currentIndex() if hasattr(self, "pages") else 0
+        if cur_idx == 3 and hasattr(self, "settings_search_edit"):
+            self.settings_search_edit.setFocus()
+            self.settings_search_edit.selectAll()
+            return
+        if cur_idx == PAGE_READER_INDEX and hasattr(self, "reader_search_edit"):
+            self.reader_search_edit.setFocus()
+            self.reader_search_edit.selectAll()
+            return
+        if cur_idx == PAGE_LIBRARY_INDEX:
+            stack = getattr(self, "lib_left_stack", None)
+            if stack is not None and stack.currentIndex() == 1 and hasattr(self, "lib_adv_title_edit"):
+                self.lib_adv_title_edit.setFocus()
+                self.lib_adv_title_edit.selectAll()
+                return
+            if hasattr(self, "lib_left_filter_edit"):
+                self.lib_left_filter_edit.setFocus()
+                self.lib_left_filter_edit.selectAll()
+                return
+        self.focus_table_search()
+
+    @staticmethod
+    def _encode_qt_state(raw_bytes) -> str:
+        if not raw_bytes:
+            return ""
+        try:
+            return bytes(raw_bytes.toBase64()).decode("ascii")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _decode_qt_state(encoded) -> QByteArray:
+        if not isinstance(encoded, str) or not encoded.strip():
+            return QByteArray()
+        try:
+            return QByteArray.fromBase64(encoded.strip().encode("ascii"))
+        except Exception:
+            return QByteArray()
+
+    def _save_ui_layout_state(self):
+        """Сохраняет геометрию главного окна, сплиттеры Библиотеки и ширины колонок Конвертера."""
+        if not isinstance(getattr(self, "app_settings", None), dict):
+            return
+        try:
+            self.app_settings["window_geometry"] = self._encode_qt_state(self.saveGeometry())
+        except Exception as e:
+            logger.debug("Не удалось сохранить геометрию окна: %s", e)
+        table = getattr(self, "table", None)
+        if table is not None:
+            try:
+                self.app_settings["converter_header_state"] = self._encode_qt_state(table.horizontalHeader().saveState())
+            except Exception as e:
+                logger.debug("Не удалось сохранить состояние колонок таблицы: %s", e)
+        for attr, key in (
+            ("lib_main_splitter", "library_main_splitter_state"),
+            ("lib_right_splitter", "library_right_splitter_state"),
+        ):
+            sp = getattr(self, attr, None)
+            if sp is not None:
+                try:
+                    self.app_settings[key] = self._encode_qt_state(sp.saveState())
+                except Exception as e:
+                    logger.debug("Не удалось сохранить состояние сплиттера %s: %s", attr, e)
+
+    def _restore_window_geometry(self):
+        """Восстанавливает геометрию главного окна с защитой от отсоединённых мониторов."""
+        raw = self._decode_qt_state(self.app_settings.get("window_geometry", ""))
+        if raw.isEmpty():
+            return
+        try:
+            if not self.restoreGeometry(raw):
+                return
+            screens = QGuiApplication.screens()
+            if not screens:
+                return
+            frame = self.frameGeometry()
+            if any(scr.availableGeometry().intersects(frame) for scr in screens):
+                return
+            primary = QGuiApplication.primaryScreen() or screens[0]
+            avail = primary.availableGeometry()
+            w = min(self.width(), max(self.minimumWidth(), avail.width()))
+            h = min(self.height(), max(self.minimumHeight(), avail.height()))
+            self.resize(w, h)
+            self.move(avail.x() + max(0, (avail.width() - w) // 2), avail.y() + max(0, (avail.height() - h) // 2))
+        except Exception as e:
+            logger.debug("Не удалось восстановить геометрию окна: %s", e)
+
+    def _restore_widgets_layout_state(self):
+        """Восстанавливает ширины колонок таблицы Конвертера и сплиттеры Библиотеки."""
+        table = getattr(self, "table", None)
+        if table is not None:
+            raw_hdr = self._decode_qt_state(self.app_settings.get("converter_header_state", ""))
+            if not raw_hdr.isEmpty():
+                try:
+                    table.horizontalHeader().restoreState(raw_hdr)
+                    if hasattr(self, "set_converter_hidden_columns"):
+                        self.set_converter_hidden_columns(
+                            self.app_settings.get("converter_hidden_columns", []),
+                            save=False,
+                        )
+                except Exception as e:
+                    logger.debug("Не удалось восстановить состояние колонок таблицы: %s", e)
+        for attr, key in (
+            ("lib_main_splitter", "library_main_splitter_state"),
+            ("lib_right_splitter", "library_right_splitter_state"),
+        ):
+            sp = getattr(self, attr, None)
+            if sp is not None:
+                raw_sp = self._decode_qt_state(self.app_settings.get(key, ""))
+                if not raw_sp.isEmpty():
+                    try:
+                        sp.restoreState(raw_sp)
+                    except Exception as e:
+                        logger.debug("Не удалось восстановить состояние сплиттера %s: %s", attr, e)
 
     def _get_active_workers(self, names=None):
         worker_names = names or (
@@ -494,6 +618,7 @@ class MainWindow(
             self._close_user_state_store()
         self._detach_preview_native_view()
         cleanup_session_cleaned_dir()
+        self._save_ui_layout_state()
         self.save_app_settings()
         super().closeEvent(event)
 
@@ -647,6 +772,7 @@ class MainWindow(
                     if it:
                         selected_id = it.data(Qt.ItemDataRole.UserRole)
 
+            self._save_ui_layout_state()
             self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
             self.setup_menubar()
             self.create_widgets()
@@ -734,7 +860,6 @@ class MainWindow(
             (tr("nav.styles"), 1),
             (tr("nav.preview"), 2),
             (tr("nav.settings"), 3),
-            (tr("nav.about"), 4),
         ]
         self.nav_buttons = {}
         for text, idx in nav_items:
@@ -748,6 +873,14 @@ class MainWindow(
             btn.clicked.connect(lambda checked=False, i=idx: self.switch_page(i))
 
         header_layout.addWidget(nav_frame, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.btn_about_icon = AboutIconButton()
+        self.btn_about_icon.setToolTip(tr("nav.about"))
+        self.btn_about_icon.setAccessibleName(tr("nav.about"))
+        self.btn_about_icon.clicked.connect(lambda checked=False: self.switch_page(4))
+        self.nav_buttons[4] = self.btn_about_icon
+        header_layout.addWidget(self.btn_about_icon, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
         root_layout.addLayout(header_layout)
 
         self.pages = QStackedWidget()
@@ -785,6 +918,7 @@ class MainWindow(
         self._update_reader_nav_visibility()
         self.update_convert_button_text()
         self.update_header_status()
+        self._restore_widgets_layout_state()
 
     def update_header_status(self):
         lbl = getattr(self, "lbl_banner_profile_info", None)
@@ -869,8 +1003,8 @@ class MainWindow(
         )
 
     def eventFilter(self, obj, event):
-        if obj is getattr(self, "search_edit", None) and event.type() == QEvent.Type.KeyPress:
-            if event.key() == Qt.Key.Key_Escape:
+        if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            if obj is getattr(self, "search_edit", None):
                 self.search_edit.clear()
                 if hasattr(self, "status_filter_combo"):
                     idx_all = self.status_filter_combo.findData("all")
@@ -879,6 +1013,13 @@ class MainWindow(
                         self.status_filter_combo.setCurrentIndex(idx_all)
                         self.status_filter_combo.blockSignals(False)
                 self.on_status_filter_changed("all")
+                return True
+            if obj in (
+                getattr(self, "settings_search_edit", None),
+                getattr(self, "reader_search_edit", None),
+                getattr(self, "lib_left_filter_edit", None),
+            ):
+                obj.clear()
                 return True
         if obj is getattr(self, "table", None) and event.type() == QEvent.Type.KeyPress:
             if self.table.state() != QAbstractItemView.State.EditingState:

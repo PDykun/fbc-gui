@@ -927,25 +927,25 @@ QToolButton#TemplateCardBtn:checked {
     color: #E5B558;
     font-weight: 600;
 }
-/* Единая пиксельная типографическая шкала (11/12/13/20px, Light 300 / Medium 500 / SemiBold 600) */
+/* Единая пиксельная типографическая шкала (11/12/13/20px, Regular 400 / Medium 500 / SemiBold 600) */
 QWidget {
     font-size: 13px;
-    font-weight: 300;
+    font-weight: 400;
 }
 
 QMenuBar, QMenu, QCheckBox, QLineEdit, QComboBox, QSpinBox, QTableWidget, QTreeWidget, QListWidget {
     font-size: 13px;
-    font-weight: 300;
+    font-weight: 400;
 }
 
 QMenu::item {
     font-size: 12px;
-    font-weight: 300;
+    font-weight: 400;
 }
 
 QLabel, QDialog QLabel, QMessageBox QLabel, QInputDialog QLabel {
     font-size: 13px;
-    font-weight: 300;
+    font-weight: 400;
 }
 
 QLabel#AppTitle {
@@ -960,7 +960,7 @@ QLabel#RowTitle {
 
 QLabel#HintLabel, QLabel#RowDesc {
     font-size: 12px;
-    font-weight: 300;
+    font-weight: 400;
 }
 
 QLabel#SectionTitle, QLabel#SectionHeader, QHeaderView::section {
@@ -976,7 +976,15 @@ QPushButton {
 QPushButton[nav="true"], QPushButton#NavPill,
 QTabBar#SegmentedTabBar::tab {
     font-size: 12px;
-    font-weight: 300;
+    font-weight: 400;
+}
+
+QPushButton[about_icon="true"] {
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0px;
 }
 
 QPushButton[nav="true"][active="true"], QPushButton#NavPillActive,

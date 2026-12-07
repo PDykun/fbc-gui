@@ -273,6 +273,10 @@ def get_default_app_settings():
         "no_cover": "false",
         "skip_existing": "false",
         "converter_hidden_columns": [],
+        "window_geometry": "",
+        "converter_header_state": "",
+        "library_main_splitter_state": "",
+        "library_right_splitter_state": "",
         "filename_mode": "default",
         "filename_tokens": [dict(t) for t in DEFAULT_FILENAME_TOKENS],
         "title_template_mode": "filename",
@@ -799,6 +803,15 @@ def load_app_settings(settings_path, app_settings):
         if not isinstance(raw_hidden_cols, list):
             app_settings["converter_hidden_columns"] = []
             changed = True
+        for layout_key in (
+            "window_geometry",
+            "converter_header_state",
+            "library_main_splitter_state",
+            "library_right_splitter_state",
+        ):
+            if not isinstance(app_settings.get(layout_key), str):
+                app_settings[layout_key] = ""
+                changed = True
         if (
             app_settings.get("filename_mode", "default") == "default"
             and app_settings.get("filename_tokens") == LEGACY_DEFAULT_FILENAME_TOKENS

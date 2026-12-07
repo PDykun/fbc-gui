@@ -207,22 +207,18 @@ def init_themes(themes_dir, bundled_dir=""):
 
 
 def apply_base_app_font(app):
-    """Устанавливает единый системный шрифт (13px) с начертанием Light на macOS и HiDPI-экранах."""
+    """Устанавливает единый системный шрифт (13px, Regular 400) для чёткой читаемости на всех экранах."""
     if app is None:
         return
     try:
         if sys.platform == "darwin":
             font = QFont(".AppleSystemUIFont")
-            font.setPixelSize(13)
-            font.setWeight(QFont.Weight.Light)
         else:
             font = QFont(app.font())
             if sys.platform == "win32":
                 font.setFamily("Segoe UI")
-            font.setPixelSize(13)
-            screen = app.primaryScreen()
-            dpr = screen.devicePixelRatio() if screen is not None else 1.0
-            font.setWeight(QFont.Weight.Light if dpr >= 1.5 else QFont.Weight.Normal)
+        font.setPixelSize(13)
+        font.setWeight(QFont.Weight.Normal)
         app.setFont(font)
     except Exception as e:
         get_logger("theme").debug("Не удалось применить базовый шрифт приложения: %s", e)
@@ -371,7 +367,11 @@ def _apply_halo_effect(widget, qcolor, blur_radius=20):
     widget.setGraphicsEffect(eff)
 
 
-def refresh_widget_halos(window, qss_text="", mode="dark"):
+def _has_visible_halo(*colors):
+    return any(c is not None and c.isValid() and c.alpha() > 0 for c in colors)
+
+
+def refresh_widget_halos(window, qss_text="", mode="dark", *, force_clear=False):
     """Обновляет гало-подсветку (свечение) вокруг кнопок и переключателей главного окна."""
     if window is None:
         return
@@ -380,6 +380,23 @@ def refresh_widget_halos(window, qss_text="", mode="dark"):
     c_secondary = parse_qcolor(tokens["halo_secondary"])
     c_nav = parse_qcolor(tokens["halo_nav"])
     c_pill = parse_qcolor(tokens["halo_pill"])
+
+    for delegate_attr, table_attr in (
+        ("table_row_delegate", "table"),
+        ("watch_table_row_delegate", "watch_table"),
+        ("reader_table_row_delegate", "reader_table"),
+    ):
+        delegate = getattr(window, delegate_attr, None)
+        if delegate is not None:
+            delegate.set_tokens(tokens)
+            tbl = getattr(window, table_attr, None)
+            if tbl is not None:
+                tbl.viewport().update()
+
+    has_halo = _has_visible_halo(c_primary, c_secondary, c_nav, c_pill)
+    was_active = getattr(window, "_halos_active", None)
+    if not has_halo and was_active is False and not force_clear:
+        return
 
     for btn in window.findChildren(QPushButton):
         obj_name = btn.objectName()
@@ -412,17 +429,7 @@ def refresh_widget_halos(window, qss_text="", mode="dark"):
         elif fname == "TokenTagChip":
             _apply_halo_effect(frame, c_pill, blur_radius=10)
 
-    for delegate_attr, table_attr in (
-        ("table_row_delegate", "table"),
-        ("watch_table_row_delegate", "watch_table"),
-        ("reader_table_row_delegate", "reader_table"),
-    ):
-        delegate = getattr(window, delegate_attr, None)
-        if delegate is not None:
-            delegate.set_tokens(tokens)
-            tbl = getattr(window, table_attr, None)
-            if tbl is not None:
-                tbl.viewport().update()
+    window._halos_active = has_halo
 
 
 def start_window_crossfade(window):
@@ -458,6 +465,7 @@ def start_window_crossfade(window):
 
 # Реэкспорт переиспользуемых виджетов для обратной совместимости импортов из ui.theme
 from ui.widgets import (  # noqa: E402, F401
+    AboutIconButton,
     ColorPickerWidget,
     FilenameTemplateBuilder,
     FlowLayout,

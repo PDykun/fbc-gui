@@ -1,6 +1,6 @@
 """Страница локальной библиотеки INPX в стиле freeLib (навигация, алфавит, дерево книг, описание и обложка)."""
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -178,6 +178,8 @@ def build_library_page(win, parent):
     win.lib_left_filter_edit.setPlaceholderText(tr("library.ph_filter"))
     win.lib_left_filter_edit.setClearButtonEnabled(True)
     win.lib_left_filter_edit.textChanged.connect(win.on_library_left_filter_changed)
+    if isinstance(win, QObject):
+        win.lib_left_filter_edit.installEventFilter(win)
     flt_row.addWidget(win.lib_left_filter_edit, 1)
     browse_lay.addLayout(flt_row)
 

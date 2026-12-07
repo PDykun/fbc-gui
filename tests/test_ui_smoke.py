@@ -712,6 +712,102 @@ class TestUiDialogsSmoke(unittest.TestCase):
             self._app.setStyleSheet(prev_qss)
             LOCALE.set_language(prev_lang)
 
+    def test_stage1_shortcuts_about_icon_and_layout_state_persistence(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QKeyEvent
+
+        import fbc_gui
+        from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
+        from ui.controllers.reader_controller import PAGE_READER_INDEX
+        from ui.widgets import AboutIconButton
+
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                # 1. Кнопка «О программе» вынесена из NavContainer в компактный AboutIconButton
+                self.assertIsInstance(win.btn_about_icon, AboutIconButton)
+                self.assertIs(win.nav_buttons[4], win.btn_about_icon)
+                self.assertNotEqual(win.btn_about_icon.parentWidget().objectName(), "NavContainer")
+                self.assertTrue(bool(win.btn_about_icon.accessibleName()))
+
+                # 2. Контекстный Ctrl+F маршрутизируется в поиск активной страницы + Esc очищает поле
+                win.show()
+                self._app.processEvents()
+
+                win.switch_page(3)
+                win.focus_active_search()
+                self.assertTrue(win.settings_search_edit.hasFocus())
+                win.settings_search_edit.setText("SMTP")
+                esc_ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+                self.assertTrue(win.eventFilter(win.settings_search_edit, esc_ev))
+                self.assertEqual(win.settings_search_edit.text(), "")
+
+                win.switch_page(PAGE_READER_INDEX)
+                win.focus_active_search()
+                self.assertTrue(win.reader_search_edit.hasFocus())
+                win.reader_search_edit.setText("book")
+                self.assertTrue(win.eventFilter(win.reader_search_edit, esc_ev))
+                self.assertEqual(win.reader_search_edit.text(), "")
+
+                win.switch_page(PAGE_LIBRARY_INDEX)
+                win.lib_left_stack.setCurrentIndex(0)
+                win.focus_active_search()
+                self.assertTrue(win.lib_left_filter_edit.hasFocus())
+                win.lib_left_filter_edit.setText("Толстой")
+                self.assertTrue(win.eventFilter(win.lib_left_filter_edit, esc_ev))
+                self.assertEqual(win.lib_left_filter_edit.text(), "")
+
+                win.lib_left_stack.setCurrentIndex(1)
+                win.focus_active_search()
+                self.assertTrue(win.lib_adv_title_edit.hasFocus())
+
+                # На странице «О программе» Ctrl+F переключает на Конвертер и фокусирует поиск очереди
+                win.switch_page(4)
+                win.focus_active_search()
+                self.assertEqual(win.pages.currentIndex(), 0)
+                self.assertTrue(win.search_edit.hasFocus())
+
+                # Шорткат настроек (Cmd+, / Ctrl+,) зарегистрирован
+                self.assertIsNotNone(getattr(win, "_sc_preferences", None))
+                self.assertFalse(win._sc_preferences.key().isEmpty())
+
+                # 3. Сохранение и восстановление геометрии окна, сплиттеров и колонок (с учётом скрытых)
+                win.resize(1180, 740)
+                win.table.setColumnWidth(1, 175)
+                win.set_converter_hidden_columns(["mid"], save=False)
+                win.lib_main_splitter.setSizes([280, 760])
+                win.lib_right_splitter.setSizes([320, 220])
+                win._save_ui_layout_state()
+
+                self.assertTrue(bool(win.app_settings["window_geometry"]))
+                self.assertTrue(bool(win.app_settings["converter_header_state"]))
+                self.assertTrue(bool(win.app_settings["library_main_splitter_state"]))
+                self.assertTrue(bool(win.app_settings["library_right_splitter_state"]))
+
+                win.table.setColumnWidth(1, 90)
+                win._restore_widgets_layout_state()
+                self.assertEqual(win.table.columnWidth(1), 175)
+                self.assertTrue(win.table.isColumnHidden(3))
+
+                # Защита от окна вне видимых экранов
+                win.move(-50000, -50000)
+                win._save_ui_layout_state()
+                win._restore_window_geometry()
+                self.assertGreater(win.x(), -40000)
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
