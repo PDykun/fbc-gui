@@ -2,7 +2,7 @@
 
 # 📚 FBC GUI
 
-**Cross-platform desktop e-book studio: multi-format converter (`FB2`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), local INPX library browser, visual CSS & E Ink studio & native MTP/USB e-reader hub powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
+**Cross-platform e-book studio: multi-format converter (`FB2`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), Book Cleaner & Typography/TOC Editor, local INPX library + reading tracker, Wi-Fi/QR & OPDS 1.2 server, native MTP/Kobo/reMarkable/WebDAV/KOReader hub, optional AI X-Ray/Cover Studio & local TTS → `.m4b` audiobooks powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
 
 <p>
   <a href="https://pashka.eu/fbc_gui/"><img src="https://img.shields.io/badge/Website-pashka.eu%2Ffbc__gui-0ea5e9?style=for-the-badge&logo=safari&logoColor=white" alt="Website"></a>
@@ -42,7 +42,7 @@
 
 ---
 
-**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, third-party sync utilities, or heavy library managers, FBC GUI brings together **built-in zero-dependency multi-format importers (`FB2`, `FB2.ZIP`, `EPUB 2/3`, `MOBI/PRC/AZW/AZW3`, `DOCX`, `Markdown`, `TXT`) with DRM detection, color-coded format badges & atomic metadata write-back**, an **opt-in local INPX Library browser (freeLib-style, 700k+ books with instant SQLite FTS5 search & one-click Send to Reader)**, a **dynamic Reader tab & built-in native MTP/USB delivery (Windows WPD COM & macOS `libmtp` with zero external sync binaries and `'On reader'` highlighting)**, a **visual typography editor with base font size (`8pt–24pt`), display-aware E Ink color palettes & two-page book-spread preview**, **E Ink image optimization**, **Cover Studio**, **multi-folder Watch Folder automation with System Tray / macOS Menu Bar**, **batch metadata, online lookup & FB2 Omnibus merging with full Undo/Redo**, **drag-and-drop filename & title template builders**, **8 one-click e-reader presets**, **Homebrew Cask & WinGet packaging**, and **SHA-256 verified in-app updates** — all in a single clean interface.
+**FBC GUI** is a fast, native desktop studio (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) plus a **Qt-free Linux Headless CLI (`fbc_cli.py`)** built around the next-generation [`fb2cng`](https://github.com/rupor-github/fb2cng) converter. Instead of juggling separate INPX catalogers, raw YAML configs, hand-edited CSS, command-line flags, third-party sync utilities, or heavy library managers, FBC GUI brings together **built-in zero-dependency multi-format importers (`FB2`, `FB2.ZIP`, `EPUB 2/3`, `MOBI/PRC/AZW/AZW3`, `DOCX`, `Markdown`, `TXT`) with DRM detection, color-coded format badges & atomic metadata write-back**, a **Book Spam Cleaner (with batch mode & custom regex rules), Text Typography Corrector (OCR & Russian yofication) & Interactive TOC Editor**, an **opt-in local INPX Library browser (700k+ books with instant SQLite FTS5 search, reading tracker & custom shelves)**, a **built-in Wi-Fi / QR Web Shelf & Mini-OPDS 1.2 + OpenSearch 1.1 server (runs in System Tray / Menu Bar, zero Docker)**, a **dynamic Reader tab & native ecosystem drivers (MTP/USB with zero external `s2k`, Kobo `KoboReader.sqlite`, reMarkable, WebDAV, SFTP, KOReader Wireless Push)**, a **visual CSS studio with live font previews, base font size (`8pt–24pt`), display-aware E Ink palettes & two-page book-spread preview**, **Cover Studio (6 templates, optional AI backgrounds & E Ink Contrast Guard)**, **optional spoiler-free AI X-Ray Glossary & Word Wise**, **local TTS → `.m4b` Audiobook Export (9 engines, voice cloning & Docker server wizard)**, **multi-folder Watch Folders with Auto-Clean / Auto-Typography / Auto-Enrich**, **redesigned 8-category Settings with live search**, **Homebrew Cask & WinGet packaging**, and **SHA-256 verified in-app updates** — all in a single clean interface.
 
 > [!TIP]
 > **Official project website, screenshots & full visual guide (EN / RU):** **[https://pashka.eu/fbc_gui/](https://pashka.eu/fbc_gui/)**
@@ -51,45 +51,93 @@
 
 ## Screenshots
 
-*All screenshots automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
+*All screenshots reflect FBC GUI v2.18 and automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
 
-### Local INPX Library
-*freeLib-style browser (700k+ books, alphabet bar, annotation & cover)*
+### Local INPX Library & Reading Tracker
+*700k+ books, alphabet bar, reading statuses, custom shelves, `'✓ On reader'` badges & OPDS / Wi-Fi button*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-light-en.webp">
-  <img alt="FBC GUI — Local INPX Library Browser" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp" width="850">
+  <img alt="FBC GUI v2.18 — Local INPX Library & Reading Tracker" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp" width="850">
 </picture>
 
-### Styles Studio
-*Visual CSS editor, base font size & display-aware E Ink palettes*
+### Built-in Wi-Fi / QR Web Shelf & Mini-OPDS 1.2 Server
+*Zero-Docker wireless sharing to KOReader, PocketBook, KyBook, Moon+ Reader & mobile browsers*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Built-in Wi-Fi / QR & Mini-OPDS 1.2 Server" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp" width="850">
+</picture>
+
+### Dynamic Reader Tab (MTP & USB)
+*Automatic device tab on plug-in, storage usage bar, copy saving, sidecar-safe deletion & `'On reader'` highlighting*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-light-en.webp">
+  <img alt="FBC GUI v2.18 — Dynamic Reader Tab (Kindle Scribe MTP)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp" width="850">
+</picture>
+
+### Book Inspector: Spam Cleaner, Typography Corrector & Interactive TOC Editor
+*Remove ads and Author's notes, fix OCR line breaks & yofication, and edit chapter trees non-destructively*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Book Inspector, Cleaner, Typography & TOC Editor" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp" width="850">
+</picture>
+
+### Local TTS → `.m4b` Audiobooks & Spoiler-Free X-Ray / Word Wise
+*9 TTS engines with voice cloning & Docker wizard; spoiler-free chapter-by-chapter X-Ray & Kindle `.asc` export*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Local TTS Audiobook Export (.m4b)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp" width="850">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Spoiler-Free X-Ray Glossary & Word Wise" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp" width="850">
+</picture>
+
+### Cover Studio (6 Templates, AI Backgrounds & E Ink Contrast Guard)
+*Offline typographic templates + optional AI background art (ComfyUI / Flux / A1111 / OpenAI) with live E Ink simulation*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Cover Studio with AI Backgrounds & E Ink Simulation" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="850">
+</picture>
+
+### Styles Studio & Live Two-Page Book Preview
+*Live font previews, base font size (`8pt–24pt`), display-aware E Ink palettes & two-page spread with E Ink toggle*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-light-en.webp">
-  <img alt="FBC GUI — Visual CSS & E Ink Styles Studio" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp" width="850">
+  <img alt="FBC GUI v2.18 — Visual CSS & E Ink Styles Studio" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp" width="850">
 </picture>
-
-### Live Book Preview
-*Two-page spread with full-bleed cover & E Ink simulation*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-light-en.webp">
-  <img alt="FBC GUI — Live Two-Page Book Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
+  <img alt="FBC GUI v2.18 — Live Two-Page Book Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
 </picture>
 
-### Settings & Delivery
-*10 output formats, visual template builders, Watch Folders & built-in USB/MTP sync*
+### Redesigned Settings (8 Categories, Live Search & Optional `AI & Plugins`)
+*10 output formats, visual template builders, Watch Folders, native delivery transports & opt-in AI/TTS config*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-light-en.webp">
-  <img alt="FBC GUI — Settings, Presets & Device Delivery" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
+  <img alt="FBC GUI v2.18 — Redesigned 8-Category Settings" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
 </picture>
 
-*More interactive dark/light comparisons (including the **Golden** theme, dynamic **Reader** tab, and feature dialogs) are available on [pashka.eu/fbc_gui](https://pashka.eu/fbc_gui/).*
+*More interactive dark/light comparisons (including the **Golden** theme and all 18 feature dialogs) are available on [pashka.eu/fbc_gui](https://pashka.eu/fbc_gui/).*
 
 ---
 
@@ -97,27 +145,28 @@
 
 Most e-book preparation workflows force you to stitch together multiple tools across three separate niches:
 
-- **INPX Catalogers ([freeLib](https://github.com/petrovvlad/freeLib), [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib)):** great at browsing Flibusta/Lib.rus.ec dumps, but MyHomeLib is Windows-only, and neither offers native `fb2cng` KFX/KEPUB3 conversion, multi-format importers (`EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), visual CSS/E Ink palettes, live 2-page previews, Cover Studio, or native MTP device management.
-- **Heavy Library Managers ([Calibre](https://calibre-ebook.com/)):** powerful universal library manager with a huge plugin ecosystem, but duplicates books into its own database folder, uses a generic HTML conversion pipeline (KFX requires the KFX Output plugin + Amazon Kindle Previewer 3), lacks a native INPX browser, and has no live E Ink display palettes/simulation or visual drag-and-drop template builders.
-- **CLI Engines, Web Wrappers & Format Specialists ([`fb2cng`](https://github.com/rupor-github/fb2cng) CLI, [`fb2cng-web`](https://github.com/asm0dey/fb2cng-web), [`freeLib-Web`](https://github.com/Kwull/freeLib-Web), [Sigil](https://sigil-ebook.com/), [Kepubify](https://pgaskin.net/kepubify/)):** raw `fb2cng` CLI produces best-in-class typography from FB2 but accepts FB2 only and requires hand-editing YAML, CSS, and Go templates; Docker web wrappers target LAN servers rather than a native desktop workflow with USB/MTP sideloading; [Sigil](https://sigil-ebook.com/) is a dedicated EPUB 2/3 code editor (no FB2/MOBI/KFX conversion, INPX, or e-reader sync); and [Kepubify](https://pgaskin.net/kepubify/) is a fast CLI utility focused strictly on EPUB → KEPUB for Kobo.
+- **INPX Catalogers ([freeLib](https://github.com/petrovvlad/freeLib) / [freeLib-Web](https://github.com/Kwull/freeLib-Web), [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib)):** great at browsing Flibusta/Lib.rus.ec dumps (`freeLib-Web` adds a Rust+Svelte Docker web UI and OPDS), but MyHomeLib is Windows-only, and neither offers native `fb2cng` KFX/AZW8/PDF/MD conversion, multi-format importers (`MOBI/AZW3`, `DOCX`, `MD`, `TXT`), Book Spam Cleaner / OCR Typography, visual CSS/E Ink palettes, Cover Studio, MTP/Kobo DB/reMarkable drivers, AI X-Ray, or TTS → `.m4b` audiobooks.
+- **Heavy Library Managers ([Calibre](https://calibre-ebook.com/) v9.x):** powerful universal library manager with plugins, Content Server/OPDS, and HTML cleanup, but duplicates books into its own database folder, requires the KFX Output plugin + Amazon Kindle Previewer 3 for KFX, lacks a native INPX browser, and has no display-aware E Ink palettes/simulation, chapter-end spam cleaner or Russian yofication, spoiler-free LLM X-Ray, or local TTS → `.m4b` export.
+- **CLI Engines, Format Editors & TTS Specialists ([`fb2cng`](https://github.com/rupor-github/fb2cng) CLI, [Sigil](https://sigil-ebook.com/), [Kepubify](https://pgaskin.net/kepubify/), [Audiblez](https://github.com/santinic/audiblez)):** raw `fb2cng` CLI produces best-in-class typography from FB2 only via hand-edited YAML, CSS, and Go templates; [Sigil](https://sigil-ebook.com/) edits EPUB 2/3 code only (no FB2/KFX/INPX/device sync); [Kepubify](https://pgaskin.net/kepubify/) is a focused EPUB → KEPUB CLI; and [Audiblez](https://github.com/santinic/audiblez) narrates EPUB only via Kokoro-82M (no Russian, voice cloning, or multi-engine TTS).
 
-| Capability | **FBC GUI** | [freeLib](https://github.com/petrovvlad/freeLib) | [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib) | [Calibre](https://calibre-ebook.com/) | Raw [`fb2cng`](https://github.com/rupor-github/fb2cng) CLI | [Sigil](https://sigil-ebook.com/) / [Kepubify](https://pgaskin.net/kepubify/) *(Adjacent)* |
+| Capability | **FBC GUI** | [freeLib](https://github.com/petrovvlad/freeLib) / [Web](https://github.com/Kwull/freeLib-Web) | [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib) | [Calibre](https://calibre-ebook.com/) | Raw [`fb2cng`](https://github.com/rupor-github/fb2cng) CLI | [Sigil](https://sigil-ebook.com/) / [Kepubify](https://pgaskin.net/kepubify/) / [Audiblez](https://github.com/santinic/audiblez) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Native cross-platform desktop** (macOS Silicon/Intel & Windows x64/ARM64) | ✅ macOS & Windows | ✅ Qt (Win/Mac/Linux) | ❌ Windows only | ✅ Win/Mac/Linux | ✅ CLI binary | ✅ Sigil (GUI) / CLI (Kepubify) |
-| **Multi-format input** (`FB2`, `EPUB 2/3`, `MOBI/PRC/AZW/AZW3`, `DOCX`, `MD`, `TXT`) | ✅ All built-in (zero extra deps, DRM check) | ⚠️ FB2 / EPUB catalog | ⚠️ FB2 / INPX catalog | ✅ Broad format support | ❌ FB2 / FB2.ZIP only | ⚠️ EPUB only |
-| **Local INPX Library browser** (700k+ books, Authors/Series/Genres/Search, alphabet bar, annotation & cover, zero-unpack) | ✅ Opt-in SQLite FTS5 (< 1 ms) | ✅ Built-in (+ OPDS/Web) | ✅ Built-in (+ metabib) | ❌ No native INPX browser | ❌ None | ❌ None |
-| **Native `fb2cng` output** (`EPUB2/3`, `KEPUB/3`, `AZW3`, `KFX/AZW8`, `PDF`, `TXT`, `MD`) | ✅ All 10 formats | ⚠️ EPUB, AZW3, MOBI (no KFX/KEPUB) | ⚠️ External converter scripts | ⚠️ Generic pipeline; KFX needs plugin + Kindle Previewer 3 | ✅ CLI flags | ⚠️ EPUB (Sigil) / KEPUB only (Kepubify) |
-| **Zero-config engine setup** (auto-detect, checksum verify & GitHub download) | ✅ Automatic (`fbc`) | ⚠️ Bundled/legacy tools | ❌ Manual external tools | ⚠️ Built-in + plugins | ❌ Manual | ✅ Standalone |
-| **Visual CSS studio, base font size (`8pt–24pt`), display-aware E Ink palettes & live 2-page preview** | ✅ Live controls + WKWebView / WebView2 | ❌ Manual CSS / no live preview | ❌ None | ⚠️ Raw CSS box; preview after convert | ❌ Manual CSS | ⚠️ Code + live EPUB preview (Sigil only) |
-| **E Ink image optimization & display simulation** (Carta, 16-gray, Kaleido 3, Gallery 3) | ✅ Built-in + live E Ink toggle | ❌ None | ❌ None | ❌ None | ⚠️ Basic resize / grayscale | ❌ None |
-| **Visual drag-and-drop template builder** (`output_name` & `title_template`) | ✅ Pill timeline | ⚠️ String templates | ⚠️ String templates | ⚠️ Python templates | ❌ Hand-written Go | ❌ None |
-| **Batch metadata, online lookup** (`FantLab`, `LitRes`, `Open Library`, `Google Books`, `OPDS`) **& atomic source write-back** | ✅ Inline + Undo/Redo + write-back (`.fb2`/`.zip`/`.epub`/`.docx`/`.md`) | ❌ Read-only catalog | ⚠️ DB-only edits | ✅ Lookup (writes to own DB copy) | ❌ External tools | ⚠️ EPUB metadata editor (Sigil) |
-| **Book Structure Inspector, FB2 Auto-Repair, Cover Studio & Omnibus Merger** | ✅ All built-in | ❌ None | ❌ None | ⚠️ Via plugins (e.g. EpubMerge) | ❌ None | ⚠️ EPUB validation (Sigil) |
-| **Device profiles + shareable Settings+CSS+Cover presets** (`.fbcpreset.json`) | ✅ 8 built-in + custom | ⚠️ Export profiles | ❌ None | ⚠️ Separate profiles | ❌ Manual YAML | ❌ None |
-| **Multi-folder Watch Folder mode + System Tray / macOS Menu Bar** | ✅ Multi-folder, multi-format, loop-safe | ❌ None | ❌ None | ⚠️ Single auto-add folder into DB | ❌ External scripts | ❌ None |
-| **Built-in native USB/MTP delivery, Dynamic Reader tab, `'On reader'` badges & SMTP** | ✅ Native WPD/`libmtp` (no external sync tool) + Reader tab + 20 MB SMTP | ⚠️ Folder export + email | ⚠️ Folder export | ✅ USB/MTP + SMTP | ❌ External tools | ❌ None |
-| **Package managers & SHA-256 in-app auto-updates** | ✅ Homebrew Cask, WinGet & SHA-256 updater | ⚠️ Manual downloads | ⚠️ Manual downloads | ✅ Homebrew/WinGet | ✅ Manual / Go | ✅ Homebrew/WinGet (Sigil) |
-| **100% local & private** (no forced library copy, no cloud uploads) | ✅ Local files (optional cache) | ✅ Local files | ✅ Local files | ⚠️ Own DB copy | ✅ Local files | ✅ Local files |
+| **Native desktop + Headless CLI** (macOS Silicon/Intel, Windows x64/ARM64, Linux CLI) | ✅ macOS, Win + Linux CLI | ✅ Qt / Docker Web | ❌ Windows only | ✅ Win/Mac/Linux | ✅ CLI binary | ✅ GUI (Sigil) / CLI |
+| **Multi-format input** (`FB2`, `EPUB 2/3`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT` + DRM check) | ✅ All 9 formats | ⚠️ FB2 / EPUB catalog | ⚠️ FB2 / INPX catalog | ✅ Broad support | ❌ FB2 / ZIP only | ⚠️ EPUB only |
+| **Local INPX Library, reading tracker & custom shelves** (700k+ books, FTS5, JSON/CSV) | ✅ SQLite FTS5 + `user_state.db` | ✅ Built-in (+ shelves) | ✅ Built-in (+ metabib) | ❌ No native INPX | ❌ None | ❌ None |
+| **Native `fb2cng` output** (`EPUB2/3`, `KEPUB/3`, `AZW3`, `KFX/AZW8`, `PDF`, `TXT`, `MD`) | ✅ All 10 formats | ⚠️ EPUB/AZW3/KEPUB (no KFX) | ⚠️ External scripts | ⚠️ KFX needs plugin + Previewer 3 | ✅ CLI flags | ⚠️ EPUB / KEPUB |
+| **Book Spam Cleaner, Typography Corrector (OCR/yofication) & Interactive TOC Editor** | ✅ Built-in + batch + rules | ❌ None | ❌ None | ⚠️ Manual editor / Polish | ❌ None | ⚠️ Manual code (Sigil) |
+| **Visual CSS studio, live font previews, base size (`8pt–24pt`), E Ink palettes & 2-page preview** | ✅ WKWebView / WebView2 | ❌ Manual CSS | ❌ None | ⚠️ Raw CSS; post-convert | ❌ Manual CSS | ⚠️ Code + preview (Sigil) |
+| **Cover Studio (6 templates, AI backgrounds, E Ink Contrast Guard) & E Ink simulation** | ✅ Offline + AI + simulation | ⚠️ Basic auto-cover | ❌ None | ⚠️ Generate Cover plugin | ⚠️ Basic resize/gray | ❌ None |
+| **Visual drag-and-drop template builders** (`output_name` & `title_template`) | ✅ Pill timeline | ⚠️ String templates | ⚠️ String templates | ⚠️ Python templates | ❌ Hand-written Go | ❌ None |
+| **Batch metadata, online lookup (`FantLab`, `LitRes`, `OPDS`) & atomic source write-back** | ✅ + Undo/Redo + write-back | ❌ Read-only catalog | ⚠️ DB-only edits | ✅ Writes to own DB copy | ❌ External tools | ⚠️ EPUB metadata (Sigil) |
+| **Built-in Wi-Fi / QR Web Shelf & Mini-OPDS 1.2 + OpenSearch** (in tray, zero Docker) | ✅ Web Shelf + OPDS 1.2 + tray | ✅ OPDS / Web server | ❌ None | ✅ Content Server / OPDS | ❌ None | ❌ None |
+| **Native delivery: MTP/USB (no `s2k`), Reader tab, Kobo DB, reMarkable, WebDAV, SFTP, KOReader, SMTP** | ✅ All 8 transports built-in | ⚠️ Folder / email | ⚠️ Folder export | ✅ USB/MTP + plugins + SMTP | ❌ External tools | ❌ None |
+| **Local TTS → `.m4b` audiobooks** (chapters, 9 TTS engines, voice cloning, Docker wizard) | ✅ 9 engines + clones + M4B | ❌ None | ❌ None | ⚠️ Viewer Read Aloud (no M4B) | ❌ None | ⚠️ Audiblez (EPUB, Kokoro only) |
+| **Spoiler-free AI X-Ray Glossary & Word Wise** (embed + native Kindle `XRAY.entities.*.asc`) | ✅ LLM / offline + Kindle `.asc` | ❌ None | ❌ None | ⚠️ Legacy plugins | ❌ None | ❌ None |
+| **Watch Folders** (multi-folder, all 9 formats, Auto-Clean/Typography/Covers) + Tray / Menu Bar | ✅ Multi-folder + auto-prep | ❌ None | ❌ None | ⚠️ Single auto-add folder | ❌ External scripts | ❌ None |
+| **Package managers (Homebrew Cask, WinGet) & SHA-256 in-app auto-updates** | ✅ Homebrew, WinGet, SHA-256 | ⚠️ Manual / Docker | ⚠️ Manual downloads | ✅ Homebrew / WinGet | ✅ Manual / Go | ✅ Homebrew / pip |
+| **100% local & private** (no forced library copy; AI/TTS opt-in & offline-capable) | ✅ Local files | ✅ Local files | ✅ Local files | ⚠️ Own DB copy | ✅ Local files | ✅ Local files |
 
 ---
 
@@ -171,6 +220,11 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 - **8 built-in e-reader presets + custom shareable bundles (`.fbcpreset.json`):** switch conversion + CSS + Cover Studio configurations in one click or share presets safely (SMTP secrets and local paths are automatically stripped).
 - **Visual drag-and-drop template builders:** build Go templates visually using draggable metadata pills (`Last Name`, `First Name`, `Series`, `Series Abbr`, `Series #`, `Title`, `Format`) for both **Output filenames** and **E-reader library titles** (`metainformation.title_template`).
 - **Multi-Folder Watch Mode with Book Preparation, Loop Protection & System Tray / macOS Menu Bar:** monitor multiple folders simultaneously for `.fb2`, `.zip`, `.epub`, `.docx`, `.txt`, `.md`, `.mobi`, `.prc`, `.azw`, and `.azw3` — each with its own preset, delivery target (folder, native USB/MTP, or 20 MB batched SMTP), optional **Auto-Repair**, **Auto-Clean**, **Auto-Typography**, confidence-gated **Auto-Enrich**, and **Cover Studio fallback**, plus 3-layer loop protection (ignoring nested custom output dirs, `status="generated"` tracking in `watch_state.json`, and in-place overwrite guards).
+
+### 🎙️ Optional AI Layer, Local TTS → `.m4b` Audiobooks, Spoiler-Free X-Ray & Headless CLI
+- **Local TTS Audiobook Export (`.m4b` with chapters & voice cloning):** narrate any book in the queue locally using **9 TTS engines** (`Kokoro-FastAPI/OpenAI`, `Qwen3-TTS`, `F5-TTS Russian`, `Chatterbox Multilingual`, `XTTS v2`, `Piper ONNX`, `Silero`, `Edge-TTS`, and OS TTS) with chapter selection, a **Voice Cloning Profiles Manager** (`VoiceProfilesDialog`), **Piper ONNX Voice Manager**, **Local TTS Server Wizard** (`docker-compose.yml` generator), and automatic Cover Studio artwork.
+- **Spoiler-Free X-Ray Glossary & Word Wise:** sequential chapter-by-chapter analysis via local (`Ollama` / `LM Studio`) or cloud LLMs (`OpenAI`, `OpenRouter`, `Google Gemini`) or fast offline mode, cached in `ai_cache.sqlite`, embedded into EPUB/KEPUB/AZW3/KFX/PDF, and exported to native Kindle `XRAY.entities.<ASIN>.asc`.
+- **Opt-in `AI & Plugins` category & Qt-free Linux Headless CLI (`fbc_cli.py`):** all AI features are disabled by default and store API keys in OS Keychain / `keyring` with SSRF protection (see [AI Guide (EN)](docs/AI_GUIDE_EN.md) / [AI-гид (RU)](docs/AI_GUIDE_RU.md)); `fbc_cli.py` (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`) runs on Linux servers, Docker, and NAS with minimal `requirements-headless.txt`.
 
 ### 🖥️ Native Desktop Experience, Auto-Updates & Security
 - **Built-in GitHub Releases auto-updater (SHA-256 verified):** checks `releases/latest/download/version.json` via CDN (no API rate limits), detects OS & CPU architecture (`macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`), verifies **SHA-256** checksums, and applies updates natively (`/SILENT /AUTORESTART=1` on Windows; auto-mounted `.dmg` in Finder on macOS).
@@ -313,7 +367,7 @@ fbc-gui/
 ├── cleaner_rules_defaults/ # Built-in RU/EN ad/spam & watermark cleaner rules
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
-└── tests/                  # 541 unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, X-Ray/Word Wise, TTS -> M4B, Headless CLI, controllers, UI, and workers
+└── tests/                  # 550 CI unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, X-Ray/Word Wise, TTS -> M4B, Headless CLI, controllers, UI, and workers
 ```
 
 </details>

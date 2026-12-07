@@ -49,50 +49,95 @@ document:
     {{-   $last = $a.LastName -}}{{- $first = $a.FirstName -}}{{- $mid = $a.MiddleName -}}
     {{- end -}}
     {{- $format := .Format -}}
-    {{- $grp0 := "" -}}{{- $grp0_sep := "" -}}{{- $grp0_has := false -}}
+    {{- $grp0 := "" -}}{{- $grp0_sep := "" -}}{{- $grp0_post := "" -}}{{- $grp0_has := false -}}{{- $grp0_skip := false -}}
     {{- if $series_abbr -}}
-    {{-   if and $grp0_has $grp0_sep -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_sep -}}{{- end -}}
+    {{-   if $grp0_has -}}
+    {{-     $grp0_use := $grp0_sep -}}
+    {{-     if and $grp0_skip (trim $grp0_post) -}}{{- $grp0_use = $grp0_post -}}{{- end -}}
+    {{-     if $grp0_use -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_use -}}{{- end -}}
+    {{-   end -}}
     {{-   $grp0 = printf "%s%s" $grp0 $series_abbr -}}
-    {{-   $grp0_sep = "" -}}{{- $grp0_has = true -}}
+    {{-   $grp0_sep = "" -}}{{- $grp0_post = "" -}}{{- $grp0_has = true -}}{{- $grp0_skip = false -}}
     {{- else -}}
-    {{-   if not $grp0_has -}}{{- $grp0_sep = "" -}}{{- end -}}
+    {{-   if $grp0_has -}}
+    {{-     if and $grp0_skip (not (trim $grp0_sep)) (trim $grp0_post) -}}{{- $grp0_sep = $grp0_post -}}{{- end -}}
+    {{-     $grp0_post = "" -}}{{- $grp0_skip = true -}}
+    {{-   else -}}
+    {{-     $grp0_sep = "" -}}{{- $grp0_post = "" -}}
+    {{-   end -}}
     {{- end -}}
-    {{- $grp0_sep = printf "%s%s" $grp0_sep " - " -}}
+    {{- if $grp0_skip -}}{{- $grp0_post = printf "%s%s" $grp0_post "-" -}}{{- else -}}{{- $grp0_sep = printf "%s%s" $grp0_sep "-" -}}{{- end -}}
     {{- if $num -}}
-    {{-   if and $grp0_has $grp0_sep -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_sep -}}{{- end -}}
+    {{-   if $grp0_has -}}
+    {{-     $grp0_use := $grp0_sep -}}
+    {{-     if and $grp0_skip (trim $grp0_post) -}}{{- $grp0_use = $grp0_post -}}{{- end -}}
+    {{-     if $grp0_use -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_use -}}{{- end -}}
+    {{-   end -}}
     {{-   $grp0 = printf "%s%s" $grp0 $num -}}
-    {{-   $grp0_sep = "" -}}{{- $grp0_has = true -}}
+    {{-   $grp0_sep = "" -}}{{- $grp0_post = "" -}}{{- $grp0_has = true -}}{{- $grp0_skip = false -}}
     {{- else -}}
-    {{-   if not $grp0_has -}}{{- $grp0_sep = "" -}}{{- end -}}
+    {{-   if $grp0_has -}}
+    {{-     if and $grp0_skip (not (trim $grp0_sep)) (trim $grp0_post) -}}{{- $grp0_sep = $grp0_post -}}{{- end -}}
+    {{-     $grp0_post = "" -}}{{- $grp0_skip = true -}}
+    {{-   else -}}
+    {{-     $grp0_sep = "" -}}{{- $grp0_post = "" -}}
+    {{-   end -}}
     {{- end -}}
     {{- if $grp0 -}}{{- $grp0 = printf "%s%s%s" "(" $grp0 ")" -}}{{- end -}}
-    {{- $out := "" -}}{{- $out_sep := "" -}}{{- $out_has := false -}}
+    {{- $out := "" -}}{{- $out_sep := "" -}}{{- $out_post := "" -}}{{- $out_has := false -}}{{- $out_skip := false -}}
     {{- if $last -}}
-    {{-   if and $out_has $out_sep -}}{{- $out = printf "%s%s" $out $out_sep -}}{{- end -}}
+    {{-   if $out_has -}}
+    {{-     $out_use := $out_sep -}}
+    {{-     if and $out_skip (trim $out_post) -}}{{- $out_use = $out_post -}}{{- end -}}
+    {{-     if $out_use -}}{{- $out = printf "%s%s" $out $out_use -}}{{- end -}}
+    {{-   end -}}
     {{-   $out = printf "%s%s" $out $last -}}
-    {{-   $out_sep = "" -}}{{- $out_has = true -}}
+    {{-   $out_sep = "" -}}{{- $out_post = "" -}}{{- $out_has = true -}}{{- $out_skip = false -}}
     {{- else -}}
-    {{-   if not $out_has -}}{{- $out_sep = "" -}}{{- end -}}
+    {{-   if $out_has -}}
+    {{-     if and $out_skip (not (trim $out_sep)) (trim $out_post) -}}{{- $out_sep = $out_post -}}{{- end -}}
+    {{-     $out_post = "" -}}{{- $out_skip = true -}}
+    {{-   else -}}
+    {{-     $out_sep = "" -}}{{- $out_post = "" -}}
+    {{-   end -}}
     {{- end -}}
-    {{- $out_sep = printf "%s%s" $out_sep " - " -}}
+    {{- if $out_skip -}}{{- $out_post = printf "%s%s" $out_post " - " -}}{{- else -}}{{- $out_sep = printf "%s%s" $out_sep " - " -}}{{- end -}}
     {{- if $grp0 -}}
-    {{-   if and $out_has $out_sep -}}{{- $out = printf "%s%s" $out $out_sep -}}{{- end -}}
+    {{-   if $out_has -}}
+    {{-     $out_use := $out_sep -}}
+    {{-     if and $out_skip (trim $out_post) -}}{{- $out_use = $out_post -}}{{- end -}}
+    {{-     if $out_use -}}{{- $out = printf "%s%s" $out $out_use -}}{{- end -}}
+    {{-   end -}}
     {{-   $out = printf "%s%s" $out $grp0 -}}
-    {{-   $out_sep = "" -}}{{- $out_has = true -}}
+    {{-   $out_sep = "" -}}{{- $out_post = "" -}}{{- $out_has = true -}}{{- $out_skip = false -}}
     {{- else -}}
-    {{-   if not $out_has -}}{{- $out_sep = "" -}}{{- end -}}
+    {{-   if $out_has -}}
+    {{-     if and $out_skip (not (trim $out_sep)) (trim $out_post) -}}{{- $out_sep = $out_post -}}{{- end -}}
+    {{-     $out_post = "" -}}{{- $out_skip = true -}}
+    {{-   else -}}
+    {{-     $out_sep = "" -}}{{- $out_post = "" -}}
+    {{-   end -}}
     {{- end -}}
-    {{- $out_sep = printf "%s%s" $out_sep " " -}}
-    {{- $out_sep = printf "%s%s" $out_sep " - " -}}
+    {{- if $out_skip -}}{{- $out_post = printf "%s%s" $out_post " - " -}}{{- else -}}{{- $out_sep = printf "%s%s" $out_sep " - " -}}{{- end -}}
     {{- if $title -}}
-    {{-   if and $out_has $out_sep -}}{{- $out = printf "%s%s" $out $out_sep -}}{{- end -}}
+    {{-   if $out_has -}}
+    {{-     $out_use := $out_sep -}}
+    {{-     if and $out_skip (trim $out_post) -}}{{- $out_use = $out_post -}}{{- end -}}
+    {{-     if $out_use -}}{{- $out = printf "%s%s" $out $out_use -}}{{- end -}}
+    {{-   end -}}
     {{-   $out = printf "%s%s" $out $title -}}
-    {{-   $out_sep = "" -}}{{- $out_has = true -}}
+    {{-   $out_sep = "" -}}{{- $out_post = "" -}}{{- $out_has = true -}}{{- $out_skip = false -}}
     {{- else -}}
-    {{-   if not $out_has -}}{{- $out_sep = "" -}}{{- end -}}
+    {{-   if $out_has -}}
+    {{-     if and $out_skip (not (trim $out_sep)) (trim $out_post) -}}{{- $out_sep = $out_post -}}{{- end -}}
+    {{-     $out_post = "" -}}{{- $out_skip = true -}}
+    {{-   else -}}
+    {{-     $out_sep = "" -}}{{- $out_post = "" -}}
+    {{-   end -}}
     {{- end -}}
     {{- $out = regexReplaceAll " {2,}" (trim $out) " " -}}
     {{- if not $out -}}{{- $out = $title -}}{{- end -}}
+    {{- if not $out -}}{{- $out = "book" -}}{{- end -}}
     {{- $out = replace "/" "∕" $out -}}
     {{- $out = replace "\\" "∕" $out -}}
     {{ $out -}}
@@ -123,41 +168,95 @@ document:
       {{-   $last = $a.LastName -}}{{- $first = $a.FirstName -}}{{- $mid = $a.MiddleName -}}
       {{- end -}}
       {{- $format := .Format -}}
-      {{- $grp0 := "" -}}{{- $grp0_sep := "" -}}{{- $grp0_has := false -}}
+      {{- $grp0 := "" -}}{{- $grp0_sep := "" -}}{{- $grp0_post := "" -}}{{- $grp0_has := false -}}{{- $grp0_skip := false -}}
       {{- if $series_abbr -}}
-      {{-   if and $grp0_has $grp0_sep -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_sep -}}{{- end -}}
+      {{-   if $grp0_has -}}
+      {{-     $grp0_use := $grp0_sep -}}
+      {{-     if and $grp0_skip (trim $grp0_post) -}}{{- $grp0_use = $grp0_post -}}{{- end -}}
+      {{-     if $grp0_use -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_use -}}{{- end -}}
+      {{-   end -}}
       {{-   $grp0 = printf "%s%s" $grp0 $series_abbr -}}
-      {{-   $grp0_sep = "" -}}{{- $grp0_has = true -}}
+      {{-   $grp0_sep = "" -}}{{- $grp0_post = "" -}}{{- $grp0_has = true -}}{{- $grp0_skip = false -}}
       {{- else -}}
-      {{-   if not $grp0_has -}}{{- $grp0_sep = "" -}}{{- end -}}
+      {{-   if $grp0_has -}}
+      {{-     if and $grp0_skip (not (trim $grp0_sep)) (trim $grp0_post) -}}{{- $grp0_sep = $grp0_post -}}{{- end -}}
+      {{-     $grp0_post = "" -}}{{- $grp0_skip = true -}}
+      {{-   else -}}
+      {{-     $grp0_sep = "" -}}{{- $grp0_post = "" -}}
+      {{-   end -}}
       {{- end -}}
-      {{- $grp0_sep = printf "%s%s" $grp0_sep " - " -}}
+      {{- if $grp0_skip -}}{{- $grp0_post = printf "%s%s" $grp0_post "-" -}}{{- else -}}{{- $grp0_sep = printf "%s%s" $grp0_sep "-" -}}{{- end -}}
       {{- if $num -}}
-      {{-   if and $grp0_has $grp0_sep -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_sep -}}{{- end -}}
+      {{-   if $grp0_has -}}
+      {{-     $grp0_use := $grp0_sep -}}
+      {{-     if and $grp0_skip (trim $grp0_post) -}}{{- $grp0_use = $grp0_post -}}{{- end -}}
+      {{-     if $grp0_use -}}{{- $grp0 = printf "%s%s" $grp0 $grp0_use -}}{{- end -}}
+      {{-   end -}}
       {{-   $grp0 = printf "%s%s" $grp0 $num -}}
-      {{-   $grp0_sep = "" -}}{{- $grp0_has = true -}}
+      {{-   $grp0_sep = "" -}}{{- $grp0_post = "" -}}{{- $grp0_has = true -}}{{- $grp0_skip = false -}}
       {{- else -}}
-      {{-   if not $grp0_has -}}{{- $grp0_sep = "" -}}{{- end -}}
+      {{-   if $grp0_has -}}
+      {{-     if and $grp0_skip (not (trim $grp0_sep)) (trim $grp0_post) -}}{{- $grp0_sep = $grp0_post -}}{{- end -}}
+      {{-     $grp0_post = "" -}}{{- $grp0_skip = true -}}
+      {{-   else -}}
+      {{-     $grp0_sep = "" -}}{{- $grp0_post = "" -}}
+      {{-   end -}}
       {{- end -}}
       {{- if $grp0 -}}{{- $grp0 = printf "%s%s%s" "(" $grp0 ")" -}}{{- end -}}
-      {{- $out := "" -}}{{- $out_sep := "" -}}{{- $out_has := false -}}
-      {{- if $grp0 -}}
-      {{-   if and $out_has $out_sep -}}{{- $out = printf "%s%s" $out $out_sep -}}{{- end -}}
-      {{-   $out = printf "%s%s" $out $grp0 -}}
-      {{-   $out_sep = "" -}}{{- $out_has = true -}}
+      {{- $out := "" -}}{{- $out_sep := "" -}}{{- $out_post := "" -}}{{- $out_has := false -}}{{- $out_skip := false -}}
+      {{- if $last -}}
+      {{-   if $out_has -}}
+      {{-     $out_use := $out_sep -}}
+      {{-     if and $out_skip (trim $out_post) -}}{{- $out_use = $out_post -}}{{- end -}}
+      {{-     if $out_use -}}{{- $out = printf "%s%s" $out $out_use -}}{{- end -}}
+      {{-   end -}}
+      {{-   $out = printf "%s%s" $out $last -}}
+      {{-   $out_sep = "" -}}{{- $out_post = "" -}}{{- $out_has = true -}}{{- $out_skip = false -}}
       {{- else -}}
-      {{-   if not $out_has -}}{{- $out_sep = "" -}}{{- end -}}
+      {{-   if $out_has -}}
+      {{-     if and $out_skip (not (trim $out_sep)) (trim $out_post) -}}{{- $out_sep = $out_post -}}{{- end -}}
+      {{-     $out_post = "" -}}{{- $out_skip = true -}}
+      {{-   else -}}
+      {{-     $out_sep = "" -}}{{- $out_post = "" -}}
+      {{-   end -}}
       {{- end -}}
-      {{- $out_sep = printf "%s%s" $out_sep " " -}}
-      {{- if $title -}}
-      {{-   if and $out_has $out_sep -}}{{- $out = printf "%s%s" $out $out_sep -}}{{- end -}}
-      {{-   $out = printf "%s%s" $out $title -}}
-      {{-   $out_sep = "" -}}{{- $out_has = true -}}
+      {{- if $out_skip -}}{{- $out_post = printf "%s%s" $out_post " - " -}}{{- else -}}{{- $out_sep = printf "%s%s" $out_sep " - " -}}{{- end -}}
+      {{- if $grp0 -}}
+      {{-   if $out_has -}}
+      {{-     $out_use := $out_sep -}}
+      {{-     if and $out_skip (trim $out_post) -}}{{- $out_use = $out_post -}}{{- end -}}
+      {{-     if $out_use -}}{{- $out = printf "%s%s" $out $out_use -}}{{- end -}}
+      {{-   end -}}
+      {{-   $out = printf "%s%s" $out $grp0 -}}
+      {{-   $out_sep = "" -}}{{- $out_post = "" -}}{{- $out_has = true -}}{{- $out_skip = false -}}
       {{- else -}}
-      {{-   if not $out_has -}}{{- $out_sep = "" -}}{{- end -}}
+      {{-   if $out_has -}}
+      {{-     if and $out_skip (not (trim $out_sep)) (trim $out_post) -}}{{- $out_sep = $out_post -}}{{- end -}}
+      {{-     $out_post = "" -}}{{- $out_skip = true -}}
+      {{-   else -}}
+      {{-     $out_sep = "" -}}{{- $out_post = "" -}}
+      {{-   end -}}
+      {{- end -}}
+      {{- if $out_skip -}}{{- $out_post = printf "%s%s" $out_post " - " -}}{{- else -}}{{- $out_sep = printf "%s%s" $out_sep " - " -}}{{- end -}}
+      {{- if $title -}}
+      {{-   if $out_has -}}
+      {{-     $out_use := $out_sep -}}
+      {{-     if and $out_skip (trim $out_post) -}}{{- $out_use = $out_post -}}{{- end -}}
+      {{-     if $out_use -}}{{- $out = printf "%s%s" $out $out_use -}}{{- end -}}
+      {{-   end -}}
+      {{-   $out = printf "%s%s" $out $title -}}
+      {{-   $out_sep = "" -}}{{- $out_post = "" -}}{{- $out_has = true -}}{{- $out_skip = false -}}
+      {{- else -}}
+      {{-   if $out_has -}}
+      {{-     if and $out_skip (not (trim $out_sep)) (trim $out_post) -}}{{- $out_sep = $out_post -}}{{- end -}}
+      {{-     $out_post = "" -}}{{- $out_skip = true -}}
+      {{-   else -}}
+      {{-     $out_sep = "" -}}{{- $out_post = "" -}}
+      {{-   end -}}
       {{- end -}}
       {{- $out = regexReplaceAll " {2,}" (trim $out) " " -}}
       {{- if not $out -}}{{- $out = $title -}}{{- end -}}
+      {{- if not $out -}}{{- $out = "book" -}}{{- end -}}
       {{ $out -}}
 
     creator_name_template: |
