@@ -1770,5 +1770,82 @@ class TestControllers(unittest.TestCase):
                     app.processEvents()
 
 
+    def test_converter_table_header_context_menu_and_persisted_columns(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtWidgets import QApplication, QMenu, QWidget
+
+        from core.config import get_default_app_settings, load_app_settings, save_app_settings
+        from ui.pages.converter_page import CONVERTER_COLUMN_KEYS, build_converter_page
+
+        _app = QApplication.instance() or QApplication([])
+
+        class _Host(QueueController, QWidget):
+            def __init__(self, settings_path):
+                super().__init__()
+                self.settings_path = settings_path
+                self.app_settings = get_default_app_settings()
+                self._table_status_filter = "all"
+                self.saved_calls = 0
+
+            def save_app_settings(self):
+                self.saved_calls += 1
+                save_app_settings(self.settings_path, self.app_settings)
+
+            def __getattr__(self, _name):
+                return lambda *a, **kw: None
+
+        with tempfile.TemporaryDirectory() as td:
+            sp = os.path.join(td, "settings.json")
+            host = _Host(sp)
+            host.app_settings["converter_hidden_columns"] = ["mid", "series"]
+            build_converter_page(host, host)
+
+            # 1. При построении таблицы скрытые колонки из settings применяются сразу
+            self.assertTrue(host.table.isColumnHidden(CONVERTER_COLUMN_KEYS.index("mid")))
+            self.assertTrue(host.table.isColumnHidden(CONVERTER_COLUMN_KEYS.index("series")))
+            self.assertFalse(host.table.isColumnHidden(CONVERTER_COLUMN_KEYS.index("file")))
+
+            # 2. Нельзя скрыть все колонки сразу — защита сбрасывает к видимым
+            res = host.set_converter_hidden_columns(list(CONVERTER_COLUMN_KEYS))
+            self.assertEqual(res, [])
+            self.assertFalse(host.table.isColumnHidden(0))
+
+            # 3. Контекстное меню шапки: скрываем 'last', затем проверяем «Показать все колонки»
+            captured_menus = []
+
+            def _pick_last(menu_self, _global_pos):
+                captured_menus.append([a.text() for a in menu_self.actions()])
+                # Выбираем вторую колонку ('last')
+                return menu_self.actions()[1]
+
+            with patch.object(QMenu, "exec", _pick_last):
+                host.on_table_header_context_menu(QPoint(5, 5))
+
+            self.assertIn("last", host.app_settings["converter_hidden_columns"])
+            self.assertTrue(host.table.isColumnHidden(CONVERTER_COLUMN_KEYS.index("last")))
+            self.assertGreater(host.saved_calls, 0)
+
+            # Перезагрузка settings.json сохраняет выбор
+            reloaded = get_default_app_settings()
+            load_app_settings(sp, reloaded)
+            self.assertEqual(reloaded["converter_hidden_columns"], ["last"])
+
+            # Выбор «Показать все колонки» (последний пункт меню после разделителя)
+            with patch.object(QMenu, "exec", lambda menu_self, _gp: menu_self.actions()[-1]):
+                host.on_table_header_context_menu(QPoint(5, 5))
+
+            self.assertEqual(host.app_settings["converter_hidden_columns"], [])
+            for idx in range(len(CONVERTER_COLUMN_KEYS)):
+                self.assertFalse(host.table.isColumnHidden(idx))
+
+            host.close()
+            host.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

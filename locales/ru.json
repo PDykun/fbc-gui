@@ -160,6 +160,7 @@
     "chk_skip_existing": "Пропускать готовые",
     "chk_skip_existing_tip": "Пропускать конвертацию, если целевой файл уже существует, не старше исходного FB2 и книга не редактировалась",
     "btn_remove_duplicates": "Удалить дубликаты ({count})",
+    "ctx_show_all_columns": "Показать все колонки",
     "undo_remove_duplicates": "Удаление дубликатов ({count})",
     "msg_skipped_suffix": "\nПропущено актуальных файлов: {skipped}",
     "btn_retry_failed": "Повторить с ошибками",

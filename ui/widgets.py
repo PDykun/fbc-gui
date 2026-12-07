@@ -109,8 +109,10 @@ class RoundedRowDelegate(QStyledItemDelegate):
             if text and self.table is not None:
                 col = index.column()
                 col_count = self.table.columnCount()
-                left_pad = 14 if col == 0 else 10
-                right_pad = 14 if col == col_count - 1 else 10
+                first_vis = next((c for c in range(col_count) if not self.table.isColumnHidden(c)), 0)
+                last_vis = next((c for c in range(col_count - 1, -1, -1) if not self.table.isColumnHidden(c)), col_count - 1)
+                left_pad = 14 if col == first_vis else 10
+                right_pad = 14 if col == last_vis else 10
                 avail_w = max(10, option.rect.width() - left_pad - right_pad)
                 if QFontMetrics(option.font).horizontalAdvance(text) > avail_w:
                     QToolTip.showText(event.globalPos(), text, view)
@@ -129,8 +131,10 @@ class RoundedRowDelegate(QStyledItemDelegate):
         col_count = self.table.columnCount()
         model = self.table.model()
 
-        first_rect = self.table.visualRect(model.index(row, 0))
-        last_rect = self.table.visualRect(model.index(row, col_count - 1))
+        first_vis = next((c for c in range(col_count) if not self.table.isColumnHidden(c)), 0)
+        last_vis = next((c for c in range(col_count - 1, -1, -1) if not self.table.isColumnHidden(c)), col_count - 1)
+        first_rect = self.table.visualRect(model.index(row, first_vis))
+        last_rect = self.table.visualRect(model.index(row, last_vis))
         cell_rect = option.rect
 
         row_left = first_rect.left() + 3
@@ -179,7 +183,7 @@ class RoundedRowDelegate(QStyledItemDelegate):
             painter.drawLine(int(cell_rect.left()), int(row_bottom), int(cell_rect.right()), int(row_bottom))
 
         # Деликатный вертикальный разделитель ячеек
-        if col < col_count - 1 and is_selected:
+        if col < last_vis and is_selected:
             sep_col = parse_qcolor(self.tokens.get("row_sep", "rgba(255, 255, 255, 22)"))
             painter.setPen(QPen(sep_col, 1.0))
             x_sep = cell_rect.right()
@@ -204,8 +208,8 @@ class RoundedRowDelegate(QStyledItemDelegate):
             painter.setPen(text_col)
             font = option.font
             painter.setFont(font)
-            left_pad = 12 if col == 0 else 10
-            right_pad = int(badge_w + 14) if (badge_txt and badge_w > 0) else (12 if col == col_count - 1 else 10)
+            left_pad = 12 if col == first_vis else 10
+            right_pad = int(badge_w + 14) if (badge_txt and badge_w > 0) else (12 if col == last_vis else 10)
             text_rect = cell_rect.adjusted(left_pad, 0, -right_pad, 0)
             fm = QFontMetrics(font)
             elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, max(10, text_rect.width()))

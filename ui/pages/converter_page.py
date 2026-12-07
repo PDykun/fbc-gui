@@ -17,6 +17,8 @@ from core.fb2_processor import COVER_PREVIEW_SIZE, FORMAT_EXT_MAP
 from core.i18n import tr
 from ui.theme import FormatComboBox, RoundedRowDelegate
 
+CONVERTER_COLUMN_KEYS = ("file", "last", "first", "mid", "series", "num", "title", "target", "status")
+
 
 def _build_converter_banner(win):
     banner = QFrame()
@@ -173,8 +175,17 @@ def _build_queue_table(win):
     header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
     header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
     header.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
+    header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    header.customContextMenuRequested.connect(win.on_table_header_context_menu)
     for col, width in [(0, 160), (1, 110), (2, 100), (3, 105), (4, 140), (6, 220), (7, 240)]:
         win.table.setColumnWidth(col, width)
+
+    raw_hidden = win.app_settings.get("converter_hidden_columns", [])
+    hidden_set = {str(k) for k in raw_hidden} if isinstance(raw_hidden, list) else set()
+    if len(hidden_set & set(CONVERTER_COLUMN_KEYS)) >= len(CONVERTER_COLUMN_KEYS):
+        hidden_set.clear()
+    for col_idx, col_key in enumerate(CONVERTER_COLUMN_KEYS):
+        win.table.setColumnHidden(col_idx, col_key in hidden_set)
 
     win.table.setSortingEnabled(True)
     win.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)

@@ -792,6 +792,73 @@ class QueueController:
             )
         )
 
+    def set_converter_hidden_columns(self, hidden_keys, *, save=True):
+        """Применяет список скрытых колонок к таблице Конвертера и сохраняет в settings.json."""
+        from ui.pages.converter_page import CONVERTER_COLUMN_KEYS
+
+        valid_keys = set(CONVERTER_COLUMN_KEYS)
+        cleaned = [str(k) for k in (hidden_keys or []) if str(k) in valid_keys]
+        # Минимум одна колонка всегда должна оставаться видимой
+        if len(set(cleaned)) >= len(CONVERTER_COLUMN_KEYS):
+            cleaned = []
+        hidden_set = set(cleaned)
+        ordered_hidden = [k for k in CONVERTER_COLUMN_KEYS if k in hidden_set]
+        if hasattr(self, "table"):
+            for idx, key in enumerate(CONVERTER_COLUMN_KEYS):
+                self.table.setColumnHidden(idx, key in hidden_set)
+            self.table.viewport().update()
+        if hasattr(self, "app_settings") and isinstance(self.app_settings, dict):
+            self.app_settings["converter_hidden_columns"] = ordered_hidden
+            if save and hasattr(self, "save_app_settings"):
+                self.save_app_settings()
+        return ordered_hidden
+
+    def on_table_header_context_menu(self, pos):
+        """Контекстное меню на шапке таблицы Конвертера для скрытия и показа колонок."""
+        if not hasattr(self, "table"):
+            return
+        from ui.pages.converter_page import CONVERTER_COLUMN_KEYS
+
+        header = self.table.horizontalHeader()
+        col_labels = tr("converter.columns")
+        visible_count = sum(1 for idx in range(len(CONVERTER_COLUMN_KEYS)) if not self.table.isColumnHidden(idx))
+
+        menu = QMenu(self)
+        col_actions = {}
+        for idx, key in enumerate(CONVERTER_COLUMN_KEYS):
+            label = col_labels[idx] if isinstance(col_labels, list) and idx < len(col_labels) else key
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            is_visible = not self.table.isColumnHidden(idx)
+            act.setChecked(is_visible)
+            if is_visible and visible_count <= 1:
+                act.setEnabled(False)
+            col_actions[act] = key
+
+        act_show_all = None
+        if visible_count < len(CONVERTER_COLUMN_KEYS):
+            menu.addSeparator()
+            act_show_all = menu.addAction(tr("converter.ctx_show_all_columns"))
+
+        chosen = menu.exec(header.mapToGlobal(pos))
+        if chosen is None:
+            return
+        if act_show_all is not None and chosen == act_show_all:
+            self.set_converter_hidden_columns([])
+            return
+        toggled_key = col_actions.get(chosen)
+        if not toggled_key:
+            return
+        cur_hidden = {
+            key for idx, key in enumerate(CONVERTER_COLUMN_KEYS)
+            if self.table.isColumnHidden(idx)
+        }
+        if toggled_key in cur_hidden:
+            cur_hidden.discard(toggled_key)
+        elif visible_count > 1:
+            cur_hidden.add(toggled_key)
+        self.set_converter_hidden_columns(cur_hidden)
+
     def on_table_context_menu(self, pos):
         index = self.table.indexAt(pos)
         if not index.isValid():

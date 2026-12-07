@@ -272,6 +272,7 @@ def get_default_app_settings():
         "cover_generate": "false",
         "no_cover": "false",
         "skip_existing": "false",
+        "converter_hidden_columns": [],
         "filename_mode": "default",
         "filename_tokens": [dict(t) for t in DEFAULT_FILENAME_TOKENS],
         "title_template_mode": "filename",
@@ -793,6 +794,10 @@ def load_app_settings(settings_path, app_settings):
         raw_watch = app_settings.get("watch_folders")
         if not isinstance(raw_watch, list):
             app_settings["watch_folders"] = []
+            changed = True
+        raw_hidden_cols = app_settings.get("converter_hidden_columns")
+        if not isinstance(raw_hidden_cols, list):
+            app_settings["converter_hidden_columns"] = []
             changed = True
         if (
             app_settings.get("filename_mode", "default") == "default"

@@ -160,6 +160,7 @@
     "chk_skip_existing": "Skip existing",
     "chk_skip_existing_tip": "Skip conversion when the output file already exists, is up-to-date, and the book was not edited",
     "btn_remove_duplicates": "Remove Duplicates ({count})",
+    "ctx_show_all_columns": "Show All Columns",
     "undo_remove_duplicates": "Remove duplicates ({count})",
     "msg_skipped_suffix": "\nSkipped up-to-date files: {skipped}",
     "btn_retry_failed": "Retry Failed",
