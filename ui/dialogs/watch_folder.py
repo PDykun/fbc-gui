@@ -26,7 +26,7 @@ from core.watch_folder import (
     WATCH_ENRICH_CONFIDENCE_PRESETS,
     normalize_watch_rule,
 )
-from ui.dialogs.common import create_segmented_tabs, show_themed_message
+from ui.dialogs.common import bind_dialog_submit_shortcut, create_segmented_tabs, show_themed_message
 from ui.theme import FormatComboBox, PillSelector
 
 
@@ -57,6 +57,7 @@ class WatchFolderRuleDialog(QDialog):
         self._populate()
         self._update_delivery_fields()
         self._update_prep_fields()
+        bind_dialog_submit_shortcut(self, self._on_save)
 
     def _build_ui(self):
         root = QVBoxLayout(self)

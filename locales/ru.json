@@ -1516,6 +1516,7 @@
     "results_count": "Найдено книг: {total}",
     "results_truncated": "Показано {shown} из {total} (уточните запрос)",
     "btn_add_to_converter_empty": "Добавить в конвертер",
+    "btn_clear_checks": "Снять ({count})",
     "btn_add_to_converter": "Добавить в конвертер ({count})",
     "btn_send_to_reader_empty": "На ридер",
     "btn_send_to_reader": "На ридер ({count})",
@@ -1639,6 +1640,7 @@
     "dlg_save_folder": "Выберите папку для сохранения копий книг",
     "err_download": "Не удалось сохранить книги с ридера:\n{e}",
     "msg_download_ok": "Сохранено книг с ридера: {count}.",
+    "msg_delete_ok": "Удалено книг с ридера: {count}.",
     "badge_on_reader": "✓ На ридере",
     "tooltip_on_reader": "Эта книга уже есть на подключённом ридере"
   },

@@ -1,7 +1,7 @@
 import os
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QUrl, pyqtProperty
-from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -31,6 +31,21 @@ def apply_themed_dialog_style(dlg, parent=None):
         dlg.setPalette(parent.palette())
         if parent.styleSheet():
             dlg.setStyleSheet(parent.styleSheet())
+
+
+def bind_dialog_submit_shortcut(dlg, callback=None):
+    """Привязывает Ctrl+Return / Ctrl+Enter (Cmd+Return на macOS) к подтверждению диалога."""
+    target = callback or dlg.accept
+    shortcuts = getattr(dlg, "_submit_shortcuts", None)
+    if shortcuts is None:
+        shortcuts = []
+        dlg._submit_shortcuts = shortcuts
+    for seq in ("Ctrl+Return", "Ctrl+Enter"):
+        sc = QShortcut(QKeySequence(seq), dlg)
+        sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        sc.activated.connect(target)
+        shortcuts.append(sc)
+    return shortcuts
 
 
 def show_themed_message(parent, title, text, icon_type="info"):

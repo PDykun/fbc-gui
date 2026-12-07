@@ -1159,6 +1159,11 @@ class MainWindow(
                     if event.key() == Qt.Key.Key_Down:
                         self.move_selected_rows(1)
                         return True
+        if obj is getattr(self, "reader_table", None) and event.type() == QEvent.Type.KeyPress:
+            if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                if not self._is_reader_op_running() and self._get_selected_reader_books():
+                    self.delete_selected_reader_books()
+                    return True
         return super().eventFilter(obj, event)
 
 

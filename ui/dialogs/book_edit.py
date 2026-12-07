@@ -34,7 +34,13 @@ from core.fb2_genres import (
 )
 from core.fb2_processor import COVER_PREVIEW_SIZE, fit_image_to_cover_size, simulate_fbc_target
 from core.i18n import tr
-from ui.dialogs.common import apply_themed_dialog_style, create_segmented_tabs, show_themed_message
+from ui.dialogs.common import (
+    ItemViewCheckboxProxyStyle,
+    apply_themed_dialog_style,
+    bind_dialog_submit_shortcut,
+    create_segmented_tabs,
+    show_themed_message,
+)
 from ui.dialogs.cover_studio import CoverStudioDialog
 from ui.dialogs.metadata_lookup import MetadataLookupDialog
 
@@ -119,6 +125,7 @@ class BookEditDialog(QDialog):
         btn_apply.clicked.connect(self.accept)
         btn_row.addWidget(btn_apply)
         root.addLayout(btn_row)
+        bind_dialog_submit_shortcut(self)
 
     def _build_basic_tab(self, data, meta):
         tab_basic = QWidget()
@@ -219,6 +226,9 @@ class BookEditDialog(QDialog):
         genre_box.addLayout(genre_search_row)
 
         self.genre_tree = QTreeWidget()
+        self.genre_tree_style = ItemViewCheckboxProxyStyle("Fusion")
+        self.genre_tree_style.setParent(self.genre_tree)
+        self.genre_tree.setStyle(self.genre_tree_style)
         self.genre_tree.setHeaderHidden(True)
         self.genre_tree.setFixedHeight(130)
         self.genre_tree.setRootIsDecorated(True)
@@ -739,6 +749,7 @@ class BatchEditDialog(QDialog):
         btn_apply.clicked.connect(self.accept)
         btn_row.addWidget(btn_apply)
         root.addLayout(btn_row)
+        bind_dialog_submit_shortcut(self)
 
     def _on_batch_genre_picked(self, idx):
         code = self.cb_genre_pick.itemData(idx)

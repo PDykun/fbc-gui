@@ -616,6 +616,8 @@ class ReaderController:
                 return
             done_ids, dev_info = res
             _apply_deleted(done_ids, dev_info)
+            if done_ids and hasattr(self, "show_toast"):
+                self.show_toast(tr("reader.msg_delete_ok", count=len(done_ids)), kind="success")
 
         worker.finished_task.connect(_on_done)
         worker.finished.connect(worker.deleteLater)

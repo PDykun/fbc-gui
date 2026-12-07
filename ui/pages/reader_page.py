@@ -180,6 +180,8 @@ def build_reader_page(win, parent):
     win.reader_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     win.reader_table.customContextMenuRequested.connect(win.on_reader_context_menu)
     win.reader_table.itemSelectionChanged.connect(win.on_reader_selection_changed)
+    if isinstance(win, QObject):
+        win.reader_table.installEventFilter(win)
 
     table_lay.addWidget(win.reader_table, 1)
 

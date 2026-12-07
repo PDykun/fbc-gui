@@ -1185,6 +1185,152 @@ class TestUiDialogsSmoke(unittest.TestCase):
                     win.deleteLater()
                     self._app.processEvents()
 
+    def test_stage4_library_clear_checks_reader_shortcuts_and_dialog_submit(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QKeyEvent
+
+        import fbc_gui
+        from core.mtp.models import MtpBookItem, MtpEntry
+        from core.reader_monitor import ReaderConnectionInfo
+        from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
+        from ui.dialogs import BatchEditDialog, BookEditDialog, WatchFolderRuleDialog
+        from ui.dialogs.common import ItemViewCheckboxProxyStyle
+
+        # 1. Диалоги: Ctrl+Return/Enter и ItemViewCheckboxProxyStyle на дереве жанров
+        sample_book = {
+            "path": "/tmp/a.fb2",
+            "display_name": "a.fb2",
+            "meta": {"title": "T", "last": "A", "first": "B", "mid": "", "series": "", "num": ""},
+        }
+        dlg_edit = BookEditDialog(None, sample_book, "kfx")
+        try:
+            self.assertIsInstance(dlg_edit.genre_tree_style, ItemViewCheckboxProxyStyle)
+            self.assertIs(dlg_edit.genre_tree_style.parent(), dlg_edit.genre_tree)
+            self.assertGreaterEqual(len(getattr(dlg_edit, "_submit_shortcuts", [])), 2)
+            accepted = []
+            dlg_edit.accepted.connect(lambda: accepted.append(True))
+            dlg_edit._submit_shortcuts[0].activated.emit()
+            self.assertEqual(accepted, [True])
+        finally:
+            dlg_edit.close()
+            dlg_edit.deleteLater()
+            self._app.processEvents()
+
+        dlg_batch = BatchEditDialog(None, 2, {})
+        try:
+            self.assertGreaterEqual(len(getattr(dlg_batch, "_submit_shortcuts", [])), 2)
+            accepted = []
+            dlg_batch.accepted.connect(lambda: accepted.append(True))
+            dlg_batch._submit_shortcuts[0].activated.emit()
+            self.assertEqual(accepted, [True])
+        finally:
+            dlg_batch.close()
+            dlg_batch.deleteLater()
+            self._app.processEvents()
+
+        with tempfile.TemporaryDirectory() as td:
+            dlg_watch = WatchFolderRuleDialog(None, rule={"folder": td})
+            try:
+                self.assertGreaterEqual(len(getattr(dlg_watch, "_submit_shortcuts", [])), 2)
+                accepted = []
+                dlg_watch.accepted.connect(lambda: accepted.append(True))
+                dlg_watch._submit_shortcuts[0].activated.emit()
+                self.assertEqual(accepted, [True])
+            finally:
+                dlg_watch.close()
+                dlg_watch.deleteLater()
+                self._app.processEvents()
+
+        # 2. Библиотека и Ридер в MainWindow
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                win.show()
+                self._app.processEvents()
+
+                # Библиотека: кнопка «Снять (N)», сохранение чекбоксов при _from_filter=True и toast при добавлении в конвертер
+                books = [
+                    {"id": 101, "author": "Автор", "series": "", "title": "Книга 1", "file": "1", "ext": "fb2"},
+                    {"id": 102, "author": "Автор", "series": "", "title": "Книга 2", "file": "2", "ext": "fb2"},
+                ]
+                win._populate_library_book_tree(books)
+                self.assertTrue(win.btn_lib_clear_checks.isHidden())
+
+                author_node = win.lib_book_tree.topLevelItem(0)
+                author_node.child(0).setCheckState(0, Qt.CheckState.Checked)
+                self._app.processEvents()
+                self.assertFalse(win.btn_lib_clear_checks.isHidden())
+                self.assertIn("1", win.btn_lib_clear_checks.text())
+                self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 1)
+
+                # Повторная отрисовка с _from_filter=True сохраняет отмеченную книгу и PartiallyChecked родителя
+                win._populate_library_book_tree(books, _from_filter=True)
+                self._app.processEvents()
+                checked = win._collect_checked_books()
+                self.assertEqual([b["id"] for b in checked], [101])
+                self.assertEqual(
+                    win.lib_book_tree.topLevelItem(0).checkState(0),
+                    Qt.CheckState.PartiallyChecked,
+                )
+
+                # Клик по «Снять (N)» очищает все чекбоксы и скрывает кнопку
+                win.btn_lib_clear_checks.click()
+                self._app.processEvents()
+                self.assertEqual(win._collect_checked_books(), [])
+                self.assertTrue(win.btn_lib_clear_checks.isHidden())
+                self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 0)
+
+                # Добавление книг из Библиотеки в конвертер показывает неблокирующий toast
+                with patch.object(win, "enqueue_library_entries"), patch.object(win, "show_toast") as mock_toast:
+                    win._finish_send_library_books_to_converter([{"path": "/tmp/a.fb2"}], [])
+                    mock_toast.assert_called_once()
+
+                # Ридер: Delete / Backspace на reader_table запускает delete_selected_reader_books
+                reader = ReaderConnectionInfo(kind="folder", name="Kindle", device_id="/tmp", path="/tmp")
+                r_book = MtpBookItem(
+                    entry=MtpEntry(
+                        object_id="/tmp/book.kfx",
+                        parent_id="/tmp",
+                        storage_id="/tmp",
+                        name="book.kfx",
+                        path="book.kfx",
+                        is_dir=False,
+                        size=1024,
+                        extension=".kfx",
+                    ),
+                    match_key="book",
+                )
+                win._connected_readers = [reader]
+                win._reader_books = [r_book]
+                win._populate_reader_table([r_book])
+                win.reader_table.selectRow(0)
+                self._app.processEvents()
+
+                del_ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier)
+                with patch.object(win, "delete_selected_reader_books") as mock_del:
+                    self.assertTrue(win.eventFilter(win.reader_table, del_ev))
+                    mock_del.assert_called_once()
+
+                # Во время активной операции ридера Delete игнорируется
+                with patch.object(win, "_is_reader_op_running", return_value=True), patch.object(
+                    win, "delete_selected_reader_books"
+                ) as mock_del_busy:
+                    self.assertFalse(win.eventFilter(win.reader_table, del_ev))
+                    mock_del_busy.assert_not_called()
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

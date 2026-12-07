@@ -321,6 +321,15 @@ def build_library_page(win, parent):
     win.lbl_lib_results_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
     actions_row.addWidget(win.lbl_lib_results_info, 1)
 
+    win.btn_lib_clear_checks = QPushButton("")
+    win.btn_lib_clear_checks.setObjectName("SecondaryButton")
+    win.btn_lib_clear_checks.setProperty("variant", "secondary")
+    win.btn_lib_clear_checks.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.btn_lib_clear_checks.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_clear_checks.setVisible(False)
+    win.btn_lib_clear_checks.clicked.connect(win.clear_library_checked_books)
+    actions_row.addWidget(win.btn_lib_clear_checks)
+
     win.btn_lib_add_to_converter = QPushButton(tr("library.btn_add_to_converter_empty"))
     win.btn_lib_add_to_converter.setObjectName("AccentButton")
     win.btn_lib_add_to_converter.setProperty("variant", "primary")

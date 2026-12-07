@@ -706,8 +706,14 @@ class LibraryController:
         has_tracker_filter = (status_flt != "all") or (shelf_flt is not None)
         store = self._get_user_state_store() if hasattr(self, "_get_user_state_store") else None
 
+        prev_checked_ids = (
+            {bk.get("id") for bk in self._collect_checked_books() if bk.get("id") is not None}
+            if _from_filter
+            else set()
+        )
         self._lib_updating_tree = True
         first_book_item = None
+        checked_book_items = []
         shown_count = 0
         try:
             self.lib_book_tree.clear()
@@ -768,13 +774,21 @@ class LibraryController:
                         b_item.setText(4, book.get("date") or "")
                         b_item.setText(5, _format_genres_display(book.get("genres")))
                         b_item.setFlags(b_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                        b_item.setCheckState(0, Qt.CheckState.Unchecked)
+                        is_checked = bool(prev_checked_ids) and (book.get("id") in prev_checked_ids)
+                        b_item.setCheckState(
+                            0,
+                            Qt.CheckState.Checked if is_checked else Qt.CheckState.Unchecked,
+                        )
                         b_item.setData(0, _ROLE_KIND, "book")
                         b_item.setData(0, _ROLE_BOOK, book)
+                        if is_checked:
+                            checked_book_items.append(b_item)
                         shown_count += 1
                         if first_book_item is None:
                             first_book_item = b_item
 
+            for it in checked_book_items:
+                self._update_parent_check_state(it)
             self.lib_book_tree.expandAll()
         finally:
             self._lib_updating_tree = False
@@ -999,9 +1013,28 @@ class LibraryController:
         cnt = len(self._collect_checked_books()) if count is None else max(0, int(count or 0))
         btn.set_badge_count(cnt)
 
+    def clear_library_checked_books(self):
+        """Снимает все чекбоксы в дереве книг Библиотеки и обновляет счётчики."""
+        if not hasattr(self, "lib_book_tree"):
+            return
+        self._lib_updating_tree = True
+        try:
+            root = self.lib_book_tree.invisibleRootItem()
+            for i in range(root.childCount()):
+                node = root.child(i)
+                node.setCheckState(0, Qt.CheckState.Unchecked)
+                self._set_subtree_check_state(node, Qt.CheckState.Unchecked)
+        finally:
+            self._lib_updating_tree = False
+        self.on_library_selection_changed()
+
     def on_library_selection_changed(self):
         checked_cnt = len(self._collect_checked_books())
         self._update_library_nav_badge(checked_cnt)
+        if hasattr(self, "btn_lib_clear_checks"):
+            self.btn_lib_clear_checks.setVisible(checked_cnt > 0)
+            if checked_cnt > 0:
+                self.btn_lib_clear_checks.setText(tr("library.btn_clear_checks", count=checked_cnt))
         has_add = hasattr(self, "btn_lib_add_to_converter")
         has_send = hasattr(self, "btn_lib_send_to_reader")
         if not has_add and not has_send:
@@ -1641,6 +1674,13 @@ class LibraryController:
         resolved, missing = resolve_book_sources(inpx_path, rows)
         self._finish_send_library_books_to_converter(resolved, missing)
 
+    def _notify_library_info(self, title, text):
+        """Показывает неблокирующий toast при наличии show_toast, иначе тематический диалог."""
+        if hasattr(self, "show_toast"):
+            self.show_toast(text, kind="success")
+        else:
+            show_themed_message(self, title, text, "info")
+
     def _finish_send_library_books_to_converter(self, resolved, missing):
         if not resolved:
             show_themed_message(
@@ -1653,8 +1693,9 @@ class LibraryController:
 
         # Передаём выбранные книги в очередь конвертера и остаёмся на вкладке «Библиотека»
         self.enqueue_library_entries(resolved)
+        added_msg = tr("library.msg_added_to_converter", count=len(resolved))
         if hasattr(self, "lbl_lib_results_info"):
-            msg = tr("library.msg_added_to_converter", count=len(resolved))
+            msg = added_msg
             if missing:
                 msg += "  •  " + tr("library.msg_missing_suffix", missing=len(missing))
             self.lbl_lib_results_info.setText(msg)
@@ -1665,6 +1706,8 @@ class LibraryController:
                 tr("library.warn_partial_missing", added=len(resolved), missing=len(missing)),
                 "warning",
             )
+        elif hasattr(self, "show_toast"):
+            self.show_toast(added_msg, kind="success")
 
     # --- Настройки user_state.db, бэкап JSON/CSV и управление полками ---
 
@@ -1688,11 +1731,9 @@ class LibraryController:
                 self.lbl_user_state_db_path.setText(self._get_user_state_db_path())
             self._refresh_library_shelves_filter()
             self._after_library_state_mutated(recheck_filter=True)
-            show_themed_message(
-                self,
+            self._notify_library_info(
                 tr("common.success"),
                 tr("library.msg_user_state_db_switched", path=self._get_user_state_db_path()),
-                "info",
             )
         except Exception as e:
             logger.error("Ошибка переключения user_state.db на %s: %s", target, e)
@@ -1726,11 +1767,9 @@ class LibraryController:
             return
         try:
             stats = self._get_user_state_store().export_json(path)
-            show_themed_message(
-                self,
+            self._notify_library_info(
                 tr("common.success"),
                 tr("library.msg_export_json_ok", items=stats["items"], shelves=stats["shelves"]),
-                "info",
             )
         except Exception as e:
             logger.error("Ошибка экспорта JSON бэкапа: %s", e)
@@ -1813,11 +1852,9 @@ class LibraryController:
             stats = self._get_user_state_store().import_json(path, mode=mode)
             self._refresh_library_shelves_filter()
             self._after_library_state_mutated(recheck_filter=True)
-            show_themed_message(
-                self,
+            self._notify_library_info(
                 tr("common.success"),
                 tr("library.msg_import_json_ok", items=stats["items"], shelves=stats["shelves"]),
-                "info",
             )
         except Exception as e:
             logger.error("Ошибка импорта JSON бэкапа: %s", e)
@@ -1843,7 +1880,7 @@ class LibraryController:
 
         try:
             count = self._get_user_state_store().export_csv(path, metadata_resolver=_resolve_meta)
-            show_themed_message(self, tr("common.success"), tr("library.msg_export_csv_ok", count=count), "info")
+            self._notify_library_info(tr("common.success"), tr("library.msg_export_csv_ok", count=count))
         except Exception as e:
             logger.error("Ошибка экспорта CSV: %s", e)
             show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=e), "error")

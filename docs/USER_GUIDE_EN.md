@@ -277,7 +277,7 @@ Cover Studio preferences are stored under `cover_studio_spec` in `settings.json`
 1. Open **Settings → Library → Local Library** and turn on **Library tab**.
 2. Switch to the **Library** tab, click **Choose INPX...**, and pick your `.inpx` index archive (Flibusta / Lib.rus.ec or a custom `.inpx` with `structure.info`).
 3. FBC GUI indexes the catalog into a local SQLite FTS5 cache (`library_cache.sqlite`) for instant browsing across 700,000+ books without unpacking ZIP archives.
-4. Navigate via the left panel (**Authors / Series / Genres / Search**), the two-row alphabet bar, the language selector, and **Hide deleted**. Checked or selected books can be queued in Converter or sent directly via **Send to Reader**.
+4. Navigate via the left panel (**Authors / Series / Genres / Search**), the two-row alphabet bar, the language selector, and **Hide deleted**. Checked or selected books can be queued in Converter or sent directly via **Send to Reader** (when books are checked, a one-click **Clear (N)** button appears and checked books are preserved across status/shelf filter changes).
 
 ### Reading Tracker & Custom Shelves (`user_state.db`)
 All personal reading data is stored in an independent SQLite database **`user_state.db`** (WAL mode) completely isolated from `library_cache.sqlite` — reindexing or updating your `.inpx` catalog never overwrites statuses, ratings, notes, or shelves.
@@ -311,8 +311,8 @@ In **Settings → Library → Local Library**:
 | `Cmd+Z` / `Ctrl+Z` | Undo last action |
 | `Shift+Cmd+Z` / `Ctrl+Y` | Redo |
 | `Alt+↑` / `Alt+↓` | Move selected rows up / down |
-| `Delete` / `Backspace` | Remove selected books |
-| `Cmd+Enter` / `Ctrl+Enter` | Convert all books |
+| `Delete` / `Backspace` | Remove selected books from the queue or connected e-reader |
+| `Cmd+Enter` / `Ctrl+Enter` | Convert all books (or submit Edit Book / Batch Edit / Watch Folder dialogs) |
 | `Shift+Cmd+Enter` / `Ctrl+Shift+Enter` | Convert selected books only |
 
 ## 10. Troubleshooting & Diagnostics

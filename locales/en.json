@@ -1516,6 +1516,7 @@
     "results_count": "Books found: {total}",
     "results_truncated": "Showing {shown} of {total} (refine your search)",
     "btn_add_to_converter_empty": "Add to Converter",
+    "btn_clear_checks": "Clear ({count})",
     "btn_add_to_converter": "Add to Converter ({count})",
     "btn_send_to_reader_empty": "Send to Reader",
     "btn_send_to_reader": "Send to Reader ({count})",
@@ -1639,6 +1640,7 @@
     "dlg_save_folder": "Select folder to save book copies",
     "err_download": "Failed to save books from reader:\n{e}",
     "msg_download_ok": "Saved {count} book(s) from reader.",
+    "msg_delete_ok": "Deleted {count} book(s) from reader.",
     "badge_on_reader": "✓ On reader",
     "tooltip_on_reader": "This book is already on the connected e-reader"
   },
