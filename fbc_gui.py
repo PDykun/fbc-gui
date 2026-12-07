@@ -89,6 +89,7 @@ from ui.theme import (
     build_qpalette_from_qss,
     build_theme_qss,
     init_themes,
+    install_rounded_popup_filter,
     parse_theme_tokens_from_qss,
     refresh_widget_halos,
     resolve_theme_family_and_mode,
@@ -320,8 +321,9 @@ class MainWindow(
         self.apply_theme(self.app_settings["theme"])
         self._restore_window_geometry()
 
-        # Подписка на смену системной темы ОС (для режима "Авто")
+        # Подписка на смену системной темы ОС (для режима "Авто") и скруглённые popup-окна
         app_inst = QApplication.instance()
+        install_rounded_popup_filter(app_inst)
         if app_inst and hasattr(app_inst.styleHints(), "colorSchemeChanged"):
             try:
                 app_inst.styleHints().colorSchemeChanged.connect(self._on_system_appearance_changed)

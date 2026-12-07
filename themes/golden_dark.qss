@@ -407,6 +407,11 @@ QComboBox::drop-down {
     width: 22px;
 }
 
+QComboBoxPrivateContainer {
+    background: transparent;
+    border: none;
+}
+
 QComboBox QAbstractItemView {
     background-color: #26231F;
     color: #EDE8DF;
@@ -416,6 +421,11 @@ QComboBox QAbstractItemView {
     border-radius: 9px;
     padding: 4px;
     outline: none;
+}
+
+QComboBox QAbstractItemView::item {
+    border-radius: 6px;
+    padding: 4px 10px;
 }
 
 QComboBox#FormatCombo {

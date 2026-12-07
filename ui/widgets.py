@@ -3,7 +3,7 @@
 import math
 import os
 
-from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QDrag,
@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLayout,
     QLineEdit,
+    QMenu,
     QPushButton,
     QSlider,
     QStyle,
@@ -2191,3 +2192,47 @@ class AdaptiveProfileInfoLabel(QLabel):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
             self._update_display()
+
+
+class RoundedPopupEventFilter(QObject):
+    """Убирает прямоугольные углы системного окна у выпадающих списков QComboBox и меню QMenu."""
+
+    def eventFilter(self, obj, event):
+        if event is not None and event.type() == QEvent.Type.Polish:
+            is_menu = isinstance(obj, QMenu)
+            is_combo_popup = (
+                not is_menu
+                and isinstance(obj, QFrame)
+                and obj.metaObject().className() == "QComboBoxPrivateContainer"
+            )
+            if is_menu or is_combo_popup:
+                if not obj.isVisible() and not obj.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+                    obj.setWindowFlags(
+                        obj.windowFlags()
+                        | Qt.WindowType.FramelessWindowHint
+                        | Qt.WindowType.NoDropShadowWindowHint
+                    )
+                    obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                    obj.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+                if is_combo_popup:
+                    obj.setFrameShape(QFrame.Shape.NoFrame)
+                    obj.setLineWidth(0)
+                    obj.setContentsMargins(0, 0, 0, 0)
+                    obj.setAutoFillBackground(False)
+                    lay = obj.layout()
+                    if lay is not None:
+                        lay.setContentsMargins(0, 0, 0, 0)
+        return False
+
+
+def install_rounded_popup_filter(app):
+    """Однократно устанавливает RoundedPopupEventFilter на экземпляр QApplication."""
+    if app is None:
+        return None
+    existing = getattr(app, "_rounded_popup_filter", None)
+    if existing is not None:
+        return existing
+    flt = RoundedPopupEventFilter(app)
+    app.installEventFilter(flt)
+    app._rounded_popup_filter = flt
+    return flt

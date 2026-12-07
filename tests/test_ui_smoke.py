@@ -1357,6 +1357,53 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.deleteLater()
                 self._app.processEvents()
 
+    def test_rounded_popup_filter_removes_square_corners_on_combo_and_menu(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QComboBox, QFrame, QMenu
+
+        from ui.theme import install_rounded_popup_filter
+
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        qss_path = os.path.join(root_dir, "themes", "modern_dark.qss")
+        prev_qss = self._app.styleSheet()
+        install_rounded_popup_filter(self._app)
+        try:
+            with open(qss_path, encoding="utf-8") as fh:
+                self._app.setStyleSheet(fh.read())
+
+            cb = QComboBox()
+            cb.addItems(["EPUB2", "EPUB3", "KFX", "PDF"])
+            menu = QMenu()
+            menu.addAction("Action One")
+            menu.addAction("Action Two")
+            try:
+                cb.show()
+                cb.showPopup()
+                self._app.processEvents()
+                popup = cb.view().window()
+                self.assertEqual(popup.metaObject().className(), "QComboBoxPrivateContainer")
+                self.assertTrue(popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+                self.assertEqual(popup.frameShape(), QFrame.Shape.NoFrame)
+                p_img = popup.grab().toImage()
+                self.assertEqual(p_img.pixelColor(0, 0).alpha(), 0)
+                self.assertEqual(p_img.pixelColor(20, 20).alpha(), 255)
+
+                menu.popup(cb.pos())
+                self._app.processEvents()
+                self.assertTrue(menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+                m_img = menu.grab().toImage()
+                self.assertEqual(m_img.pixelColor(0, 0).alpha(), 0)
+                self.assertEqual(m_img.pixelColor(20, 20).alpha(), 255)
+            finally:
+                menu.close()
+                menu.deleteLater()
+                cb.hidePopup()
+                cb.close()
+                cb.deleteLater()
+                self._app.processEvents()
+        finally:
+            self._app.setStyleSheet(prev_qss)
+
 
 if __name__ == "__main__":
     unittest.main()

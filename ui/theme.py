@@ -475,6 +475,7 @@ from ui.widgets import (  # noqa: E402, F401
     FormatComboBox,
     NavTabButton,
     PillSelector,
+    RoundedPopupEventFilter,
     RoundedRowDelegate,
     ThemeModeButton,
     ThemeToggleWidget,
@@ -492,5 +493,6 @@ from ui.widgets import (  # noqa: E402, F401
     add_setting_row,
     build_preview_qfont,
     create_section_card,
+    install_rounded_popup_filter,
     load_font_preview_info,
 )
