@@ -78,6 +78,8 @@ class SettingsController:
             self.save_app_settings()
             if update_fbc:
                 self.update_fbc_config_file()
+        if hasattr(self, "settings_changed"):
+            self.settings_changed.emit(str(key), value)
         if refresh_preview:
             self.refresh_preview()
 
@@ -239,6 +241,8 @@ class SettingsController:
                 self.app_settings["device_profile"] = "custom"
                 self._set_device_profile_combo("custom")
         self.save_app_settings()
+        if hasattr(self, "settings_changed"):
+            self.settings_changed.emit("output_format", fmt_val)
         self.update_header_status()
         if hasattr(self, "format_selector") and self.format_selector.get() != fmt_val:
             self.format_selector.set(fmt_val)

@@ -645,14 +645,9 @@ class TestBookInspectorCleanerUi(unittest.TestCase):
 
     def test_inspector_bottom_buttons_do_not_clip_under_theme(self):
         from ui.dialogs.inspector import BookInspectorDialog
+        from ui.theme import build_theme_qss
 
-        qss_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "themes",
-            "modern_light.qss",
-        )
-        with open(qss_path, encoding="utf-8") as fh:
-            qss = fh.read()
+        qss = build_theme_qss("Modern", "Modern", "light")
 
         xml_bytes = _build_sample_fb2()
         report = inspect_fb2(xml_bytes)

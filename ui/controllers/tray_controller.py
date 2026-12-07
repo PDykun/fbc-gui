@@ -136,7 +136,7 @@ class TrayWatchController:
 
     def refresh_tray_menu(self):
         """Пересобирает контекстное меню трея / macOS Menu Bar с актуальным статусом и языком."""
-        if self._tray_icon is None or self._tray_menu is None:
+        if getattr(self, "_tray_icon", None) is None or getattr(self, "_tray_menu", None) is None:
             return
         menu = self._tray_menu
         menu.clear()

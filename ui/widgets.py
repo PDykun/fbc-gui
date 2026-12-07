@@ -580,6 +580,22 @@ class PillSelector(QWidget):
             self.set(initial)
 
     def _apply_button_styles(self):
+        win = self.window()
+        halos_active = bool(getattr(win, "_halos_active", False)) if win is not None else False
+        c_pill = None
+        if halos_active:
+            from ui.theme import parse_theme_tokens_from_qss
+
+            tokens = getattr(win, "_current_theme_tokens", None)
+            if not isinstance(tokens, dict):
+                tokens = parse_theme_tokens_from_qss(
+                    getattr(win, "_current_qss", ""),
+                    getattr(win, "_current_eff_mode", "dark"),
+                )
+            c_pill = parse_qcolor(tokens.get("halo_pill", "rgba(0, 0, 0, 0)"))
+            if c_pill.alpha() == 0:
+                c_pill = None
+
         for val, btn in self._buttons.items():
             is_sel = (val == self._current_val)
             btn.blockSignals(True)
@@ -588,10 +604,13 @@ class PillSelector(QWidget):
             btn.setObjectName("OptionPillActive" if is_sel else "OptionPill")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+            if c_pill is not None and is_sel:
+                from ui.theme import _apply_halo_effect
+
+                _apply_halo_effect(btn, c_pill, blur_radius=16)
+            elif btn.graphicsEffect() is not None:
+                btn.setGraphicsEffect(None)
             btn.update()
-        win = self.window()
-        if win and hasattr(win, "_refresh_halos") and getattr(win, "_halos_active", True):
-            win._refresh_halos()
 
     def _on_clicked(self, val):
         if val != self._current_val:

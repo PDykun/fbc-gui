@@ -79,6 +79,7 @@ from ui.pages.library_page import build_library_page
 from ui.pages.preview_page import build_preview_page
 from ui.pages.reader_page import build_reader_page
 from ui.pages.settings_page import build_settings_page
+from ui.state_snapshot import capture_ui_state, restore_converter_scroll, restore_ui_state
 from ui.theme import (
     LEGACY_THEME_MAP,
     AboutIconButton,
@@ -241,6 +242,10 @@ class MainWindow(
 ):
     """Главное окно FBC GUI — тонкий координатор страниц, тем, жизненного цикла и контроллеров."""
 
+    queue_changed = pyqtSignal(int)
+    settings_changed = pyqtSignal(str, object)
+    reader_connected = pyqtSignal(list)
+
     def __init__(self):
         init_app_runtime()
         super().__init__()
@@ -267,6 +272,7 @@ class MainWindow(
 
         self.files_data = {}
         self._next_item_id = 0
+        self._last_emitted_queue_count = None
         self.font_map = {}
         self._loading_css = False
         self._applying_theme = False
@@ -772,45 +778,18 @@ class MainWindow(
             if save:
                 self.save_app_settings()
 
-            cur_page = self.pages.currentIndex() if hasattr(self, "pages") else 0
-            search_query = self.search_edit.text() if hasattr(self, "search_edit") else ""
-            reader_scope = self.reader_scope_combo.currentData() if hasattr(self, "reader_scope_combo") else None
-            reader_search = self.reader_search_edit.text() if hasattr(self, "reader_search_edit") else ""
-            selected_id = None
-            if hasattr(self, "table"):
-                sel_rows = self.table.selectionModel().selectedRows()
-                if sel_rows:
-                    it = self.table.item(sel_rows[0].row(), 0)
-                    if it:
-                        selected_id = it.data(Qt.ItemDataRole.UserRole)
-
+            snap = capture_ui_state(self)
             self._save_ui_layout_state()
             self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
             self.setup_menubar()
             self.create_widgets()
             self._update_undo_redo_ui()
-            if search_query and hasattr(self, "search_edit"):
-                self.search_edit.blockSignals(True)
-                self.search_edit.setText(search_query)
-                self.search_edit.blockSignals(False)
-            if reader_scope is not None and hasattr(self, "reader_scope_combo"):
-                self.reader_scope_combo.blockSignals(True)
-                r_idx = self.reader_scope_combo.findData(reader_scope)
-                if r_idx >= 0:
-                    self.reader_scope_combo.setCurrentIndex(r_idx)
-                self.reader_scope_combo.blockSignals(False)
-            if reader_search and hasattr(self, "reader_search_edit"):
-                self.reader_search_edit.blockSignals(True)
-                self.reader_search_edit.setText(reader_search)
-                self.reader_search_edit.blockSignals(False)
-            if getattr(self, "_connected_readers", None) and hasattr(self, "_sync_reader_device_selector"):
-                self._sync_reader_device_selector()
-            if getattr(self, "_reader_books", None) and hasattr(self, "_populate_reader_table"):
-                self._populate_reader_table(self._reader_books)
-            self._repopulate_table_from_files_data(selected_id)
+            restore_ui_state(self, snap)
+            self._repopulate_table_from_files_data(snap.converter_selected_id)
+            restore_converter_scroll(self, snap)
             self.load_and_parse_css_to_gui()
             self.apply_theme(self.app_settings.get("theme", "Modern"), save=False)
-            self.switch_page(cur_page)
+            self.switch_page(snap.active_page)
             self.refresh_preview()
             if hasattr(self, "refresh_tray_menu"):
                 self.refresh_tray_menu()
@@ -1030,13 +1009,15 @@ class MainWindow(
         self._restore_widgets_layout_state()
 
     def _update_converter_nav_badge(self):
-        btn = getattr(self, "nav_buttons", {}).get(0)
-        if btn is None:
-            return
         cnt = len(getattr(self, "files_data", None) or {})
-        btn.setText(tr("nav.converter"))
-        if hasattr(btn, "set_badge_count"):
-            btn.set_badge_count(cnt)
+        btn = getattr(self, "nav_buttons", {}).get(0)
+        if btn is not None:
+            btn.setText(tr("nav.converter"))
+            if hasattr(btn, "set_badge_count"):
+                btn.set_badge_count(cnt)
+        if cnt != getattr(self, "_last_emitted_queue_count", None):
+            self._last_emitted_queue_count = cnt
+            self.queue_changed.emit(cnt)
 
     def update_header_status(self):
         self._update_converter_nav_badge()

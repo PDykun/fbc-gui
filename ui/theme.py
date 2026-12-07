@@ -1,5 +1,6 @@
 """Реестр тем оформления, парсинг QSS-токенов/палитр и эффекты подсветки главного окна."""
 
+import json
 import os
 import re
 import subprocess
@@ -120,8 +121,18 @@ def parse_qcolor(val_str, fallback="#5E9BFF"):
     return col if col.isValid() else QColor(fallback)
 
 
+_TEMPLATE_VAR_RE = re.compile(r"\{\{([a-zA-Z0-9_]+)\}\}")
+
+
+def render_qss_template(template_text: str, tokens: dict) -> str:
+    """Подставляет цветовые токены {{key}} в единый шаблон base.qss за один проход."""
+    if not template_text or not isinstance(tokens, dict):
+        return template_text or ""
+    return _TEMPLATE_VAR_RE.sub(lambda m: str(tokens.get(m.group(1), m.group(0))), template_text)
+
+
 class ExternalThemeRegistry:
-    """Управляет загрузкой внешних QSS-файлов тем оформления из папки themes/."""
+    """Управляет загрузкой тем из themes/base.qss + <family>_<mode>.json (с поддержкой кастомных .qss)."""
 
     def __init__(self, themes_dir="", bundled_dir=""):
         self.themes_dir = themes_dir
@@ -138,14 +149,15 @@ class ExternalThemeRegistry:
         return dirs
 
     def discover_families(self):
-        """Находит доступные семейства тем по файлам <family>_light.qss / <family>_dark.qss."""
+        """Находит доступные семейства тем по файлам <family>_{light,dark}.{json,qss}."""
         found = {}
         for d in self._search_dirs():
             try:
                 for fname in sorted(os.listdir(d)):
-                    if not fname.lower().endswith(".qss"):
+                    low = fname.lower()
+                    if low == "base.qss" or not (low.endswith(".json") or low.endswith(".qss")):
                         continue
-                    stem = os.path.splitext(fname)[0].lower()
+                    stem = os.path.splitext(low)[0]
                     if stem.endswith("_light"):
                         fam_key = stem[:-6]
                     elif stem.endswith("_dark"):
@@ -168,6 +180,25 @@ class ExternalThemeRegistry:
             ordered.append(found[k])
         return ordered
 
+    def _resolve_base_qss_path(self):
+        for d in self._search_dirs():
+            p = os.path.join(d, "base.qss")
+            if os.path.isfile(p):
+                return p
+        return ""
+
+    def resolve_token_json_path(self, family, mode):
+        """Возвращает путь к JSON-файлу токенов темы (<family>_<mode>.json)."""
+        fam_slug = (family or "Modern").strip().lower()
+        mode_slug = "light" if (mode or "").strip().lower() == "light" else "dark"
+        candidates = [f"{fam_slug}_{mode_slug}.json", f"{fam_slug}.json"]
+        for d in self._search_dirs():
+            for cand in candidates:
+                p = os.path.join(d, cand)
+                if os.path.isfile(p):
+                    return p
+        return ""
+
     def resolve_qss_path(self, family, mode):
         """Возвращает путь к внешнему .qss файлу для заданного семейства и режима ('light'/'dark')."""
         fam_slug = (family or "Modern").strip().lower()
@@ -188,13 +219,28 @@ class ExternalThemeRegistry:
         return ""
 
     def load_qss(self, family, mode):
-        path = self.resolve_qss_path(family, mode)
-        if path and os.path.isfile(path):
+        # 1. Кастомный standalone .qss-файл в пользовательской папке имеет приоритет, если присутствует
+        qss_path = self.resolve_qss_path(family, mode)
+        if qss_path and os.path.isfile(qss_path):
             try:
-                with open(path, encoding="utf-8") as f:
+                with open(qss_path, encoding="utf-8") as f:
                     return f.read()
             except Exception as e:
-                get_logger("theme").warning("Ошибка чтения файла темы %s: %s", path, e)
+                get_logger("theme").warning("Ошибка чтения файла темы %s: %s", qss_path, e)
+                return ""
+
+        # 2. Единый шаблон base.qss + JSON-палитра токенов темы
+        json_path = self.resolve_token_json_path(family, mode)
+        base_path = self._resolve_base_qss_path()
+        if json_path and base_path:
+            try:
+                with open(json_path, encoding="utf-8") as f_tok:
+                    tokens = json.load(f_tok)
+                with open(base_path, encoding="utf-8") as f_base:
+                    template = f_base.read()
+                return render_qss_template(template, tokens)
+            except Exception as e:
+                get_logger("theme").warning("Ошибка сборки темы %s (%s): %s", json_path, base_path, e)
         return ""
 
 
@@ -394,8 +440,9 @@ def refresh_widget_halos(window, qss_text="", mode="dark", *, force_clear=False)
                 tbl.viewport().update()
 
     has_halo = _has_visible_halo(c_primary, c_secondary, c_nav, c_pill)
-    was_active = getattr(window, "_halos_active", None)
-    if not has_halo and was_active is False and not force_clear:
+    was_active = bool(getattr(window, "_halos_active", False))
+    if not has_halo and not was_active and not force_clear:
+        window._halos_active = False
         return
 
     for btn in window.findChildren(QPushButton):

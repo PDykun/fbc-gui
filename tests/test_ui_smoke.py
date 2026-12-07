@@ -19,6 +19,12 @@ class TestUiDialogsSmoke(unittest.TestCase):
     def setUpClass(cls):
         cls._app = QApplication.instance() or QApplication([])
 
+    def tearDown(self):
+        from PyQt6.QtCore import QEvent
+
+        self._app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self._app.processEvents()
+
     def test_batch_edit_dialog_collects_updates(self):
         dlg = BatchEditDialog(None, 3, {"last": "Толстой", "first": "Лев", "mid": "", "series": "Классика", "lang": "ru"})
         try:
@@ -657,16 +663,15 @@ class TestUiDialogsSmoke(unittest.TestCase):
 
         from core.i18n import LOCALE, init_locale, tr
         from ui.pages.library_page import build_library_page
+        from ui.theme import build_theme_qss
 
         root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         locales_dir = os.path.join(root_dir, "locales")
-        qss_path = os.path.join(root_dir, "themes", "modern_light.qss")
         prev_lang = LOCALE.lang_code
         prev_qss = self._app.styleSheet()
 
         init_locale(locales_dir, locales_dir)
-        with open(qss_path, encoding="utf-8") as fh:
-            qss = fh.read()
+        qss = build_theme_qss("Modern", "Modern", "light")
 
         class _DummyWin:
             app_settings = {}
@@ -1361,15 +1366,12 @@ class TestUiDialogsSmoke(unittest.TestCase):
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import QComboBox, QFrame, QMenu
 
-        from ui.theme import install_rounded_popup_filter
+        from ui.theme import build_theme_qss, install_rounded_popup_filter
 
-        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        qss_path = os.path.join(root_dir, "themes", "modern_dark.qss")
         prev_qss = self._app.styleSheet()
         install_rounded_popup_filter(self._app)
         try:
-            with open(qss_path, encoding="utf-8") as fh:
-                self._app.setStyleSheet(fh.read())
+            self._app.setStyleSheet(build_theme_qss("Modern", "Modern", "dark"))
 
             cb = QComboBox()
             cb.addItems(["EPUB2", "EPUB3", "KFX", "PDF"])
@@ -1450,16 +1452,15 @@ class TestUiDialogsSmoke(unittest.TestCase):
             render_svg_pixmap,
             resolve_svg_icon_name,
         )
-        from ui.theme import apply_base_app_font
-        from ui.widgets import ColorPickerWidget, ToastNotification
 
         # 1. Базовый вес шрифта приложения — Normal (400), в QSS-темах нет font-weight: 300
+        from ui.theme import apply_base_app_font, build_theme_qss
+        from ui.widgets import ColorPickerWidget, ToastNotification
+
         apply_base_app_font(self._app)
         self.assertEqual(self._app.font().weight(), QFont.Weight.Normal)
-        themes_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "themes")
-        for fname in ("modern_dark.qss", "modern_light.qss", "golden_dark.qss", "golden_light.qss"):
-            with open(os.path.join(themes_dir, fname), encoding="utf-8") as fh:
-                self.assertNotIn("font-weight: 300", fh.read())
+        for family, mode in (("Modern", "dark"), ("Modern", "light"), ("Golden", "dark"), ("Golden", "light")):
+            self.assertNotIn("font-weight: 300", build_theme_qss(family, family, mode))
 
         # 2. Все зарегистрированные SVG-иконки рендерятся в HiDPI и перекрашиваются под цвет палитры
         def _has_colored_pixel(pix, target_hex):
@@ -1558,6 +1559,90 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self.assertIsInstance(win.table_empty_icon, SvgIconLabel)
                 self.assertEqual(win.table_empty_icon.icon_name, "bolt")
             finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
+
+    def test_settings_package_signals_and_apply_language_state_snapshot(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import Qt
+
+        import fbc_gui
+        from core.i18n import LOCALE
+        from core.reader_monitor import ReaderConnectionInfo
+        from ui.pages import settings as settings_pkg
+        from ui.pages import settings_page as settings_facade
+
+        # 1. Фасад ui.pages.settings_page реэкспортирует публичный API пакета ui.pages.settings
+        self.assertIs(settings_facade.SETTINGS_CATEGORIES, settings_pkg.SETTINGS_CATEGORIES)
+        self.assertIs(settings_facade.build_settings_page, settings_pkg.build_settings_page)
+        self.assertIs(
+            settings_facade.apply_settings_filter_and_visibility,
+            settings_pkg.apply_settings_filter_and_visibility,
+        )
+
+        prev_lang = LOCALE.lang_code
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                # 2. Явные Qt-сигналы queue_changed, settings_changed, reader_connected
+                q_events, s_events, r_events = [], [], []
+                win.queue_changed.connect(q_events.append)
+                win.settings_changed.connect(lambda k, v: s_events.append((k, v)))
+                win.reader_connected.connect(r_events.append)
+
+                win.files_data["1"] = {
+                    "path": "/tmp/a.fb2",
+                    "display_name": "a.fb2",
+                    "source_key": "/tmp/a.fb2",
+                    "meta": {"last": "A", "first": "B", "mid": "", "series": "", "num": "", "title": "T"},
+                }
+                win._update_converter_nav_badge()
+                self.assertIn(1, q_events)
+
+                win.on_format_changed("kfx")
+                win._set_setting("footnotes_mode", "inline", update_fbc=False)
+                self.assertIn(("output_format", "kfx"), s_events)
+                self.assertIn(("footnotes_mode", "inline"), s_events)
+
+                reader = ReaderConnectionInfo(kind="folder", name="Kindle", device_id="/tmp", path="/tmp")
+                win._on_connected_readers_changed([reader])
+                self.assertEqual(len(r_events), 1)
+                self.assertEqual(len(r_events[0]), 1)
+
+                # 3. UiStateSnapshot сохраняет состояние UI вокруг apply_language()
+                win.search_edit.setText("дюна")
+                win.btn_toggle_css_code.setChecked(True)
+                win.select_settings_category("delivery")
+                win.settings_search_edit.setText("STARTTLS")
+                win._populate_library_book_tree([
+                    {"id": 42, "author": "Автор", "series": "", "title": "Книга", "file": "42", "ext": "fb2"},
+                ])
+                win.lib_book_tree.topLevelItem(0).child(0).setCheckState(0, Qt.CheckState.Checked)
+                win.switch_page(3)
+                self._app.processEvents()
+
+                target_lang = "en" if LOCALE.lang_code != "en" else "ru"
+                win.apply_language(target_lang, save=False)
+                self._app.processEvents()
+
+                self.assertEqual(win.pages.currentIndex(), 3)
+                self.assertEqual(win._settings_active_category, "delivery")
+                self.assertEqual(win.settings_search_edit.text(), "STARTTLS")
+                self.assertTrue(win.btn_toggle_css_code.isChecked())
+                self.assertEqual(win.search_edit.text(), "дюна")
+                self.assertEqual([b["id"] for b in win._collect_checked_books()], [42])
+            finally:
+                LOCALE.set_language(prev_lang)
                 win._force_quit = True
                 win.close()
                 win.deleteLater()

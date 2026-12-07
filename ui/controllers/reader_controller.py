@@ -181,6 +181,8 @@ class ReaderController:
 
     def _on_connected_readers_changed(self, readers: list):
         self._connected_readers = list(readers or [])
+        if hasattr(self, "reader_connected"):
+            self.reader_connected.emit(list(self._connected_readers))
         self._update_reader_nav_visibility()
         self._sync_reader_device_selector()
 

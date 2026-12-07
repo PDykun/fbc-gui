@@ -147,10 +147,9 @@ class TestThemeRegistry(unittest.TestCase):
         self.assertFalse(hand_pix.isNull())
 
     def test_golden_dark_separator_chip_label_has_light_contrast_rule(self):
-        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        qss_path = os.path.join(repo_root, "themes", "golden_dark.qss")
-        with open(qss_path, encoding="utf-8") as fh:
-            qss = fh.read()
+        from ui.theme import build_theme_qss
+
+        qss = build_theme_qss("Golden", "Golden", "dark")
         self.assertIn("QFrame#TokenSepChip QLabel#TokenTagLabel", qss)
         block = qss.split("QFrame#TokenSepChip QLabel#TokenTagLabel", 1)[1].split("}", 1)[0]
         self.assertIn("#f2f3f8", block.lower())
@@ -158,19 +157,22 @@ class TestThemeRegistry(unittest.TestCase):
     def test_all_four_qss_themes_consistency_and_scoped_tab_bar(self):
         import re
 
+        from ui.theme import build_theme_qss
+
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        theme_files = (
-            "golden_dark.qss",
-            "golden_light.qss",
-            "modern_dark.qss",
-            "modern_light.qss",
+        self.assertTrue(os.path.isfile(os.path.join(repo_root, "themes", "base.qss")))
+        theme_specs = (
+            ("Golden", "dark", "golden_dark.json"),
+            ("Golden", "light", "golden_light.json"),
+            ("Modern", "dark", "modern_dark.json"),
+            ("Modern", "light", "modern_light.json"),
         )
-        for fname in theme_files:
+        for family, mode, fname in theme_specs:
             with self.subTest(theme=fname):
                 path = os.path.join(repo_root, "themes", fname)
-                self.assertTrue(os.path.isfile(path), f"Missing theme file: {fname}")
-                with open(path, encoding="utf-8") as fh:
-                    qss = fh.read()
+                self.assertTrue(os.path.isfile(path), f"Missing theme token file: {fname}")
+                qss = build_theme_qss(family, family, mode)
+                self.assertNotIn("{{", qss, f"{fname} left unresolved template placeholder")
                 for required in (
                     "QDialog",
                     "QPlainTextEdit",
@@ -209,9 +211,10 @@ class TestThemeRegistry(unittest.TestCase):
                 self.assertNotIn("QLabel#AppSubtitle", qss)
 
     def test_all_four_qss_themes_match_target_color_table(self):
-        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        from ui.theme import build_theme_qss
+
         expected = {
-            "modern_dark.qss": {
+            ("Modern", "dark"): {
                 "mode": "dark",
                 "window": "#14161A",
                 "alt_base": "#1A1D23",
@@ -227,7 +230,7 @@ class TestThemeRegistry(unittest.TestCase):
                 "border_top": "rgba(255, 255, 255, 0.13)",
                 "border_focus": "rgba(255, 255, 255, 0.16)",
             },
-            "modern_light.qss": {
+            ("Modern", "light"): {
                 "mode": "light",
                 "window": "#F4F3EF",
                 "alt_base": "#ECEAE4",
@@ -243,7 +246,7 @@ class TestThemeRegistry(unittest.TestCase):
                 "border_top": "rgba(255, 255, 255, 0.85)",
                 "border_focus": "rgba(24, 28, 36, 0.20)",
             },
-            "golden_dark.qss": {
+            ("Golden", "dark"): {
                 "mode": "dark",
                 "window": "#181614",
                 "alt_base": "#1F1C19",
@@ -259,7 +262,7 @@ class TestThemeRegistry(unittest.TestCase):
                 "border_top": "rgba(255, 240, 214, 0.14)",
                 "border_focus": "rgba(245, 232, 210, 0.18)",
             },
-            "golden_light.qss": {
+            ("Golden", "light"): {
                 "mode": "light",
                 "window": "#F5F1E8",
                 "alt_base": "#ECE6D9",
@@ -276,33 +279,29 @@ class TestThemeRegistry(unittest.TestCase):
                 "border_focus": "rgba(58, 46, 30, 0.22)",
             },
         }
-        for fname, exp in expected.items():
-            with self.subTest(theme=fname):
-                path = os.path.join(repo_root, "themes", fname)
-                with open(path, encoding="utf-8") as fh:
-                    qss = fh.read()
+        for (family, mode), exp in expected.items():
+            label = f"{family}_{mode}"
+            with self.subTest(theme=label):
+                qss = build_theme_qss(family, family, mode)
                 pal = parse_palette_from_qss(qss, mode=exp["mode"])
                 tokens = parse_theme_tokens_from_qss(qss, mode=exp["mode"])
                 for key in ("window", "alt_base", "base", "button", "text"):
-                    self.assertEqual(pal[key].upper(), exp[key].upper(), f"{fname} palette.{key}")
-                self.assertEqual(pal["highlight"].upper(), exp["accent"].upper(), f"{fname} palette.highlight")
+                    self.assertEqual(pal[key].upper(), exp[key].upper(), f"{label} palette.{key}")
+                self.assertEqual(pal["highlight"].upper(), exp["accent"].upper(), f"{label} palette.highlight")
                 for key in ("text_secondary", "accent", "status_ok", "status_warn", "status_err"):
-                    self.assertEqual(tokens[key].upper(), exp[key].upper(), f"{fname} token.{key}")
+                    self.assertEqual(tokens[key].upper(), exp[key].upper(), f"{label} token.{key}")
                 for key in ("border", "border_top", "border_focus"):
-                    self.assertIn(exp[key], qss, f"{fname} missing {key}={exp[key]}")
+                    self.assertIn(exp[key], qss, f"{label} missing {key}={exp[key]}")
 
     def test_format_combobox_popup_shows_all_items_without_scrolling(self):
         from PyQt6.QtCore import QEvent
         from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout
 
-        from ui.theme import FormatComboBox
+        from ui.theme import FormatComboBox, build_theme_qss
 
         app = QApplication.instance() or QApplication([])
-        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        qss_path = os.path.join(repo_root, "themes", "modern_dark.qss")
         dlg = QDialog()
-        with open(qss_path, encoding="utf-8") as fh:
-            dlg.setStyleSheet(fh.read())
+        dlg.setStyleSheet(build_theme_qss("Modern", "Modern", "dark"))
 
         lay = QVBoxLayout(dlg)
         cb = FormatComboBox(dlg)
@@ -354,8 +353,54 @@ class TestThemeRegistry(unittest.TestCase):
             with mock.patch.object(win, "findChildren", side_effect=AssertionError("findChildren should be skipped")):
                 refresh_widget_halos(win, qss_no_halo, mode="dark")
         finally:
+            from PyQt6.QtCore import QEvent
+
             win.close()
             win.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+
+
+    def test_pill_selector_local_halo_avoids_window_traversal(self):
+        from PyQt6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QMainWindow
+
+        from ui.widgets import PillSelector
+
+        app = QApplication.instance() or QApplication([])
+        win = QMainWindow()
+        sel = PillSelector([("A", "a"), ("B", "b")], default="a", parent=win)
+        win.setCentralWidget(sel)
+        win._refresh_halos = mock.MagicMock(side_effect=AssertionError("_refresh_halos must not be called"))
+        try:
+            # 1. Тема без гало (alpha = 0): эффекты не создаются, обхода окна нет
+            win._halos_active = False
+            win._current_qss = "/*\n * @halo-pill: rgba(0, 0, 0, 0)\n */"
+            win._current_eff_mode = "dark"
+            with mock.patch.object(win, "findChildren", side_effect=AssertionError("findChildren must not be called")):
+                sel.set("b")
+            self.assertIsNone(sel._buttons["a"].graphicsEffect())
+            self.assertIsNone(sel._buttons["b"].graphicsEffect())
+
+            # 2. Тема с гало (alpha > 0): эффект ставится локально только на активную кнопку
+            win._halos_active = True
+            win._current_qss = "/*\n * @halo-pill: rgba(217, 164, 65, 110)\n */"
+            with mock.patch.object(win, "findChildren", side_effect=AssertionError("findChildren must not be called")):
+                sel.set("a")
+            self.assertIsInstance(sel._buttons["a"].graphicsEffect(), QGraphicsDropShadowEffect)
+            self.assertIsNone(sel._buttons["b"].graphicsEffect())
+
+            with mock.patch.object(win, "findChildren", side_effect=AssertionError("findChildren must not be called")):
+                sel.set("b")
+            self.assertIsNone(sel._buttons["a"].graphicsEffect())
+            self.assertIsInstance(sel._buttons["b"].graphicsEffect(), QGraphicsDropShadowEffect)
+        finally:
+            from PyQt6.QtCore import QEvent
+
+            for btn in sel._buttons.values():
+                btn.setGraphicsEffect(None)
+            win.close()
+            win.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()
 
 
