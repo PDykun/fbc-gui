@@ -1275,7 +1275,7 @@ def apply_cover_studio_to_books(
             initial_status=tr("converter.cover_studio_progress_running"),
             cancelling_text=tr("converter.progress_stopping"),
             progress_key="converter.progress_item",
-            icon="🎨",
+            icon="palette",
         )
         target._bg_progress_dlg = prog_dlg
         worker.progress.connect(prog_dlg.update_progress)

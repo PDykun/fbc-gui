@@ -1191,7 +1191,7 @@ class QueueController:
         worker.start()
         return True
 
-    def _run_queue_progress_task(self, fn, on_done, *, title, initial_status, icon="⚙"):
+    def _run_queue_progress_task(self, fn, on_done, *, title, initial_status, icon="gear"):
         existing = getattr(self, "_bg_task_worker", None)
         if existing is not None:
             try:
@@ -1404,7 +1404,7 @@ class QueueController:
             _done,
             title=tr("converter.organize_title"),
             initial_status=tr("converter.organize_progress_running"),
-            icon="📂",
+            icon="folder",
         )
 
     def save_rows_to_source(self, rows):
@@ -1938,7 +1938,7 @@ class QueueController:
                 _on_scan_done,
                 title=tr("inspector.batch_clean_title"),
                 initial_status=tr("inspector.batch_clean_progress_scan"),
-                icon="✦",
+                icon="sparkles",
             )
             return
 
@@ -1990,7 +1990,7 @@ class QueueController:
             _on_apply_done,
             title=tr("inspector.batch_clean_title"),
             initial_status=tr("inspector.batch_clean_progress_apply"),
-            icon="✦",
+            icon="sparkles",
         )
 
     def _apply_batch_clean_results(self, res, *, mode="high", total_targets=0, cancelled=False):

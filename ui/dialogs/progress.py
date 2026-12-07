@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
 
 from core.i18n import tr
 from ui.dialogs.common import apply_themed_dialog_style
+from ui.svg_icons import SvgIconLabel
 
 
 def _configure_status_label(label):
@@ -69,9 +70,8 @@ class ConversionProgressDialog(QDialog):
 
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(10)
-        icon_lbl = QLabel("⚡")
-        icon_lbl.setStyleSheet("font-size: 20px;")
-        hdr_row.addWidget(icon_lbl)
+        self._icon_lbl = SvgIconLabel("bolt", icon_size=20)
+        hdr_row.addWidget(self._icon_lbl)
 
         t_lbl = QLabel(title)
         t_lbl.setObjectName("RowTitle")
@@ -191,7 +191,7 @@ class ImportProgressDialog(QDialog):
         initial_status=None,
         cancelling_text=None,
         progress_key="converter.import_progress",
-        icon="📚",
+        icon="books",
     ):
         super().__init__(parent)
         resolved_title = title or tr("converter.import_title")
@@ -216,9 +216,8 @@ class ImportProgressDialog(QDialog):
 
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(10)
-        icon_lbl = QLabel(icon)
-        icon_lbl.setStyleSheet("font-size: 20px;")
-        hdr_row.addWidget(icon_lbl)
+        self._icon_lbl = SvgIconLabel(icon, icon_size=20)
+        hdr_row.addWidget(self._icon_lbl)
 
         t_lbl = QLabel(resolved_title)
         t_lbl.setObjectName("RowTitle")

@@ -19,8 +19,22 @@ from PyQt6.QtWidgets import (
 
 from core.fs_utils import format_bytes_human
 from core.i18n import tr
+from ui.svg_icons import SvgIconLabel
 
 _format_bytes_human = format_bytes_human
+
+_DIALOG_ICON_META = {
+    "info": ("sparkles", "info"),
+    "warning": ("warning", "warn"),
+    "error": ("error", "err"),
+}
+
+
+def _make_dialog_icon(icon_type: str, default: str = "info") -> SvgIconLabel:
+    icon_name, status_val = _DIALOG_ICON_META.get(icon_type, _DIALOG_ICON_META[default])
+    lbl = SvgIconLabel(icon_name, icon_size=22)
+    lbl.setProperty("status", status_val)
+    return lbl
 
 
 def apply_themed_dialog_style(dlg, parent=None):
@@ -66,9 +80,7 @@ def show_themed_message(parent, title, text, icon_type="info"):
     c_layout.setContentsMargins(18, 16, 18, 16)
     c_layout.setSpacing(14)
 
-    icons = {"info": "✦", "warning": "⚠", "error": "✕"}
-    icon_lbl = QLabel(icons.get(icon_type, "✦"))
-    icon_lbl.setStyleSheet("font-size: 24px; font-weight: bold;")
+    icon_lbl = _make_dialog_icon(icon_type, default="info")
     c_layout.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
 
     msg_box = QVBoxLayout()
@@ -126,9 +138,7 @@ def show_conversion_summary_dialog(parent, title, summary_text, icon_type="info"
     top_row = QHBoxLayout()
     top_row.setSpacing(14)
 
-    icons = {"info": "✦", "warning": "⚠", "error": "✕"}
-    icon_lbl = QLabel(icons.get(icon_type, "✦"))
-    icon_lbl.setStyleSheet("font-size: 24px; font-weight: bold;")
+    icon_lbl = _make_dialog_icon(icon_type, default="info")
     top_row.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
 
     msg_box = QVBoxLayout()
@@ -245,9 +255,7 @@ def show_themed_confirm(parent, title, text, confirm_label=None, cancel_label=No
     c_layout.setContentsMargins(18, 16, 18, 16)
     c_layout.setSpacing(14)
 
-    icons = {"info": "✦", "warning": "⚠", "error": "✕"}
-    icon_lbl = QLabel(icons.get(icon_type, "⚠"))
-    icon_lbl.setStyleSheet("font-size: 24px; font-weight: bold;")
+    icon_lbl = _make_dialog_icon(icon_type, default="warning")
     c_layout.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
 
     msg_box = QVBoxLayout()

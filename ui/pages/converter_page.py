@@ -15,7 +15,14 @@ from PyQt6.QtWidgets import (
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import COVER_PREVIEW_SIZE, FORMAT_EXT_MAP
 from core.i18n import tr
-from ui.theme import AdaptiveProfileInfoLabel, BadgeButton, FormatComboBox, RoundedRowDelegate
+from ui.theme import (
+    AdaptiveProfileInfoLabel,
+    BadgeButton,
+    FormatComboBox,
+    RoundedRowDelegate,
+    SvgIconButton,
+    SvgIconLabel,
+)
 
 CONVERTER_COLUMN_KEYS = ("file", "last", "first", "mid", "series", "num", "title", "target", "status")
 
@@ -131,24 +138,22 @@ def _build_queue_filter_bar(win):
     win.btn_remove_duplicates.clicked.connect(win.remove_duplicate_books)
     filter_bar.addWidget(win.btn_remove_duplicates)
 
-    win.btn_undo = QPushButton("↩")
+    win.btn_undo = SvgIconButton("undo", icon_size=15)
     win.btn_undo.setObjectName("SecondaryButton")
     win.btn_undo.setProperty("variant", "secondary")
-    win.btn_undo.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_undo.setFixedSize(34, 30)
-    win.btn_undo.setStyleSheet("padding: 0px; font-size: 15px;")
+    win.btn_undo.setStyleSheet("padding: 0px;")
     win.btn_undo.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
     win.btn_undo.setToolTip(tr("converter.btn_undo"))
     win.btn_undo.setEnabled(False)
     win.btn_undo.clicked.connect(win.undo_last_action)
     filter_bar.addWidget(win.btn_undo)
 
-    win.btn_redo = QPushButton("↪")
+    win.btn_redo = SvgIconButton("redo", icon_size=15)
     win.btn_redo.setObjectName("SecondaryButton")
     win.btn_redo.setProperty("variant", "secondary")
-    win.btn_redo.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_redo.setFixedSize(34, 30)
-    win.btn_redo.setStyleSheet("padding: 0px; font-size: 15px;")
+    win.btn_redo.setStyleSheet("padding: 0px;")
     win.btn_redo.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
     win.btn_redo.setToolTip(tr("converter.btn_redo"))
     win.btn_redo.setEnabled(False)
@@ -210,9 +215,9 @@ def _build_queue_table(win):
     ov_box = QVBoxLayout(win.table_empty_overlay)
     ov_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
     ov_box.setSpacing(6)
-    ov_icon = QLabel("⚡")
-    ov_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    ov_icon.setStyleSheet("font-size: 28px; background: transparent;")
+    ov_icon = SvgIconLabel("bolt", icon_size=28)
+    ov_icon.setStyleSheet("background: transparent;")
+    win.table_empty_icon = ov_icon
     ov_title = QLabel(tr("converter.banner_title"))
     ov_title.setObjectName("RowTitle")
     ov_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -220,7 +225,7 @@ def _build_queue_table(win):
     ov_desc.setObjectName("RowDesc")
     ov_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
     ov_desc.setWordWrap(True)
-    ov_box.addWidget(ov_icon)
+    ov_box.addWidget(ov_icon, 0, Qt.AlignmentFlag.AlignHCenter)
     ov_box.addWidget(ov_title)
     ov_box.addWidget(ov_desc)
     overlay_layout.addWidget(win.table_empty_overlay)
@@ -327,11 +332,10 @@ def _build_selection_action_bar(win):
 
     lay.addStretch(1)
 
-    win.btn_sel_remove = QPushButton("✕")
+    win.btn_sel_remove = SvgIconButton("close", icon_size=12)
     win.btn_sel_remove.setObjectName("DangerBtn")
     win.btn_sel_remove.setFixedWidth(28)
     win.btn_sel_remove.setStyleSheet("padding: 0px;")
-    win.btn_sel_remove.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_sel_remove.setToolTip(tr("converter.sel_remove_tip"))
     win.btn_sel_remove.clicked.connect(win._on_sel_remove_clicked)
     lay.addWidget(win.btn_sel_remove)

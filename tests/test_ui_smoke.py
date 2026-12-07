@@ -1435,6 +1435,134 @@ class TestUiDialogsSmoke(unittest.TestCase):
         finally:
             self._app.setStyleSheet(prev_qss)
 
+    def test_monochrome_svg_icons_recoloring_and_base_font_weight(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtGui import QColor, QFont, QPalette
+
+        import fbc_gui
+        from ui.dialogs import ConversionProgressDialog, ImportProgressDialog
+        from ui.svg_icons import (
+            EMOJI_TO_ICON_NAME,
+            SVG_ICONS,
+            SvgIconButton,
+            SvgIconLabel,
+            render_svg_pixmap,
+            resolve_svg_icon_name,
+        )
+        from ui.theme import apply_base_app_font
+        from ui.widgets import ColorPickerWidget, ToastNotification
+
+        # 1. Базовый вес шрифта приложения — Normal (400), в QSS-темах нет font-weight: 300
+        apply_base_app_font(self._app)
+        self.assertEqual(self._app.font().weight(), QFont.Weight.Normal)
+        themes_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "themes")
+        for fname in ("modern_dark.qss", "modern_light.qss", "golden_dark.qss", "golden_light.qss"):
+            with open(os.path.join(themes_dir, fname), encoding="utf-8") as fh:
+                self.assertNotIn("font-weight: 300", fh.read())
+
+        # 2. Все зарегистрированные SVG-иконки рендерятся в HiDPI и перекрашиваются под цвет палитры
+        def _has_colored_pixel(pix, target_hex):
+            img = pix.toImage()
+            tc = QColor(target_hex)
+            for y in range(img.height()):
+                for x in range(img.width()):
+                    c = img.pixelColor(x, y)
+                    if (
+                        c.alpha() > 180
+                        and abs(c.red() - tc.red()) <= 12
+                        and abs(c.green() - tc.green()) <= 12
+                        and abs(c.blue() - tc.blue()) <= 12
+                    ):
+                        return True
+            return False
+
+        for name in SVG_ICONS:
+            pm_dark = render_svg_pixmap(name, "#E6E8EE", size=16, dpr=2.0)
+            pm_light = render_svg_pixmap(name, "#1C1F26", size=16, dpr=2.0)
+            self.assertFalse(pm_dark.isNull(), f"SVG '{name}' failed to render")
+            self.assertEqual(pm_dark.width(), 32)
+            self.assertEqual(pm_dark.devicePixelRatio(), 2.0)
+            self.assertTrue(_has_colored_pixel(pm_dark, "#E6E8EE"), f"SVG '{name}' dark color mismatch")
+            self.assertTrue(_has_colored_pixel(pm_light, "#1C1F26"), f"SVG '{name}' light color mismatch")
+
+        for emoji_ch, expected in EMOJI_TO_ICON_NAME.items():
+            self.assertEqual(resolve_svg_icon_name(emoji_ch), expected)
+
+        # 3. SvgIconButton и SvgIconLabel отрисовываются с QPalette.ButtonText / WindowText
+        btn = SvgIconButton("undo", icon_size=16)
+        lbl = SvgIconLabel("warning", icon_size=20)
+        try:
+            pal = QPalette(btn.palette())
+            pal.setColor(QPalette.ColorRole.ButtonText, QColor("#E56B6F"))
+            pal.setColor(QPalette.ColorRole.WindowText, QColor("#E5B567"))
+            btn.setPalette(pal)
+            lbl.setPalette(pal)
+            btn.resize(32, 32)
+            self.assertFalse(btn.grab().isNull())
+            self.assertFalse(lbl.grab().isNull())
+        finally:
+            btn.close()
+            btn.deleteLater()
+            lbl.close()
+            lbl.deleteLater()
+
+        # 4. Ключевые виджеты и диалоги используют SVG вместо эмодзи
+        picker = ColorPickerWidget(values=["#000000"], default_color="#000000")
+        toast = ToastNotification()
+        conv_dlg = ConversionProgressDialog(None, total_files=1)
+        imp_dlg = ImportProgressDialog(None, icon="🎨")
+        try:
+            self.assertIsInstance(picker.btn_palette, SvgIconButton)
+            self.assertEqual(picker.btn_palette.icon_name, "palette")
+            self.assertEqual(picker.btn_palette.text(), "")
+
+            toast.show_message("Test", kind="warning", timeout_ms=0)
+            self.assertIsInstance(toast._icon_lbl, SvgIconLabel)
+            self.assertEqual(toast._icon_lbl.icon_name, "warning")
+            self.assertIsInstance(toast._close_btn, SvgIconButton)
+            self.assertEqual(toast._close_btn.icon_name, "close")
+
+            self.assertIsInstance(conv_dlg._icon_lbl, SvgIconLabel)
+            self.assertEqual(conv_dlg._icon_lbl.icon_name, "bolt")
+            self.assertIsInstance(imp_dlg._icon_lbl, SvgIconLabel)
+            self.assertEqual(imp_dlg._icon_lbl.icon_name, "palette")
+        finally:
+            picker.close()
+            picker.deleteLater()
+            toast.close()
+            toast.deleteLater()
+            conv_dlg.finish_and_close()
+            conv_dlg.deleteLater()
+            imp_dlg.finish_and_close()
+            imp_dlg.deleteLater()
+            self._app.processEvents()
+
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                self.assertIsInstance(win.btn_undo, SvgIconButton)
+                self.assertEqual(win.btn_undo.icon_name, "undo")
+                self.assertEqual(win.btn_undo.text(), "")
+                self.assertIsInstance(win.btn_redo, SvgIconButton)
+                self.assertEqual(win.btn_redo.icon_name, "redo")
+                self.assertEqual(win.btn_redo.text(), "")
+                self.assertIsInstance(win.btn_sel_remove, SvgIconButton)
+                self.assertEqual(win.btn_sel_remove.icon_name, "close")
+                self.assertIsInstance(win.table_empty_icon, SvgIconLabel)
+                self.assertEqual(win.table_empty_icon.icon_name, "bolt")
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

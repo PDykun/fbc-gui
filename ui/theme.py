@@ -463,7 +463,16 @@ def start_window_crossfade(window):
         get_logger("theme").debug("Анимация смены темы пропущена: %s", e)
 
 
-# Реэкспорт переиспользуемых виджетов для обратной совместимости импортов из ui.theme
+# Реэкспорт SVG-иконок и переиспользуемых виджетов для обратной совместимости импортов из ui.theme
+from ui.svg_icons import (  # noqa: E402, F401
+    EMOJI_TO_ICON_NAME,
+    SVG_ICONS,
+    SvgIconButton,
+    SvgIconLabel,
+    render_svg_icon,
+    render_svg_pixmap,
+    resolve_svg_icon_name,
+)
 from ui.widgets import (  # noqa: E402, F401
     AboutIconButton,
     AdaptiveProfileInfoLabel,

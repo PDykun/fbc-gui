@@ -51,6 +51,7 @@ from core.fb2_processor import (
     simulate_fbc_target,
 )
 from core.i18n import tr
+from ui.svg_icons import SvgIconButton, SvgIconLabel
 from ui.theme import COLOR_HEX_MAP, DEFAULT_THEME_TOKENS, parse_qcolor
 
 BOOK_FORMAT_BADGE_ROLE = Qt.ItemDataRole.UserRole + 21
@@ -848,10 +849,9 @@ class ColorPickerWidget(QWidget):
         self.combo.currentTextChanged.connect(self._on_combo_changed)
         layout.addWidget(self.combo)
 
-        self.btn_palette = QPushButton("🎨")
+        self.btn_palette = SvgIconButton("palette", icon_size=15)
         self.btn_palette.setFixedWidth(34)
         self.btn_palette.setStyleSheet("padding: 0px;")
-        self.btn_palette.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_palette.setToolTip(tr("styles.tooltip_palette_full"))
         self.btn_palette.clicked.connect(self._choose_custom_color)
         layout.addWidget(self.btn_palette)
@@ -1631,10 +1631,9 @@ class _ActiveTagChip(QFrame):
         lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         lay.addWidget(lbl)
 
-        btn_rm = QPushButton("✕")
+        btn_rm = SvgIconButton("close", icon_size=10)
         btn_rm.setObjectName("TokenRemoveBtn")
         btn_rm.setFixedSize(18, 18)
-        btn_rm.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_rm.clicked.connect(lambda: self.remove_requested.emit(self.index))
         lay.addWidget(btn_rm)
 
@@ -1685,10 +1684,9 @@ class _SeparatorChip(QFrame):
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         lay.addWidget(self.label)
 
-        btn_rm = QPushButton("✕")
+        btn_rm = SvgIconButton("close", icon_size=10)
         btn_rm.setObjectName("TokenRemoveBtn")
         btn_rm.setFixedSize(18, 18)
-        btn_rm.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_rm.clicked.connect(lambda: self.remove_requested.emit(self.index))
         lay.addWidget(btn_rm)
 
@@ -2039,10 +2037,10 @@ class ToastNotification(QFrame):
     """Неблокирующее всплывающее уведомление (toast) в правом нижнем углу окна."""
 
     _KIND_META = {
-        "success": ("✓", "ok"),
-        "info": ("ℹ", "info"),
-        "warning": ("⚠", "warn"),
-        "error": ("✕", "err"),
+        "success": ("check", "ok"),
+        "info": ("info", "info"),
+        "warning": ("warning", "warn"),
+        "error": ("error", "err"),
     }
 
     def __init__(self, parent=None):
@@ -2059,9 +2057,8 @@ class ToastNotification(QFrame):
         lay.setContentsMargins(12, 9, 10, 9)
         lay.setSpacing(10)
 
-        self._icon_lbl = QLabel("✓", self)
+        self._icon_lbl = SvgIconLabel("check", icon_size=15, parent=self)
         self._icon_lbl.setObjectName("ToastIcon")
-        self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._text_lbl = QLabel("", self)
@@ -2077,9 +2074,8 @@ class ToastNotification(QFrame):
         self._action_btn.clicked.connect(self._on_action_clicked)
         lay.addWidget(self._action_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self._close_btn = QPushButton("✕", self)
+        self._close_btn = SvgIconButton("close", icon_size=11, parent=self)
         self._close_btn.setObjectName("ToastCloseBtn")
-        self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_btn.setFixedSize(22, 22)
         self._close_btn.clicked.connect(self.dismiss)
         lay.addWidget(self._close_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -2095,8 +2091,8 @@ class ToastNotification(QFrame):
         action_text: str | None = None,
         action_callback=None,
     ):
-        icon_txt, status_val = self._KIND_META.get(kind, ("✓", "ok"))
-        self._icon_lbl.setText(icon_txt)
+        icon_name, status_val = self._KIND_META.get(kind, ("check", "ok"))
+        self._icon_lbl.set_icon_name(icon_name)
         self._icon_lbl.setProperty("status", status_val)
         self._icon_lbl.style().unpolish(self._icon_lbl)
         self._icon_lbl.style().polish(self._icon_lbl)
