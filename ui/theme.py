@@ -466,6 +466,7 @@ def start_window_crossfade(window):
 # Реэкспорт переиспользуемых виджетов для обратной совместимости импортов из ui.theme
 from ui.widgets import (  # noqa: E402, F401
     AboutIconButton,
+    AdaptiveProfileInfoLabel,
     ColorPickerWidget,
     FilenameTemplateBuilder,
     FlowLayout,

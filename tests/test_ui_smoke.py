@@ -937,6 +937,43 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.deleteLater()
                 self._app.processEvents()
 
+    def test_adaptive_profile_info_label_one_line_two_lines_and_hide(self):
+        from PyQt6.QtGui import QFontMetrics
+
+        from ui.widgets import AdaptiveProfileInfoLabel
+
+        lbl = AdaptiveProfileInfoLabel()
+        line1 = "Пресет: Kindle Scribe (2022/2024)"
+        line2 = "Устройство: Kindle Scribe (2022/2024)"
+        single = f"{line1}  •  {line2}"
+        lbl.set_profile_lines(single, line1, line2)
+        try:
+            lbl.show()
+            self._app.processEvents()
+            fm = QFontMetrics(lbl.font())
+            w_single = fm.horizontalAdvance(single)
+            w_two = max(fm.horizontalAdvance(line1), fm.horizontalAdvance(line2))
+
+            # Широкий экран — одна строка
+            lbl.resize(w_single + 20, 32)
+            self._app.processEvents()
+            self.assertEqual(lbl.text(), single)
+
+            # Средний экран — две строки
+            lbl.resize(w_two + 16, 36)
+            self._app.processEvents()
+            self.assertEqual(lbl.text(), f"{line1}\n{line2}")
+
+            # Узкий экран — текст скрыт полностью (tooltip сохраняется)
+            lbl.resize(max(20, w_two - 40), 36)
+            self._app.processEvents()
+            self.assertEqual(lbl.text(), "")
+            self.assertEqual(lbl.toolTip(), single)
+        finally:
+            lbl.close()
+            lbl.deleteLater()
+            self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2014,3 +2014,51 @@ class ToastNotification(QFrame):
         self.stop_timer()
         self._action_callback = None
         self.hide()
+
+
+class AdaptiveProfileInfoLabel(QLabel):
+    """Адаптивная метка профиля/устройства в баннере: 1 строка → 2 строки → скрытие при нехватке ширины."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._single_line = ""
+        self._line1 = ""
+        self._line2 = ""
+
+    def set_profile_lines(self, single_line: str, line1: str = "", line2: str = ""):
+        self._single_line = str(single_line or "").strip()
+        self._line1 = str(line1 or "").strip()
+        self._line2 = str(line2 or "").strip()
+        self.setToolTip(self._single_line)
+        self._update_display()
+
+    def _update_display(self):
+        if not self._single_line:
+            super().setText("")
+            return
+        avail = self.width() - 4
+        if avail <= 0:
+            super().setText(self._single_line)
+            return
+        fm = QFontMetrics(self.font())
+        if fm.horizontalAdvance(self._single_line) <= avail:
+            super().setText(self._single_line)
+            return
+        if self._line1 and self._line2:
+            if max(fm.horizontalAdvance(self._line1), fm.horizontalAdvance(self._line2)) <= avail:
+                super().setText(f"{self._line1}\n{self._line2}")
+                return
+        super().setText("")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_display()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_display()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._update_display()

@@ -1047,8 +1047,15 @@ class MainWindow(
         if device_label == prof_i18n_key:
             device_label = tr("settings.opt_profile_custom")
         info_txt = tr("converter.banner_profile_info", preset=preset_name, device=device_label)
-        lbl.setText(info_txt)
-        lbl.setToolTip(info_txt)
+        if hasattr(lbl, "set_profile_lines"):
+            if "•" in info_txt:
+                p1, p2 = (part.strip() for part in info_txt.split("•", 1))
+            else:
+                p1, p2 = info_txt, ""
+            lbl.set_profile_lines(info_txt, p1, p2)
+        else:
+            lbl.setText(info_txt)
+            lbl.setToolTip(info_txt)
 
     def switch_page(self, idx):
         for i, btn in self.nav_buttons.items():

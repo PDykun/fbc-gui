@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import COVER_PREVIEW_SIZE, FORMAT_EXT_MAP
 from core.i18n import tr
-from ui.theme import FormatComboBox, RoundedRowDelegate
+from ui.theme import AdaptiveProfileInfoLabel, FormatComboBox, RoundedRowDelegate
 
 CONVERTER_COLUMN_KEYS = ("file", "last", "first", "mid", "series", "num", "title", "target", "status")
 
@@ -39,7 +39,7 @@ def _build_converter_banner(win):
     btn_clear.clicked.connect(win.clear_list)
     b_layout.addWidget(btn_clear)
 
-    win.lbl_banner_profile_info = QLabel()
+    win.lbl_banner_profile_info = AdaptiveProfileInfoLabel()
     win.lbl_banner_profile_info.setObjectName("RowDesc")
     win.lbl_banner_profile_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
     win.lbl_banner_profile_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
