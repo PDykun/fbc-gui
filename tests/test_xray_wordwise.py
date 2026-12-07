@@ -389,6 +389,18 @@ class TestXRayAndWordWise(unittest.TestCase):
                     fallback_to_offline=False,
                 )
 
+    def test_xray_num_ctx_defaults_and_override(self):
+        from core.ai.xray import _local_chunk_chars_for_ctx, _resolve_xray_num_ctx
+
+        # Ollama with global "auto" defaults to 4096 specifically for X-Ray/Word Wise
+        self.assertEqual(_resolve_xray_num_ctx({"ai_llm_provider": "ollama", "ai_llm_num_ctx": "auto"}, None), 4096)
+        self.assertEqual(_resolve_xray_num_ctx({"ai_llm_provider": "ollama", "ai_llm_num_ctx": "8192"}, None), 8192)
+        self.assertEqual(_resolve_xray_num_ctx({"ai_llm_provider": "ollama", "ai_llm_num_ctx": "8192"}, 2048), 2048)
+        self.assertIsNone(_resolve_xray_num_ctx({"ai_llm_provider": "openai", "ai_llm_num_ctx": "4096"}, 4096))
+        self.assertEqual(_local_chunk_chars_for_ctx(2048), 1800)
+        self.assertEqual(_local_chunk_chars_for_ctx(4096), 3000)
+        self.assertEqual(_local_chunk_chars_for_ctx(8192), 5000)
+
     def test_inject_xray_and_wordwise_idempotent(self):
         glossary = XRayGlossary(
             book_title="Test",

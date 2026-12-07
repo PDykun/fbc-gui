@@ -144,7 +144,19 @@ class TestAiClientAndSecrets(unittest.TestCase):
             out = chat_completion(cfg, [{"role": "user", "content": "Hello"}], json_mode=True)
         self.assertEqual(out, '{"entities": []}')
         self.assertEqual(mock_http.call_args.kwargs["payload"]["format"], "json")
-        self.assertEqual(mock_http.call_args.kwargs["payload"]["options"]["num_ctx"], 4096)
+        # Global default (auto) must not force num_ctx on general chat_completion calls
+        self.assertNotIn("num_ctx", mock_http.call_args.kwargs["payload"]["options"])
+
+        # Explicit global ai_llm_num_ctx and per-call num_ctx override
+        cfg_ctx = dict(cfg, ai_llm_num_ctx="8192")
+        with patch(
+            "core.ai.client.ai_http_json",
+            return_value={"message": {"content": '{"entities": []}'}},
+        ) as mock_ctx:
+            chat_completion(cfg_ctx, [{"role": "user", "content": "Hello"}], json_mode=True)
+            self.assertEqual(mock_ctx.call_args.kwargs["payload"]["options"]["num_ctx"], 8192)
+            chat_completion(cfg_ctx, [{"role": "user", "content": "Hello"}], json_mode=True, num_ctx=4096)
+            self.assertEqual(mock_ctx.call_args.kwargs["payload"]["options"]["num_ctx"], 4096)
 
         # Verify automatic retry with num_ctx=2048 on Metal/GPU OutOfMemory (HTTP 500)
         oom_err = AiHttpError(
@@ -156,7 +168,7 @@ class TestAiClientAndSecrets(unittest.TestCase):
             side_effect=[oom_err, {"message": {"content": '{"hints": []}'}}],
         ) as mock_oom:
             out_oom = chat_completion(
-                cfg, [{"role": "user", "content": "Hello"}], json_mode=True, max_tokens=1600
+                cfg, [{"role": "user", "content": "Hello"}], json_mode=True, max_tokens=1600, num_ctx=4096
             )
         self.assertEqual(out_oom, '{"hints": []}')
         self.assertEqual(mock_oom.call_count, 2)

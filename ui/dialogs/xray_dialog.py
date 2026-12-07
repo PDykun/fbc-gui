@@ -60,6 +60,7 @@ class _XRayWorker(QThread):
         *,
         lang: str,
         use_llm: bool,
+        num_ctx: int | None = None,
         cache_path: Path | None,
         parent=None,
     ):
@@ -68,6 +69,7 @@ class _XRayWorker(QThread):
         self._app_settings = dict(app_settings or {})
         self._lang = lang
         self._use_llm = bool(use_llm)
+        self._num_ctx = num_ctx
         self._cache_path = cache_path
         self._cancel_event = threading.Event()
 
@@ -83,6 +85,7 @@ class _XRayWorker(QThread):
                 lang=self._lang,
                 use_llm=self._use_llm,
                 fallback_to_offline=not self._use_llm,
+                num_ctx=self._num_ctx,
                 cache_path=self._cache_path,
                 progress_callback=lambda cur, tot, title: self.progress.emit(cur, tot, title),
                 cancel_event=self._cancel_event,
@@ -110,6 +113,7 @@ class _WordWiseWorker(QThread):
         target_lang: str,
         difficulty: str,
         use_llm: bool,
+        num_ctx: int | None = None,
         cache_path: Path | None,
         parent=None,
     ):
@@ -119,6 +123,7 @@ class _WordWiseWorker(QThread):
         self._target_lang = target_lang
         self._difficulty = difficulty
         self._use_llm = bool(use_llm)
+        self._num_ctx = num_ctx
         self._cache_path = cache_path
         self._cancel_event = threading.Event()
 
@@ -135,6 +140,7 @@ class _WordWiseWorker(QThread):
                 difficulty=self._difficulty,
                 use_llm=self._use_llm,
                 fallback_to_offline=not self._use_llm,
+                num_ctx=self._num_ctx,
                 cache_path=self._cache_path,
                 progress_callback=lambda cur, tot, word: self.progress.emit(cur, tot, word),
                 cancel_event=self._cancel_event,
@@ -255,6 +261,25 @@ class XRayDialog(QDialog):
         self.chk_xray_llm.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_xray_llm.setChecked(str(self._app_settings.get("ai_enabled", "false")).lower() == "true")
         bar.addWidget(self.chk_xray_llm)
+
+        is_ollama = str(self._app_settings.get("ai_llm_provider", "ollama") or "ollama").strip().lower() == "ollama"
+        self.lbl_xray_ctx = QLabel(tr("xray.lbl_num_ctx"))
+        self.lbl_xray_ctx.setObjectName("RowDesc")
+        self.lbl_xray_ctx.setToolTip(tr("xray.tip_num_ctx"))
+        self.combo_xray_ctx = FormatComboBox()
+        self.combo_xray_ctx.setToolTip(tr("xray.tip_num_ctx"))
+        for val in (8192, 4096, 2048):
+            self.combo_xray_ctx.addItem(str(val), val)
+        raw_global_ctx = str(self._app_settings.get("ai_llm_num_ctx", "") or "").strip()
+        default_ctx = int(raw_global_ctx) if raw_global_ctx in ("8192", "4096", "2048") else 4096
+        ctx_idx = self.combo_xray_ctx.findData(default_ctx)
+        self.combo_xray_ctx.setCurrentIndex(ctx_idx if ctx_idx >= 0 else 1)
+        self.lbl_xray_ctx.setVisible(is_ollama)
+        self.combo_xray_ctx.setVisible(is_ollama)
+        self.chk_xray_llm.toggled.connect(self.combo_xray_ctx.setEnabled)
+        self.combo_xray_ctx.setEnabled(self.chk_xray_llm.isChecked())
+        bar.addWidget(self.lbl_xray_ctx)
+        bar.addWidget(self.combo_xray_ctx)
         bar.addStretch(1)
 
         self.btn_xray_remove = QPushButton(tr("xray.btn_remove_row"))
@@ -472,11 +497,13 @@ class XRayDialog(QDialog):
         self.lbl_xray_status.setText(tr("xray.status_running"))
         self.lbl_xray_time.setText(tr("audiobook.time_elapsed_estimating", elapsed="00:00"))
         self._xray_timer.start()
+        sel_ctx = int(self.combo_xray_ctx.currentData() or 4096) if self.combo_xray_ctx.isVisible() else None
         worker = _XRayWorker(
             self._xml_bytes,
             self._app_settings,
             lang=self._lang,
             use_llm=self.chk_xray_llm.isChecked(),
+            num_ctx=sel_ctx,
             cache_path=self._cache_path,
             parent=self,
         )
@@ -615,12 +642,14 @@ class XRayDialog(QDialog):
         self.lbl_ww_status.setText(tr("xray.status_running"))
         self.lbl_ww_time.setText(tr("audiobook.time_elapsed_estimating", elapsed="00:00"))
         self._ww_timer.start()
+        sel_ctx = int(self.combo_xray_ctx.currentData() or 4096) if self.combo_xray_ctx.isVisible() else None
         worker = _WordWiseWorker(
             self._xml_bytes,
             self._app_settings,
             target_lang=target_lang,
             difficulty=diff,
             use_llm=self.chk_xray_llm.isChecked(),
+            num_ctx=sel_ctx,
             cache_path=self._cache_path,
             parent=self,
         )

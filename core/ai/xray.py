@@ -522,6 +522,32 @@ def _extract_json_object(raw: str) -> dict[str, Any]:
     return {}
 
 
+_XRAY_DEFAULT_OLLAMA_NUM_CTX = 4096
+
+
+def _resolve_xray_num_ctx(app_settings: Mapping[str, Any] | None, num_ctx: int | None) -> int | None:
+    """Resolve Ollama context window for X-Ray / Word Wise (defaults to 4096 when global is auto)."""
+    provider = str((app_settings or {}).get("ai_llm_provider") or "ollama").strip().lower()
+    if provider != "ollama":
+        return None
+    if num_ctx is not None and int(num_ctx) > 0:
+        return int(num_ctx)
+    raw_cfg = str((app_settings or {}).get("ai_llm_num_ctx") or "").strip().lower()
+    if raw_cfg.isdigit() and int(raw_cfg) > 0:
+        return int(raw_cfg)
+    return _XRAY_DEFAULT_OLLAMA_NUM_CTX
+
+
+def _local_chunk_chars_for_ctx(num_ctx: int | None) -> int:
+    if num_ctx is None:
+        return _XRAY_LOCAL_CHUNK_CHARS
+    if num_ctx <= 2048:
+        return 1800
+    if num_ctx >= 8192:
+        return 5000
+    return _XRAY_LOCAL_CHUNK_CHARS
+
+
 def _call_llm_json(
     app_settings: Mapping[str, Any],
     system_prompt: str,
@@ -530,6 +556,7 @@ def _call_llm_json(
     expected_key: str,
     temperature: float = 0.15,
     max_tokens: int = 1600,
+    num_ctx: int | None = None,
     cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Call LLM expecting a JSON object with ``expected_key``; retry once on invalid JSON."""
@@ -552,6 +579,7 @@ def _call_llm_json(
         temperature=temperature,
         max_tokens=max_tokens,
         timeout=eff_timeout,
+        num_ctx=num_ctx,
         cancel_event=cancel_event,
     )
     parsed = _extract_json_object(raw)
@@ -566,6 +594,7 @@ def _call_llm_json(
         temperature=min(0.1, temperature),
         max_tokens=max_tokens,
         timeout=eff_timeout,
+        num_ctx=num_ctx,
         cancel_event=cancel_event,
     )
     return _extract_json_object(raw_retry)
@@ -910,6 +939,7 @@ def _consolidate_entities_llm(
     full_text_low: str,
     max_chapter_num: int,
     max_entities: int,
+    num_ctx: int | None = None,
     cancel_event: threading.Event | None = None,
 ) -> list[XRayEntity]:
     """Stage 2 (Reduce): Global entity resolution, alias merging, and spoiler-free summaries."""
@@ -918,8 +948,19 @@ def _consolidate_entities_llm(
 
     provider = str(app_settings.get("ai_llm_provider") or "ollama").strip().lower()
     is_local = provider in LOCAL_LLM_PROVIDERS
-    batch_sz = _XRAY_LOCAL_REDUCE_BATCH_SIZE if is_local else _XRAY_REDUCE_BATCH_SIZE
-    reduce_max_tokens = 1800 if is_local else 3200
+    if is_local:
+        if num_ctx is not None and num_ctx <= 2048:
+            batch_sz = 15
+            reduce_max_tokens = 1100
+        elif num_ctx is not None and num_ctx >= 8192:
+            batch_sz = 40
+            reduce_max_tokens = 2600
+        else:
+            batch_sz = _XRAY_LOCAL_REDUCE_BATCH_SIZE
+            reduce_max_tokens = 1800
+    else:
+        batch_sz = _XRAY_REDUCE_BATCH_SIZE
+        reduce_max_tokens = 3200
 
     # Sort so closely-introduced and high-signal entities appear in the same batch
     ordered = sorted(records, key=lambda r: (r.first_chapter, -len(r.facts), r.name.lower()))
@@ -970,6 +1011,7 @@ def _consolidate_entities_llm(
             expected_key="entities",
             temperature=0.15,
             max_tokens=reduce_max_tokens,
+            num_ctx=num_ctx,
             cancel_event=cancel_event,
         )
         items = parsed.get("entities")
@@ -1069,6 +1111,7 @@ def generate_xray_glossary(
     max_chapters: int = 40,
     max_entities: int = 80,
     chunk_chars: int | None = None,
+    num_ctx: int | None = None,
     cache_path: str | Path | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -1099,10 +1142,11 @@ def generate_xray_glossary(
 
     provider = str((app_settings or {}).get("ai_llm_provider") or "offline").strip().lower()
     model = str((app_settings or {}).get("ai_llm_model") or "").strip()
+    eff_num_ctx = _resolve_xray_num_ctx(app_settings, num_ctx) if llm_ready else None
     eff_chunk_chars = (
         max(1000, int(chunk_chars))
         if chunk_chars is not None
-        else (_XRAY_LOCAL_CHUNK_CHARS if provider in LOCAL_LLM_PROVIDERS else _XRAY_CHUNK_CHARS)
+        else (_local_chunk_chars_for_ctx(eff_num_ctx) if provider in LOCAL_LLM_PROVIDERS else _XRAY_CHUNK_CHARS)
     )
     xml_hash = hashlib.sha256(xml_bytes).hexdigest()
 
@@ -1114,6 +1158,7 @@ def generate_xray_glossary(
         model if llm_ready else "",
         int(max_chapters),
         eff_chunk_chars,
+        eff_num_ctx or 0,
     )
 
     if cache_path is not None:
@@ -1167,6 +1212,7 @@ def generate_xray_glossary(
                     expected_key="entities",
                     temperature=0.15,
                     max_tokens=1600,
+                    num_ctx=eff_num_ctx,
                     cancel_event=cancel_event,
                 )
                 llm_calls_ok += 1
@@ -1238,6 +1284,7 @@ def generate_xray_glossary(
                     full_text_low=full_text_low,
                     max_chapter_num=len(chapters),
                     max_entities=max_entities,
+                    num_ctx=eff_num_ctx,
                     cancel_event=cancel_event,
                 )
             except AiCancelledError:
@@ -1332,6 +1379,7 @@ def generate_wordwise_hints(
     max_chapters: int = 40,
     max_words: int = 50,
     chunk_chars: int | None = None,
+    num_ctx: int | None = None,
     cache_path: str | Path | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -1358,10 +1406,11 @@ def generate_wordwise_hints(
 
     provider = str((app_settings or {}).get("ai_llm_provider") or "offline").strip().lower()
     model = str((app_settings or {}).get("ai_llm_model") or "").strip()
+    eff_num_ctx = _resolve_xray_num_ctx(app_settings, num_ctx) if llm_ready else None
     eff_chunk_chars = (
         max(1000, int(chunk_chars))
         if chunk_chars is not None
-        else (_XRAY_LOCAL_CHUNK_CHARS if provider in LOCAL_LLM_PROVIDERS else _XRAY_CHUNK_CHARS)
+        else (_local_chunk_chars_for_ctx(eff_num_ctx) if provider in LOCAL_LLM_PROVIDERS else _XRAY_CHUNK_CHARS)
     )
     xml_hash = hashlib.sha256(xml_bytes).hexdigest()
 
@@ -1375,6 +1424,7 @@ def generate_wordwise_hints(
         provider if llm_ready else "offline",
         model if llm_ready else "",
         eff_chunk_chars,
+        eff_num_ctx or 0,
     )
 
     if cache_path is not None:
@@ -1444,6 +1494,7 @@ def generate_wordwise_hints(
                     expected_key="hints",
                     temperature=0.15,
                     max_tokens=1400,
+                    num_ctx=eff_num_ctx,
                     cancel_event=cancel_event,
                 )
                 llm_calls_ok += 1

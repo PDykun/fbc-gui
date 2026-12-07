@@ -2072,6 +2072,24 @@ def _build_ai_section(win, s_layout):
         cond=ai_on,
     )
 
+    win.ai_llm_num_ctx_selector = PillSelector(
+        [
+            (tr("settings.opt_auto"), "auto"),
+            ("2048", "2048"),
+            ("4096", "4096"),
+            ("8192", "8192"),
+        ],
+        default=str(win.app_settings.get("ai_llm_num_ctx", "auto") or "auto"),
+        callback=lambda v: win.on_ai_setting_changed("ai_llm_num_ctx", v),
+    )
+    _register_row(
+        win, card_llm, "ai", l_llm,
+        tr("settings.lbl_ai_llm_num_ctx"),
+        tr("settings.desc_ai_llm_num_ctx"),
+        win.ai_llm_num_ctx_selector,
+        cond=lambda: ai_on() and cur_llm_prov() == "ollama",
+    )
+
     win.ai_llm_key_edit = QLineEdit(str(win.app_settings.get("ai_llm_api_key", "")))
     win.ai_llm_key_edit.setPlaceholderText(tr("settings.ph_ai_api_key"))
     win.ai_llm_key_edit.setEchoMode(QLineEdit.EchoMode.Password)

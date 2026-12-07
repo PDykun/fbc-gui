@@ -208,6 +208,7 @@ def chat_completion(
     temperature: float = 0.2,
     max_tokens: int | None = None,
     timeout: float | None = None,
+    num_ctx: int | None = None,
     cancel_event=None,
 ) -> str:
     """Выполняет текстовый запрос к настроенному LLM-провайдеру и возвращает текст ответа."""
@@ -229,14 +230,23 @@ def chat_completion(
     eff_timeout = max(5.0, min(600.0, float(timeout))) if timeout is not None else _get_timeout(cfg, default_timeout)
 
     if provider == "ollama":
+        eff_num_ctx: int | None = None
+        if num_ctx is not None and int(num_ctx) > 0:
+            eff_num_ctx = int(num_ctx)
+        else:
+            raw_ctx = str(cfg.get("ai_llm_num_ctx") or "").strip().lower()
+            if raw_ctx.isdigit() and int(raw_ctx) > 0:
+                eff_num_ctx = int(raw_ctx)
+
+        options: dict[str, Any] = {"temperature": float(temperature)}
+        if eff_num_ctx is not None:
+            options["num_ctx"] = eff_num_ctx
+
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "stream": False,
-            "options": {
-                "temperature": float(temperature),
-                "num_ctx": 4096,
-            },
+            "options": options,
         }
         if json_mode:
             body["format"] = "json"
@@ -266,12 +276,16 @@ def chat_completion(
                     allow_local=allow_local,
                     cancel_event=cancel_event,
                 )
-            elif e.status_code == 500 and (
-                "outofmemory" in err_low
-                or "insufficient memory" in err_low
-                or "out of memory" in err_low
+            elif (
+                e.status_code == 500
+                and (eff_num_ctx is None or eff_num_ctx > 2048)
+                and (
+                    "outofmemory" in err_low
+                    or "insufficient memory" in err_low
+                    or "out of memory" in err_low
+                )
             ):
-                logger.warning("Ollama Metal/GPU OOM при num_ctx=4096 — повтор с num_ctx=2048")
+                logger.warning("Ollama Metal/GPU OOM при num_ctx=%s — повтор с num_ctx=2048", eff_num_ctx or "auto")
                 low_mem_opts = dict(body["options"])
                 low_mem_opts["num_ctx"] = 2048
                 if "num_predict" in low_mem_opts:

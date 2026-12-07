@@ -1158,6 +1158,7 @@ class SettingsController:
             "ai_llm_model",
             "ai_llm_api_key",
             "ai_llm_timeout_sec",
+            "ai_llm_num_ctx",
             "ai_image_provider",
             "ai_image_base_url",
             "ai_image_model",
@@ -1232,7 +1233,7 @@ class SettingsController:
             return
 
         self.app_settings[key] = clean
-        if key in ("ai_enabled", "ai_allow_local_endpoints", "ai_tts_normalize_ru", "ai_tts_ruaccent", "ai_tts_loudnorm", "ai_tts_resume_enabled"):
+        if key in ("ai_enabled", "ai_allow_local_endpoints", "ai_llm_num_ctx", "ai_tts_normalize_ru", "ai_tts_ruaccent", "ai_tts_loudnorm", "ai_tts_resume_enabled"):
             self.save_app_settings()
             self.refresh_settings_visibility()
         else:

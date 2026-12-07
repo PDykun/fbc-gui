@@ -360,6 +360,7 @@ def get_default_app_settings():
         "ai_llm_model": "",
         "ai_llm_api_key": "",
         "ai_llm_timeout_sec": "60",
+        "ai_llm_num_ctx": "auto",
         "ai_image_provider": "comfyui",
         "ai_image_base_url": "http://localhost:8188",
         "ai_image_model": "",
