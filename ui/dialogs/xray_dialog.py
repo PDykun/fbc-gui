@@ -134,6 +134,7 @@ class _WordWiseWorker(QThread):
                 target_lang=self._target_lang,
                 difficulty=self._difficulty,
                 use_llm=self._use_llm,
+                fallback_to_offline=not self._use_llm,
                 cache_path=self._cache_path,
                 progress_callback=lambda cur, tot, word: self.progress.emit(cur, tot, word),
                 cancel_event=self._cancel_event,

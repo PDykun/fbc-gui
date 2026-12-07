@@ -299,6 +299,8 @@ class TestXRayAndWordWise(unittest.TestCase):
         self.assertEqual(len(teacher_entries), 1, f"Expected folded teacher entry, got {teacher_entries}")
 
     def test_generate_wordwise_offline_and_llm(self):
+        from core.ai.xray import XRayError
+
         ww_off = generate_wordwise_hints(
             SAMPLE_FB2_EN,
             app_settings={},
@@ -315,17 +317,27 @@ class TestXRayAndWordWise(unittest.TestCase):
         # Proper nouns must not leak into Word Wise rare words
         self.assertNotIn("eldoria", words)
         self.assertNotIn("pendelton", words)
+        # Offline mode must not disguise raw book sentences as definitions
+        for h in ww_off.hints:
+            self.assertIn("LLM", h.hint)
 
         settings = {
             "ai_enabled": "true",
-            "ai_allow_local_endpoints": "true",
             "ai_llm_provider": "ollama",
             "ai_llm_model": "qwen2.5:7b",
         }
         llm_reply = json.dumps({
             "hints": [
-                {"word": "perspicacious", "lemma": "perspicacious", "hint": "проницательный"},
-                {"word": "ephemeral", "lemma": "ephemeral", "hint": "мимолётный"},
+                {"word": "perspicacious", "lemma": "perspicacious", "hint": "проницательный, обладающий острым умом"},
+                {"word": "ephemeral", "lemma": "ephemeral", "hint": "мимолётный, недолговечный"},
+                # Duplicate lemma must be skipped
+                {"word": "ephemerally", "lemma": "ephemeral", "hint": "дубликат"},
+                # Verbatim copied book sentence must be rejected
+                {
+                    "word": "antiquated",
+                    "lemma": "antiquated",
+                    "hint": "The perspicacious astronomer examined the ephemeral nebula through an antiquated brass telescope.",
+                },
             ]
         })
         with tempfile.TemporaryDirectory() as tmp:
@@ -336,22 +348,46 @@ class TestXRayAndWordWise(unittest.TestCase):
                     settings,
                     target_lang="ru",
                     use_llm=True,
+                    fallback_to_offline=False,
                     cache_path=cache_fp,
                 )
                 self.assertTrue(ww_llm.used_llm)
                 self.assertEqual(mock_llm.call_count, 1)
                 by_word = {h.word: h.hint for h in ww_llm.hints}
-                self.assertEqual(by_word["perspicacious"], "проницательный")
+                self.assertEqual(by_word["perspicacious"], "проницательный, обладающий острым умом")
+                self.assertIn("ephemeral", by_word)
+                self.assertNotIn("ephemerally", by_word)
+                self.assertNotIn("antiquated", by_word)
                 # Cached call
                 ww_cached = generate_wordwise_hints(
                     SAMPLE_FB2_EN,
                     settings,
                     target_lang="ru",
                     use_llm=True,
+                    fallback_to_offline=False,
                     cache_path=cache_fp,
                 )
                 self.assertEqual(mock_llm.call_count, 1)
                 self.assertEqual(len(ww_cached.hints), len(ww_llm.hints))
+
+        # No silent offline fallback when LLM is requested and unconfigured or fails
+        with self.assertRaises(XRayError):
+            generate_wordwise_hints(
+                SAMPLE_FB2_EN,
+                app_settings={"ai_enabled": "false"},
+                target_lang="ru",
+                use_llm=True,
+                fallback_to_offline=False,
+            )
+        with patch("core.ai.xray.chat_completion", side_effect=RuntimeError("timed out")):
+            with self.assertRaises(XRayError):
+                generate_wordwise_hints(
+                    SAMPLE_FB2_EN,
+                    settings,
+                    target_lang="ru",
+                    use_llm=True,
+                    fallback_to_offline=False,
+                )
 
     def test_inject_xray_and_wordwise_idempotent(self):
         glossary = XRayGlossary(

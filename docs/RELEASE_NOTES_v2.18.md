@@ -1,4 +1,4 @@
-# FBC GUI v2.18 (build 251)
+# FBC GUI v2.18 (build 252)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -20,10 +20,11 @@
 - **Linux / Headless CLI (`fbc_cli.py`) и отвязка `core/` от `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): сделаны опциональными импорты `PyQt6` в `core/i18n.py` и `core/watch_folder.py`, добавлен консольный интерфейс `fbc_cli.py` без зависимости от Qt (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`) и минимальный `requirements-headless.txt`.
 
 *_Исправления ошибок и техническое обслуживание_*
+- *Переработан генератор **Word Wise** (`core/ai/xray.py`, `ui/dialogs/xray_dialog.py`): вместо отбора длинных бытовых слов по локальной частоте LLM анализирует чанки глав в контексте и выбирает только действительно редкие, устаревшие, узкоспециальные, заимствованные и придуманные автором слова с настоящими словарными определениями/переводами (без цитат из книги), дедупликацией по лемме, единым `_call_llm_json` (таймаут 240 с для локальных LLM, ретрай, очистка `<think>`), ключом кэша `wordwise_v2` и без тихого отката в офлайн при включённой LLM.*
 - *Переработан LLM-пайплайн X-Ray на двухэтапный Map-Reduce (`core/ai/xray.py`, `core/ai/client.py`, `ui/dialogs/xray_dialog.py`): полный чанкинг глав вместо обрезки до 3800 символов, строгий именительный падеж и запрет цитат/диалогов в описаниях, глобальное объединение дубликатов/титулов/алиасов на Этапе 2 строго по ранним главам без спойлеров, отображение алиасов, прогресс-бара, прошедшего времени и ETA в `XRayDialog`, исправлены дефолт `ai_allow_local_endpoints`, отключение режима `think` и `num_ctx: 8192` для Ollama (включая модели семейства Qwen3), таймауты локальных LLM, тихий откат в офлайн и поддержка апострофов/падежей в офлайн-режиме.*
 - *Исправлено падение приложения (`SIGABRT` в `QThread::~QThread()`) при нажатии **«Отмена»** или закрытии AI-диалогов (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) во время активного сетевого запроса: остановка фоновых потоков переведена на безопасный `stop_qthread_safely` с отсоединением незавершённого потока до его естественного выхода и гарантированной разблокировкой сигнала `finished`.*
 - *Добавлены подробные пошаговые руководства по настройке локальных и облачных AI-моделей (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) со ссылками из `README.md`, `docs/README.md` и руководств пользователя.*
-- *Версия приложения обновлена до `2.18` (`build 251`) в `core/version.py`. Пройдены `ruff check` (0 ошибок) и **555 CI unit-тестов** (0 пропусков).*
+- *Версия приложения обновлена до `2.18` (`build 252`) в `core/version.py`. Пройдены `ruff check` (0 ошибок) и **555 CI unit-тестов** (0 пропусков).*
 
 ---
 
@@ -47,7 +48,8 @@
 - **Linux / Headless CLI (`fbc_cli.py`) & `core/` Decoupling from `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): guarded `PyQt6` imports in `core/i18n.py` and `core/watch_folder.py`, added the Qt-free `fbc_cli.py` CLI (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`), and added `requirements-headless.txt`.
 
 *_Bug Fixes & Maintenance_*
+- *Redesigned **Word Wise** (`core/ai/xray.py`, `ui/dialogs/xray_dialog.py`) to follow the true Word Wise concept: instead of picking long everyday words by local frequency, the LLM analyzes chapter chunks in context and selects only genuinely rare, archaic, specialized, dialectal, foreign, or author-invented words with concise dictionary definitions/translations (rejecting verbatim book quotes), lemma deduplication, unified `_call_llm_json` (240s local LLM timeout floor, retry, `<think>` stripping), `wordwise_v2` cache key, and no silent offline fallback when LLM is enabled.*
 - *Upgraded the X-Ray LLM pipeline to a two-stage Map-Reduce architecture (`core/ai/xray.py`, `core/ai/client.py`, `ui/dialogs/xray_dialog.py`): full overlapping chapter chunking instead of 3800-char truncation, strict nominative case and encyclopedic third-person summaries (no dialogue quotes), global Stage 2 entity resolution/alias merging anchored strictly to introductory chapters, aliases + progress bar + live elapsed/ETA timer in `XRayDialog`, fixed `ai_allow_local_endpoints` default, disabled `think` mode with `num_ctx: 8192` and extended timeouts for local Ollama reasoning models (e.g., Qwen3), removed silent offline fallback when LLM is requested, and improved apostrophe/case handling in offline mode.*
 - *Fixed a crash (`SIGABRT` in `QThread::~QThread()`) when clicking **Cancel** or closing AI dialogs (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) while an HTTP/TTS request is still in flight: worker teardown now uses `stop_qthread_safely` to detach still-running threads until natural completion and ensures `finished` signals are unblocked for cleanup.*
 - *Added detailed step-by-step AI setup and usage guides (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) linked from `README.md`, `docs/README.md`, and the user guides.*
-- *Updated build number to `2.18` (`build 251`) in `core/version.py`. Verified with `ruff check` (0 errors) and **555 CI unit tests** (0 skipped).*
+- *Updated build number to `2.18` (`build 252`) in `core/version.py`. Verified with `ruff check` (0 errors) and **555 CI unit tests** (0 skipped).*

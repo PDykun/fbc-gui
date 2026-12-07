@@ -150,12 +150,33 @@ _SYSTEM_PROMPT_XRAY_REDUCE = (
     '{"entities": [{"name": "...", "category": "character|location|term", "first_chapter": 1, "aliases": ["..."], "summary": "..."}]}'
 )
 
+_WORDWISE_MAX_CHUNKS = 40
+
 _SYSTEM_PROMPT_WORDWISE = (
-    "You are a concise literary dictionary assistant (Kindle Word Wise style). "
-    "For each given rare/advanced word from a book, provide a very short, clear definition "
-    "or translation in the requested target language (2 to 6 words). "
-    "Respond with valid JSON ONLY in the schema: "
-    '{"hints": [{"word": "...", "lemma": "...", "hint": "..."}]}.'
+    "You are an expert literary lexicographer creating Kindle Word Wise reading hints from a book fragment.\n"
+    "WHAT TO SELECT (strictly high-value unfamiliar words ONLY):\n"
+    "- Archaic, historical, or obsolete words (устаревшие слова, историзмы: e.g., 'аршин', 'челобитная', 'денщик').\n"
+    "- Genuinely rare literary, scholarly, or specialized domain terms (e.g., 'астролябия', 'палимпсест', 'констелляция', 'perspicacious').\n"
+    "- Uncommon foreign loanwords, dialectal terms, or professional jargon.\n"
+    "- Author-invented neologisms, magic/sci-fi/world-building terms whose meaning needs clarification.\n"
+    "- If source_language != target_language: also include challenging non-everyday vocabulary (B2+ for medium, C1-C2/rare for advanced).\n"
+    "STRICT EXCLUSIONS (NEVER include these):\n"
+    "- NEVER select ordinary everyday words just because they are long or appear once in the book "
+    "(e.g., NEVER 'останавливаться', 'приостановился', 'прислушивался', 'перевернуться', 'нерешительный', 'африканский', 'зажмуривался').\n"
+    "- NEVER select proper names of people, characters, cities, or countries (those belong to X-Ray).\n"
+    "- If the fragment contains only ordinary everyday vocabulary, return {\"hints\": []}.\n"
+    "OUTPUT RULES:\n"
+    "1. `word`: exact lowercase word as it appears in the fragment.\n"
+    "2. `lemma`: dictionary base form (infinitive for verbs, nominative singular for nouns/adjectives).\n"
+    "3. `hint`: a crisp dictionary definition, synonym, or translation in the requested target language (3 to 12 words). "
+    "For author-invented terms, briefly explain what it means in the book's context. "
+    "CRITICAL: NEVER copy a sentence or quote from the book into `hint`!\n"
+    "EXAMPLE (BAD — never do this): {\"word\": \"перевернулось\", \"lemma\": \"перевернулось\", \"hint\": \"У приятеля аж все перевернулось внутри.\"}\n"
+    "EXAMPLE (GOOD): {\"word\": \"астролябием\", \"lemma\": \"астролябия\", \"hint\": \"древний астрономический прибор для измерения углов светил\"}\n"
+    "EXAMPLE (GOOD): {\"word\": \"констелляцию\", \"lemma\": \"констелляция\", \"hint\": \"взаимное расположение звёзд, созвездие\"}\n"
+    "Respond with valid JSON ONLY: "
+    '{"hints": [{"word": "...", "lemma": "...", "hint": "..."}]}. '
+    "Return at most 8 genuinely rare or unfamiliar words for this fragment."
 )
 
 
@@ -1300,17 +1321,21 @@ def generate_wordwise_hints(
     target_lang: str = "ru",
     source_lang: str = "",
     use_llm: bool = True,
+    fallback_to_offline: bool = True,
     difficulty: str = "medium",
+    max_chapters: int = 40,
     max_words: int = 50,
+    chunk_chars: int | None = None,
     cache_path: str | Path | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> WordWiseResult:
-    """Generate Word Wise rare-word hints for a book."""
+    """Generate Word Wise hints for genuinely rare, archaic, specialized, or invented words."""
     book_title, declared_lang, chapters = extract_fb2_chapters(xml_bytes)
     full_text = "\n".join(c.text for c in chapters)
     src_lang = _detect_text_language(full_text, source_lang or declared_lang)
     tgt_lang = (target_lang or "ru").strip().lower()
+    is_ru_tgt = tgt_lang.startswith("ru")
 
     if not chapters:
         return WordWiseResult(
@@ -1322,12 +1347,20 @@ def generate_wordwise_hints(
         )
 
     llm_ready = bool(use_llm and _is_llm_ready(app_settings))
+    if use_llm and not llm_ready and not fallback_to_offline:
+        raise XRayError(_explain_llm_unready(app_settings, lang=tgt_lang))
+
     provider = str((app_settings or {}).get("ai_llm_provider") or "offline").strip().lower()
     model = str((app_settings or {}).get("ai_llm_model") or "").strip()
+    eff_chunk_chars = (
+        max(1000, int(chunk_chars))
+        if chunk_chars is not None
+        else (_XRAY_LOCAL_CHUNK_CHARS if provider in LOCAL_LLM_PROVIDERS else _XRAY_CHUNK_CHARS)
+    )
     xml_hash = hashlib.sha256(xml_bytes).hexdigest()
 
     cache_key = AiCache.make_key(
-        "wordwise_v1",
+        "wordwise_v2",
         xml_hash,
         src_lang,
         tgt_lang,
@@ -1335,6 +1368,7 @@ def generate_wordwise_hints(
         int(max_words),
         provider if llm_ready else "offline",
         model if llm_ready else "",
+        eff_chunk_chars,
     )
 
     if cache_path is not None:
@@ -1346,74 +1380,125 @@ def generate_wordwise_hints(
         except Exception as e:
             logger.debug("Ошибка чтения Word Wise из AI-кэша: %s", e)
 
-    candidates = _extract_rare_word_candidates(chapters, difficulty=difficulty, max_words=max_words)
-    cand_map = {w: (freq, ex) for w, freq, ex in candidates}
+    selected_chapters = chapters[: max(1, int(max_chapters))]
+    full_text_low = full_text.lower()
     hints: list[WordWiseHint] = []
     used_llm = False
 
-    if llm_ready and candidates:
-        batch_size = 25
-        batches = [candidates[i : i + batch_size] for i in range(0, len(candidates), batch_size)]
-        tgt_label = "Russian" if tgt_lang.startswith("ru") else "English"
-        for b_idx, batch in enumerate(batches, start=1):
+    if llm_ready:
+        chunks = _build_analysis_chunks(
+            selected_chapters,
+            chunk_chars=eff_chunk_chars,
+            max_total_chunks=_WORDWISE_MAX_CHUNKS,
+        )
+        tgt_label = "Russian" if is_ru_tgt else "English"
+        src_label = "Russian" if src_lang.startswith("ru") else ("English" if src_lang.startswith("en") else src_lang)
+        same_lang = src_lang[:2] == tgt_lang[:2]
+        if same_lang:
+            level_desc = (
+                "STRICTLY rare, archaic, scholarly/specialized, foreign/dialectal, or author-invented words ONLY "
+                "(same language as book — skip all ordinary everyday words)"
+                if difficulty != "advanced"
+                else "ONLY very rare, obsolete/archaic, esoteric, or author-invented neologisms"
+            )
+        else:
+            level_desc = (
+                "uncommon literary/B2+ vocabulary, idioms, archaic, specialized, or invented terms"
+                if difficulty != "advanced"
+                else "STRICTLY C1-C2 rare, archaic, specialized, or author-invented terms ONLY"
+            )
+
+        seen_lemmas: set[str] = set()
+        seen_words: set[str] = set()
+        collected_lemmas: list[str] = []
+        llm_calls_ok = 0
+        last_llm_error: Exception | None = None
+
+        for idx, chunk in enumerate(chunks, start=1):
             if cancel_event is not None and cancel_event.is_set():
                 raise AiCancelledError("Word Wise generation cancelled")
             if progress_callback is not None:
-                progress_callback(b_idx, len(batches), batch[0][0])
-            words_list = ", ".join(w for w, _, _ in batch)
+                part_suffix = f" ({chunk.part_index}/{chunk.part_total})" if chunk.part_total > 1 else ""
+                progress_callback(idx, len(chunks), f"{chunk.chapter_title}{part_suffix}")
+
+            known_str = ", ".join(collected_lemmas[-80:]) if collected_lemmas else "none"
             user_prompt = (
-                f"Source language: {src_lang}\n"
+                f"Book: {book_title or 'Unknown'}\n"
+                f"Source language: {src_label}\n"
                 f"Target hint language: {tgt_label}\n"
-                f"Words: {words_list}"
+                f"Selection level ({difficulty}): {level_desc}\n"
+                f"Already-collected lemmas (DO NOT repeat): {known_str}\n\n"
+                f"Fragment:\n{chunk.text}"
             )
             try:
-                raw = chat_completion(
-                    dict(app_settings or {}),
-                    [
-                        {"role": "system", "content": _SYSTEM_PROMPT_WORDWISE},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    json_mode=True,
-                    temperature=0.1,
-                    max_tokens=900,
+                parsed = _call_llm_json(
+                    app_settings or {},
+                    _SYSTEM_PROMPT_WORDWISE,
+                    user_prompt,
+                    expected_key="hints",
+                    temperature=0.15,
+                    max_tokens=1400,
                     cancel_event=cancel_event,
                 )
+                llm_calls_ok += 1
                 used_llm = True
-                parsed = _extract_json_object(raw)
-                items = parsed.get("hints") if isinstance(parsed, dict) else None
+                items = parsed.get("hints")
                 if not isinstance(items, list):
                     continue
+                chunk_low = chunk.text.lower()
                 for item in items:
                     if not isinstance(item, Mapping):
                         continue
-                    w = str(item.get("word") or "").strip().lower()
-                    hint_txt = str(item.get("hint") or "").strip()
-                    if not w or not hint_txt:
+                    w = str(item.get("word") or "").strip(" .,;:!?\"'«»()").lower()
+                    lemma = str(item.get("lemma") or w).strip(" .,;:!?\"'«»()").lower()
+                    hint_txt = re.sub(r"\s+", " ", str(item.get("hint") or "").strip())
+                    if not w or not hint_txt or w in _COMMON_STOPWORDS or lemma in _COMMON_STOPWORDS:
                         continue
-                    freq, ex = cand_map.get(w, (1, ""))
+                    if lemma in seen_lemmas or w in seen_words:
+                        continue
+                    # Guard against verbatim copied book sentences leaking into `hint`
+                    if len(hint_txt) >= 35 and hint_txt.rstrip("….!?").lower() in chunk_low:
+                        continue
+                    ex = _find_first_sentence(chunk.text, w, max_len=140)
+                    freq = _count_entity_occurrences(full_text_low, w, (lemma,) if lemma != w else ())
+                    seen_lemmas.add(lemma)
+                    seen_words.add(w)
+                    collected_lemmas.append(lemma)
                     hints.append(
                         WordWiseHint(
                             word=w,
-                            lemma=str(item.get("lemma") or w).strip().lower(),
+                            lemma=lemma,
                             hint=hint_txt,
                             example=ex,
                             frequency=freq,
                         )
                     )
+                    if len(hints) >= max_words:
+                        break
             except AiCancelledError:
                 raise
             except Exception as e:
-                logger.debug("Ошибка LLM при генерации Word Wise (пакет %d): %s", b_idx, e)
-                if not used_llm:
+                last_llm_error = e
+                logger.warning("Ошибка LLM при генерации Word Wise (глава %d): %s", chunk.chapter_index, e)
+                if llm_calls_ok == 0:
                     break
+            if len(hints) >= max_words:
+                break
 
-    if not hints:
-        used_llm = False
+        if llm_calls_ok == 0 and last_llm_error is not None:
+            raise XRayError(
+                f"Ошибка обращения к LLM: {last_llm_error}"
+                if is_ru_tgt
+                else f"LLM request failed: {last_llm_error}"
+            )
+
+    if not used_llm and not hints:
+        candidates = _extract_rare_word_candidates(selected_chapters, difficulty=difficulty, max_words=max_words)
         for word, freq, ex in candidates:
-            fallback_hint = ex or (
-                f"Редкое слово (встречается {freq} раз)"
-                if tgt_lang.startswith("ru")
-                else f"Rare word (occurs {freq}x)"
+            fallback_hint = (
+                f"Редкое слово ({freq}×) — включите LLM для пояснения"
+                if is_ru_tgt
+                else f"Rare word ({freq}x) — enable LLM for definition"
             )
             hints.append(WordWiseHint(word=word, lemma=word, hint=fallback_hint, example=ex, frequency=freq))
 
