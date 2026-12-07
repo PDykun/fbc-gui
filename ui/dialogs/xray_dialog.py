@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -34,6 +36,15 @@ from core.ai.xray import (
 from core.i18n import LOCALE, tr
 from ui.dialogs.common import apply_themed_dialog_style, create_segmented_tabs, show_themed_message
 from ui.theme import FormatComboBox, RoundedRowDelegate
+
+
+def _format_duration(seconds: float) -> str:
+    total_s = max(0, int(round(seconds)))
+    h, rem = divmod(total_s, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
 
 
 class _XRayWorker(QThread):
@@ -71,6 +82,7 @@ class _XRayWorker(QThread):
                 self._app_settings,
                 lang=self._lang,
                 use_llm=self._use_llm,
+                fallback_to_offline=not self._use_llm,
                 cache_path=self._cache_path,
                 progress_callback=lambda cur, tot, title: self.progress.emit(cur, tot, title),
                 cancel_event=self._cancel_event,
@@ -158,6 +170,22 @@ class XRayDialog(QDialog):
         self._ww_worker: _WordWiseWorker | None = None
         self._glossary: XRayGlossary | None = None
         self._wordwise: WordWiseResult | None = None
+
+        self._xray_started_at: float = 0.0
+        self._xray_eta_sec: float | None = None
+        self._xray_eta_at: float = 0.0
+        self._xray_done_state: bool = False
+        self._xray_timer = QTimer(self)
+        self._xray_timer.setInterval(1000)
+        self._xray_timer.timeout.connect(self._refresh_xray_time_label)
+
+        self._ww_started_at: float = 0.0
+        self._ww_eta_sec: float | None = None
+        self._ww_eta_at: float = 0.0
+        self._ww_done_state: bool = False
+        self._ww_timer = QTimer(self)
+        self._ww_timer.setInterval(1000)
+        self._ww_timer.timeout.connect(self._refresh_ww_time_label)
 
         self.setWindowTitle(tr("xray.title"))
         apply_themed_dialog_style(self, parent)
@@ -264,15 +292,30 @@ class XRayDialog(QDialog):
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.xray_table.setColumnWidth(0, 170)
+        self.xray_table.setColumnWidth(0, 220)
         self.xray_table.itemSelectionChanged.connect(
             lambda: self.btn_xray_remove.setEnabled(bool(self.xray_table.selectionModel().selectedRows()))
         )
         lay.addWidget(self.xray_table, 1)
 
+        self.xray_progress_bar = QProgressBar()
+        self.xray_progress_bar.setRange(0, 1000)
+        self.xray_progress_bar.setValue(0)
+        self.xray_progress_bar.setFormat("%p%")
+        self.xray_progress_bar.setVisible(False)
+        lay.addWidget(self.xray_progress_bar)
+
+        xray_status_row = QHBoxLayout()
+        xray_status_row.setSpacing(12)
         self.lbl_xray_status = QLabel(tr("xray.status_idle"))
         self.lbl_xray_status.setObjectName("RowDesc")
-        lay.addWidget(self.lbl_xray_status)
+        self.lbl_xray_status.setWordWrap(True)
+        self.lbl_xray_time = QLabel("")
+        self.lbl_xray_time.setObjectName("RowDesc")
+        self.lbl_xray_time.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        xray_status_row.addWidget(self.lbl_xray_status, 1)
+        xray_status_row.addWidget(self.lbl_xray_time)
+        lay.addLayout(xray_status_row)
         return tab
 
     def _build_wordwise_tab(self) -> QWidget:
@@ -345,9 +388,24 @@ class XRayDialog(QDialog):
         )
         lay.addWidget(self.ww_table, 1)
 
+        self.ww_progress_bar = QProgressBar()
+        self.ww_progress_bar.setRange(0, 1000)
+        self.ww_progress_bar.setValue(0)
+        self.ww_progress_bar.setFormat("%p%")
+        self.ww_progress_bar.setVisible(False)
+        lay.addWidget(self.ww_progress_bar)
+
+        ww_status_row = QHBoxLayout()
+        ww_status_row.setSpacing(12)
         self.lbl_ww_status = QLabel(tr("xray.status_ww_idle"))
         self.lbl_ww_status.setObjectName("RowDesc")
-        lay.addWidget(self.lbl_ww_status)
+        self.lbl_ww_status.setWordWrap(True)
+        self.lbl_ww_time = QLabel("")
+        self.lbl_ww_time.setObjectName("RowDesc")
+        self.lbl_ww_time.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        ww_status_row.addWidget(self.lbl_ww_status, 1)
+        ww_status_row.addWidget(self.lbl_ww_time)
+        lay.addLayout(ww_status_row)
         return tab
 
     def _category_label(self, cat: str) -> str:
@@ -364,6 +422,37 @@ class XRayDialog(QDialog):
         self.btn_export_kindle.setEnabled(has_xray)
         self.btn_apply.setEnabled(has_xray or has_ww)
 
+    def _refresh_xray_time_label(self) -> None:
+        if self._closing or self._xray_started_at <= 0:
+            return
+        now = time.monotonic()
+        elapsed_str = _format_duration(now - self._xray_started_at)
+        if self._xray_done_state:
+            self.lbl_xray_time.setText(tr("audiobook.time_elapsed_only", elapsed=elapsed_str))
+        elif self._xray_eta_sec is not None:
+            rem = max(0.0, self._xray_eta_sec - (now - self._xray_eta_at))
+            self.lbl_xray_time.setText(
+                tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=_format_duration(rem))
+            )
+        else:
+            self.lbl_xray_time.setText(tr("audiobook.time_elapsed_estimating", elapsed=elapsed_str))
+
+    def _on_xray_progress(self, cur: int, tot: int, title: str) -> None:
+        if self._closing:
+            return
+        now = time.monotonic()
+        completed = max(0, cur - 1)
+        if tot > 0:
+            pct = min(99.0, (completed / tot) * 100.0)
+            self.xray_progress_bar.setRange(0, 1000)
+            self.xray_progress_bar.setValue(max(0, min(1000, int(round(pct * 10.0)))))
+            if completed > 0 and self._xray_started_at > 0:
+                elapsed = now - self._xray_started_at
+                self._xray_eta_sec = (elapsed / completed) * max(0, tot - completed)
+                self._xray_eta_at = now
+        self.lbl_xray_status.setText(tr("xray.status_progress", cur=cur, total=tot, name=title))
+        self._refresh_xray_time_label()
+
     def _on_toggle_xray(self) -> None:
         if self._closing:
             return
@@ -371,8 +460,17 @@ class XRayDialog(QDialog):
             self._xray_worker.cancel()
             self.lbl_xray_status.setText(tr("xray.status_cancelling"))
             return
+        self._xray_started_at = time.monotonic()
+        self._xray_eta_sec = None
+        self._xray_eta_at = self._xray_started_at
+        self._xray_done_state = False
+        self.xray_progress_bar.setRange(0, 1000)
+        self.xray_progress_bar.setValue(0)
+        self.xray_progress_bar.setVisible(True)
         self.btn_xray_run.setText(tr("xray.btn_cancel"))
         self.lbl_xray_status.setText(tr("xray.status_running"))
+        self.lbl_xray_time.setText(tr("audiobook.time_elapsed_estimating", elapsed="00:00"))
+        self._xray_timer.start()
         worker = _XRayWorker(
             self._xml_bytes,
             self._app_settings,
@@ -382,11 +480,7 @@ class XRayDialog(QDialog):
             parent=self,
         )
         self._xray_worker = worker
-        worker.progress.connect(
-            lambda cur, tot, title: self.lbl_xray_status.setText(
-                tr("xray.status_progress", cur=cur, total=tot, name=title)
-            )
-        )
+        worker.progress.connect(self._on_xray_progress)
         worker.finished_xray.connect(self._on_xray_ready)
         worker.finished.connect(self._on_xray_finished)
         worker.start()
@@ -394,6 +488,9 @@ class XRayDialog(QDialog):
     def _on_xray_ready(self, glossary: XRayGlossary | None, cancelled: bool, error: str) -> None:
         if self._closing:
             return
+        self._xray_done_state = True
+        self._xray_timer.stop()
+        self._refresh_xray_time_label()
         if cancelled:
             self.lbl_xray_status.setText(tr("xray.status_cancelled"))
             return
@@ -401,6 +498,7 @@ class XRayDialog(QDialog):
             self.lbl_xray_status.setText(tr("xray.status_error", e=error or "unknown"))
             return
         self._glossary = glossary
+        self.xray_progress_bar.setValue(self.xray_progress_bar.maximum())
         self._populate_xray_table()
         mode_lbl = "LLM" if glossary.used_llm else tr("xray.mode_offline")
         self.lbl_xray_status.setText(
@@ -409,6 +507,7 @@ class XRayDialog(QDialog):
         self._refresh_action_buttons()
 
     def _on_xray_finished(self) -> None:
+        self._xray_timer.stop()
         worker = self.sender()
         if self._xray_worker is worker:
             self._xray_worker = None
@@ -427,7 +526,17 @@ class XRayDialog(QDialog):
         for ent in self._glossary.entities:
             r = self.xray_table.rowCount()
             self.xray_table.insertRow(r)
-            self.xray_table.setItem(r, 0, QTableWidgetItem(ent.name))
+            display_name = (
+                f"{ent.name} ({', '.join(ent.aliases[:3])})"
+                if ent.aliases
+                else ent.name
+            )
+            it_name = QTableWidgetItem(display_name)
+            if ent.aliases:
+                it_name.setToolTip(f"{ent.name} — {', '.join(ent.aliases)}")
+            else:
+                it_name.setToolTip(ent.name)
+            self.xray_table.setItem(r, 0, it_name)
             self.xray_table.setItem(r, 1, QTableWidgetItem(self._category_label(ent.category)))
             self.xray_table.setItem(r, 2, QTableWidgetItem(str(ent.first_chapter)))
             it_sum = QTableWidgetItem(ent.summary)
@@ -454,6 +563,37 @@ class XRayDialog(QDialog):
         self._populate_xray_table()
         self._refresh_action_buttons()
 
+    def _refresh_ww_time_label(self) -> None:
+        if self._closing or self._ww_started_at <= 0:
+            return
+        now = time.monotonic()
+        elapsed_str = _format_duration(now - self._ww_started_at)
+        if self._ww_done_state:
+            self.lbl_ww_time.setText(tr("audiobook.time_elapsed_only", elapsed=elapsed_str))
+        elif self._ww_eta_sec is not None:
+            rem = max(0.0, self._ww_eta_sec - (now - self._ww_eta_at))
+            self.lbl_ww_time.setText(
+                tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=_format_duration(rem))
+            )
+        else:
+            self.lbl_ww_time.setText(tr("audiobook.time_elapsed_estimating", elapsed=elapsed_str))
+
+    def _on_ww_progress(self, cur: int, tot: int, word: str) -> None:
+        if self._closing:
+            return
+        now = time.monotonic()
+        completed = max(0, cur - 1)
+        if tot > 0:
+            pct = min(99.0, (completed / tot) * 100.0)
+            self.ww_progress_bar.setRange(0, 1000)
+            self.ww_progress_bar.setValue(max(0, min(1000, int(round(pct * 10.0)))))
+            if completed > 0 and self._ww_started_at > 0:
+                elapsed = now - self._ww_started_at
+                self._ww_eta_sec = (elapsed / completed) * max(0, tot - completed)
+                self._ww_eta_at = now
+        self.lbl_ww_status.setText(tr("xray.status_progress", cur=cur, total=tot, name=word))
+        self._refresh_ww_time_label()
+
     def _on_toggle_wordwise(self) -> None:
         if self._closing:
             return
@@ -463,8 +603,17 @@ class XRayDialog(QDialog):
             return
         target_lang = str(self.combo_ww_lang.currentData() or "ru")
         diff = str(self.combo_ww_diff.currentData() or "medium")
+        self._ww_started_at = time.monotonic()
+        self._ww_eta_sec = None
+        self._ww_eta_at = self._ww_started_at
+        self._ww_done_state = False
+        self.ww_progress_bar.setRange(0, 1000)
+        self.ww_progress_bar.setValue(0)
+        self.ww_progress_bar.setVisible(True)
         self.btn_ww_run.setText(tr("xray.btn_cancel"))
         self.lbl_ww_status.setText(tr("xray.status_running"))
+        self.lbl_ww_time.setText(tr("audiobook.time_elapsed_estimating", elapsed="00:00"))
+        self._ww_timer.start()
         worker = _WordWiseWorker(
             self._xml_bytes,
             self._app_settings,
@@ -475,11 +624,7 @@ class XRayDialog(QDialog):
             parent=self,
         )
         self._ww_worker = worker
-        worker.progress.connect(
-            lambda cur, tot, word: self.lbl_ww_status.setText(
-                tr("xray.status_progress", cur=cur, total=tot, name=word)
-            )
-        )
+        worker.progress.connect(self._on_ww_progress)
         worker.finished_ww.connect(self._on_ww_ready)
         worker.finished.connect(self._on_ww_finished)
         worker.start()
@@ -487,6 +632,9 @@ class XRayDialog(QDialog):
     def _on_ww_ready(self, res: WordWiseResult | None, cancelled: bool, error: str) -> None:
         if self._closing:
             return
+        self._ww_done_state = True
+        self._ww_timer.stop()
+        self._refresh_ww_time_label()
         if cancelled:
             self.lbl_ww_status.setText(tr("xray.status_cancelled"))
             return
@@ -494,6 +642,7 @@ class XRayDialog(QDialog):
             self.lbl_ww_status.setText(tr("xray.status_error", e=error or "unknown"))
             return
         self._wordwise = res
+        self.ww_progress_bar.setValue(self.ww_progress_bar.maximum())
         self._populate_ww_table()
         mode_lbl = "LLM" if res.used_llm else tr("xray.mode_offline")
         self.lbl_ww_status.setText(
@@ -502,6 +651,7 @@ class XRayDialog(QDialog):
         self._refresh_action_buttons()
 
     def _on_ww_finished(self) -> None:
+        self._ww_timer.stop()
         worker = self.sender()
         if self._ww_worker is worker:
             self._ww_worker = None
@@ -568,6 +718,8 @@ class XRayDialog(QDialog):
         from core.workers import stop_qthread_safely
 
         self._closing = True
+        self._xray_timer.stop()
+        self._ww_timer.stop()
         for attr in ("_xray_worker", "_ww_worker"):
             worker = getattr(self, attr, None)
             setattr(self, attr, None)

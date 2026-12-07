@@ -207,6 +207,7 @@ def chat_completion(
     json_mode: bool = False,
     temperature: float = 0.2,
     max_tokens: int | None = None,
+    timeout: float | None = None,
     cancel_event=None,
 ) -> str:
     """Выполняет текстовый запрос к настроенному LLM-провайдеру и возвращает текст ответа."""
@@ -224,27 +225,48 @@ def chat_completion(
         raise AiHttpError(f"Missing base URL for {provider}")
     allow_local = _allow_local_for_provider(provider, LOCAL_LLM_PROVIDERS, cfg)
     api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
-    timeout = _get_timeout(cfg, 60.0)
+    default_timeout = 180.0 if provider in LOCAL_LLM_PROVIDERS else 90.0
+    eff_timeout = max(5.0, min(600.0, float(timeout))) if timeout is not None else _get_timeout(cfg, default_timeout)
 
     if provider == "ollama":
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "stream": False,
-            "options": {"temperature": float(temperature)},
+            "options": {
+                "temperature": float(temperature),
+                "num_ctx": 8192,
+            },
         }
         if json_mode:
             body["format"] = "json"
+            # Disable extended thinking on reasoning models (Qwen3, DeepSeek-R1, etc.)
+            # during structured JSON extraction to avoid 60s+ stalls and token exhaustion.
+            body["think"] = False
         if max_tokens is not None:
             body["options"]["num_predict"] = int(max_tokens)
-        resp = ai_http_json(
-            f"{base_url}/api/chat",
-            method="POST",
-            payload=body,
-            timeout=timeout,
-            allow_local=allow_local,
-            cancel_event=cancel_event,
-        )
+        try:
+            resp = ai_http_json(
+                f"{base_url}/api/chat",
+                method="POST",
+                payload=body,
+                timeout=eff_timeout,
+                allow_local=allow_local,
+                cancel_event=cancel_event,
+            )
+        except AiHttpError as e:
+            if body.get("think") is False and e.status_code == 400 and "think" in str(e).lower():
+                body_fallback = {k: v for k, v in body.items() if k != "think"}
+                resp = ai_http_json(
+                    f"{base_url}/api/chat",
+                    method="POST",
+                    payload=body_fallback,
+                    timeout=eff_timeout,
+                    allow_local=allow_local,
+                    cancel_event=cancel_event,
+                )
+            else:
+                raise
         if not isinstance(resp, dict):
             raise AiHttpError("Unexpected Ollama response format")
         msg = resp.get("message") or {}
@@ -277,7 +299,7 @@ def chat_completion(
             method="POST",
             payload=body,
             headers={"x-goog-api-key": api_key},
-            timeout=timeout,
+            timeout=eff_timeout,
             allow_local=False,
             cancel_event=cancel_event,
         )
@@ -310,7 +332,7 @@ def chat_completion(
         method="POST",
         payload=body,
         headers=headers,
-        timeout=timeout,
+        timeout=eff_timeout,
         allow_local=allow_local,
         cancel_event=cancel_event,
     )

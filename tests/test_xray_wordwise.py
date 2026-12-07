@@ -103,44 +103,71 @@ class TestXRayAndWordWise(unittest.TestCase):
         self.assertTrue(any("Арканум" in n for n in names), f"Expected Арканум in {names}")
         self.assertTrue(any("Александр Морозов" in n for n in names), f"Expected Александр Морозов in {names}")
 
-    def test_generate_xray_llm_spoiler_free_and_cached(self):
+    def test_generate_xray_llm_two_stage_merge_spoiler_free_and_cached(self):
+        # Note: ai_allow_local_endpoints omitted intentionally to verify default "true" for Ollama
         settings = {
             "ai_enabled": "true",
-            "ai_allow_local_endpoints": "true",
             "ai_llm_provider": "ollama",
             "ai_llm_model": "qwen2.5:7b",
         }
         responses = [
+            # Stage 1 — Chapter 1
             json.dumps({
                 "entities": [
                     {
-                        "name": "Александр Морозов",
+                        "name": "Капитан Морозов",
                         "category": "character",
-                        "summary": "Капитан, покинувший крепость Арканум.",
+                        "fact": "Капитан, покинувший крепость Арканум со старым хронометристом.",
                         "aliases": ["Морозов"],
                     },
                     {
                         "name": "Арканум",
                         "category": "location",
-                        "summary": "Северная крепость.",
+                        "fact": "Северная крепость и город, откуда отправляется экспедиция.",
                         "aliases": [],
                     },
                 ]
             }),
+            # Stage 1 — Chapter 2 (introduces fuller name + new character)
             json.dumps({
                 "entities": [
-                    # Duplicate from chapter 1 must be ignored to stay spoiler-free!
                     {
                         "name": "Александр Морозов",
                         "category": "character",
-                        "summary": "СПОЙЛЕР из главы 2!",
-                        "aliases": [],
+                        "fact": "Капитан, присутствующий на Совете Хранителей.",
+                        "aliases": ["Капитан Морозов"],
                     },
                     {
                         "name": "Елена Соколова",
                         "category": "character",
-                        "summary": "Архивариус Совета Хранителей.",
+                        "fact": "Архивариус Совета Хранителей, хранительница древнего пергамента.",
                         "aliases": [],
+                    },
+                ]
+            }),
+            # Stage 2 — Global consolidation & entity resolution
+            json.dumps({
+                "entities": [
+                    {
+                        "name": "Александр Морозов",
+                        "category": "character",
+                        "first_chapter": 1,
+                        "aliases": ["Капитан Морозов", "Морозов"],
+                        "summary": "Капитан, покинувший северную крепость Арканум и владеющий древним астролябием.",
+                    },
+                    {
+                        "name": "Арканум",
+                        "category": "location",
+                        "first_chapter": 1,
+                        "aliases": [],
+                        "summary": "Северная крепость и город, откуда начинается путь героев.",
+                    },
+                    {
+                        "name": "Елена Соколова",
+                        "category": "character",
+                        "first_chapter": 2,
+                        "aliases": [],
+                        "summary": "Мудрый архивариус Совета Хранителей.",
                     },
                 ]
             }),
@@ -153,15 +180,18 @@ class TestXRayAndWordWise(unittest.TestCase):
                     settings,
                     lang="ru",
                     use_llm=True,
+                    fallback_to_offline=False,
                     cache_path=cache_fp,
                 )
                 self.assertTrue(g1.used_llm)
-                self.assertEqual(mock_llm.call_count, 2)
+                # 2 Stage-1 chapter calls + 1 Stage-2 consolidation call
+                self.assertEqual(mock_llm.call_count, 3)
                 by_name = {e.name: e for e in g1.entities}
                 self.assertIn("Александр Морозов", by_name)
                 self.assertIn("Елена Соколова", by_name)
+                self.assertNotIn("Капитан Морозов", by_name)
                 self.assertEqual(by_name["Александр Морозов"].first_chapter, 1)
-                self.assertNotIn("СПОЙЛЕР", by_name["Александр Морозов"].summary)
+                self.assertIn("Капитан Морозов", by_name["Александр Морозов"].aliases)
                 self.assertEqual(by_name["Елена Соколова"].first_chapter, 2)
 
                 # Second call must hit AiCache without calling LLM again
@@ -170,10 +200,103 @@ class TestXRayAndWordWise(unittest.TestCase):
                     settings,
                     lang="ru",
                     use_llm=True,
+                    fallback_to_offline=False,
                     cache_path=cache_fp,
                 )
-                self.assertEqual(mock_llm.call_count, 2)
+                self.assertEqual(mock_llm.call_count, 3)
                 self.assertEqual(len(g2.entities), len(g1.entities))
+
+    def test_xray_stage2_filters_late_spoilers_and_merges_aliases(self):
+        from core.ai.xray import _RawEntityRecord, _select_introductory_facts
+
+        rec = _RawEntityRecord(
+            name="Магистр Данияр",
+            first_chapter=1,
+            aliases=["Учитель", "Магистр"],
+            facts=[
+                (1, "Наставник главной героини в Школе Чародеев."),
+                (2, "Отправляет ученицу на практику в Догеву."),
+                (12, "Оказывается тайным предателем ордена!"),
+            ],
+        )
+        intro_facts = _select_introductory_facts(rec, max_facts=4)
+        joined = " ".join(intro_facts)
+        self.assertIn("Наставник", joined)
+        self.assertIn("Догеву", joined)
+        self.assertNotIn("предателем", joined)
+
+    def test_xray_no_silent_offline_fallback_on_llm_error_or_unready(self):
+        from core.ai.xray import XRayError
+
+        # Unconfigured LLM with fallback_to_offline=False must raise XRayError
+        with self.assertRaises(XRayError):
+            generate_xray_glossary(
+                SAMPLE_FB2_RU,
+                app_settings={"ai_enabled": "false"},
+                lang="ru",
+                use_llm=True,
+                fallback_to_offline=False,
+            )
+
+        # Configured LLM that fails must raise XRayError instead of silently falling back to regex
+        settings = {
+            "ai_enabled": "true",
+            "ai_llm_provider": "ollama",
+            "ai_llm_model": "qwen2.5:7b",
+        }
+        with patch("core.ai.xray.chat_completion", side_effect=RuntimeError("connection refused")):
+            with self.assertRaises(XRayError):
+                generate_xray_glossary(
+                    SAMPLE_FB2_RU,
+                    settings,
+                    lang="ru",
+                    use_llm=True,
+                    fallback_to_offline=False,
+                )
+
+    def test_xray_chunking_and_truncated_json_salvage(self):
+        from core.ai.xray import _extract_json_object, _split_chapter_text
+
+        long_para = "Вольха Редная шла по длинной дороге к долине Догева. " * 60
+        long_text = "\n".join([long_para] * 4)
+        chunks = _split_chapter_text(long_text, chunk_chars=2500, overlap=200)
+        self.assertGreaterEqual(len(chunks), 3)
+        self.assertTrue(all(len(c) <= 2600 for c in chunks))
+
+        truncated = (
+            '{"entities": [{"name": "Магистр Данияр", "category": "character", '
+            '"aliases": ["Учитель"], "fact": "Наставник героини."}, '
+            '{"name": "Догева", "category": "loca'
+        )
+        salvaged = _extract_json_object(truncated)
+        self.assertEqual(len(salvaged.get("entities", [])), 1)
+        self.assertEqual(salvaged["entities"][0]["name"], "Магистр Данияр")
+
+    def test_offline_extractor_preserves_apostrophe_and_folds_russian_cases(self):
+        fb2_ru = """<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <book-title>Тест падежей</book-title>
+      <lang>ru</lang>
+    </title-info>
+  </description>
+  <body>
+    <section>
+      <title><p>Глава 1</p></title>
+      <p>Письмо написал благородный Арр'акктур и передал его гонцу.</p>
+      <p>Позже благородный Арр'акктур встретил нашего Учителя у ворот.</p>
+      <p>Наш Учитель внимательно прочитал свиток, а Учителя ждала дорога.</p>
+    </section>
+  </body>
+</FictionBook>
+""".encode()
+        glossary = generate_xray_glossary(fb2_ru, app_settings={}, lang="ru", use_llm=False)
+        names = [e.name for e in glossary.entities]
+        self.assertTrue(any("Арр'акктур" in n for n in names), f"Expected Арр'акктур in {names}")
+        self.assertNotIn("Арр", names)
+        teacher_entries = [n for n in names if n.lower().startswith("учител")]
+        self.assertEqual(len(teacher_entries), 1, f"Expected folded teacher entry, got {teacher_entries}")
 
     def test_generate_wordwise_offline_and_llm(self):
         ww_off = generate_wordwise_hints(
