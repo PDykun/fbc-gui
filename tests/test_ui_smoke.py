@@ -1487,6 +1487,18 @@ class TestUiDialogsSmoke(unittest.TestCase):
             self.assertTrue(_has_colored_pixel(pm_dark, "#E6E8EE"), f"SVG '{name}' dark color mismatch")
             self.assertTrue(_has_colored_pixel(pm_light, "#1C1F26"), f"SVG '{name}' light color mismatch")
 
+        # 2b. Полупрозрачные цвета (disabled-состояние кнопок) рендерятся видимо, а не пропадают из-за rgba() в SVG
+        pm_semi = render_svg_pixmap("undo", QColor(122, 167, 255, 140), size=16, dpr=2.0)
+        semi_img = pm_semi.toImage()
+        self.assertTrue(
+            any(
+                semi_img.pixelColor(x, y).alpha() > 40
+                for y in range(semi_img.height())
+                for x in range(semi_img.width())
+            ),
+            "Semi-transparent SVG icon rendered completely invisible",
+        )
+
         for emoji_ch, expected in EMOJI_TO_ICON_NAME.items():
             self.assertEqual(resolve_svg_icon_name(emoji_ch), expected)
 

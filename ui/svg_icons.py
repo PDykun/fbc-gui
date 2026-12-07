@@ -121,18 +121,18 @@ def resolve_svg_icon_name(name: str | None, default: str = "sparkles") -> str:
 
 
 def build_svg_markup(name: str, color: QColor | str) -> bytes:
-    """Собирает валидный SVG-документ с подставленным цветом вместо currentColor."""
+    """Собирает валидный SVG-документ с подставленным RGB-цветом (#RRGGBB) вместо currentColor.
+
+    Qt QSvgRenderer поддерживает SVG Tiny 1.2 и игнорирует CSS3 rgba(...) в stroke/fill,
+    поэтому альфа-канал применяется отдельно через QPainter.setOpacity() в render_svg_pixmap().
+    """
     key = resolve_svg_icon_name(name)
     qcol = color if isinstance(color, QColor) else QColor(str(color))
     if not qcol.isValid():
         qcol = QColor("#E6E8EE")
-    color_css = (
-        f"rgba({qcol.red()},{qcol.green()},{qcol.blue()},{qcol.alpha() / 255.0:.3f})"
-        if qcol.alpha() < 255
-        else qcol.name()
-    )
+    color_hex = qcol.name()  # строго #RRGGBB
     body = SVG_ICONS[key]
-    svg = f"{_SVG_HEADER}{body}{_SVG_FOOTER}".replace("currentColor", color_css)
+    svg = f"{_SVG_HEADER}{body}{_SVG_FOOTER}".replace("currentColor", color_hex)
     return svg.encode("utf-8")
 
 
@@ -142,7 +142,7 @@ def render_svg_pixmap(
     size: int = 16,
     dpr: float = 2.0,
 ) -> QPixmap:
-    """Рендерит монохромную SVG-иконку в HiDPI QPixmap с кэшированием."""
+    """Рендерит монохромную SVG-иконку в HiDPI QPixmap с кэшированием и поддержкой альфа-канала."""
     key = resolve_svg_icon_name(name)
     qcol = color if isinstance(color, QColor) else QColor(str(color))
     if not qcol.isValid():
@@ -165,6 +165,8 @@ def render_svg_pixmap(
     if renderer.isValid():
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if qcol.alpha() < 255:
+            painter.setOpacity(max(0.0, min(1.0, qcol.alpha() / 255.0)))
         renderer.render(painter, QRectF(0.0, 0.0, float(px_size), float(px_size)))
         painter.end()
 
