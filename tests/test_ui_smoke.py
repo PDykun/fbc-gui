@@ -1401,6 +1401,37 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 cb.close()
                 cb.deleteLater()
                 self._app.processEvents()
+
+            # Проверка реальных комбобоксов MainWindow (FormatComboBox и QComboBox)
+            from unittest.mock import patch
+
+            import fbc_gui
+
+            with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+                fbc_gui.MainWindow, "init_reader_monitor"
+            ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+                fbc_gui.MainWindow, "_schedule_startup_update_check"
+            ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+                fbc_gui.MainWindow, "update_fbc_config_file"
+            ):
+                win = fbc_gui.MainWindow()
+                try:
+                    win.show()
+                    self._app.processEvents()
+                    for combo in (win.format_combo, win.status_filter_combo, win.font_para_cb):
+                        combo.showPopup()
+                        self._app.processEvents()
+                        w_popup = combo.view().window()
+                        self.assertTrue(w_popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+                        w_img = w_popup.grab().toImage()
+                        self.assertEqual(w_img.pixelColor(0, 0).alpha(), 0)
+                        self.assertEqual(w_img.pixelColor(20, 20).alpha(), 255)
+                        combo.hidePopup()
+                finally:
+                    win._force_quit = True
+                    win.close()
+                    win.deleteLater()
+                    self._app.processEvents()
         finally:
             self._app.setStyleSheet(prev_qss)
 

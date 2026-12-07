@@ -244,6 +244,7 @@ class MainWindow(
     def __init__(self):
         init_app_runtime()
         super().__init__()
+        install_rounded_popup_filter(QApplication.instance())
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.setMinimumSize(1020, 680)
         self.resize(1380, 880)
@@ -321,9 +322,8 @@ class MainWindow(
         self.apply_theme(self.app_settings["theme"])
         self._restore_window_geometry()
 
-        # Подписка на смену системной темы ОС (для режима "Авто") и скруглённые popup-окна
+        # Подписка на смену системной темы ОС (для режима "Авто")
         app_inst = QApplication.instance()
-        install_rounded_popup_filter(app_inst)
         if app_inst and hasattr(app_inst.styleHints(), "colorSchemeChanged"):
             try:
                 app_inst.styleHints().colorSchemeChanged.connect(self._on_system_appearance_changed)
