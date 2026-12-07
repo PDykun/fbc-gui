@@ -115,6 +115,12 @@ QFrame#Card, QFrame#SectionCard, QFrame#BannerCard, QGroupBox {
     border-radius: 11px;
 }
 
+QFrame#SettingRow {
+    background: transparent;
+    border: none;
+    border-top: 1px solid rgba(24, 28, 36, 0.07);
+}
+
 QFrame#SubCard, QFrame#CoverPanel, QLabel#CoverPanel {
     background-color: #F2F1EC;
     border: 1px solid rgba(24, 28, 36, 0.09);

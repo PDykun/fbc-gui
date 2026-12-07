@@ -184,6 +184,7 @@ class TestThemeRegistry(unittest.TestCase):
                     "QScrollBar:horizontal",
                     "QSplitter::handle",
                     "QPushButton#AlphaBtn",
+                    "QFrame#SettingRow",
                 ):
                     self.assertIn(required, qss, f"{fname} missing {required}")
                 self.assertIsNone(

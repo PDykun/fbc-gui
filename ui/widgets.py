@@ -808,7 +808,7 @@ def create_section_card(title_text):
     card.setObjectName("SectionCard")
     vbox = QVBoxLayout(card)
     vbox.setContentsMargins(20, 16, 20, 16)
-    vbox.setSpacing(12)
+    vbox.setSpacing(4)
 
     lbl = QLabel(title_text.upper())
     lbl.setObjectName("SectionHeader")
@@ -817,9 +817,11 @@ def create_section_card(title_text):
 
 
 def add_setting_row(parent_layout, title, subtitle, right_widget):
-    row_widget = QWidget()
+    row_widget = QFrame()
+    row_widget.setObjectName("SettingRow")
     row = QHBoxLayout(row_widget)
-    row.setContentsMargins(0, 2, 0, 2)
+    row.setContentsMargins(0, 8, 0, 4)
+    row.setSpacing(12)
 
     left = QVBoxLayout()
     left.setSpacing(2)

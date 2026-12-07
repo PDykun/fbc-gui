@@ -922,6 +922,9 @@
   },
   "about": {
     "sec_about": "ABOUT",
+    "sec_updates_docs": "DOCS & UPDATES",
+    "sec_diagnostics": "DIAGNOSTICS & ENGINE",
+    "sec_author": "AUTHOR & LINKS",
     "lbl_name": "Application name",
     "desc_name": "Graphical studio for fb2cng book conversion and styling",
     "lbl_version": "Version",
