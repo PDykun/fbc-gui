@@ -483,7 +483,10 @@ class NavTabButton(QPushButton):
         )
         painter.setFont(self.font())
         painter.setPen(opt.palette.color(QPalette.ColorRole.ButtonText))
-        painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), text)
+        elided = QFontMetrics(self.font()).elidedText(
+            text, Qt.TextElideMode.ElideRight, max(10, int(text_rect.width()))
+        )
+        painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), elided)
 
         bx = float(self.width() - self._RIGHT_PAD - badge_w)
         by = (self.height() - badge_h) / 2.0

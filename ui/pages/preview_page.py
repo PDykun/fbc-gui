@@ -3,7 +3,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from core.i18n import tr
 from ui.native_webview import create_preview_widget
-from ui.theme import PillSelector, create_section_card
+from ui.theme import FormatComboBox, PillSelector, create_section_card
 
 
 def build_preview_page(win, parent):
@@ -24,6 +24,14 @@ def build_preview_page(win, parent):
         segmented=True,
     )
     top_bar.addWidget(win.preview_mode_selector)
+
+    win.preview_book_combo = FormatComboBox()
+    win.preview_book_combo.setMinimumWidth(190)
+    win.preview_book_combo.setMaximumWidth(300)
+    win.preview_book_combo.setToolTip(tr("preview.book_selector_tip"))
+    win.preview_book_combo.setVisible(False)
+    win.preview_book_combo.activated.connect(win.on_preview_book_selected)
+    top_bar.addWidget(win.preview_book_combo)
 
     win.btn_preview_simulate_eink = QPushButton(tr("preview.btn_simulate_eink"))
     win.btn_preview_simulate_eink.setCheckable(True)

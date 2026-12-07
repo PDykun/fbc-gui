@@ -271,6 +271,9 @@
   },
   "styles": {
     "info_bar": "Configure book fonts, colors, indents, and illustrations (auto-saved on change)",
+    "btn_open_preview": "Preview →",
+    "btn_copy_css": "Copy CSS",
+    "msg_css_copied": "CSS code copied to clipboard.",
     "btn_reset": "Reset",
     "msg_reset": "Styles have been reset to default and saved to:\n{path}",
     "err_reset": "Failed to reset styles:\n{e}",
@@ -394,6 +397,7 @@
   "preview": {
     "info_bar": "Live preview of all book style elements (author, title, headings, drop cap, poems, footnotes, SVG)",
     "mode_book": "Selected Book",
+    "book_selector_tip": "Quickly switch between books in the converter queue",
     "mode_sample": "Style Sample",
     "btn_simulate_eink": "Simulate E Ink Screen",
     "tooltip_simulate_eink": "Preview how the cover and pages will appear on the physical display of the selected e-reader. The display mode is synchronized with device profiles and can also be changed on the Styles tab.",

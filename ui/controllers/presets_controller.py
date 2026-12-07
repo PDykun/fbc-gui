@@ -36,6 +36,12 @@ class PresetsController:
 
     _PRESET_NONE_DATA = "__none__"
 
+    def _notify_preset_info(self, title, text, *, kind="success"):
+        if hasattr(self, "show_toast"):
+            self.show_toast(text, kind=kind)
+        else:
+            show_themed_message(self, title, text, "info")
+
     def _update_preset_buttons_state(self):
         if not hasattr(self, "user_preset_combo"):
             return
@@ -101,7 +107,7 @@ class PresetsController:
         if self._apply_preset_payload(payload, selected_name="", reset_default_tokens=True):
             logger.info("Настройки и стили сброшены к значениям по умолчанию (пресет «Нет»)")
             if show_alert:
-                show_themed_message(self, tr("common.success"), tr("settings.msg_preset_reset_default"), "info")
+                self._notify_preset_info(tr("common.success"), tr("settings.msg_preset_reset_default"))
             return True
         self.refresh_user_presets_combo(selected_name=self.app_settings.get("active_user_preset", ""))
         return False
@@ -228,7 +234,7 @@ class PresetsController:
             if hasattr(self, "update_header_status"):
                 self.update_header_status()
             logger.info("Сохранён пользовательский пресет: %s", name)
-            show_themed_message(self, tr("common.success"), tr("settings.msg_preset_saved", name=name), "info")
+            self._notify_preset_info(tr("common.success"), tr("settings.msg_preset_saved", name=name))
         except Exception as e:
             logger.error("Ошибка сохранения пресета %s: %s", name, e)
             show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")
@@ -246,7 +252,7 @@ class PresetsController:
             payload = load_preset_file(item["path"])
             if self._apply_preset_payload(payload, selected_name=payload["name"]):
                 logger.info("Применён пользовательский пресет: %s", payload["name"])
-                show_themed_message(self, tr("common.success"), tr("settings.msg_preset_applied", name=payload["name"]), "info")
+                self._notify_preset_info(tr("common.success"), tr("settings.msg_preset_applied", name=payload["name"]))
         except Exception as e:
             logger.error("Ошибка применения пресета %s: %s", item.get("path"), e)
             show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")
@@ -267,7 +273,7 @@ class PresetsController:
             if hasattr(self, "update_header_status"):
                 self.update_header_status()
             logger.info("Удалён пользовательский пресет: %s", name)
-            show_themed_message(self, tr("common.info"), tr("settings.msg_preset_deleted", name=name), "info")
+            self._notify_preset_info(tr("common.info"), tr("settings.msg_preset_deleted", name=name), kind="info")
         except Exception as e:
             logger.error("Ошибка удаления пресета: %s", e)
             show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")
@@ -287,7 +293,7 @@ class PresetsController:
             )
             if self._apply_preset_payload(payload, selected_name=name):
                 logger.info("Восстановлен встроенный пресет по умолчанию: %s", name)
-                show_themed_message(self, tr("common.success"), tr("settings.msg_preset_restored", name=name), "info")
+                self._notify_preset_info(tr("common.success"), tr("settings.msg_preset_restored", name=name))
         except Exception as e:
             logger.error("Ошибка восстановления пресета: %s", e)
             show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")
@@ -315,7 +321,7 @@ class PresetsController:
             settings, css_content = self._current_preset_css_and_settings()
             final_path = export_preset_to_file(out_path, preset_name, settings, css_content)
             logger.info("Экспортирован пресет в %s", final_path)
-            show_themed_message(self, tr("common.success"), tr("settings.msg_preset_exported", path=final_path), "info")
+            self._notify_preset_info(tr("common.success"), tr("settings.msg_preset_exported", path=final_path))
         except Exception as e:
             logger.error("Ошибка экспорта пресета: %s", e)
             show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")
@@ -333,7 +339,7 @@ class PresetsController:
             name, _, payload = import_preset_from_file(in_path, self.presets_dir)
             if self._apply_preset_payload(payload, selected_name=name):
                 logger.info("Импортирован и применён пресет: %s", name)
-                show_themed_message(self, tr("common.success"), tr("settings.msg_preset_imported", name=name), "info")
+                self._notify_preset_info(tr("common.success"), tr("settings.msg_preset_imported", name=name))
         except Exception as e:
             logger.error("Ошибка импорта пресета %s: %s", in_path, e)
             show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")

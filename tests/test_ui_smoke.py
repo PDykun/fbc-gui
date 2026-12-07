@@ -994,6 +994,102 @@ class TestUiDialogsSmoke(unittest.TestCase):
             lbl.deleteLater()
             self._app.processEvents()
 
+    def test_stage3_styles_preview_switcher_and_settings_search_badges(self):
+        from unittest.mock import patch
+
+        import fbc_gui
+        from ui.widgets import NavTabButton
+
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                win.show()
+                self._app.processEvents()
+
+                # 1. Вкладка «Стили»: блок CSS свёрнут по умолчанию, раскрывается по клику, копируется с toast, кнопка «Превью →»
+                self.assertTrue(win.css_preview_text.isHidden())
+                self.assertFalse(win.btn_toggle_css_code.isChecked())
+                self.assertTrue(win.btn_toggle_css_code.text().startswith("▸"))
+
+                win.btn_toggle_css_code.click()
+                self._app.processEvents()
+                self.assertFalse(win.css_preview_text.isHidden())
+                self.assertTrue(win.btn_toggle_css_code.text().startswith("▾"))
+
+                win.btn_copy_css.click()
+                self._app.processEvents()
+                cb = QApplication.clipboard()
+                if cb is not None:
+                    self.assertEqual(cb.text(), win.css_preview_text.toPlainText())
+                self.assertIsNotNone(win._toast_widget)
+                self.assertTrue(win._toast_widget.isVisible())
+
+                win.switch_page(1)
+                win.btn_open_preview.click()
+                self.assertEqual(win.pages.currentIndex(), 2)
+
+                # 2. Вкладка «Превью»: переключатель книг очереди виден при 2+ книгах в режиме «Выбранная книга»
+                win.preview_source_mode = "book"
+                win.files_data = {}
+                win._sync_preview_book_combo("book", None)
+                self.assertTrue(win.preview_book_combo.isHidden())
+
+                win.files_data = {
+                    "1": {
+                        "path": "/tmp/b1.fb2",
+                        "display_name": "b1.fb2",
+                        "source_key": "/tmp/b1.fb2",
+                        "meta": {"last": "Толстой", "first": "Лев", "mid": "", "series": "", "num": "", "title": "Том 1"},
+                    },
+                    "2": {
+                        "path": "/tmp/b2.fb2",
+                        "display_name": "b2.fb2",
+                        "source_key": "/tmp/b2.fb2",
+                        "meta": {"last": "Булгаков", "first": "Михаил", "mid": "", "series": "", "num": "", "title": "Том 2"},
+                    },
+                }
+                win._repopulate_table_from_files_data("1")
+                win._sync_preview_book_combo("book", win.files_data["1"])
+                self.assertFalse(win.preview_book_combo.isHidden())
+                self.assertEqual(win.preview_book_combo.count(), 2)
+                self.assertEqual(win.preview_book_combo.currentIndex(), 0)
+
+                # Выбор 2-й книги в комбобоксе превью синхронизирует выделение в таблице Конвертера
+                with patch.object(win, "refresh_preview"):
+                    win.on_preview_book_selected(1)
+                sel_rows = [idx.row() for idx in win.table.selectionModel().selectedRows()]
+                self.assertEqual(sel_rows, [1])
+
+                # В режиме «Образец стилей» переключатель скрывается
+                win._sync_preview_book_combo("sample", None)
+                self.assertTrue(win.preview_book_combo.isHidden())
+
+                # 3. Вкладка «Настройки»: бейджи числа совпадений на категориях бокового меню при поиске
+                for btn in win.settings_cat_buttons.values():
+                    self.assertIsInstance(btn, NavTabButton)
+                    self.assertEqual(btn.badge_count, 0)
+
+                win.settings_search_edit.setText("STARTTLS")
+                self._app.processEvents()
+                self.assertGreater(win.settings_cat_buttons["delivery"].badge_count, 0)
+                self.assertEqual(win.settings_cat_buttons["general"].badge_count, 0)
+
+                win.settings_search_edit.clear()
+                self._app.processEvents()
+                for btn in win.settings_cat_buttons.values():
+                    self.assertEqual(btn.badge_count, 0)
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

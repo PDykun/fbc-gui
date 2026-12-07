@@ -3,7 +3,7 @@ import os
 
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QFileDialog
+from PyQt6.QtWidgets import QApplication, QFileDialog
 
 from core.config import atomic_write_text
 from core.css_preview import (
@@ -122,11 +122,9 @@ class PreviewController:
             err_txt = "\n".join(f"{name}: {msg}" for name, msg in errors)
             show_themed_message(self, tr("common.warning"), tr("styles.err_fonts_install", e=err_txt), "warning")
         elif installed:
-            show_themed_message(
-                self,
+            self._notify_preview_info(
                 tr("common.success"),
                 tr("styles.msg_fonts_installed", count=len(installed), names=", ".join(installed)),
-                "info",
             )
 
     def add_user_fonts_clicked(self):
@@ -157,6 +155,73 @@ class PreviewController:
             return
         self.save_visual_css(show_alert=False)
         self._schedule_refresh_preview(120)
+
+    def _notify_preview_info(self, title, text):
+        if hasattr(self, "show_toast"):
+            self.show_toast(text, kind="success")
+        else:
+            show_themed_message(self, title, text, "info")
+
+    def copy_css_to_clipboard(self):
+        css_txt = ""
+        if hasattr(self, "css_preview_text"):
+            css_txt = self.css_preview_text.toPlainText()
+        if not css_txt and hasattr(self, "generate_css_content"):
+            css_txt = self.generate_css_content()
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(css_txt)
+        self._notify_preview_info(tr("common.success"), tr("styles.msg_css_copied"))
+
+    def _sync_preview_book_combo(self, mode, selected_data):
+        combo = getattr(self, "preview_book_combo", None)
+        if combo is None:
+            return
+        files_data = getattr(self, "files_data", None) or {}
+        show_combo = (mode == "book") and (len(files_data) >= 2)
+        combo.setVisible(show_combo)
+        if not show_combo:
+            return
+
+        selected_id = None
+        if selected_data is not None:
+            for iid, d in files_data.items():
+                if d is selected_data:
+                    selected_id = iid
+                    break
+
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            target_idx = 0
+            for idx, (iid, d) in enumerate(files_data.items()):
+                meta = d.get("meta") or {}
+                title = str(meta.get("title") or "").strip()
+                last = str(meta.get("last") or "").strip()
+                if last and title:
+                    label = f"{last} — {title}"
+                else:
+                    label = title or str(d.get("display_name") or os.path.basename(d.get("path", "")))
+                combo.addItem(label, iid)
+                if iid == selected_id:
+                    target_idx = idx
+            if combo.count() > 0:
+                combo.setCurrentIndex(target_idx)
+        finally:
+            combo.blockSignals(False)
+
+    def on_preview_book_selected(self, idx):
+        combo = getattr(self, "preview_book_combo", None)
+        if combo is None or idx < 0:
+            return
+        item_id = combo.itemData(idx)
+        if not item_id:
+            return
+        if hasattr(self, "table") and hasattr(self, "_find_table_row_by_item_id"):
+            row = self._find_table_row_by_item_id(item_id)
+            if row >= 0:
+                self.table.selectRow(row)
+        self.refresh_preview()
 
     def on_preview_mode_changed(self, mode):
         self.preview_source_mode = "sample" if mode == "sample" else "book"
@@ -285,6 +350,7 @@ class PreviewController:
             self._book_preview_req_id = getattr(self, "_book_preview_req_id", 0) + 1
             self._book_preview_inflight_key = None
 
+        self._sync_preview_book_combo(mode, selected_data)
         if hasattr(self, "lbl_preview_source"):
             if mode == "book" and book_preview:
                 disp_title = book_preview.get("title") or selected_data.get("display_name") or ""
@@ -518,7 +584,7 @@ class PreviewController:
             self.refresh_preview()
             logger.info("Стили CSS сброшены к первоначальному виду: %s", self.css_path)
             if show_alert:
-                show_themed_message(self, tr("common.success"), tr("styles.msg_reset", path=self.css_path), "info")
+                self._notify_preview_info(tr("common.success"), tr("styles.msg_reset", path=self.css_path))
             return True
         except Exception as e:
             logger.error("Ошибка сброса CSS: %s", e)
@@ -535,7 +601,7 @@ class PreviewController:
             if hasattr(self, 'css_preview_text'):
                 self.css_preview_text.setPlainText(css_content)
             if show_alert:
-                show_themed_message(self, tr("common.success"), tr("styles.msg_saved", path=self.css_path), "info")
+                self._notify_preview_info(tr("common.success"), tr("styles.msg_saved", path=self.css_path))
             return True
         except Exception as e:
             show_themed_message(self, tr("common.error"), tr("styles.err_save", e=e), "error")

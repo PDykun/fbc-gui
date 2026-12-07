@@ -82,6 +82,11 @@ def _build_css_top_bar(win):
     top_bar.addWidget(lbl_info)
     top_bar.addStretch()
 
+    win.btn_open_preview = QPushButton(tr("styles.btn_open_preview"))
+    win.btn_open_preview.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_open_preview.clicked.connect(lambda: win.switch_page(2))
+    top_bar.addWidget(win.btn_open_preview)
+
     win.btn_reset_css = QPushButton(tr("styles.btn_reset"))
     win.btn_reset_css.setObjectName("SecondaryButton")
     win.btn_reset_css.setProperty("variant", "secondary")
@@ -491,12 +496,43 @@ def _build_images_section(win, colors_list, sizes_list, style_options):
 
 
 def _build_css_code_section(win):
-    c_code, l_code = create_section_card(tr("styles.sec_css_code"))
+    c_code = QFrame()
+    c_code.setObjectName("SectionCard")
+    l_code = QVBoxLayout(c_code)
+    l_code.setContentsMargins(20, 14, 20, 14)
+    l_code.setSpacing(8)
+
+    hdr_row = QHBoxLayout()
+    hdr_row.setContentsMargins(0, 0, 0, 0)
+    hdr_row.setSpacing(8)
+
+    sec_title = tr("styles.sec_css_code").upper()
+    win.btn_toggle_css_code = QPushButton(f"▸  {sec_title}")
+    win.btn_toggle_css_code.setObjectName("CssCodeToggleBtn")
+    win.btn_toggle_css_code.setCheckable(True)
+    win.btn_toggle_css_code.setChecked(False)
+    win.btn_toggle_css_code.setCursor(Qt.CursorShape.PointingHandCursor)
+    hdr_row.addWidget(win.btn_toggle_css_code)
+    hdr_row.addStretch()
+
+    win.btn_copy_css = QPushButton(tr("styles.btn_copy_css"))
+    win.btn_copy_css.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_copy_css.clicked.connect(win.copy_css_to_clipboard)
+    hdr_row.addWidget(win.btn_copy_css)
+    l_code.addLayout(hdr_row)
+
     win.css_preview_text = QTextEdit()
     win.css_preview_text.setProperty("mono", True)
-    win.css_preview_text.setFixedHeight(110)
+    win.css_preview_text.setFixedHeight(140)
     win.css_preview_text.setReadOnly(True)
+    win.css_preview_text.setVisible(False)
     l_code.addWidget(win.css_preview_text)
+
+    def _on_toggle(checked):
+        win.btn_toggle_css_code.setText(f"{'▾' if checked else '▸'}  {sec_title}")
+        win.css_preview_text.setVisible(bool(checked))
+
+    win.btn_toggle_css_code.toggled.connect(_on_toggle)
     return c_code
 
 

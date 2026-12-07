@@ -26,6 +26,7 @@ from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORD
 from ui.theme import (
     FilenameTemplateBuilder,
     FormatComboBox,
+    NavTabButton,
     PillSelector,
     RoundedRowDelegate,
     add_setting_row,
@@ -84,12 +85,15 @@ def _register_sub_cond(win, widget, cond):
     win._settings_sub_conditions.append((widget, cond))
 
 
-def _update_sidebar_buttons(win, *, active_cat, searching):
+def _update_sidebar_buttons(win, *, active_cat, searching, cat_matches=None):
     buttons = getattr(win, "settings_cat_buttons", None) or {}
+    matches = cat_matches or {}
     for cat_key, btn in buttons.items():
         is_active = (not searching) and (cat_key == active_cat)
         btn.setProperty("active", is_active)
         btn.setObjectName("NavPillActive" if is_active else "NavPill")
+        if hasattr(btn, "set_badge_count"):
+            btn.set_badge_count(matches.get(cat_key, 0) if searching else 0)
         btn.style().unpolish(btn)
         btn.style().polish(btn)
         btn.update()
@@ -119,6 +123,7 @@ def apply_settings_filter_and_visibility(win, *, reset_scroll=False):
 
     card_titles = {id(c["card"]): c["title"] for c in win._settings_cards}
     card_has_visible = {id(c["card"]): False for c in win._settings_cards}
+    cat_matches = {k: 0 for k, _ in SETTINGS_CATEGORIES}
 
     for entry in win._settings_rows:
         card_id = id(entry["card"])
@@ -139,6 +144,8 @@ def apply_settings_filter_and_visibility(win, *, reset_scroll=False):
 
         if row_vis:
             card_has_visible[card_id] = True
+            if tokens:
+                cat_matches[entry["category"]] = cat_matches.get(entry["category"], 0) + 1
 
     any_card_visible = False
     for c_entry in win._settings_cards:
@@ -157,7 +164,7 @@ def apply_settings_filter_and_visibility(win, *, reset_scroll=False):
         except RuntimeError:
             pass
 
-    _update_sidebar_buttons(win, active_cat=active_cat, searching=bool(tokens))
+    _update_sidebar_buttons(win, active_cat=active_cat, searching=bool(tokens), cat_matches=cat_matches)
 
     if reset_scroll:
         scroll = getattr(win, "settings_scroll", None)
@@ -2484,7 +2491,7 @@ def build_settings_page(win, parent):
 
     win.settings_cat_buttons = {}
     for cat_key, i18n_key in SETTINGS_CATEGORIES:
-        btn = QPushButton(tr(i18n_key))
+        btn = NavTabButton(tr(i18n_key))
         btn.setProperty("nav", True)
         btn.setProperty("sidebar", True)
         btn.setProperty("active", cat_key == win._settings_active_category)

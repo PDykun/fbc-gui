@@ -111,17 +111,19 @@ Every setting auto-saves to `ebook_styles.css` and updates the live preview imme
 - **3. Body Text & Drop Cap:** paragraph alignment, first-line indent, scene subtitles, drop cap color and size.
 - **4. Annotation, Epigraphs, Poems & Footnotes:** typography, background fill, and border styling.
 - **5. Illustrations & SVG:** alignment, max width, captions, **Reader Display** optimization profile (`Off`, `B&W E Ink Carta 1200/1300`, `B&W 16 Gray Levels Dithered`, `Color E Ink Kaleido 3`, `Color E Ink Gallery 3 / Canvas Color`), **Grayscale (Luma)**, fit-to-screen, and cover resize mode.
+- **Collapsible CSS code, Copy & Quick Preview:** the **Generated CSS Code** section starts collapsed to keep controls clean, expands on click, and offers a **Copy CSS** button with toast confirmation. Click **Preview →** in the top bar to jump straight to the book preview.
 
 ## 5. Preview Tab: Live Book Spread
 
 Preview renders either your **currently selected book** (full-bleed cover with spine shadow on the left page, title/annotation/epigraph/opening chapter on the right) or a **comprehensive style sample**.
+- When 2 or more books are in the queue, a quick book switcher appears in the top bar in **Selected Book** mode so you can step through queued books without leaving Preview.
 - Uses native **WebKit (WKWebView)** on macOS and **Edge WebView2** on Windows.
 - Toggle **Simulate E Ink Display** to preview how covers and pages will render on the selected physical e-ink display type (synced with Styles and device presets).
 - Click **Open in Browser** to export and inspect the preview in your default browser.
 
 ## 6. Settings Tab: Device Profiles, Presets & Template Builders
 
-The Settings tab is organized into an **8-category sidebar** with an **instant cross-category search bar** matching titles, descriptions, and section headers:
+The Settings tab is organized into an **8-category sidebar** with an **instant cross-category search bar** matching titles, descriptions, and section headers (during search, sidebar categories display counter chips with the number of matching settings):
 - **General:** interface appearance (theme and language), user presets, and output file saving.
 - **Profile & Format:** device profile, target format, screen/DPI dimensions, filename template builder, filename transliteration, format-specific options (`AZW3`, `KFX`, `MD`), conversion threads, and legacy ZIP compatibility.
 - **Text & Structure:** three focused cards — *Typography & Footnotes*, *Table of Contents & Annotation*, and *Book Title & Page Map*.
