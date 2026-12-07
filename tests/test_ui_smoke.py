@@ -929,11 +929,20 @@ class TestUiDialogsSmoke(unittest.TestCase):
                     win.dragLeaveEvent(QDragLeaveEvent())
                     self.assertFalse(win._drop_overlay.isVisible())
 
-                # 4. Живой индикатор подключения на вкладке Ридер и чип-бейдж выбранных книг Библиотеки
+                # 4. Живой индикатор подключения на вкладке Ридер и чип-бейдж отмеченных чекбоксами книг Библиотеки
                 from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
-                win._update_library_nav_badge(4)
-                self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 4)
-                win._update_library_nav_badge(0)
+                win._populate_library_book_tree([
+                    {"id": 1, "author": "Автор", "series": "", "title": "Книга 1", "file": "1", "ext": "fb2"},
+                    {"id": 2, "author": "Автор", "series": "", "title": "Книга 2", "file": "2", "ext": "fb2"},
+                ])
+                # После загрузки дерева выделена 1-я книга, но чекбоксы не отмечены -> бейдж = 0
+                self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 0)
+                author_node = win.lib_book_tree.topLevelItem(0)
+                author_node.setCheckState(0, Qt.CheckState.Checked)
+                self._app.processEvents()
+                self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 2)
+                author_node.setCheckState(0, Qt.CheckState.Unchecked)
+                self._app.processEvents()
                 self.assertEqual(win.nav_buttons[PAGE_LIBRARY_INDEX].badge_count, 0)
 
                 win._connected_readers = [ReaderConnectionInfo(kind="folder", name="Kindle", path="/tmp", device_id="")]

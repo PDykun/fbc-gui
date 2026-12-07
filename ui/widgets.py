@@ -495,9 +495,12 @@ class NavTabButton(QPushButton):
         txt_col = app_pal.color(QPalette.ColorRole.WindowText)
         is_dark = win_col.lightness() < 128
 
-        bg_col = QColor(win_col if is_dark else base_col)
+        if is_dark:
+            bg_col = QColor(base_col)
+        else:
+            bg_col = QColor(win_col if bool(self.property("active")) else base_col)
         border_col = QColor(txt_col)
-        border_col.setAlpha(42 if is_dark else 38)
+        border_col.setAlpha(38 if is_dark else 36)
         fg_col = QColor(txt_col)
 
         path = QPainterPath()

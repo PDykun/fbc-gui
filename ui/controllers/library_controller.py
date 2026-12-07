@@ -978,16 +978,17 @@ class LibraryController:
         btn = getattr(self, "nav_buttons", {}).get(PAGE_LIBRARY_INDEX)
         if btn is None or not hasattr(btn, "set_badge_count"):
             return
-        cnt = len(self._get_target_library_books()) if count is None else max(0, int(count or 0))
+        cnt = len(self._collect_checked_books()) if count is None else max(0, int(count or 0))
         btn.set_badge_count(cnt)
 
     def on_library_selection_changed(self):
+        checked_cnt = len(self._collect_checked_books())
+        self._update_library_nav_badge(checked_cnt)
         has_add = hasattr(self, "btn_lib_add_to_converter")
         has_send = hasattr(self, "btn_lib_send_to_reader")
         if not has_add and not has_send:
             return
         cnt = len(self._get_target_library_books())
-        self._update_library_nav_badge(cnt)
         if has_add:
             self.btn_lib_add_to_converter.setEnabled(cnt > 0)
             if cnt > 0:
