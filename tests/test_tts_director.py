@@ -648,6 +648,34 @@ class TestProfessionalModePolish(unittest.TestCase):
         self.assertTrue(sent_payloads[0]["ruaccent"])
         self.assertFalse(sent_payloads[1]["ruaccent"])
 
+    def test_qwen3_fetch_tts_voices_passes_model_query_and_falls_back_to_builtin_speakers(self):
+        from core.ai.http import AiHttpError
+        from core.ai.tts import QWEN3_CUSTOMVOICE_SPEAKERS, fetch_tts_voices
+
+        cfg = get_default_app_settings()
+        cfg["ai_tts_engine"] = "qwen3_tts"
+        cfg["ai_tts_base_url"] = "http://localhost:8880"
+        cfg["ai_tts_model"] = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
+
+        probed_urls: list[str] = []
+
+        def _fake_http_ok(url, **_kwargs):
+            probed_urls.append(url)
+            if "?model=" in url:
+                return 200, {}, json.dumps({"voices": ["Ryan", "Vivian"]}).encode("utf-8")
+            raise AiHttpError("400 Bad Request")
+
+        with mock.patch("core.ai.tts.ai_http_bytes", side_effect=_fake_http_ok):
+            voices, _note = fetch_tts_voices(cfg)
+        self.assertEqual(voices, ["Ryan", "Vivian"])
+        self.assertTrue(probed_urls and "model=mlx-community%2FQwen3-TTS-12Hz-1.7B-CustomVoice-8bit" in probed_urls[0])
+
+        # When mlx_audio.server returns 400/404 (lazy model not loaded), fall back to built-in CustomVoice speakers
+        with mock.patch("core.ai.tts.ai_http_bytes", side_effect=AiHttpError("400 Bad Request")):
+            fallback_voices, note = fetch_tts_voices(cfg)
+        self.assertEqual(fallback_voices, list(QWEN3_CUSTOMVOICE_SPEAKERS))
+        self.assertIn("Qwen3-TTS", note)
+
 
 if __name__ == "__main__":
     unittest.main()

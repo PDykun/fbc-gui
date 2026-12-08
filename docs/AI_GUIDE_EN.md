@@ -370,11 +370,17 @@ If you already run **Ollama v0.40.11+** (`v0.40.13+` for `lfm3-audio` on Linux/W
   python -m silero_api_server --port 8010
   ```
 - **Qwen3-TTS on Apple Silicon (MLX):**
+  `mlx_audio.server` lazy-downloads the model on the first synthesis request (or you can pre-download it into your Hugging Face cache). **No separate voice installation is needed** — the 9 built-in speakers (`Ryan`, `Vivian`, `Serena`, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`) are bundled inside the `CustomVoice` model:
   ```bash
   brew install uv
+  # (Optional) pre-download the CustomVoice model (~2.1 GB) into the Hugging Face cache:
+  uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
+  # Start the local MLX server on port 8880:
   uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880
   ```
-- **Dynamic voice picker:** click **Voices...** next to **Voice / speaker** (in Settings or the Audiobook dialog) to fetch live voice lists directly from your running TTS server.
+  - For built-in voices + style control (`instruct`), use **`mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`** (speakers: `Ryan` male, `Vivian`/`Serena` female, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`).
+  - For zero-shot voice cloning via **Clones...**, set *TTS model* to **`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`**.
+- **Dynamic voice picker:** click **Voices...** next to **Voice / speaker** (in Settings or the Audiobook dialog) to query voices from your running TTS server (passing `?model=...` for `mlx_audio.server`, and falling back to the 9 built-in Qwen3-TTS `CustomVoice` speakers before the model is lazy-loaded).
 
 #### Detailed Setup: F5-TTS Russian (Where to Download & How to Run on Port `7860`)
 
@@ -634,7 +640,7 @@ python3 fbc_cli.py tts book.fb2 \
 python3 fbc_cli.py tts book.fb2 \
   --out book.m4b \
   --engine qwen3_tts \
-  --voice anna \
+  --voice Ryan \
   --pro \
   --chapters 1-5
 

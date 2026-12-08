@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import wave
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -120,6 +121,18 @@ DEFAULT_TTS_VOICES: dict[str, str] = {
     "piper": "",
     "system": "",
 }
+
+QWEN3_CUSTOMVOICE_SPEAKERS: tuple[str, ...] = (
+    "Ryan",
+    "Vivian",
+    "Serena",
+    "Aiden",
+    "Ono_Anna",
+    "Sohee",
+    "Uncle_Fu",
+    "Dylan",
+    "Eric",
+)
 
 DEFAULT_TTS_CHUNK_CHARS: dict[str, int] = {
     "kokoro": 900,
@@ -505,11 +518,16 @@ def fetch_tts_voices(
         api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        probes = (
-            ("/get_predefined_voices", "/v1/audio/voices", "/v1/voices", "/voices", "/v1/models")
-            if eng == "chatterbox"
-            else ("/v1/audio/voices", "/v1/voices", "/voices", "/get_predefined_voices", "/v1/models")
-        )
+        eff_model = str(cfg.get("ai_tts_model") or DEFAULT_TTS_MODELS.get(eng, "")).strip()
+        model_q = f"/v1/audio/voices?model={urllib.parse.quote(eff_model, safe='')}" if eff_model else ""
+        if eng == "chatterbox":
+            probes = ("/get_predefined_voices", "/v1/audio/voices", "/v1/voices", "/voices", "/v1/models")
+        elif eng == "qwen3_tts":
+            probes = tuple(p for p in (model_q, "/v1/audio/voices", "/v1/voices", "/voices") if p)
+        else:
+            probes = tuple(
+                p for p in (model_q, "/v1/audio/voices", "/v1/voices", "/voices", "/get_predefined_voices", "/v1/models") if p
+            )
         for path in probes:
             try:
                 _st, _hdrs, raw = ai_http_bytes(
@@ -525,6 +543,8 @@ def fetch_tts_voices(
                     return voices, f"{len(voices)} voice(s) from {path}"
             except (AiHttpError, ValueError, TypeError):
                 continue
+        if eng == "qwen3_tts":
+            return list(QWEN3_CUSTOMVOICE_SPEAKERS), "Built-in Qwen3-TTS CustomVoice speakers"
         return [], f"No voice list endpoint found at {url}"
 
     if eng == "ollama_tts":
@@ -615,6 +635,8 @@ def test_tts_connection(app_settings: Mapping[str, Any] | None = None) -> tuple[
         probes = (
             ("/get_predefined_voices", "/v1/audio/voices", "/v1/models", "/health")
             if engine == "chatterbox"
+            else ("/v1/models", "/health", "/v1/audio/voices", "/v1/voices")
+            if engine == "qwen3_tts"
             else ("/v1/audio/voices", "/v1/models", "/health", "/v1/voices")
         )
         for probe_path in probes:

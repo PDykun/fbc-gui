@@ -375,11 +375,17 @@ ffmpeg -version
   ```
   Голоса: `aidar`, `baya`, `kseniya`, `xenia`, `eugene`.
 - **Qwen3-TTS на macOS Apple Silicon (MLX):**
+  Сервер `mlx_audio.server` загружает модель «лениво» при первом запросе озвучки (либо вы можете заранее скачать её в кэш Hugging Face). **Отдельно устанавливать голоса не нужно** — 9 встроенных голосов (`Ryan`, `Vivian`, `Serena`, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`) уже вшиты внутрь модели `CustomVoice`:
   ```bash
   brew install uv
+  # (Опционально) заранее скачать модель CustomVoice (~2.1 ГБ) в кэш Hugging Face:
+  uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
+  # Запустить локальный MLX-сервер на порту 8880:
   uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880
   ```
-- **Выбор голоса прямо с сервера:** рядом с полем **Голос / диктор** (и в Настройках, и в окне создания аудиокниги) есть кнопка **«Голоса...»** — она запрашивает список доступных голосов у запущенного сервера и позволяет выбрать нужный из выпадающего списка без ручного ввода.
+  - Для встроенных голосов и управления стилем (`instruct`) используйте модель **`mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`** (голоса: `Ryan` — чёткий мужской, `Vivian` / `Serena` — женские, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`).
+  - Для клонирования собственного голоса через **«Клоны...»** укажите в поле *Модель TTS* вариант Base: **`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`**.
+- **Выбор голоса прямо с сервера:** рядом с полем **Голос / диктор** (и в Настройках, и в окне создания аудиокниги) есть кнопка **«Голоса...»** — она запрашивает список доступных голосов у запущенного сервера (передавая `?model=...` для MLX-сервера, а для Qwen3-TTS также показывает 9 встроенных голосов `CustomVoice`, если модель ещё не загружена в память сервера).
 
 #### Подробная установка F5-TTS Russian (откуда скачать модель и как запустить на порту `7860`)
 
@@ -644,7 +650,7 @@ python3 fbc_cli.py tts book.fb2 \
 python3 fbc_cli.py tts book.fb2 \
   --out book.m4b \
   --engine qwen3_tts \
-  --voice anna \
+  --voice Ryan \
   --pro \
   --chapters 1-5
 

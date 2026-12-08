@@ -204,7 +204,7 @@ TTS_SERVER_PRESETS: tuple[TtsServerPreset, ...] = (
         platform_hint="Linux / Windows WSL2 (NVIDIA GPU 8+ GB VRAM)",
         base_url="http://localhost:8880",
         default_model="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
-        default_voice="anna",
+        default_voice="Ryan",
         summary_ru="Лучший универсальный локальный движок для русского языка с управлением стилем (instruct) и клонированием.",
         summary_en="Top local Russian neural TTS with style instructions and zero-shot voice cloning.",
         start_command="docker compose up -d",
@@ -237,7 +237,8 @@ TTS_SERVER_PRESETS: tuple[TtsServerPreset, ...] = (
             "docker compose up -d\n"
             "```\n\n"
             "3. Wait for the first model download (~3.5 GB) to finish (`docker compose logs -f`).\n"
-            "4. In FBC GUI Settings -> AI -> TTS, click **Test** (URL: `http://localhost:8880`).\n"
+            "   Built-in CustomVoice speakers are bundled inside the model: `Ryan`, `Vivian`, `Serena`, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`.\n"
+            "4. In FBC GUI Settings -> AI -> TTS, click **Voices...** and **Test** (URL: `http://localhost:8880`).\n"
         ),
     ),
     TtsServerPreset(
@@ -247,7 +248,7 @@ TTS_SERVER_PRESETS: tuple[TtsServerPreset, ...] = (
         platform_hint="macOS M1/M2/M3/M4 (16+ GB Unified Memory)",
         base_url="http://localhost:8880",
         default_model="mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit",
-        default_voice="anna",
+        default_voice="Ryan",
         summary_ru="Нативный запуск Qwen3-TTS на Apple Silicon через MLX без Docker и CUDA.",
         summary_en="Native Apple Silicon MLX server for Qwen3-TTS without Docker or CUDA.",
         start_command="uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880",
@@ -255,17 +256,20 @@ TTS_SERVER_PRESETS: tuple[TtsServerPreset, ...] = (
         instructions_md=(
             "# Qwen3-TTS MLX (macOS Apple Silicon)\n\n"
             "1. Install `uv` (`brew install uv`) or use Python 3.11+.\n"
-            "2. Start the OpenAI-compatible MLX audio server:\n\n"
+            "2. (Optional) Pre-download the CustomVoice model (~2.1 GB) so the first synthesis starts immediately\n"
+            "   (otherwise `mlx_audio.server` downloads it automatically on the first request):\n\n"
+            "```bash\n"
+            "uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit\n"
+            "```\n\n"
+            "   For zero-shot voice cloning via **Clones...**, use the Base model instead:\n"
+            "   `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`.\n\n"
+            "3. Start the OpenAI-compatible MLX audio server:\n\n"
             "```bash\n"
             "uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880\n"
             "```\n\n"
-            "3. Alternatively, create an isolated venv in this folder:\n\n"
-            "```bash\n"
-            "python3 -m venv .venv\n"
-            ".venv/bin/pip install -U 'mlx-audio[server,tts]'\n"
-            ".venv/bin/python -m mlx_audio.server --port 8880\n"
-            "```\n\n"
-            "4. In FBC GUI Settings -> AI -> TTS, click **Test** (URL: `http://localhost:8880`).\n"
+            "4. Voices are built directly into the `CustomVoice` model (no separate voice files needed):\n"
+            "   `Ryan`, `Vivian`, `Serena`, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`.\n"
+            "5. In FBC GUI Settings -> AI -> TTS, click **Voices...** and **Test** (URL: `http://localhost:8880`).\n"
         ),
     ),
     TtsServerPreset(
