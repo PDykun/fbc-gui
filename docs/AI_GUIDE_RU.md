@@ -385,13 +385,13 @@ ffmpeg -version
 
 Русская модель **F5-TTS Russian** находится на Hugging Face в репозитории **`https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN`**.
 
-1. **Создайте отдельную папку и Python-окружение:**
+1. **Создайте отдельную папку и Python-окружение** *(пакет `ruaccent` опционален, но сильно рекомендуется для правильных русских ударений в `F5TTS_v1_Base_v2`; без него сервер продолжит работать штатно)*:
    ```bash
    mkdir -p ~/fbc-tts-servers/f5_tts_russian && cd ~/fbc-tts-servers/f5_tts_russian
    uv venv .venv
-   uv pip install --python .venv/bin/python f5-tts fastapi uvicorn soundfile huggingface_hub
+   uv pip install --python .venv/bin/python f5-tts fastapi uvicorn soundfile huggingface_hub ruaccent
    ```
-   *(Если `uv` не установлен, используйте `python3 -m venv .venv` и `.venv/bin/pip install f5-tts fastapi uvicorn soundfile huggingface_hub`.)*
+   *(Если `uv` не установлен, используйте `python3 -m venv .venv` и `.venv/bin/pip install f5-tts fastapi uvicorn soundfile huggingface_hub ruaccent`.)*
 
 2. **Скачайте 2 обязательных файла с Hugging Face** (словарь `vocab.txt` — единый для всех русских чекпоинтов — и веса `F5TTS_v1_Base_v2`):
    - **Через браузер:** откройте `https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN/tree/main` → скачайте:
@@ -416,7 +416,7 @@ ffmpeg -version
    FBC GUI общается с локальными TTS-серверами по стандартному OpenAI-формату (`GET /v1/models` для проверки и `POST /v1/audio/speech` для озвучки, передавая `input`, `ref_audio` в base64 и `ref_text`). Проще всего положить в папку `~/fbc-tts-servers/f5_tts_russian` (рядом с `models/`) готовый файл `server.py`:
 
    ```python
-   import base64, io, os, tempfile
+   import base64, io, os, re, tempfile
    from pathlib import Path
    import soundfile as sf
    from fastapi import FastAPI, HTTPException
@@ -437,16 +437,46 @@ ffmpeg -version
        vocab_file=_find("vocab.txt"),
    )
 
+   # Опциональный RUAccent: если пакет не установлен в .venv, сервер работает штатно без него
+   accentizer = None
+   try:
+       from ruaccent import RUAccent
+       accentizer = RUAccent()
+       accentizer.load(omograph_model_size="turbo3.1", use_dictionary=True, tiny_mode=False)
+   except Exception:
+       accentizer = None
+
+   _STRESSED_WORD_RE = re.compile(r"[А-Яа-яЁё]*\+[А-Яа-яЁё+]*")
+
+   def _accentize(text: str, enabled: bool) -> str:
+       clean = (text or "").strip()
+       if not clean or not enabled or accentizer is None:
+           return clean
+       protected = []
+       def _shield(m):
+           tok = f"XACC{len(protected)}X"
+           protected.append((tok, m.group(0)))
+           return tok
+       shielded = _STRESSED_WORD_RE.sub(_shield, clean)
+       try:
+           out = str(accentizer.process_all(shielded) or shielded)
+       except Exception:
+           return clean
+       for tok, orig in protected:
+           out = out.replace(tok, orig, 1)
+       return out
+
    class SpeechReq(BaseModel):
        input: str
        voice: str = "default"
        speed: float = 1.0
        ref_audio: str = ""
        ref_text: str = ""
+       ruaccent: bool = False
 
    @app.get("/v1/models")
    def list_models():
-       return {"data": [{"id": "F5TTS_v1_Base_v2"}]}
+       return {"data": [{"id": "F5TTS_v1_Base_v2", "ruaccent": accentizer is not None}]}
 
    def _pad(text: str) -> str:
        clean = (text or "").strip()
@@ -467,8 +497,8 @@ ffmpeg -version
                tmp_path = tf.name
            wav, sr, _ = tts.infer(
                ref_file=tmp_path,
-               ref_text=_pad(req.ref_text),
-               gen_text=_pad(req.input),
+               ref_text=_pad(_accentize(req.ref_text, req.ruaccent)),
+               gen_text=_pad(_accentize(req.input, req.ruaccent)),
                speed=req.speed,
                cross_fade_duration=0.15,
                nfe_step=32,
@@ -492,12 +522,12 @@ ffmpeg -version
    ```bash
    curl http://localhost:7860/v1/models
    ```
-   Должен вернуться JSON `{"data":[{"id":"F5TTS_v1_Base_v2"}]}`. *(Альтернатива: готовые сторонние обёртки `https://github.com/matthewhand/openai-f5-tts` или `https://github.com/asaddi/f5-tts-serve`.)*
+   Должен вернуться JSON `{"data":[{"id":"F5TTS_v1_Base_v2","ruaccent":true}]}` (`"ruaccent":false`, если `ruaccent` не ставился). *(Альтернатива: готовые сторонние обёртки `https://github.com/matthewhand/openai-f5-tts` или `https://github.com/asaddi/f5-tts-serve`.)*
 
 4. **Подключите в FBC GUI:**
    - В **Настройки → AI и плагины → ОЗВУЧКА В АУДИОКНИГУ** выберите движок **`F5-TTS Russian (локально)`**, адрес `http://localhost:7860`.
    - Нажмите **«Клоны...»**, добавьте чистый образец голоса (10–11.5 сек, строго **не длиннее 12 сек**) и впишите точный текст записи в поле **`ref_text`** (см. Шаг 4 ниже).
-   - Для идеальных ударений установите `pip install ruaccent` и включите **«Ударения RUAccent (если установлен)»**, затем нажмите **«Проверить»**.
+   - Включите **«Ударения RUAccent (если установлен)»** (FBC GUI передаст флаг `ruaccent: true` на сервер `f5_tts_russian`, где `RUAccent` автоматически расставит `+`-ударения и в тексте книги, и в `ref_text`, сохраняя омографы из Профессионального режима), затем нажмите **«Проверить»**.
 
 ### Шаг 4. Клонирование голоса (Voice Cloning) — «Менеджер эталонных голосов»
 
@@ -540,11 +570,7 @@ ffmpeg -version
   - **Эмоции (`exaggeration`):** `0.35–0.50` — ровное книжное чтение, `0.60–0.80` — более живая эмоциональная подача (выше `1.0` речь может стать излишне театральной).
   - **CFG (`cfg_weight`):** `0.40–0.50` — естественный темп; уменьшите до `0.30`, если диктор читает слишком быстро.
 - **Нормализация русского текста** *(включена по умолчанию)*: автоматически раскрывает сокращения (`т. д.` → `и так далее`, `г.` → `года`, `в.` → `века`, `стр.` → `страница`), переводит римские цифры в главах (`Глава XIV` → `Глава 14`) и убирает мусорные разделители (`* * *`).
-- **Ударения `RUAccent` (опционально):** если вы озвучиваете русские книги через нейромодели (особенно **F5-TTS Russian** и **XTTS v2**), установите опциональный пакет в Python-окружение:
-  ```bash
-  pip install ruaccent
-  ```
-  и включите переключатель **«Ударения RUAccent (если установлен)»** — FBC GUI будет автоматически расставлять ударения перед отправкой текста в TTS.
+- **Ударения `RUAccent` (опционально):** для **F5-TTS Russian** установите `ruaccent` прямо в `.venv` сервера TTS (`uv pip install --python .venv/bin/python ruaccent` — он будет запускаться на стороне `server.py` и для текста книги, и для `ref_text`, а при отсутствии пакета сервер продолжит работать без ошибок); для других движков `ruaccent` можно установить в Python-окружение FBC GUI. Включите переключатель **«Ударения RUAccent (если установлен)»** в Настройках.
 - **Выравнивание громкости (`loudnorm`)** *(включено по умолчанию)*: выравнивает громкость всей книги по вещательному стандарту **EBU R128 (`-16 LUFS`)** и добавляет естественные паузы между фрагментами.
 - **Продолжение озвучки (кэш глав)** *(включено по умолчанию)*: каждая готовая глава сохраняется во временный кэш `.fbc_tts_cache/`. Если вы остановите озвучку длинного романа на 15-й главе или сервер перезапустится, при следующем запуске FBC GUI **пропустит уже готовые 14 глав** и продолжит с 15-й. После успешной сборки `.m4b` кэш удаляется автоматически.
 

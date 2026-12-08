@@ -604,6 +604,50 @@ class TestProfessionalModePolish(unittest.TestCase):
         self.assertEqual(kokoro_segs[0].text, "Глава 1")
         self.assertEqual(kokoro_segs[1].text, "Фраза без точки")
 
+    def test_f5_tts_converts_llm_accents_to_plus_and_sends_ruaccent_flag(self):
+        from core.ai.tts import synthesize_text_chunk
+
+        blocks = [TextBlock(0, "narration", "Дверь закрыли на замок.")]
+        llm_reply = json.dumps(
+            {
+                "blocks": [
+                    {
+                        "id": 0,
+                        "role": "narrator",
+                        "emotion": "neutral",
+                        "pace": "normal",
+                        "pause_ms": 350,
+                        "replacements": [["замок", "замо\u0301к"]],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        cfg = get_default_app_settings()
+        cfg["ai_enabled"] = "true"
+        cfg["ai_llm_enabled"] = "true"
+        cfg["ai_llm_model"] = "qwen2.5:7b"
+        cfg["ai_tts_engine"] = "f5_tts"
+        cfg["ai_tts_ruaccent"] = "true"
+
+        with mock.patch("core.ai.tts_director.chat_completion", return_value=llm_reply):
+            f5_segs = prepare_directed_chapter_segments(blocks, engine="f5_tts", app_settings=cfg, lang="ru")
+        self.assertIn("зам+ок", f5_segs[0].text)
+        self.assertNotIn("\u0301", f5_segs[0].text)
+
+        sent_payloads: list[dict] = []
+
+        def _fake_http(url, *, data=None, **_kwargs):
+            sent_payloads.append(json.loads(data.decode("utf-8")))
+            return 200, {"content-type": "audio/wav"}, b"RIFF0000WAVE"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("core.ai.tts.ai_http_bytes", side_effect=_fake_http):
+                synthesize_text_chunk("Привет.", Path(tmp), "p1", engine="f5_tts", app_settings=cfg)
+                synthesize_text_chunk("Привет.", Path(tmp), "p2", engine="f5_tts", app_settings=cfg, use_ruaccent=False)
+        self.assertTrue(sent_payloads[0]["ruaccent"])
+        self.assertFalse(sent_payloads[1]["ruaccent"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -892,9 +892,9 @@ def prepare_directed_chapter_segments(
         if is_ru and normalize_ru and use_ruaccent:
             txt = _apply_ruaccent_preserving_llm_accents(txt)
 
-        if eng == "silero":
+        if eng in ("silero", "f5_tts"):
             txt = convert_accents_for_silero(txt)
-        elif eng not in ("f5_tts", "qwen3_tts", "xtts_v2"):
+        elif eng not in ("qwen3_tts", "xtts_v2"):
             txt = _strip_combining_accents(txt)
 
         role = (ann or {}).get("role") or "narrator"

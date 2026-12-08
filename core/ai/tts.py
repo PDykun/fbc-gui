@@ -801,6 +801,7 @@ def synthesize_text_chunk(
     instruct: str = "",
     exaggeration: float | None = None,
     cfg_weight: float | None = None,
+    use_ruaccent: bool | None = None,
     cancel_event: threading.Event | None = None,
 ) -> Path:
     """Synthesize a single text chunk to an audio file (WAV/MP3/AIFF) in ``out_dir``."""
@@ -858,6 +859,12 @@ def synthesize_text_chunk(
         if eng == "chatterbox":
             payload["exaggeration"] = eff_exag
             payload["cfg_weight"] = eff_cfg_w
+        if eng == "f5_tts":
+            payload["ruaccent"] = (
+                _is_setting_true(cfg, "ai_tts_ruaccent", False)
+                if use_ruaccent is None
+                else bool(use_ruaccent)
+            )
         if eff_profile is not None and eng in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2"):
             payload["ref_audio"] = encode_profile_wav_base64(eff_profile)
             if eff_profile.ref_text:
@@ -1541,6 +1548,7 @@ def export_book_to_m4b(
                     instruct=seg_instruct,
                     exaggeration=seg_exag,
                     cfg_weight=seg_cfg_w,
+                    use_ruaccent=eff_ruaccent,
                     cancel_event=cancel_event,
                 )
                 synth_time_sec += max(0.0, time.monotonic() - t0)

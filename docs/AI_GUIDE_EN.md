@@ -380,13 +380,13 @@ If you already run **Ollama v0.40.11+** (`v0.40.13+` for `lfm3-audio` on Linux/W
 
 The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN`**.
 
-1. **Create a folder and isolated Python environment:**
+1. **Create a folder and isolated Python environment** *(`ruaccent` is optional, but strongly recommended for accurate Russian stress marks in `F5TTS_v1_Base_v2`; if omitted, `server.py` still runs normally without errors)*:
    ```bash
    mkdir -p ~/fbc-tts-servers/f5_tts_russian && cd ~/fbc-tts-servers/f5_tts_russian
    uv venv .venv
-   uv pip install --python .venv/bin/python f5-tts fastapi uvicorn soundfile huggingface_hub
+   uv pip install --python .venv/bin/python f5-tts fastapi uvicorn soundfile huggingface_hub ruaccent
    ```
-   *(Without `uv`, use `python3 -m venv .venv` and `.venv/bin/pip install f5-tts fastapi uvicorn soundfile huggingface_hub`.)*
+   *(Without `uv`, use `python3 -m venv .venv` and `.venv/bin/pip install f5-tts fastapi uvicorn soundfile huggingface_hub ruaccent`.)*
 
 2. **Download the 2 required files from Hugging Face** (the shared `vocab.txt` + the `F5TTS_v1_Base_v2` weights):
    - **Via browser:** open `https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN/tree/main` and download:
@@ -411,7 +411,7 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
    FBC GUI communicates using the standard OpenAI TTS API (`GET /v1/models` for health checks and `POST /v1/audio/speech` with `input`, base64 `ref_audio`, and `ref_text`). Save this self-contained `server.py` inside `~/fbc-tts-servers/f5_tts_russian` (next to `models/`):
 
    ```python
-   import base64, io, os, tempfile
+   import base64, io, os, re, tempfile
    from pathlib import Path
    import soundfile as sf
    from fastapi import FastAPI, HTTPException
@@ -432,16 +432,46 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
        vocab_file=_find("vocab.txt"),
    )
 
+   # Optional RUAccent: if not installed in .venv, the server runs normally without it
+   accentizer = None
+   try:
+       from ruaccent import RUAccent
+       accentizer = RUAccent()
+       accentizer.load(omograph_model_size="turbo3.1", use_dictionary=True, tiny_mode=False)
+   except Exception:
+       accentizer = None
+
+   _STRESSED_WORD_RE = re.compile(r"[А-Яа-яЁё]*\+[А-Яа-яЁё+]*")
+
+   def _accentize(text: str, enabled: bool) -> str:
+       clean = (text or "").strip()
+       if not clean or not enabled or accentizer is None:
+           return clean
+       protected = []
+       def _shield(m):
+           tok = f"XACC{len(protected)}X"
+           protected.append((tok, m.group(0)))
+           return tok
+       shielded = _STRESSED_WORD_RE.sub(_shield, clean)
+       try:
+           out = str(accentizer.process_all(shielded) or shielded)
+       except Exception:
+           return clean
+       for tok, orig in protected:
+           out = out.replace(tok, orig, 1)
+       return out
+
    class SpeechReq(BaseModel):
        input: str
        voice: str = "default"
        speed: float = 1.0
        ref_audio: str = ""
        ref_text: str = ""
+       ruaccent: bool = False
 
    @app.get("/v1/models")
    def list_models():
-       return {"data": [{"id": "F5TTS_v1_Base_v2"}]}
+       return {"data": [{"id": "F5TTS_v1_Base_v2", "ruaccent": accentizer is not None}]}
 
    def _pad(text: str) -> str:
        clean = (text or "").strip()
@@ -462,8 +492,8 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
                tmp_path = tf.name
            wav, sr, _ = tts.infer(
                ref_file=tmp_path,
-               ref_text=_pad(req.ref_text),
-               gen_text=_pad(req.input),
+               ref_text=_pad(_accentize(req.ref_text, req.ruaccent)),
+               gen_text=_pad(_accentize(req.input, req.ruaccent)),
                speed=req.speed,
                cross_fade_duration=0.15,
                nfe_step=32,
@@ -487,12 +517,12 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
    ```bash
    curl http://localhost:7860/v1/models
    ```
-   You should see `{"data":[{"id":"F5TTS_v1_Base_v2"}]}`. *(Alternatively, you can use community wrappers such as `https://github.com/matthewhand/openai-f5-tts` or `https://github.com/asaddi/f5-tts-serve`.)*
+   You should see `{"data":[{"id":"F5TTS_v1_Base_v2","ruaccent":true}]}` (`"ruaccent":false` when `ruaccent` is not installed). *(Alternatively, you can use community wrappers such as `https://github.com/matthewhand/openai-f5-tts` or `https://github.com/asaddi/f5-tts-serve`.)*
 
 4. **Connect in FBC GUI:**
    - In **Settings → AI & Plugins → AUDIOBOOK NARRATION**, choose **`F5-TTS Russian (Local)`** with URL `http://localhost:7860`.
    - Click **Clones...**, import a clean **10–11.5s** voice clip (strictly **≤ 12s**), and enter the exact spoken transcript in **`ref_text`** (see Step 4 below).
-   - For accurate Russian stress marks, install `pip install ruaccent` and enable **RUAccent stress marks (if installed)**, then click **Test**.
+   - Enable **RUAccent stress marks (if installed)** (FBC GUI sends `ruaccent: true` to `f5_tts_russian`, which runs `RUAccent` on both the book text and `ref_text` while preserving LLM homograph stress marks from Professional mode), then click **Test**.
 
 ### Step 4. Voice Cloning — “Reference Voices Manager” (`Clones...`)
 
@@ -532,7 +562,7 @@ Under **AUDIOBOOK NARRATION (TTS → M4B)** you can tune:
   - **Emotion (`exaggeration`):** `0.35–0.50` for balanced book narration, `0.60–0.80` for more expressive delivery.
   - **CFG (`cfg_weight`):** `0.40–0.50` for natural pacing (lower to `0.30` if delivery feels too fast).
 - **Russian text normalization** *(enabled by default)*: expands Russian abbreviations, converts Roman chapter numerals (`Глава XIV` → `Глава 14`), and strips decorative dividers (`* * *`).
-- **RUAccent stress marks (optional):** for Russian neural models (especially **F5-TTS Russian** and **XTTS v2**), install `pip install ruaccent` and enable **RUAccent stress marks (if installed)** to automatically place stress marks before synthesis.
+- **RUAccent stress marks (optional):** for **F5-TTS Russian**, install `ruaccent` inside the TTS server `.venv` (`uv pip install --python .venv/bin/python ruaccent` — `server.py` applies it to both book text and `ref_text` and degrades gracefully if absent); for other engines, `ruaccent` can be installed in FBC GUI's Python environment. Enable **RUAccent stress marks (if installed)** in Settings.
 - **Loudness normalization (`loudnorm`)** *(enabled by default)*: normalizes the final `.m4b` to **EBU R128 (`-16 LUFS`)** with natural pauses between chunks.
 - **Resumable narration (chapter cache)** *(enabled by default)*: caches each completed chapter WAV in `.fbc_tts_cache/`. If you stop a long novel midway or restart your TTS server, the next run skips already-completed chapters and resumes cleanly, then cleans up the cache upon completion.
 
