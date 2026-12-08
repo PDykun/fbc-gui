@@ -745,26 +745,31 @@ class MainWindow(
                 self.theme_toggle.set_mode(mode_setting)
 
             qss = build_theme_qss(mapped_choice, eff_family, mode_setting)
-            pal = build_qpalette_from_qss(qss, eff_mode)
+            qss_unchanged = (
+                qss == getattr(self, "_current_qss", None)
+                and eff_mode == getattr(self, "_current_eff_mode", None)
+            )
+            if not qss_unchanged:
+                pal = build_qpalette_from_qss(qss, eff_mode)
 
-            if animate and self.isVisible():
-                start_window_crossfade(self)
+                if animate and self.isVisible():
+                    start_window_crossfade(self)
 
-            app_inst = QApplication.instance()
-            if app_inst:
-                app_inst.setPalette(pal)
-                app_inst.setStyleSheet(qss)
-            self.setPalette(pal)
-            self.setStyleSheet(qss)
-            self._current_qss = qss
-            self._current_eff_mode = eff_mode
-            self._current_theme_tokens = parse_theme_tokens_from_qss(qss, eff_mode)
-            refresh_widget_halos(self, qss, eff_mode)
-            if hasattr(self, "_refresh_reader_highlights_everywhere"):
-                self._refresh_reader_highlights_everywhere()
-            cur_lib_book = getattr(self, "_lib_current_book", None)
-            if cur_lib_book is not None and hasattr(self, "_render_book_details_html"):
-                self._render_book_details_html(cur_lib_book, details=getattr(self, "_lib_current_book_details", None))
+                app_inst = QApplication.instance()
+                if app_inst:
+                    app_inst.setPalette(pal)
+                    app_inst.setStyleSheet(qss)
+                self.setPalette(pal)
+                self.setStyleSheet(qss)
+                self._current_qss = qss
+                self._current_eff_mode = eff_mode
+                self._current_theme_tokens = parse_theme_tokens_from_qss(qss, eff_mode)
+                refresh_widget_halos(self, qss, eff_mode)
+                if hasattr(self, "_refresh_reader_highlights_everywhere"):
+                    self._refresh_reader_highlights_everywhere()
+                cur_lib_book = getattr(self, "_lib_current_book", None)
+                if cur_lib_book is not None and hasattr(self, "_render_book_details_html"):
+                    self._render_book_details_html(cur_lib_book, details=getattr(self, "_lib_current_book_details", None))
         finally:
             self._applying_theme = False
 

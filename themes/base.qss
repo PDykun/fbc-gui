@@ -493,7 +493,7 @@ QHeaderView::section:last {
     border-top-right-radius: 8px;
 }
 
-QTextEdit, QPlainTextEdit, QTreeWidget, QListWidget {
+QTextEdit, QPlainTextEdit, QListWidget {
     background-color: {{surface_card}};
     color: {{text_primary}};
     border: 1px solid {{border_subtle}};
@@ -503,6 +503,12 @@ QTextEdit, QPlainTextEdit, QTreeWidget, QListWidget {
 }
 
 QTreeWidget, QTreeView {
+    background-color: {{surface_card}};
+    color: {{text_primary}};
+    border: 1px solid {{border_subtle}};
+    border-radius: 9px;
+    padding: 0px;
+    outline: none;
     show-decoration-selected: 1;
 }
 

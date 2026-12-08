@@ -464,5 +464,49 @@ class TestThemeRegistry(unittest.TestCase):
             self.assertIn("#123456", custom_qss)
 
 
+    def test_library_tree_header_does_not_shift_on_theme_mode_toggle(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QApplication
+
+        import fbc_gui
+        from ui.pages import PAGE_LIBRARY_INDEX
+
+        app = QApplication.instance() or QApplication([])
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ), patch("ui.theme.detect_system_dark_mode", return_value=False):
+            win = fbc_gui.MainWindow()
+            try:
+                win.app_settings["library_enabled"] = "true"
+                win.app_settings["theme_mode"] = "auto"
+                win.apply_theme("Modern", save=False)
+                win.show()
+                app.processEvents()
+                win.switch_page(PAGE_LIBRARY_INDEX)
+                app.processEvents()
+
+                initial_hdr = win.lib_book_tree.header().geometry()
+                initial_cm = win.lib_book_tree.contentsMargins()
+                self.assertEqual(initial_cm.top(), 1)
+                self.assertEqual(initial_hdr.top(), 1)
+
+                for mode in ("light", "dark", "light", "auto"):
+                    win.on_header_day_night_toggled(mode)
+                    app.processEvents()
+                    self.assertEqual(win.lib_book_tree.contentsMargins().top(), 1)
+                    self.assertEqual(win.lib_book_tree.header().geometry().top(), initial_hdr.top())
+                    self.assertEqual(win.lib_book_tree.header().geometry().left(), initial_hdr.left())
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()
