@@ -1274,7 +1274,12 @@ def generate_xray_glossary(
     if cache_path is not None:
         try:
             with AiCache(cache_path) as cache:
-                cache.set(cache_key, "xray", result.to_dict(), meta={"title": book_title[:200], "count": len(entities)})
+                cache.set(
+                    cache_key,
+                    "xray",
+                    result.to_dict(),
+                    meta={"title": book_title[:200], "count": len(entities), "book_hash": xml_hash[:24]},
+                )
         except Exception as e:
             logger.debug("Ошибка записи X-Ray в AI-кэш: %s", e)
 

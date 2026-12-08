@@ -480,11 +480,63 @@ class AudiobookDialog(QDialog):
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
+    def _get_scripts_dir(self):
+        from core.ai.tts_director import get_book_scripts_dir
+
+        out_path = self.edit_output.text().strip()
+        if not out_path or not self.chk_resume.isChecked():
+            return None
+        resume_dir = os.path.join(os.path.dirname(os.path.abspath(out_path)), ".fbc_tts_cache")
+        return get_book_scripts_dir(resume_dir, self._xml_bytes)
+
+    def _preload_persisted_scripts(self) -> None:
+        from core.ai.tts_director import load_directed_script
+
+        scripts_dir = self._get_scripts_dir()
+        if scripts_dir is None or not scripts_dir.is_dir():
+            return
+        for ch in self._chapters:
+            if ch.index not in self._edited_scripts:
+                loaded = load_directed_script(scripts_dir / f"chapter_{ch.index:04d}_script.json")
+                if loaded:
+                    self._edited_scripts[ch.index] = loaded
+
+    def _persist_edited_scripts(self) -> None:
+        from core.ai.tts_director import save_directed_script
+
+        scripts_dir = self._get_scripts_dir()
+        if scripts_dir is None:
+            return
+        for ch_idx, segs in self._edited_scripts.items():
+            if segs:
+                try:
+                    save_directed_script(scripts_dir / f"chapter_{int(ch_idx):04d}_script.json", segs)
+                except Exception:
+                    pass
+
+    def _persist_role_settings(self) -> None:
+        parent = self.parent()
+        if parent is None:
+            return
+        parent_cfg = getattr(parent, "app_settings", None)
+        if isinstance(parent_cfg, dict):
+            for k in (
+                "ai_tts_role_male_voice",
+                "ai_tts_role_female_voice",
+                "ai_tts_role_male_profile",
+                "ai_tts_role_female_profile",
+            ):
+                parent_cfg[k] = self._app_settings.get(k, "")
+            saver = getattr(parent, "save_app_settings", None)
+            if callable(saver):
+                saver()
+
     def _on_edit_script(self) -> None:
         if self._closing or not self._chapters:
             return
         from ui.dialogs.tts_script_dialog import TtsScriptDialog
 
+        self._preload_persisted_scripts()
         indices = set(self._selected_chapter_indices())
         chapters_to_edit = [c for c in self._chapters if c.index in indices] or list(self._chapters)
         eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
@@ -511,6 +563,8 @@ class AudiobookDialog(QDialog):
                 self._app_settings["ai_tts_role_female_voice"] = self._role_voices.get("female", "")
                 self._app_settings["ai_tts_role_male_profile"] = self._role_profiles.get("male", "")
                 self._app_settings["ai_tts_role_female_profile"] = self._role_profiles.get("female", "")
+                self._persist_role_settings()
+                self._persist_edited_scripts()
         finally:
             dlg.deleteLater()
 

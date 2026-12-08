@@ -27,11 +27,13 @@ from core.ai.tts_director import (
     DirectedSegment,
     extract_fb2_chapter_blocks,
     extract_text_blocks_from_chapter,
+    load_cached_xray_characters,
     prepare_directed_chapter_segments,
     recompute_segment_prosody,
 )
 from core.ai.tts_voices import list_voice_profiles
 from core.ai.xray import ChapterChunk
+from core.fb2_processor import parse_metadata
 from core.i18n import tr
 from core.workers import stop_qthread_safely
 from ui.dialogs.common import apply_themed_dialog_style, show_themed_message
@@ -55,7 +57,8 @@ class _ScriptAnalyzeWorker(QThread):
         lang: str,
         role_voices: dict[str, str],
         role_profiles: dict[str, str],
-        cache_path: str | None,
+        known_characters: list[str] | None = None,
+        cache_path: str | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -66,6 +69,7 @@ class _ScriptAnalyzeWorker(QThread):
         self._lang = lang
         self._role_voices = dict(role_voices or {})
         self._role_profiles = dict(role_profiles or {})
+        self._known_characters = list(known_characters or [])
         self._cache_path = cache_path
         self._cancel_event = threading.Event()
 
@@ -86,6 +90,7 @@ class _ScriptAnalyzeWorker(QThread):
                 base_instruct=str(self._app_settings.get("ai_tts_instruct") or "").strip(),
                 role_voices=self._role_voices,
                 role_profiles=self._role_profiles,
+                known_characters=self._known_characters,
                 cache_path=self._cache_path,
                 cancel_event=self._cancel_event,
             )
@@ -127,6 +132,12 @@ class TtsScriptDialog(QDialog):
         self._app_settings = dict(app_settings or {})
         self._voices_dir = voices_dir
         self._cache_path = cache_path
+        book_title = str((parse_metadata(xml_bytes) or {}).get("title") or "").strip()
+        self._known_characters = load_cached_xray_characters(
+            cache_path,
+            xml_bytes=xml_bytes,
+            book_title=book_title,
+        )
         self._scripts: dict[int, list[DirectedSegment]] = {
             int(k): list(v) for k, v in (existing_scripts or {}).items()
         }
@@ -443,6 +454,7 @@ class TtsScriptDialog(QDialog):
             lang=self._lang,
             role_voices=self._role_voices,
             role_profiles=self._role_profiles,
+            known_characters=self._known_characters,
             cache_path=self._cache_path,
             parent=self,
         )

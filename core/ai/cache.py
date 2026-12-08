@@ -174,6 +174,41 @@ class AiCache:
         except Exception:
             return None
 
+    def list_by_kind(self, kind: str, *, limit: int = 30) -> list[dict[str, Any]]:
+        """Возвращает последние неистёкшие записи указанного ``kind``."""
+        now = int(time.time())
+        lim = max(1, min(200, int(limit)))
+        with self._lock:
+            conn = self._ensure_open()
+            rows = conn.execute(
+                """
+                SELECT cache_key, kind, content_type, payload, meta_json, created_at, expires_at
+                FROM ai_cache
+                WHERE kind = ? AND (expires_at IS NULL OR expires_at > ?)
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (str(kind), now, lim),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                meta = json.loads(row[4]) if row[4] else {}
+            except Exception:
+                meta = {}
+            out.append(
+                {
+                    "key": row[0],
+                    "kind": row[1],
+                    "content_type": row[2],
+                    "payload": bytes(row[3]),
+                    "meta": meta,
+                    "created_at": int(row[5]),
+                    "expires_at": int(row[6]) if row[6] is not None else None,
+                }
+            )
+        return out
+
     def delete(self, cache_key: str) -> bool:
         with self._lock:
             conn = self._ensure_open()

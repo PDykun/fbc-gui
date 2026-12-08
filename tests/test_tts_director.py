@@ -349,6 +349,232 @@ class TestAudiobookDialogProModeUiSmoke(unittest.TestCase):
             dlg.close()
             dlg.deleteLater()
 
+    def test_audiobook_dialog_persists_roles_to_parent_settings(self):
+        from ui.dialogs.audiobook_dialog import AudiobookDialog
+
+        class _DummyParent:
+            def __init__(self):
+                self.app_settings = get_default_app_settings()
+                self.saved = 0
+
+            def save_app_settings(self):
+                self.saved += 1
+
+        parent = _DummyParent()
+        dlg = AudiobookDialog(None, "Test", _SAMPLE_FB2, app_settings=parent.app_settings)
+        try:
+            dlg._app_settings["ai_tts_role_male_voice"] = "am_michael"
+            dlg._app_settings["ai_tts_role_female_profile"] = "anna_clone"
+            with mock.patch.object(dlg, "parent", return_value=parent):
+                dlg._persist_role_settings()
+            self.assertEqual(parent.app_settings["ai_tts_role_male_voice"], "am_michael")
+            self.assertEqual(parent.app_settings["ai_tts_role_female_profile"], "anna_clone")
+            self.assertEqual(parent.saved, 1)
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+
+
+class TestProfessionalModePolish(unittest.TestCase):
+    def test_ruaccent_preserves_llm_homograph_accents(self):
+        blocks = [TextBlock(0, "narration", "Дверь закрыли на замок.")]
+        llm_reply = json.dumps(
+            {
+                "blocks": [
+                    {
+                        "id": 0,
+                        "role": "narrator",
+                        "emotion": "neutral",
+                        "pace": "normal",
+                        "pause_ms": 350,
+                        "replacements": [["замок", "замо\u0301к"]],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        cfg = get_default_app_settings()
+        cfg["ai_enabled"] = "true"
+        cfg["ai_llm_enabled"] = "true"
+        cfg["ai_llm_model"] = "qwen2.5:7b"
+
+        seen_ruaccent_inputs: list[str] = []
+
+        def _fake_norm(txt, apply_ruaccent=False):
+            if apply_ruaccent:
+                seen_ruaccent_inputs.append(txt)
+                return txt.replace("Дверь", "Дв+ерь").replace("закрыли", "закр+ыли")
+            return txt
+
+        with (
+            mock.patch("core.ai.tts_director.chat_completion", return_value=llm_reply),
+            mock.patch("core.ai.tts.normalize_russian_text_for_tts", side_effect=_fake_norm),
+        ):
+            segs = prepare_directed_chapter_segments(
+                blocks,
+                engine="silero",
+                app_settings=cfg,
+                lang="ru",
+                use_ruaccent=True,
+            )
+        self.assertEqual(len(seen_ruaccent_inputs), 1)
+        self.assertNotIn("замо\u0301к", seen_ruaccent_inputs[0])
+        self.assertIn("XFBCA0X", seen_ruaccent_inputs[0])
+        self.assertIn("Дв+ерь", segs[0].text)
+        self.assertIn("зам+ок", segs[0].text)
+
+    def test_poetry_preserves_lines_stanzas_and_speaker_change_pause(self):
+        poem_fb2 = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b"<FictionBook><description><title-info><book-title>Verse</book-title><lang>ru</lang></title-info></description>"
+            b"<body><section>"
+            b"<poem>"
+            b"<stanza><v>\xd0\xa1\xd1\x82\xd1\x80\xd0\xbe\xd0\xba\xd0\xb0 1</v><v>\xd0\xa1\xd1\x82\xd1\x80\xd0\xbe\xd0\xba\xd0\xb0 2</v></stanza>"
+            b"<stanza><v>\xd0\xa1\xd1\x82\xd1\x80\xd0\xbe\xd0\xba\xd0\xb0 3</v></stanza>"
+            b"</poem>"
+            b"<p>\xe2\x80\x94 \xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82!</p>"
+            b"<p>\xe2\x80\x94 \xd0\x97\xd0\xb4\xd1\x80\xd0\xb0\xd0\xb2\xd1\x81\xd1\x82\xd0\xb2\xd1\x83\xd0\xb9!</p>"
+            b"</section></body></FictionBook>"
+        )
+        blocks = extract_fb2_chapter_blocks(poem_fb2)[1]
+        self.assertEqual(blocks[0].kind, "poem")
+        self.assertIn("\n\n", blocks[0].text)
+
+        llm_reply = json.dumps(
+            {
+                "blocks": [
+                    {"id": 0, "role": "narrator", "emotion": "calm", "pace": "slow", "pause_ms": 500, "replacements": []},
+                    {"id": 1, "role": "male", "emotion": "neutral", "pace": "normal", "pause_ms": 300, "replacements": []},
+                    {"id": 2, "role": "female", "emotion": "neutral", "pace": "normal", "pause_ms": 300, "replacements": []},
+                ]
+            },
+            ensure_ascii=False,
+        )
+        cfg = get_default_app_settings()
+        cfg["ai_enabled"] = "true"
+        cfg["ai_llm_enabled"] = "true"
+        cfg["ai_llm_model"] = "qwen2.5:7b"
+
+        with mock.patch("core.ai.tts_director.chat_completion", return_value=llm_reply):
+            segs = prepare_directed_chapter_segments(blocks, engine="kokoro", app_settings=cfg, lang="ru")
+        self.assertEqual([s.text for s in segs], ["Строка 1", "Строка 2", "Строка 3", "— Привет!", "— Здравствуй!"])
+        self.assertEqual(segs[0].pause_after_ms, 280)
+        self.assertEqual(segs[1].pause_after_ms, 550)
+        self.assertGreaterEqual(segs[2].pause_after_ms, 650)
+        self.assertGreaterEqual(segs[3].pause_after_ms, 650)
+
+    def test_xray_character_hints_loaded_and_injected_into_llm_prompt(self):
+        from core.ai.cache import AiCache
+        from core.ai.tts_director import load_cached_xray_characters
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_db = Path(tmp) / "ai_cache.sqlite"
+            with AiCache(str(cache_db)) as cache:
+                cache.set(
+                    "xray_test_key",
+                    "xray",
+                    {
+                        "book_title": "Test Novel",
+                        "language": "ru",
+                        "entities": [
+                            {"name": "Иван Петров", "category": "character", "summary": "Герой"},
+                            {"name": "Анна Смирнова", "category": "character", "summary": "Героиня"},
+                            {"name": "Петербург", "category": "location", "summary": "Город"},
+                        ],
+                    },
+                    meta={"title": "Test Novel", "count": 3},
+                )
+            chars = load_cached_xray_characters(cache_db, xml_bytes=_SAMPLE_FB2, book_title="Test Novel")
+            self.assertEqual(chars, ["Иван Петров", "Анна Смирнова"])
+
+            captured_prompts: list[str] = []
+
+            def _fake_chat(_cfg, messages, **_kwargs):
+                captured_prompts.append(messages[-1]["content"])
+                return json.dumps({"blocks": [{"id": 0, "role": "male", "emotion": "calm", "pace": "normal", "pause_ms": 400}]})
+
+            cfg = get_default_app_settings()
+            cfg["ai_enabled"] = "true"
+            cfg["ai_llm_enabled"] = "true"
+            cfg["ai_llm_model"] = "qwen2.5:7b"
+            with mock.patch("core.ai.tts_director.chat_completion", side_effect=_fake_chat):
+                prepare_directed_chapter_segments(
+                    [TextBlock(0, "dialogue", "— Пойдём, — сказал Иван.")],
+                    engine="kokoro",
+                    app_settings=cfg,
+                    lang="ru",
+                    known_characters=chars,
+                    cache_path=cache_db,
+                )
+            self.assertEqual(len(captured_prompts), 1)
+            self.assertIn("Иван Петров, Анна Смирнова", captured_prompts[0])
+
+    def test_script_json_persistence_and_per_chunk_ollama_atempo_fade(self):
+        from core.ai.tts_director import (
+            DirectedSegment,
+            get_book_scripts_dir,
+            load_directed_script,
+            save_directed_script,
+        )
+
+        cfg = get_default_app_settings()
+        cfg["ai_enabled"] = "true"
+        cfg["ai_llm_enabled"] = "true"
+        cfg["ai_llm_model"] = "qwen2.5:7b"
+        cfg["ai_tts_engine"] = "ollama_tts"
+        cfg["ai_tts_loudnorm"] = "false"
+
+        segs = [
+            DirectedSegment(text="Спокойный медленный фрагмент.", kind="narration", role="narrator", pace="slow", pause_after_ms=400),
+            DirectedSegment(text="Быстрая реплика!", kind="dialogue", role="male", pace="fast", pause_after_ms=450),
+        ]
+        ffmpeg_cmds: list[list[str]] = []
+
+        def _fake_synth(_text, out_dir, stem, **_kwargs):
+            return make_silence_wav(Path(out_dir) / f"{stem}.wav", duration_ms=400)
+
+        def _fake_subproc(cmd, **_kwargs):
+            ffmpeg_cmds.append(list(cmd))
+            out_file = Path(cmd[-1])
+            if out_file.suffix == ".wav":
+                make_silence_wav(out_file, duration_ms=400)
+            else:
+                out_file.write_bytes(b"fake-m4b")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            resume_dir = Path(tmp) / ".fbc_tts_cache"
+            sdir = get_book_scripts_dir(resume_dir, _SAMPLE_FB2)
+            script_path = save_directed_script(sdir / "chapter_0001_script.json", segs)
+            loaded = load_directed_script(script_path)
+            self.assertEqual(len(loaded), 2)
+            self.assertEqual(loaded[0].pace, "slow")
+            self.assertEqual(loaded[1].role, "male")
+
+            out_m4b = Path(tmp) / "ollama_pro.m4b"
+            with (
+                mock.patch("core.ai.tts_director.chat_completion") as mock_llm,
+                mock.patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+                mock.patch("core.ai.tts.find_ffprobe_binary", return_value=""),
+                mock.patch("core.ai.tts.synthesize_text_chunk", side_effect=_fake_synth),
+                mock.patch("core.ai.tts._run_subprocess_cancellable", side_effect=_fake_subproc),
+            ):
+                export_book_to_m4b(
+                    _SAMPLE_FB2,
+                    out_m4b,
+                    cfg,
+                    engine="ollama_tts",
+                    speed=1.0,
+                    mode="professional",
+                    resume_dir=resume_dir,
+                    resume=True,
+                    use_cover_studio_if_missing=False,
+                )
+            self.assertEqual(mock_llm.call_count, 0)
+            joined_cmds = [" ".join(c) for c in ffmpeg_cmds]
+            self.assertTrue(any("atempo=0.920" in c and "afade=t=out" in c for c in joined_cmds))
+            self.assertTrue(any("atempo=1.080" in c and "afade=t=in:st=0:d=0.015" in c for c in joined_cmds))
+
 
 if __name__ == "__main__":
     unittest.main()

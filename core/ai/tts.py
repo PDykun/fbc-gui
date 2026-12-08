@@ -1120,6 +1120,52 @@ def _build_atempo_filter(speed: float) -> str:
     return f"atempo={eff:.3f}"
 
 
+def _postprocess_chunk_audio(
+    chunk_path: Path,
+    out_path: Path,
+    *,
+    ffmpeg_bin: str,
+    ffprobe_bin: str = "",
+    atempo_speed: float = 1.0,
+    apply_micro_fade: bool = False,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    """Apply per-chunk ffmpeg ``atempo`` and/or gentle 12-15ms micro-fades to eliminate clicks."""
+    af_parts: list[str] = []
+    atempo = _build_atempo_filter(atempo_speed)
+    if atempo:
+        af_parts.append(atempo)
+    if apply_micro_fade:
+        dur_ms = measure_audio_duration_ms(chunk_path, ffprobe_bin=ffprobe_bin)
+        eff_dur_s = (dur_ms / 1000.0) / max(0.5, min(2.0, float(atempo_speed or 1.0)))
+        af_parts.append("afade=t=in:st=0:d=0.015")
+        if eff_dur_s >= 0.06:
+            fade_out_st = max(0.0, eff_dur_s - 0.012)
+            af_parts.append(f"afade=t=out:st={fade_out_st:.3f}:d=0.012")
+    if not af_parts:
+        return chunk_path
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(chunk_path),
+        "-af",
+        ",".join(af_parts),
+        "-ar",
+        "24000",
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        str(out_path),
+    ]
+    res = _run_subprocess_cancellable(cmd, cancel_event=cancel_event)
+    if res.returncode != 0 or not out_path.is_file():
+        err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise TtsError(f"ffmpeg chunk post-processing failed: {err_txt}")
+    return out_path
+
+
 def export_book_to_m4b(
     xml_bytes: bytes,
     output_path: str | Path,
@@ -1224,6 +1270,48 @@ def export_book_to_m4b(
         dest = dest.with_suffix(".m4b")
     dest.parent.mkdir(parents=True, exist_ok=True)
 
+    from core.ai.tts_director import (
+        DirectedSegment,
+        extract_fb2_chapter_blocks,
+        extract_text_blocks_from_chapter,
+        get_book_scripts_dir,
+        load_cached_xray_characters,
+        load_directed_script,
+        prepare_directed_chapter_segments,
+        recompute_segment_prosody,
+        save_directed_script,
+    )
+
+    edited_scripts_map: dict[int, list[DirectedSegment]] = {}
+    for k, v in (directed_scripts or {}).items():
+        if v:
+            edited_scripts_map[int(k)] = [s for s in v if isinstance(s, DirectedSegment) and s.text.strip()]
+
+    scripts_dir = get_book_scripts_dir(resume_dir, xml_bytes) if (eff_mode == "professional" and resume_dir) else None
+    if scripts_dir is not None:
+        for ch_idx, segs in edited_scripts_map.items():
+            if segs:
+                try:
+                    save_directed_script(scripts_dir / f"chapter_{ch_idx:04d}_script.json", segs)
+                except Exception as e:
+                    logger.debug("Failed to persist TTS script for chapter %d: %s", ch_idx, e)
+        if eff_resume and scripts_dir.is_dir():
+            for ch in selected:
+                if ch.index not in edited_scripts_map:
+                    loaded = load_directed_script(scripts_dir / f"chapter_{ch.index:04d}_script.json")
+                    if loaded:
+                        edited_scripts_map[ch.index] = loaded
+
+    scripts_digest = ""
+    if edited_scripts_map:
+        scripts_digest = hashlib.sha256(
+            json.dumps(
+                {str(k): [s.to_dict() for s in v] for k, v in sorted(edited_scripts_map.items())},
+                ensure_ascii=False,
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()[:16]
+
     cache_job_dir: Path | None = None
     if eff_resume and resume_dir:
         fp_payload = json.dumps(
@@ -1242,7 +1330,7 @@ def export_book_to_m4b(
                 "ruaccent": eff_ruaccent,
                 "role_voices": dict(role_voices or {}),
                 "role_profiles": dict(role_profiles or {}),
-                "edited_chs": sorted(int(k) for k in (directed_scripts or {}).keys()),
+                "scripts_digest": scripts_digest,
             },
             sort_keys=True,
         )
@@ -1306,15 +1394,12 @@ def export_book_to_m4b(
             )
         )
 
-    from core.ai.tts_director import (
-        DirectedSegment,
-        extract_fb2_chapter_blocks,
-        extract_text_blocks_from_chapter,
-        prepare_directed_chapter_segments,
-        recompute_segment_prosody,
-    )
-
     fb2_blocks_map = extract_fb2_chapter_blocks(xml_bytes) if eff_mode == "professional" else {}
+    known_characters = (
+        load_cached_xray_characters(cache_path, xml_bytes=xml_bytes, book_title=str(meta.get("title") or _title))
+        if eff_mode == "professional"
+        else []
+    )
     base_instruct = (instruct or str(cfg.get("ai_tts_instruct") or "")).strip()
     eff_role_voices = {
         "male": str((role_voices or {}).get("male") or cfg.get("ai_tts_role_male_voice") or "").strip(),
@@ -1324,7 +1409,6 @@ def export_book_to_m4b(
         "male": str((role_profiles or {}).get("male") or cfg.get("ai_tts_role_male_profile") or "").strip(),
         "female": str((role_profiles or {}).get("female") or cfg.get("ai_tts_role_female_profile") or "").strip(),
     }
-    edited_scripts_map = dict(directed_scripts or {})
 
     # Pre-plan chapter segments so progress bar & ETA know the exact workload up front.
     planned: list[tuple[ChapterChunk, Path | None, list[DirectedSegment], bool]] = []
@@ -1363,6 +1447,7 @@ def export_book_to_m4b(
                     base_instruct=base_instruct,
                     role_voices=eff_role_voices,
                     role_profiles=eff_role_profiles,
+                    known_characters=known_characters,
                     cache_path=cache_path,
                     cancel_event=cancel_event,
                 )
@@ -1459,13 +1544,29 @@ def export_book_to_m4b(
                     cancel_event=cancel_event,
                 )
                 synth_time_sec += max(0.0, time.monotonic() - t0)
+                if eff_mode == "professional":
+                    chunk_atempo = seg_speed if (eff_engine == "ollama_tts" and abs(seg_speed - 1.0) > 0.01) else 1.0
+                    cf = _postprocess_chunk_audio(
+                        cf,
+                        tmp_dir / f"ch{idx:04d}_part{c_idx:04d}_pp.wav",
+                        ffmpeg_bin=ffmpeg_bin,
+                        ffprobe_bin=ffprobe_bin,
+                        atempo_speed=chunk_atempo,
+                        apply_micro_fade=True,
+                        cancel_event=cancel_event,
+                    )
                 chunk_entries.append((cf, seg.pause_after_ms))
                 done_chunks += 1
                 done_synth_chars += len(seg.text)
                 _emit_detail("synthesizing", idx, ch.title, c_idx, len(segments))
 
             ch_wav = tmp_dir / f"chapter_{idx:04d}.wav"
-            atempo_filter = _build_atempo_filter(eff_speed) if eff_engine == "ollama_tts" else ""
+            # In professional mode, per-chunk post-processing already applies ollama_tts atempo & micro-fades.
+            atempo_filter = (
+                _build_atempo_filter(eff_speed)
+                if (eff_engine == "ollama_tts" and eff_mode != "professional")
+                else ""
+            )
             # Ollama streaming WAV uses max-size header fields; always normalize via ffmpeg
             # (and apply atempo when speech speed != 1.0).
             if (
