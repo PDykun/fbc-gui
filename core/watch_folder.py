@@ -99,7 +99,6 @@ from core.device_sync import DEVICE_SYNC_EXEC_LOCK as DEVICE_SYNC_EXEC_LOCK
 WATCH_STATE_FILENAME = "watch_state.json"
 WATCH_RETRY_BASE_SEC = 30.0
 WATCH_RETRY_MAX_SEC = 600.0
-WATCH_DEVICE_SYNC_TIMEOUT_SEC = 600.0
 
 
 def normalize_watch_rule(raw):
@@ -1300,38 +1299,6 @@ class WatchFolderManager(QObject):
             self._pending_scan_rules = []
             self._pending_scan_collect_watch_dirs = False
             self._start_background_scan(queued, collect_watch_dirs=collect)
-
-    def _iter_rule_files(self, rule):
-        root = rule["folder"]
-        if rule.get("recursive"):
-            for cur_dir, subdirs, files in os.walk(root):
-                subdirs[:] = [
-                    d for d in subdirs
-                    if not d.startswith(".") and d not in WATCH_INTERNAL_SUBDIRS
-                ]
-                for fname in sorted(files):
-                    yield os.path.join(cur_dir, fname)
-        else:
-            for fname in sorted(os.listdir(root)):
-                yield os.path.join(root, fname)
-
-    def _scan_rule(self, rule):
-        rid = rule["id"]
-        folder = rule.get("folder", "")
-        if not folder or not os.path.isdir(folder):
-            self._rule_statuses[rid] = "missing"
-            return
-        try:
-            candidates = list(self._iter_rule_files(rule))
-        except PermissionError:
-            if self._rule_statuses.get(rid) != "permission_error":
-                self._rule_statuses[rid] = "permission_error"
-                self.folder_error.emit(rid, folder)
-            return
-        except OSError:
-            return
-        out_dir = rule.get("output_dir", "") if rule.get("delivery_mode") == "folder" else ""
-        self._ingest_rule_candidates(rid, folder, candidates, output_dir=out_dir)
 
     def _register_in_flight_output(self, rule_id, filepath):
         if not rule_id or not filepath:

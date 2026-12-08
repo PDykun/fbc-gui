@@ -34,7 +34,6 @@ MAX_FB2_ARCHIVE_TOTAL_BYTES = 500 * 1024 * 1024
 _XML_ILLEGAL_CHARS_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 _XML_ENCODING_RE = re.compile(rb'encoding\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
 _BARE_AMP_RE = re.compile(r'&(?!(?:[a-zA-Z][a-zA-Z0-9._-]*|#\d+|#x[0-9a-fA-F]+);)')
-_XML_DECL_ENC_RE = re.compile(r'(<\?xml[^>]*?encoding\s*=\s*)(["\'])[^"\']+\2', re.IGNORECASE)
 _FICTIONBOOK_TAG_RE = re.compile(r'<FictionBook\b[^>]*>', re.IGNORECASE)
 _COVERPAGE_RE = re.compile(r'<coverpage\b[^>]*>(.*?)</coverpage>', re.IGNORECASE | re.DOTALL)
 _COVER_HREF_RE = re.compile(r'href\s*=\s*["\']#([^"\']+)["\']', re.IGNORECASE)

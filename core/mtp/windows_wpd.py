@@ -89,7 +89,6 @@ class _PROPVARIANT(ctypes.Structure):
     ]
 
 
-_VT_EMPTY = 0
 _VT_UI4 = 19
 _VT_I8 = 20
 _VT_UI8 = 21

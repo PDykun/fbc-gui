@@ -20,8 +20,6 @@ from core.fb2.xml_io import (
 )
 
 _WS_RE = re.compile(r"\s+")
-_HEADER_TAGS = frozenset({"title", "epigraph", "image", "annotation"})
-_PROSE_TAGS = frozenset({"p", "subtitle", "poem", "cite", "table", "empty-line", "image"})
 _MAX_UNDO_STEPS = 30
 
 
@@ -300,7 +298,6 @@ class StructureEditorSession:
                 "rename": False,
                 "delete": False,
                 "merge_prev": False,
-                "merge_next": False,
                 "split": False,
                 "promote": False,
                 "demote": False,
@@ -318,7 +315,6 @@ class StructureEditorSession:
             "rename": True,
             "delete": can_delete,
             "merge_prev": s_idx > 0,
-            "merge_next": 0 <= s_idx < len(siblings) - 1,
             "split": has_splittable,
             "promote": not is_top_level,
             "demote": s_idx > 0,

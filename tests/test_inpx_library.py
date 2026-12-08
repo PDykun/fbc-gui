@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from core.inpx_library import (
     InpxLibraryIndex,
-    _format_inpx_authors,
+    _split_inpx_authors,
     load_book_preview_details,
     resolve_book_source,
 )
@@ -71,13 +71,13 @@ def _build_inpx(
 
 
 class TestInpxLibrary(unittest.TestCase):
-    def test_format_inpx_authors(self):
+    def test_split_inpx_authors(self):
         self.assertEqual(
-            _format_inpx_authors("Стругацкий,Аркадий,Натанович:Стругацкий,Борис,Натанович:"),
-            "Стругацкий Аркадий Натанович, Стругацкий Борис Натанович",
+            _split_inpx_authors("Стругацкий,Аркадий,Натанович:Стругацкий,Борис,Натанович:"),
+            ["Стругацкий Аркадий Натанович", "Стругацкий Борис Натанович"],
         )
-        self.assertEqual(_format_inpx_authors("Толстой,Лев,:"), "Толстой Лев")
-        self.assertEqual(_format_inpx_authors(""), "")
+        self.assertEqual(_split_inpx_authors("Толстой,Лев,:"), ["Толстой Лев"])
+        self.assertEqual(_split_inpx_authors(""), [])
 
     def test_index_default_and_custom_structure(self):
         with tempfile.TemporaryDirectory() as td:

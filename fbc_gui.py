@@ -1034,11 +1034,11 @@ class MainWindow(
         root_layout.addWidget(self.pages, 1)
 
         self.page_converter = QWidget()
-        self.create_converter_page(self.page_converter)
+        build_converter_page(self, self.page_converter)
         self.pages.addWidget(self.page_converter)
 
         self.page_css = QWidget()
-        self.create_visual_css_page(self.page_css)
+        build_visual_css_page(self, self.page_css)
         self.pages.addWidget(self.page_css)
 
         self.page_settings = QWidget()
@@ -1046,15 +1046,21 @@ class MainWindow(
         self.pages.addWidget(self.page_settings)
 
         self.page_about = QWidget()
-        self.create_about_page(self.page_about)
+        build_about_page(
+            self,
+            self.page_about,
+            APP_NAME, APP_VERSION, APP_AUTHOR, APP_EMAIL, APP_URL,
+            THIRD_PARTY_NAME, getattr(self, "fbc_version", THIRD_PARTY_VERSION) or THIRD_PARTY_VERSION, THIRD_PARTY_URL,
+            build_number=BUILD_NUMBER,
+        )
         self.pages.addWidget(self.page_about)
 
         self.page_library = QWidget()
-        self.create_library_page(self.page_library)
+        build_library_page(self, self.page_library)
         self.pages.addWidget(self.page_library)
 
         self.page_reader = QWidget()
-        self.create_reader_page(self.page_reader)
+        build_reader_page(self, self.page_reader)
         self.pages.addWidget(self.page_reader)
 
         self._build_drop_overlay(central)
@@ -1126,15 +1132,6 @@ class MainWindow(
             return
         super().keyPressEvent(event)
 
-    def create_library_page(self, parent):
-        build_library_page(self, parent)
-
-    def create_reader_page(self, parent):
-        build_reader_page(self, parent)
-
-    def create_converter_page(self, parent):
-        build_converter_page(self, parent)
-
     def _populate_data_combo(self, cb, options, default_val=None):
         cb.clear()
         for label, val in options:
@@ -1159,18 +1156,6 @@ class MainWindow(
     def _get_combo_data(self, cb, default=""):
         data = cb.currentData()
         return data if data is not None else (cb.currentText() or default)
-
-    def create_visual_css_page(self, parent):
-        build_visual_css_page(self, parent)
-
-    def create_about_page(self, parent):
-        build_about_page(
-            self,
-            parent,
-            APP_NAME, APP_VERSION, APP_AUTHOR, APP_EMAIL, APP_URL,
-            THIRD_PARTY_NAME, getattr(self, "fbc_version", THIRD_PARTY_VERSION) or THIRD_PARTY_VERSION, THIRD_PARTY_URL,
-            build_number=BUILD_NUMBER,
-        )
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:

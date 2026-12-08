@@ -68,6 +68,24 @@ class _FakeWinreg:
         del key[name]
 
 
+def _scan_rules_sync(mgr):
+    """Запускает актуальный цикл сканирования WatchFolderManager.scan_all_rules() и ждёт завершения воркера."""
+    from PyQt6.QtWidgets import QApplication
+
+    was_running = mgr._running
+    mgr._running = True
+    try:
+        mgr.scan_all_rules()
+        worker = mgr._scan_worker
+        if worker is not None:
+            worker.wait(5000)
+        app = QApplication.instance()
+        if app is not None:
+            app.processEvents()
+    finally:
+        mgr._running = was_running
+
+
 class TestWatchFolderAndTray(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -351,7 +369,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
                 ],
             })
             mgr._pending_files.clear()
-            mgr._scan_rule(mgr.rules[0])
+            _scan_rules_sync(mgr)
             self.assertEqual(mgr._pending_files, {})
             mgr.stop()
 
@@ -655,7 +673,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
                 ],
             })
             mgr._pending_files.clear()
-            mgr._scan_rule(mgr.rules[0])
+            _scan_rules_sync(mgr)
             self.assertEqual(mgr._pending_files, {})
             mgr.stop()
 
@@ -736,7 +754,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
                     zf.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
                 created_path_box.append(out_epub)
                 # Имитируем событие QFileSystemWatcher во время работы воркера (до job_finished)
-                mgr._scan_rule(mgr.rules[0])
+                _scan_rules_sync(mgr)
                 mid_scan_pending.append(dict(mgr._pending_files))
                 return [out_epub]
 
@@ -771,7 +789,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
 
             self.assertEqual(len(mgr._job_queue), 0)
             mgr._pending_files.clear()
-            mgr._scan_rule(mgr.rules[0])
+            _scan_rules_sync(mgr)
             self.assertEqual(mgr._pending_files, {})
             mgr.stop()
 
@@ -868,7 +886,7 @@ class TestWatchFolderAndTray(unittest.TestCase):
             mgr._on_job_finished(summaries[0])
             self.assertTrue(mgr.state_store.is_processed("r_wb_keep", src_fb2, st_after.st_size, st_after.st_mtime))
             mgr._pending_files.clear()
-            mgr._scan_rule(mgr.rules[0])
+            _scan_rules_sync(mgr)
             self.assertEqual(mgr._pending_files, {})
             mgr.stop()
 

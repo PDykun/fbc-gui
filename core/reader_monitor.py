@@ -42,13 +42,6 @@ logger = get_logger("reader_monitor")
 
 # Известные USB Vendor ID производителей электронных ридеров
 _AMAZON_VID = 0x1949
-_KNOWN_READER_VIDS = frozenset({
-    0x1949,  # Amazon Kindle
-    0x2237,  # Kobo
-    0x1F85,  # PocketBook
-    0x2207,  # ONYX BOOX (Rockchip)
-    0x18D1,  # Google / Android MTP (используется частью BOOX)
-})
 _READER_NAME_TOKENS = ("kindle", "kobo", "pocketbook", "boox", "onyx", "remarkable", "tolino")
 
 

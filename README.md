@@ -324,7 +324,6 @@ fbc-gui/
 │   ├── doc_importer.py     # Zero-dep DOCX / Markdown / TXT -> FB2 2.1 importer & atomic DOCX/MD write-back
 │   ├── mobi_importer.py    # Zero-dep MOBI / PRC / AZW / AZW3 PalmDB/LZ77/HUFF-CDIC/KF8 importer & DRM check
 │   ├── mtp/                # Native MTP engine package (models, macos_libmtp, windows_wpd, session)
-│   ├── mtp_browser.py      # Backward-compatible facade re-exporting core/mtp/*
 │   ├── device_sync.py      # Built-in native MTP/USB book delivery, mounted-folder sync & USB reader detection
 │   ├── kobo_db.py          # Native KoboReader.sqlite driver (first-plug series metadata & auto-shelves)
 │   ├── remarkable_driver.py# Native reMarkable delivery (USB Web 10.11.99.1, SSH/SFTP xochitl, HTTPS Cloud API)

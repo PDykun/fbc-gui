@@ -112,7 +112,7 @@ QLabel#SectionHeader {
 }
 
 /* Карточки и панели (4-уровневая палитра + 1px граница и верхний блик) */
-QFrame#Card, QFrame#SectionCard, QFrame#BannerCard, QGroupBox {
+QFrame#SectionCard, QFrame#BannerCard, QGroupBox {
     background-color: {{surface_card}};
     border: 1px solid {{border_subtle}};
     border-top: 1px solid {{border_top}};

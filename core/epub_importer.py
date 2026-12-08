@@ -61,9 +61,6 @@ _EXT_BY_MIME = {
 
 _DC_NS = "http://purl.org/dc/elements/1.1/"
 _OPF_NS = "http://www.idpf.org/2007/opf"
-_CONTAINER_NS = "urn:oasis:names:tc:opendocument:xmlns:container"
-_EPUB_NS = "http://www.idpf.org/2007/ops"
-_XML_NS = "http://www.w3.org/XML/1998/namespace"
 
 _XML_ENCODING_RE = re.compile(rb'encoding\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
 _XML_DECL_ENC_TEXT_RE = re.compile(r'(<\?xml\b[^>]*?encoding\s*=\s*)(["\'])[^"\']+\2', re.IGNORECASE)

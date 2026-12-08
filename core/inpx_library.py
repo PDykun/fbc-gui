@@ -66,11 +66,6 @@ def _split_inpx_authors(raw_author):
     return authors
 
 
-def _format_inpx_authors(raw_author):
-    """Преобразует формат INPX 'Фамилия,Имя,Отчество:Фамилия2,Имя2:' в читаемую строку."""
-    return ", ".join(_split_inpx_authors(raw_author))
-
-
 def _split_inpx_genres(raw_genres):
     """Разбирает 'sf_fantasy:prose:' в список уникальных кодов жанров в нижнем регистре."""
     if not raw_genres:
