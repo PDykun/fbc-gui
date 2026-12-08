@@ -57,8 +57,7 @@ QMenuBar::item:selected {
 QMenu {
     background-color: {{surface_card}};
     color: {{text_primary}};
-    border: 1px solid {{border_subtle}};
-    border-top: 1px solid {{border_top_strong}};
+    border: 1px solid {{border_control}};
     border-radius: 10px;
     padding: 5px;
 }
@@ -165,7 +164,6 @@ QLabel#FontDropHint {
 QFrame#NavContainer {
     background-color: {{surface_alt}};
     border: 1px solid {{border_subtle}};
-    border-top: 1px solid {{border_top}};
     border-radius: 10px;
 }
 
@@ -189,7 +187,6 @@ QPushButton[nav="true"]:hover, QPushButton#NavPill:hover {
 QPushButton[nav="true"]:checked, QPushButton[nav="true"][active="true"], QPushButton#NavPillActive {
     background-color: {{surface_nav_active}};
     border: 1px solid {{border_control}};
-    border-top: 1px solid {{border_top_strong}};
     border-radius: 7px;
     min-height: 28px;
     max-height: 28px;
@@ -209,8 +206,7 @@ QPushButton[sidebar="true"] {
 
 QPushButton[sidebar="true"][active="true"], QPushButton[sidebar="true"]:checked {
     background-color: rgba({{accent_rgb}}, 0.15);
-    border: 1px solid rgba({{accent_rgb}}, 0.24);
-    border-top: 1px solid rgba({{accent_rgb}}, 0.30);
+    border: 1px solid rgba({{accent_rgb}}, 0.28);
     color: {{accent_sidebar_text}};
 }
 
@@ -219,7 +215,6 @@ QFrame#ThemeTogglePill {
     background-color: {{surface_alt}};
     border-radius: 10px;
     border: 1px solid {{border_subtle}};
-    border-top: 1px solid {{border_top}};
 }
 
 QPushButton#ThemeAutoBtn, QPushButton#ThemeLightBtn, QPushButton#ThemeDarkBtn {
@@ -243,7 +238,6 @@ QPushButton#ThemeAutoBtn[active="true"], QPushButton#ThemeLightBtn[active="true"
     background-color: {{surface_nav_active}};
     color: {{text_strong}};
     border: 1px solid {{border_control}};
-    border-top: 1px solid {{border_top_strong}};
     border-radius: 7px;
     min-width: 34px;
     max-width: 34px;
@@ -258,7 +252,6 @@ QPushButton {
     background-color: {{surface_control}};
     color: {{text_primary}};
     border: 1px solid {{border_control}};
-    border-top: 1px solid {{border_top}};
     border-radius: 8px;
     min-height: 30px;
     max-height: 30px;
@@ -287,7 +280,6 @@ QPushButton:disabled {
 QPushButton[variant="secondary"], QPushButton#SecondaryButton {
     background-color: rgba({{accent_rgb}}, 0.14);
     border: 1px solid rgba({{accent_rgb}}, 0.28);
-    border-top: 1px solid {{accent_top_tint}};
     border-radius: 8px;
     min-height: 30px;
     max-height: 30px;
@@ -312,7 +304,6 @@ QPushButton[variant="secondary"]:disabled, QPushButton#SecondaryButton:disabled 
 QPushButton[variant="primary"], QPushButton#AccentButton {
     background-color: {{accent}};
     border: 1px solid {{accent}};
-    border-top: 1px solid {{accent_border_top}};
     border-radius: 8px;
     min-height: 30px;
     max-height: 30px;
@@ -365,7 +356,6 @@ QPushButton[pill="true"]:hover, QPushButton#OptionPill:hover {
 QPushButton[pill="true"]:checked, QPushButton#OptionPillActive {
     background-color: rgba({{accent_rgb}}, 0.16);
     border: 1px solid rgba({{accent_rgb}}, 0.45);
-    border-top: 1px solid {{accent_top_tint_strong}};
     border-radius: 7px;
     min-height: 28px;
     max-height: 28px;
@@ -426,7 +416,6 @@ QComboBox#FormatCombo {
     background-color: {{surface_control}};
     color: {{text_primary}};
     border: 1px solid {{border_control}};
-    border-top: 1px solid {{border_top}};
     border-radius: 8px;
     min-height: 28px;
     max-height: 28px;
@@ -646,7 +635,6 @@ QFrame#SegmentedSwitch QPushButton#OptionPill:hover {
 QFrame#SegmentedSwitch QPushButton#OptionPillActive {
     background-color: {{surface_control}};
     border: 1px solid {{border_control}};
-    border-top: 1px solid {{border_top_strong}};
     border-radius: 6px;
     min-height: 26px;
     max-height: 26px;
@@ -659,7 +647,6 @@ QFrame#SegmentedSwitch QPushButton#OptionPillActive {
 QFrame#TokenPreviewCard {
     background-color: {{surface_preview_card}};
     border: 1px solid rgba({{accent_rgb}}, 0.35);
-    border-top: 1px solid {{accent_top_tint}};
     border-radius: 10px;
 }
 
@@ -878,7 +865,6 @@ QTabBar#SegmentedTabBar::tab:hover:!selected {
 QTabBar#SegmentedTabBar::tab:selected {
     background-color: {{surface_control}};
     border: 1px solid {{border_control}};
-    border-top: 1px solid {{border_top_strong}};
     color: {{text_strong}};
     font-weight: 600;
 }
@@ -981,7 +967,7 @@ QTabBar#SegmentedTabBar::tab {
     font-weight: 400;
 }
 
-QPushButton[about_icon="true"] {
+QPushButton#NavPill[about_icon="true"], QPushButton#NavPillActive[about_icon="true"], QPushButton[about_icon="true"] {
     min-width: 28px;
     max-width: 28px;
     min-height: 28px;
@@ -1112,7 +1098,6 @@ QFrame#CoverChoiceCard[selected="true"] {
 QFrame#SelectionBar {
     background-color: {{surface_alt}};
     border: 1px solid {{border_subtle}};
-    border-top: 1px solid {{border_top}};
     border-radius: 9px;
 }
 
@@ -1125,7 +1110,6 @@ QFrame#SelectionBar QPushButton {
 QFrame#ToastCard {
     background-color: {{surface_toast}};
     border: 1px solid {{border_strong}};
-    border-top: 1px solid {{border_top_strong}};
     border-radius: 10px;
 }
 

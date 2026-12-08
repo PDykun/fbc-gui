@@ -243,7 +243,7 @@ class TestThemeRegistry(unittest.TestCase):
                 "status_warn": "#B27316",
                 "status_err": "#C93B42",
                 "border": "rgba(24, 28, 36, 0.10)",
-                "border_top": "rgba(255, 255, 255, 0.85)",
+                "border_top": "rgba(24, 28, 36, 0.10)",
                 "border_focus": "rgba(24, 28, 36, 0.20)",
             },
             ("Golden", "dark"): {
@@ -275,7 +275,7 @@ class TestThemeRegistry(unittest.TestCase):
                 "status_warn": "#A86A14",
                 "status_err": "#BA3B37",
                 "border": "rgba(58, 46, 30, 0.11)",
-                "border_top": "rgba(255, 253, 248, 0.90)",
+                "border_top": "rgba(58, 46, 30, 0.11)",
                 "border_focus": "rgba(58, 46, 30, 0.22)",
             },
         }
@@ -398,6 +398,47 @@ class TestThemeRegistry(unittest.TestCase):
 
             for btn in sel._buttons.values():
                 btn.setGraphicsEffect(None)
+            win.close()
+            win.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+
+
+    def test_light_themes_have_uniform_borders_and_centered_header_pills(self):
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QApplication, QFrame
+
+        from fbc_gui import MainWindow
+        from ui.theme import build_theme_qss
+
+        for family in ("Modern", "Golden"):
+            qss = build_theme_qss(family, family, "light")
+            self.assertNotIn("border-top: 1px solid rgba(255,", qss, f"{family} light still uses white border-top")
+
+        app = QApplication.instance() or QApplication([])
+        win = MainWindow()
+        try:
+            win.app_settings["theme_mode"] = "light"
+            win.apply_theme("Modern", save=False)
+            win.switch_page(1)
+            win.show()
+            app.processEvents()
+
+            # AboutIconButton не должен раздуваться от padding #NavPill
+            self.assertLessEqual(win.btn_about_icon.width(), 32)
+
+            # Симметричные отступы сверху и снизу в NavContainer, ThemeTogglePill и SegmentedSwitch
+            nf = win.nav_buttons[0].parentWidget()
+            active_nav = win.nav_buttons[1]
+            self.assertEqual(active_nav.geometry().top(), nf.height() - active_nav.geometry().bottom() - 1)
+
+            tt = win.theme_toggle
+            self.assertEqual(tt.btn_light.geometry().top(), tt.height() - tt.btn_light.geometry().bottom() - 1)
+
+            seg = win.preview_mode_selector.findChild(QFrame, "SegmentedSwitch")
+            b0 = win.preview_mode_selector._buttons["book"]
+            self.assertEqual(b0.geometry().top(), seg.height() - b0.geometry().bottom() - 1)
+        finally:
             win.close()
             win.deleteLater()
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)

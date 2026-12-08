@@ -323,7 +323,7 @@ class ThemeToggleWidget(QFrame):
         self._mode = "auto"
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 3, 4, 3)
+        layout.setContentsMargins(3, 3, 3, 3)
         layout.setSpacing(3)
 
         self.btn_auto = ThemeModeButton("auto", self)
@@ -341,9 +341,9 @@ class ThemeToggleWidget(QFrame):
             "dark": self.btn_dark,
         }
 
-        layout.addWidget(self.btn_auto)
-        layout.addWidget(self.btn_light)
-        layout.addWidget(self.btn_dark)
+        layout.addWidget(self.btn_auto, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.btn_light, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.btn_dark, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.btn_auto.clicked.connect(lambda: self._on_clicked("auto"))
         self.btn_light.clicked.connect(lambda: self._on_clicked("light"))
@@ -572,7 +572,7 @@ class PillSelector(QWidget):
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self._buttons[val] = btn
-            layout.addWidget(btn)
+            layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
             btn.clicked.connect(lambda checked=False, v=val: self._on_clicked(v))
 
         initial = default if default in self._buttons else (next(iter(self._buttons)) if self._buttons else None)

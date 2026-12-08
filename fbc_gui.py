@@ -978,7 +978,7 @@ class MainWindow(
         nav_frame = QFrame()
         nav_frame.setObjectName("NavContainer")
         nav_layout = QHBoxLayout(nav_frame)
-        nav_layout.setContentsMargins(4, 3, 4, 3)
+        nav_layout.setContentsMargins(3, 3, 3, 3)
         nav_layout.setSpacing(2)
 
         nav_items = [
@@ -995,7 +995,7 @@ class MainWindow(
             btn.setProperty("active", idx == 0)
             btn.setObjectName("NavPillActive" if idx == 0 else "NavPill")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            nav_layout.addWidget(btn)
+            nav_layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
             self.nav_buttons[idx] = btn
             btn.clicked.connect(lambda checked=False, i=idx: self.switch_page(i))
 
