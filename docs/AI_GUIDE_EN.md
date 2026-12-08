@@ -443,6 +443,19 @@ In **Export as Audiobook (.m4b)...** with **Professional mode (LLM)** checked, c
 - With **`CustomVoice`**: assign built-in speakers per role (e.g., narrator `Ryan`, female dialogue `Serena` or `Vivian`, male dialogue `Aiden` or `Uncle_Fu`).
 - With **`Base`**: create 2–3 voice profiles in **Clones...** (e.g., narrator + male/female voices) and assign them in the role profile dropdowns inside **Script...** — each dialogue line is synthesized with its own cloned voice.
 
+##### 5. Russian Stress Marks (`RUAccent`) with Qwen3-TTS: Setup & Caveats
+Unlike `f5_tts_russian/server.py`, external Qwen3-TTS servers (`mlx_audio.server`, Docker `qwen3-tts-openai-fastapi`) do **not** run `RUAccent` server-side — for Qwen3-TTS it runs **client-side inside FBC GUI**:
+1. **Install `ruaccent` in FBC GUI's Python environment** *(when running from source / CLI; if not installed, FBC GUI safely skips it without errors)*:
+   ```bash
+   # Inside the FBC GUI repo folder:
+   .venv/bin/pip install ruaccent
+   # (or: uv pip install --python .venv/bin/python ruaccent)
+   ```
+2. Enable **Russian text normalization** and **RUAccent stress marks (if installed)** in **Settings → AI & Plugins → AUDIOBOOK NARRATION**.
+3. FBC GUI runs `RUAccent` and automatically converts its `+` marks (`зам+ок`) into Unicode combining acute **`U+0301`** (`замо́к`) for Qwen3-TTS (preserving LLM homograph accents from Professional mode).
+
+> **Important caveat for stock Qwen3-TTS checkpoints:** official `Qwen/Qwen3-TTS-*` and `mlx-community/Qwen3-TTS-*` models were trained without stress marks — they follow `U+0301` only ~17–31% of the time on disputed words, and marking every word can make stock models sound slightly robotic. For **stock** Qwen3-TTS, keeping `RUAccent` off and using **Professional mode (LLM)** for targeted homograph stress is usually best; enable `RUAccent` with Qwen3-TTS primarily when using stress-tuned checkpoints/LoRAs (such as `Ru-Stress-CF`, ~96% accuracy) — or use **F5-TTS Russian** + `RUAccent` for rock-solid Russian stress out of the box.
+
 #### Detailed Setup: F5-TTS Russian (Where to Download & How to Run on Port `7860`)
 
 The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggingface.co/Misha24-10/F5-TTS_RUSSIAN`**.
@@ -629,7 +642,7 @@ Under **AUDIOBOOK NARRATION (TTS → M4B)** you can tune:
   - **Emotion (`exaggeration`):** `0.35–0.50` for balanced book narration, `0.60–0.80` for more expressive delivery.
   - **CFG (`cfg_weight`):** `0.40–0.50` for natural pacing (lower to `0.30` if delivery feels too fast).
 - **Russian text normalization** *(enabled by default)*: expands Russian abbreviations, converts Roman chapter numerals (`Глава XIV` → `Глава 14`), and strips decorative dividers (`* * *`).
-- **RUAccent stress marks (optional):** for **F5-TTS Russian**, install `ruaccent` inside the TTS server `.venv` (`uv pip install --python .venv/bin/python ruaccent` — `server.py` applies it to both book text and `ref_text` and degrades gracefully if absent); for other engines, `ruaccent` can be installed in FBC GUI's Python environment. Enable **RUAccent stress marks (if installed)** in Settings.
+- **RUAccent stress marks (optional):** for **F5-TTS Russian**, install `ruaccent` inside the TTS server `.venv` (`uv pip install --python .venv/bin/python ruaccent` — `server.py` applies it to both book text and `ref_text` and degrades gracefully if absent). For **Qwen3-TTS**, **Silero**, and **XTTS v2**, install `ruaccent` in FBC GUI's Python environment (`.venv/bin/pip install ruaccent`) and enable **RUAccent stress marks (if installed)** in Settings — FBC GUI automatically converts `+` marks to `U+0301` (`замо́к`) for `Qwen3-TTS`/`XTTS v2` and keeps `+` notation for `Silero`.
 - **Loudness normalization (`loudnorm`)** *(enabled by default)*: normalizes the final `.m4b` to **EBU R128 (`-16 LUFS`)** with natural pauses between chunks.
 - **Resumable narration (chapter cache)** *(enabled by default)*: caches each completed chapter WAV in `.fbc_tts_cache/`. If you stop a long novel midway or restart your TTS server, the next run skips already-completed chapters and resumes cleanly, then cleans up the cache upon completion.
 

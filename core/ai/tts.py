@@ -55,6 +55,7 @@ __all__ = [
     "TTS_MODES",
     "TtsError",
     "build_ffmetadata",
+    "convert_plus_accents_to_combining",
     "export_book_to_m4b",
     "fetch_tts_voices",
     "find_ffmpeg_binary",
@@ -194,9 +195,18 @@ _RU_ROMAN_CENTURY_RANGE_RE = re.compile(
     r"\b([IVXLCDM]{1,6})\s*[–—-]\s*([IVXLCDM]{1,6})\s*вв\.(?!\w)",
 )
 
+_RU_PLUS_VOWEL_RE = re.compile(r"\+([АЕИОУЫЭЮЯаеиоуыэюя])")
+
 _RUACCENT_LOCK = threading.Lock()
 _RUACCENT_INSTANCE: Any = None
 _RUACCENT_CHECKED = False
+
+
+def convert_plus_accents_to_combining(text: str) -> str:
+    """Convert ``RUAccent`` ``+`` stress marks (``зам+ок``) to Unicode U+0301 (``замо\u0301к``) for Qwen3-TTS / XTTS v2."""
+    if not text or "+" not in text:
+        return text
+    return _RU_PLUS_VOWEL_RE.sub("\\1\u0301", text)
 
 
 def _roman_to_int(roman: str) -> int | None:
@@ -1607,6 +1617,8 @@ def export_book_to_m4b(
                             chunk_txt = str(acc.process_all(chunk_txt) or chunk_txt)
                         except Exception as e:
                             logger.debug("RUAccent chunk processing failed: %s", e)
+                        if eff_engine in ("qwen3_tts", "xtts_v2"):
+                            chunk_txt = convert_plus_accents_to_combining(chunk_txt)
                 seg_speed = max(0.5, min(2.0, eff_speed * float(seg.speed_factor or 1.0)))
                 seg_instruct = seg.instruct if (eff_mode == "professional" and seg.instruct) else instruct
                 seg_exag = seg.exaggeration if (eff_mode == "professional" and seg.exaggeration is not None) else exaggeration

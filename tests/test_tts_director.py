@@ -751,6 +751,103 @@ class TestProfessionalModePolish(unittest.TestCase):
             self.assertEqual(sent_retry[1]["ref_audio"], str(wav_file))
             self.assertEqual(sent_retry[1]["voice"], "Ryan")
 
+    def test_qwen3_ruaccent_converts_plus_marks_to_combining_acute_in_standard_and_pro_modes(self):
+        from core.ai.tts import convert_plus_accents_to_combining
+
+        self.assertEqual(
+            convert_plus_accents_to_combining("Дв+ерь зам+ок и 2 + 2 = 4"),
+            "Две\u0301рь замо\u0301к и 2 + 2 = 4",
+        )
+
+        # 1) Professional mode: shields LLM U+0301 homographs and converts RUAccent '+' to U+0301 for qwen3_tts
+        blocks = [TextBlock(0, "narration", "Дверь закрыли на замок.")]
+        llm_reply = json.dumps(
+            {
+                "blocks": [
+                    {
+                        "id": 0,
+                        "role": "narrator",
+                        "emotion": "neutral",
+                        "pace": "normal",
+                        "pause_ms": 350,
+                        "replacements": [["замок", "замо\u0301к"]],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        cfg = get_default_app_settings()
+        cfg["ai_enabled"] = "true"
+        cfg["ai_llm_enabled"] = "true"
+        cfg["ai_llm_model"] = "qwen2.5:7b"
+        cfg["ai_tts_engine"] = "qwen3_tts"
+        cfg["ai_tts_ruaccent"] = "true"
+        cfg["ai_tts_loudnorm"] = "false"
+
+        def _fake_norm(txt, apply_ruaccent=False):
+            if apply_ruaccent:
+                return txt.replace("Дверь", "Дв+ерь").replace("закрыли", "закр+ыли")
+            return txt
+
+        with (
+            mock.patch("core.ai.tts_director.chat_completion", return_value=llm_reply),
+            mock.patch("core.ai.tts.normalize_russian_text_for_tts", side_effect=_fake_norm),
+        ):
+            segs = prepare_directed_chapter_segments(
+                blocks,
+                engine="qwen3_tts",
+                app_settings=cfg,
+                lang="ru",
+                use_ruaccent=True,
+            )
+        self.assertIn("Две\u0301рь", segs[0].text)
+        self.assertIn("закры\u0301ли", segs[0].text)
+        self.assertIn("замо\u0301к", segs[0].text)
+        self.assertNotIn("+", segs[0].text)
+
+        # 2) Standard mode: export_book_to_m4b converts RUAccent '+' marks to U+0301 for qwen3_tts
+        class _FakeAcc:
+            def process_all(self, s):
+                return s.replace("дверь", "дв+ерь").replace("замок", "зам+ок")
+
+        seen_texts: list[str] = []
+
+        def _fake_synth(text, out_dir, stem, **_kwargs):
+            seen_texts.append(text)
+            return make_silence_wav(Path(out_dir) / f"{stem}.wav", duration_ms=150)
+
+        def _fake_subproc(cmd, **_kwargs):
+            out_file = Path(cmd[-1])
+            if out_file.suffix == ".wav":
+                make_silence_wav(out_file, duration_ms=300)
+            else:
+                out_file.write_bytes(b"fake-m4b")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_m4b = Path(tmp) / "qwen_ruacc.m4b"
+            with (
+                mock.patch("core.ai.tts._get_ruaccent_instance", return_value=_FakeAcc()),
+                mock.patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+                mock.patch("core.ai.tts.find_ffprobe_binary", return_value=""),
+                mock.patch("core.ai.tts.synthesize_text_chunk", side_effect=_fake_synth),
+                mock.patch("core.ai.tts._run_subprocess_cancellable", side_effect=_fake_subproc),
+            ):
+                export_book_to_m4b(
+                    _SAMPLE_FB2,
+                    out_m4b,
+                    cfg,
+                    engine="qwen3_tts",
+                    mode="standard",
+                    use_ruaccent=True,
+                    use_cover_studio_if_missing=False,
+                    resume=False,
+                )
+        joined = " ".join(seen_texts)
+        self.assertIn("две\u0301рь", joined)
+        self.assertIn("замо\u0301к", joined)
+        self.assertNotIn("+", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

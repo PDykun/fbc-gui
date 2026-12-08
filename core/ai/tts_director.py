@@ -830,6 +830,7 @@ def prepare_directed_chapter_segments(
     """Run the full Professional preparation pipeline on a chapter's blocks and return engine-ready segments."""
     from core.ai.tts import (
         DEFAULT_TTS_CHUNK_CHARS,
+        convert_plus_accents_to_combining,
         normalize_russian_text_for_tts,
         split_text_for_tts,
     )
@@ -894,7 +895,9 @@ def prepare_directed_chapter_segments(
 
         if eng in ("silero", "f5_tts"):
             txt = convert_accents_for_silero(txt)
-        elif eng not in ("qwen3_tts", "xtts_v2"):
+        elif eng in ("qwen3_tts", "xtts_v2"):
+            txt = convert_plus_accents_to_combining(txt)
+        else:
             txt = _strip_combining_accents(txt)
 
         role = (ann or {}).get("role") or "narrator"
