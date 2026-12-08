@@ -46,6 +46,12 @@ Application settings and user assets are stored in the `FBC_GUI` folder inside y
 
 ## 2. Converter Tab: Queue, Metadata & Covers
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-light-en.webp">
+  <img alt="FBC GUI v2.18 — Converter Tab" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp" width="850">
+</picture>
+
 ### Adding Books
 - Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, font files, or entire folders onto the window — a full-window **Drag-and-drop overlay** highlights the drop target and distinguishes books from fonts.
 - Click **Add Files** (`Cmd+O` / `Ctrl+O`).
@@ -78,6 +84,12 @@ Every metadata edit, online lookup, batch update, cover replacement, row reorder
 - **Skip existing:** when enabled, books whose target output file already exists, is at least as new as the source, and have no unsaved metadata/cover edits are marked **↷ Skipped** instead of re-converting.
 
 ### Covers & Cover Studio
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Cover Studio" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="820">
+</picture>
 Select a book to inspect its cover and dimensions in the right panel:
 - **Replace Cover...** — automatically fits the selected image to `600×900 px` (LANCZOS).
 - **Restore Original** — reverts to the embedded cover.
@@ -90,6 +102,12 @@ Select a book to inspect its cover and dimensions in the right panel:
 - Clicking **Cancel** terminates active `fbc` processes immediately. If any books fail, click **Retry Failed** in the summary dialog.
 
 ## 3. FB2 Structure Inspector & `--debug` Reports
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Book Inspector & Cleaner" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp" width="820">
+</picture>
 
 During import, each book runs a lightweight pre-flight check: XML defects, missing covers, or empty title/author are flagged with **`⚠ N`** in the Status column.
 
@@ -104,6 +122,12 @@ Right-click any book and select **FB2 Inspector...** for a full audit:
 
 ## 4. Styles Tab: Visual CSS & Font Manager
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-light-en.webp">
+  <img alt="FBC GUI v2.18 — Styles Tab (Split View with Live Preview)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp" width="850">
+</picture>
+
 Every setting auto-saves to `ebook_styles.css` and updates the live preview immediately:
 - **1. Book Fonts:** choose fonts for body text, drop caps, book title, and author name, plus the optional PDF page frame. Selecting **None** omits `@font-face` rules so your e-reader's built-in fonts are used. Each dropdown entry (both here and in **Cover Studio**) is rendered in its **own typeface** (including exact weight and italic style), with an “Аа” / “Aa” glyph preview on the right and a family/style tooltip on hover.
   - On the right, the **Font Drop Zone** accepts `.ttf`, `.otf`, `.woff`, and `.woff2` files via Drag & Drop (or click the zone / **Add Fonts...**). FBC GUI validates each font header, copies it to `fonts/`, and refreshes all pickers and preview instantly.
@@ -115,6 +139,12 @@ Every setting auto-saves to `ebook_styles.css` and updates the live preview imme
 
 ## 5. Preview Tab: Live Book Spread
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-light-en.webp">
+  <img alt="FBC GUI v2.18 — Fullscreen Two-Page Book-Spread Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
+</picture>
+
 Preview renders either your **currently selected book** (full-bleed cover with spine shadow on the left page, title/annotation/epigraph/opening chapter on the right) or a **comprehensive style sample**.
 - When 2 or more books are in the queue, a quick book switcher appears in the top bar in **Selected Book** mode so you can step through queued books without leaving Preview.
 - Uses native **WebKit (WKWebView)** on macOS and **Edge WebView2** on Windows.
@@ -122,6 +152,12 @@ Preview renders either your **currently selected book** (full-bleed cover with s
 - Click **Open in Browser** to export and inspect the preview in your default browser.
 
 ## 6. Settings Tab: Device Profiles, Presets & Template Builders
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-light-en.webp">
+  <img alt="FBC GUI v2.18 — Settings Tab (8 Categories & AI & Plugins)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
+</picture>
 
 The Settings tab is organized into an **8-category sidebar** with an **instant cross-category search bar** matching titles, descriptions, and section headers (during search, sidebar categories display counter chips with the number of matching settings):
 - **General:** interface appearance (theme and language), user presets, and output file saving.
@@ -171,6 +207,18 @@ In **Settings → Delivery → Email Delivery**:
 Passwords are stored in your OS secret vault (**macOS Keychain** or **Windows Credential Manager**). Large batches are automatically split into **20 MB** email chunks.
 
 ### Direct & Network Device Delivery (MTP / USB / Kobo DB / reMarkable / WebDAV / SFTP / KOReader)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-light-en.webp">
+  <img alt="FBC GUI v2.18 — Dynamic Reader Tab (Kindle Scribe MTP)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp" width="850">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Built-in Wi-Fi / QR & Mini-OPDS 1.2 Server" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp" width="780">
+</picture>
 In **Settings → Delivery → Device Delivery** (as well as via **Send to Reader** in Converter/Library and **Watch Folder** rules):
 - **MTP (Kindle)** uses FBC GUI's built-in MTP engine (**Windows Portable Devices (WPD)** on Windows and system **`libmtp`** on macOS — no external delivery binaries required) for modern Kindles (Scribe, Paperwhite 12, Colorsoft), and **USB (Kindle)** for legacy USB mass-storage Kindles.
 - **Reader Folder + Native Kobo DB Driver (`KoboReader.sqlite`):** copies converted e-books (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) and `.apnx` sidecars to a mounted Kobo / PocketBook / ONYX BOOX folder. When `.kobo/KoboReader.sqlite` is detected, FBC GUI automatically creates a backup (`KoboReader.sqlite.fbc.bak`), writes series metadata on the **very first plug-in** (no double-plug cable reconnection required), and creates/updates Kobo collections/shelves by **Series**, **Genre**, or **Series & Genre**.
@@ -182,6 +230,12 @@ In **Settings → Delivery → Device Delivery** (as well as via **Send to Reade
 - Use **Test Connection** and **Dry Run** to verify connectivity and preview changes without writing to the target.
 
 ### Watch Folder Mode & System Tray / macOS Menu Bar
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Watch Folder Rule (Book Preparation)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-dark-en.webp" width="760">
+</picture>
 In **Settings → Auto-Convert & Lookup → Auto-Conversion (Watch Folders) & Tray**:
 - Add **multiple watched folders simultaneously** (e.g., `ToKindle` and `ToKobo`), linking each on the **General** tab to its own conversion preset, delivery method (**Folder**, **Email**, or **Reader**), and source post-action (**Move to Processed folder**, **Keep in place**, or **Move to Trash**).
 - On the **Book Preparation** tab, each rule can independently enable:
@@ -273,6 +327,12 @@ Cover Studio preferences are stored under `cover_studio_spec` in `settings.json`
 
 ## 8. Library Tab (INPX), Reading Tracker & Custom Shelves
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-light-en.webp">
+  <img alt="FBC GUI v2.18 — Local INPX Library, Reading Tracker & Custom Shelves" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp" width="850">
+</picture>
+
 ### Connecting a Local INPX Library
 1. Open **Settings → Library → Local Library** and turn on **Library tab**.
 2. Switch to the **Library** tab, click **Choose INPX...**, and pick your `.inpx` index archive (Flibusta / Lib.rus.ec or a custom `.inpx` with `structure.info`).
@@ -318,5 +378,5 @@ In **Settings → Library → Local Library**:
 ## 10. Troubleshooting & Diagnostics
 
 - **Conversion failure or layout issue:** open **FB2 Inspector...** to check XML/images, then run **Convert with Debug Report** to generate `*_fbc-report.zip`.
-- **Application log & build number:** the **About** tab displays both version and build number (`2.17 (build N)`), and **Open Log** opens `fbc_gui.log` (with a **Debug** toggle next to it for verbose diagnostics).
+- **Application log & build number:** the **About** tab displays both version and build number (`2.18 (build 296)`), and **Open Log** opens `fbc_gui.log` (with a **Debug** toggle next to it for verbose diagnostics).
 - **Report a bug:** open an issue in the `PDykun/fbc-gui` repository on GitHub with your FBC GUI version/build and relevant lines from `fbc_gui.log`.

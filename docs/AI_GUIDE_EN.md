@@ -61,6 +61,12 @@ Want to try **audiobooks** right away too? Install `ffmpeg` (`brew install ffmpe
 
 ## 3. Where AI Settings Live & How API Keys Are Stored
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Settings → AI & Plugins (Modular Toggles)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-dark-en.webp" width="850">
+</picture>
+
 All AI configuration lives in **Settings → AI & Plugins** (the 8th category in the Settings sidebar).
 
 The top card (**INTELLIGENT LAYER (OPTIONAL MODULES)**) controls:
@@ -207,6 +213,12 @@ Requires no local GPU or extra software:
 
 ### How to Create an AI Cover in Cover Studio
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Cover Studio with AI Backgrounds & E Ink Contrast Guard" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="820">
+</picture>
+
 1. Select a book in the **Converter** queue and click **Create Cover...** on the right panel (or right-click → **Create Cover in Cover Studio...**).
 2. Pick a template — **Art Poster** is tailored for illustrated covers, though AI backgrounds work with other templates too.
 3. In the **AI Background (Optional)** section:
@@ -220,6 +232,12 @@ Requires no local GPU or extra software:
 ---
 
 ## 6. Spoiler-Free X-Ray Glossary & Word Wise
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Spoiler-Free X-Ray Glossary & Word Wise" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp" width="820">
+</picture>
 
 Ideal for epic fantasy/sci-fi series, classics with large casts, and reading books in a foreign language.
 
@@ -240,6 +258,12 @@ Ideal for epic fantasy/sci-fi series, classics with large casts, and reading boo
 ---
 
 ## 7. Narrating Books into Audiobooks (TTS → `.m4b`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-light-en.webp">
+  <img alt="FBC GUI v2.18 — Local TTS Audiobook Export (.m4b)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp" width="820">
+</picture>
 
 FBC GUI turns any book into a proper **`.m4b` audiobook** with chapter markers (`FFMETADATA1`, supported by Apple Books, BookPlayer, Smart AudioBook Player, Voice, VLC), embedded cover art (or an automatic Cover Studio cover), zero-shot voice cloning, broadcast loudness normalization, and resumable chapter caching.
 

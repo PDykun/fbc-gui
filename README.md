@@ -51,7 +51,7 @@
 
 ## Screenshots
 
-*All screenshots reflect FBC GUI v2.18 and automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
+*All screenshots reflect FBC GUI v2.18 (build 296 — monochrome SVG icons, merged Styles & Preview Split View, modular AI toggles) and automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
 
 ### Local INPX Library & Reading Tracker
 *700k+ books, alphabet bar, reading statuses, custom shelves, `'✓ On reader'` badges & OPDS / Wi-Fi button*
@@ -113,8 +113,8 @@
   <img alt="FBC GUI v2.18 — Cover Studio with AI Backgrounds & E Ink Simulation" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="850">
 </picture>
 
-### Styles Studio & Live Two-Page Book Preview
-*Live font previews, base font size (`8pt–24pt`), display-aware E Ink palettes & two-page spread with E Ink toggle*
+### Styles Studio (Split View) & Fullscreen Two-Page Book Preview
+*Live CSS editor + preview Split View, base font size (`8pt–24pt`), display-aware E Ink palettes & fullscreen two-page spread with E Ink toggle*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp">
@@ -128,8 +128,8 @@
   <img alt="FBC GUI v2.18 — Live Two-Page Book Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
 </picture>
 
-### Redesigned Settings (8 Categories, Live Search & Optional `AI & Plugins`)
-*10 output formats, visual template builders, Watch Folders, native delivery transports & opt-in AI/TTS config*
+### Redesigned Settings (8 Categories, Live Search & Modular `AI & Plugins`)
+*10 output formats, visual template builders, Watch Folders, native delivery transports & independent per-service AI/TTS toggles*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp">

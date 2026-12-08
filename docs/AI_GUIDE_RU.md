@@ -61,6 +61,12 @@
 
 ## 3. Где находятся настройки AI и как хранятся ключи
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Настройки → AI и плагины (модульные переключатели)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-dark-ru.webp" width="850">
+</picture>
+
 Все параметры собраны в одном месте: **Настройки → AI и плагины** (8-я категория в левом меню).
 
 В верхней карточке **ИНТЕЛЛЕКТУАЛЬНЫЙ СЛОЙ (ОПЦИОНАЛЬНЫЕ МОДУЛИ)** находятся:
@@ -207,6 +213,12 @@ FBC GUI поддерживает **4 локальных** и **1 облачны�
 
 ### Как создать AI-обложку в Cover Studio
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Студия обложек с AI-фоном и E Ink Contrast Guard" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-ru.webp" width="820">
+</picture>
+
 1. Выберите книгу в очереди **Конвертера** и нажмите **«Создать обложку...»** на правой панели (или правый клик → **«Создать обложку в Cover Studio...»**).
 2. Выберите шаблон — для иллюстраций лучше всего подходит **«Арт-постер»**, но AI-фон работает и с другими шаблонами.
 3. Раскройте блок **«AI-фон (опционально)»**:
@@ -220,6 +232,12 @@ FBC GUI поддерживает **4 локальных** и **1 облачны�
 ---
 
 ## 6. Глоссарий X-Ray (без спойлеров) и Word Wise
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Глоссарий X-Ray без спойлеров и Word Wise" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-ru.webp" width="820">
+</picture>
 
 Эта функция особенно полезна для длинных серий фэнтези, научной фантастики, классики с десятками персонажей и книг на иностранном языке.
 
@@ -240,6 +258,12 @@ FBC GUI поддерживает **4 локальных** и **1 облачны�
 ---
 
 ## 7. Озвучка книг в аудиокниги (TTS → `.m4b`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Создание аудиокниги (.m4b)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-ru.webp" width="820">
+</picture>
 
 FBC GUI умеет собирать настоящие аудиокниги **`.m4b`** — с навигацией по главам (как в Apple Books, BookPlayer, Smart AudioBook Player, Voice, VLC), встроенной обложкой (или автообложкой Cover Studio), клонированием голоса диктора, выравниванием громкости и возможностью остановить и продолжить озвучку с последней готовой главы.
 

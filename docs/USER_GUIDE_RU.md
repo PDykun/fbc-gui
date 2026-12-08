@@ -46,6 +46,12 @@
 
 ## 2. Вкладка «Конвертер»: очередь, метаданные и обложки
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Вкладка «Конвертер»" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-ru.webp" width="850">
+</picture>
+
 ### Добавление книг
 - Перетащите файлы `.fb2`, архивы `.zip` (включая многокнижные), книги `.epub` (EPUB 2 / EPUB 3 без DRM), `.mobi`, `.prc`, `.azw`, `.azw3` (без DRM), документы `.docx`, `.txt`, `.md`, файлы шрифтов или целые папки в окно приложения — при наведении появится полноэкранный **Drag-and-drop оверлей** с подсказкой, куда попадут файлы.
 - Нажмите **«Добавить файлы»** (`Cmd+O` / `Ctrl+O`).
@@ -78,6 +84,12 @@
 - **Пропускать готовые:** если включён этот флажок, книги с уже существующим и актуальным выходным файлом (не старше исходника и без правок метаданных/обложки) помечаются как **«↷ Пропущено»** и не конвертируются повторно.
 
 ### Обложки и Cover Studio
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Студия обложек (Cover Studio)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-ru.webp" width="820">
+</picture>
 Выберите книгу в таблице, чтобы увидеть обложку и её разрешение на правой панели:
 - **«Заменить обложку...»** — подгоняет выбранное изображение под книжные пропорции `600×900 px` (LANCZOS).
 - **«Вернуть исходную»** — отменяет замену.
@@ -90,6 +102,12 @@
 - Кнопка **«Отмена»** мгновенно завершает активные процессы `fbc`. Если часть книг завершилась с ошибкой, в окне итогов доступна кнопка **«Повторить с ошибками»**.
 
 ## 3. Инспектор структуры FB2 и отладка (`--debug`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Инспектор книги и Чистильщик" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-ru.webp" width="820">
+</picture>
 
 При импорте каждая книга проходит быструю предпроверку: при обнаружении битого XML, отсутствующей обложки, пустого названия или автора в колонке статуса появляется индикатор **`⚠ N`**.
 
@@ -104,6 +122,12 @@
 
 ## 4. Вкладка «Стили»: визуальный CSS и менеджер шрифтов
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Вкладка «Стили» (Split View с живым превью)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-ru.webp" width="850">
+</picture>
+
 Все параметры автоматически сохраняются в `ebook_styles.css` и сразу отражаются в предпросмотре:
 - **1. Шрифты книги:** выбор шрифтов для основного текста, буквицы, названия книги и имени автора, а также толщина рамки страницы PDF. Пункт **«Нет»** отключает встраивание шрифтов, чтобы ридер использовал системные. Каждый пункт выпадающего списка (как здесь, так и в **Cover Studio**) отображается **собственным начертанием** (с учётом насыщенности и курсива), с образцом «Аа» справа и подсказкой гарнитуры при наведении.
   - Справа расположена **Drop-зона для шрифтов**: перетащите туда файлы `.ttf`, `.otf`, `.woff` или `.woff2` (или нажмите на саму зону / кнопку **«Добавить шрифты...»**). FBC GUI проверит корректность заголовка файла, скопирует шрифт в `fonts/` и сразу обновит списки и превью.
@@ -111,9 +135,15 @@
 - **3. Основной текст и буквица:** выравнивание абзацев, красная строка, подзаголовки сцен, цвет и размер буквицы.
 - **4. Аннотация, эпиграфы, стихи и сноски:** оформление вспомогательных блоков, фон и рамка сносок.
 - **5. Иллюстрации и SVG:** выравнивание, максимальная ширина, подписи, профиль оптимизации **«Экран ридера»** (`Выкл`, `Ч/Б E Ink Carta 1200/1300`, `Ч/Б 16 градаций с дизерингом`, `Цветной Kaleido 3`, `Цветной Gallery 3 / Canvas Color`), режим **Ч/Б (Luma)**, вписывание в экран и режим масштабирования обложки.
-- **Сворачиваемый блок CSS, копирование и быстрый переход:** секция **«Сгенерированный код CSS»** по умолчанию свёрнута, раскрывается одним кликом, а кнопка **«Копировать CSS»** копирует код в буфер обмена с коротким toast-уведомлением. В верхней панели доступна кнопка **«Превью →»** для мгновенной проверки изменений.
+- **Сворачиваемый блок CSS, копирование и быстрый переход:** секция **«Сгенерированный код CSS»** по умолчанию свёрнута, раскрывается одним кликом, а кнопка **«Копировать CSS»** копирует код в буфер обмена с коротким toast-уведомлением. Правая часть вкладки «Стили» работает в режиме **Split View** с живым предпросмотром изменений и кнопкой **«На весь экран»** для раскрытия двухстраничного книжного разворота.
 
 ## 5. Вкладка «Превью»: живой книжный разворот
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Полноэкранный двухстраничный книжный разворот" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-ru.webp" width="850">
+</picture>
 
 Предпросмотр отображает либо **выбранную книгу из очереди** (левая страница — обложка во всю страницу с тенью корешка, правая — титул, аннотация, эпиграф и начало первой главы), либо **образец всех элементов стилей**.
 - Когда в очереди 2 и более книг, в верхней панели режима **«Выбранная книга»** появляется выпадающий список для быстрого переключения между книгами без возврата на вкладку «Конвертер».
@@ -122,6 +152,12 @@
 - Кнопка **«Открыть в браузере»** сохраняет страницу во временный `preview.html` и открывает её в системном браузере.
 
 ## 6. Вкладка «Настройки»: профили ридеров, пресеты и конструкторы шаблонов
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Вкладка «Настройки» (8 категорий и «AI и плагины»)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-ru.webp" width="850">
+</picture>
 
 Вкладка «Настройки» организована в виде **боковой панели из 8 категорий** и **строки мгновенного поиска** по названиям, описаниям и заголовкам карточек (во время поиска на кнопках категорий отображаются чип-бейджи с количеством совпадений):
 - **Основные:** оформление интерфейса (тема и язык), пользовательские пресеты и папка сохранения готовых файлов.
@@ -171,6 +207,18 @@
 Пароль сохраняется в системном хранилище (**macOS Keychain** или **Windows Credential Manager**). При массовой отправке книги автоматически разбиваются на пакеты до **20 МБ**.
 
 ### Прямая и сетевая доставка на ридер (MTP / USB / Kobo DB / reMarkable / WebDAV / SFTP / KOReader)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Динамическая вкладка «Ридер» (Kindle Scribe MTP)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-ru.webp" width="850">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Встроенный Wi-Fi / QR и мини-OPDS 1.2 сервер" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-ru.webp" width="780">
+</picture>
 В **Настройки → Доставка → Доставка на ридер** (а также кнопкой **«На ридер»** на панели конвертера, в Библиотеке и в правилах **Watch Folder**):
 - **MTP (Kindle)** — встроенная доставка для современных Kindle (Scribe, Paperwhite 12, Colorsoft) напрямую через системный MTP-движок (**Windows Portable Devices (WPD)** на Windows и системную библиотеку **`libmtp`** на macOS — без загрузки сторонних утилит) и **USB (Kindle)** — для классических моделей с USB-накопителем.
 - **Папка ридера + нативный драйвер Kobo DB (`KoboReader.sqlite`):** прямое копирование готовых книг (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) и `.apnx` в смонтированную папку Kobo / PocketBook / ONYX BOOX. При обнаружении `.kobo/KoboReader.sqlite` FBC GUI автоматически создаёт резервную копию `KoboReader.sqlite.fbc.bak`, записывает метаданные серий с **первого подключения** (без повторного переподключения кабеля) и раскладывает книги по коллекциям/полкам (**Серия**, **Жанр** или **Серия и жанр**).
@@ -182,6 +230,12 @@
 - Кнопки **«Проверить соединение»** и **«Пробный запуск»** позволяют проверить транспорт и увидеть список изменений без записи на устройство.
 
 ### Режим Watch Folder (папки автоконвертации) и трей / macOS Menu Bar
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Правило Watch Folder (Подготовка книг)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-dark-ru.webp" width="760">
+</picture>
 В **Настройки → Автоконвертация и поиск → Автоконвертация (папки наблюдения) и трей**:
 - Можно добавить **несколько папок одновременно** (например, `ToKindle` и `ToKobo`), указав для каждой на вкладке **«Основные»** свой пресет, способ доставки (**В папку**, **По эл. почте** или **На ридер**) и действие с исходником (**Переместить в папку Processed**, **Оставить на месте** или **Переместить в Корзину**).
 - На вкладке **«Подготовка книг»** для каждого правила можно независимо включить:
@@ -273,6 +327,12 @@
 
 ## 8. Вкладка «Библиотека» (INPX), трекер прочитанного и пользовательские полки
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-ru.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-light-ru.webp">
+  <img alt="FBC GUI v2.18 — Локальная библиотека INPX, трекер прочитанного и полки" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-ru.webp" width="850">
+</picture>
+
 ### Подключение локальной библиотеки INPX
 1. Откройте **Настройки → Библиотека → Локальная библиотека** и включите **«Вкладка «Библиотека»»**.
 2. Перейдите на вкладку **«Библиотека»**, нажмите **«Выбрать INPX...»** и укажите файл индекса `.inpx` (Flibusta / Lib.rus.ec или произвольный `.inpx` со `structure.info`).
@@ -318,5 +378,5 @@
 ## 10. Частые вопросы и диагностика
 
 - **Книга не конвертируется или выглядит некорректно:** откройте **Инспектор FB2...** для проверки XML/изображений и запустите **«Сконвертировать с отчётом»** — создастся архив `*_fbc-report.zip`.
-- **Где посмотреть журнал ошибок приложения и номер сборки:** вкладка **«О программе»** отображает версию и номер сборки (`2.17 (сборка N)`), а кнопка **«Открыть лог»** открывает `fbc_gui.log` (рядом доступен флажок **Debug** для подробной диагностики).
+- **Где посмотреть журнал ошибок приложения и номер сборки:** вкладка **«О программе»** отображает версию и номер сборки (`2.18 (сборка 296)`), а кнопка **«Открыть лог»** открывает `fbc_gui.log` (рядом доступен флажок **Debug** для подробной диагностики).
 - **Как сообщить о проблеме:** откройте Issue в репозитории `PDykun/fbc-gui` на GitHub, приложив версию/сборку FBC GUI и фрагмент `fbc_gui.log`.
