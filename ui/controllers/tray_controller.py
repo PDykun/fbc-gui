@@ -23,6 +23,7 @@ from core.logger import get_logger
 from core.notifier import send_system_notification, set_macos_dock_visible
 from core.watch_folder import PRESET_CURRENT_TOKEN, WatchFolderManager, normalize_watch_rules
 from ui.dialogs import WatchFolderRuleDialog, show_themed_confirm, show_themed_message
+from ui.pages import PAGE_SETTINGS_INDEX
 
 logger = get_logger("tray")
 
@@ -248,7 +249,7 @@ class TrayWatchController:
     def _open_watch_settings(self):
         self.restore_from_tray()
         if hasattr(self, "switch_page"):
-            self.switch_page(3)
+            self.switch_page(PAGE_SETTINGS_INDEX)
         if hasattr(self, "select_settings_category"):
             self.select_settings_category("automation")
 

@@ -139,15 +139,21 @@ class TestControllers(unittest.TestCase):
         ):
             win = fbc_gui.MainWindow()
             try:
-                from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
-                self.assertEqual(win.pages.count(), 7)
+                from ui.pages import (
+                    PAGE_ABOUT_INDEX,
+                    PAGE_CONVERTER_INDEX,
+                    PAGE_LIBRARY_INDEX,
+                    PAGE_SETTINGS_INDEX,
+                    PAGE_STYLES_INDEX,
+                )
+                self.assertEqual(win.pages.count(), 6)
+                self.assertFalse(hasattr(win, "_page_preview_legacy_slot"))
                 self.assertTrue(win.nav_buttons[PAGE_LIBRARY_INDEX].isHidden())
                 self.assertIn(fbc_gui.APP_VERSION, win.lbl_app_version.text())
                 self.assertIn(str(fbc_gui.BUILD_NUMBER), win.lbl_app_version.text())
-                for idx in range(5):
+                for idx in (PAGE_CONVERTER_INDEX, PAGE_STYLES_INDEX, PAGE_SETTINGS_INDEX, PAGE_ABOUT_INDEX):
                     win.switch_page(idx)
-                    expected_idx = 1 if idx == 2 else idx
-                    self.assertEqual(win.pages.currentIndex(), expected_idx)
+                    self.assertEqual(win.pages.currentIndex(), idx)
             finally:
                 win.close()
                 app.processEvents()
@@ -337,13 +343,15 @@ class TestControllers(unittest.TestCase):
         ):
             win = fbc_gui.MainWindow()
             try:
+                from ui.pages import PAGE_SETTINGS_INDEX
+
                 orig_converter_page = win.page_converter
                 orig_table = win.table
                 orig_search = win.search_edit
                 orig_preview_page = win.page_preview
                 orig_settings_page = win.page_settings
                 win.search_edit.setText("Толстой")
-                win.switch_page(3)
+                win.switch_page(PAGE_SETTINGS_INDEX)
 
                 with (
                     patch.object(win, "save_app_settings", lambda: None),
@@ -363,7 +371,7 @@ class TestControllers(unittest.TestCase):
                 self.assertIsNot(win.page_settings, orig_settings_page)
                 self.assertEqual(win.search_edit.text(), "Толстой")
                 self.assertEqual(win.format_combo.currentData(), "kfx")
-                self.assertEqual(win.pages.currentIndex(), 3)
+                self.assertEqual(win.pages.currentIndex(), PAGE_SETTINGS_INDEX)
             finally:
                 win.close()
                 app.processEvents()

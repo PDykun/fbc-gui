@@ -32,10 +32,9 @@ from core.reader_monitor import (
 )
 from core.workers import BackgroundTaskWorker
 from ui.dialogs import show_themed_confirm, show_themed_message
+from ui.pages import PAGE_CONVERTER_INDEX, PAGE_READER_INDEX
 
 logger = get_logger("app")
-
-PAGE_READER_INDEX = 6
 
 _ROLE_READER_BOOK = Qt.ItemDataRole.UserRole + 10
 
@@ -177,7 +176,7 @@ class ReaderController:
                 btn.setText(tr("nav.reader"))
                 btn.setToolTip("")
         if not visible and hasattr(self, "pages") and self.pages.currentIndex() == PAGE_READER_INDEX:
-            self.switch_page(0)
+            self.switch_page(PAGE_CONVERTER_INDEX)
 
     def _on_connected_readers_changed(self, readers: list):
         self._connected_readers = list(readers or [])

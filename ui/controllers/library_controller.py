@@ -41,10 +41,9 @@ from ui.dialogs import (
     show_themed_message,
 )
 from ui.dialogs.common import apply_themed_dialog_style
+from ui.pages import PAGE_CONVERTER_INDEX, PAGE_LIBRARY_INDEX
 
 logger = get_logger("app")
-
-PAGE_LIBRARY_INDEX = 5
 
 _ROLE_KIND = Qt.ItemDataRole.UserRole + 1
 _ROLE_BOOK = Qt.ItemDataRole.UserRole + 2
@@ -168,7 +167,7 @@ class LibraryController:
         if btn is not None:
             btn.setVisible(enabled)
         if not enabled and hasattr(self, "pages") and self.pages.currentIndex() == PAGE_LIBRARY_INDEX:
-            self.switch_page(0)
+            self.switch_page(PAGE_CONVERTER_INDEX)
 
     def on_library_enabled_changed(self, val):
         enabled = str(val or "false").lower() == "true"

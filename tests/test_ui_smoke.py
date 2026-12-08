@@ -737,8 +737,13 @@ class TestUiDialogsSmoke(unittest.TestCase):
         from PyQt6.QtGui import QKeyEvent
 
         import fbc_gui
-        from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
-        from ui.controllers.reader_controller import PAGE_READER_INDEX
+        from ui.pages import (
+            PAGE_ABOUT_INDEX,
+            PAGE_CONVERTER_INDEX,
+            PAGE_LIBRARY_INDEX,
+            PAGE_READER_INDEX,
+            PAGE_SETTINGS_INDEX,
+        )
         from ui.widgets import AboutIconButton
 
         with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
@@ -752,7 +757,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
             try:
                 # 1. Кнопка «О программе» вынесена из NavContainer в компактный AboutIconButton
                 self.assertIsInstance(win.btn_about_icon, AboutIconButton)
-                self.assertIs(win.nav_buttons[4], win.btn_about_icon)
+                self.assertIs(win.nav_buttons[PAGE_ABOUT_INDEX], win.btn_about_icon)
                 self.assertNotEqual(win.btn_about_icon.parentWidget().objectName(), "NavContainer")
                 self.assertTrue(bool(win.btn_about_icon.accessibleName()))
 
@@ -760,7 +765,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.show()
                 self._app.processEvents()
 
-                win.switch_page(3)
+                win.switch_page(PAGE_SETTINGS_INDEX)
                 win.focus_active_search()
                 self.assertTrue(win.settings_search_edit.hasFocus())
                 win.settings_search_edit.setText("SMTP")
@@ -788,9 +793,9 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self.assertTrue(win.lib_adv_title_edit.hasFocus())
 
                 # На странице «О программе» Ctrl+F переключает на Конвертер и фокусирует поиск очереди
-                win.switch_page(4)
+                win.switch_page(PAGE_ABOUT_INDEX)
                 win.focus_active_search()
-                self.assertEqual(win.pages.currentIndex(), 0)
+                self.assertEqual(win.pages.currentIndex(), PAGE_CONVERTER_INDEX)
                 self.assertTrue(win.search_edit.hasFocus())
 
                 # Шорткат настроек (Cmd+, / Ctrl+,) зарегистрирован
@@ -1035,10 +1040,27 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self.assertIsNotNone(win._toast_widget)
                 self.assertTrue(win._toast_widget.isVisible())
 
-                # Превью встроено в «Стили» (Split View), вкладка 2 убрана из навигации, switch_page(2) ведёт на 1
-                self.assertNotIn(2, win.nav_buttons)
-                win.switch_page(2)
-                self.assertEqual(win.pages.currentIndex(), 1)
+                # Превью встроено в «Стили» (Split View), в стеке ровно 6 реальных страниц без заглушки
+                from ui.pages import (
+                    PAGE_ABOUT_INDEX,
+                    PAGE_CONVERTER_INDEX,
+                    PAGE_LIBRARY_INDEX,
+                    PAGE_READER_INDEX,
+                    PAGE_SETTINGS_INDEX,
+                    PAGE_STYLES_INDEX,
+                )
+                self.assertEqual(win.pages.count(), 6)
+                self.assertEqual(
+                    set(win.nav_buttons.keys()),
+                    {
+                        PAGE_CONVERTER_INDEX,
+                        PAGE_STYLES_INDEX,
+                        PAGE_SETTINGS_INDEX,
+                        PAGE_ABOUT_INDEX,
+                        PAGE_LIBRARY_INDEX,
+                        PAGE_READER_INDEX,
+                    },
+                )
 
                 # 2. Вкладка «Превью»: переключатель книг очереди виден при 2+ книгах в режиме «Выбранная книга»
                 win.preview_source_mode = "book"
@@ -1636,15 +1658,17 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win._populate_library_book_tree([
                     {"id": 42, "author": "Автор", "series": "", "title": "Книга", "file": "42", "ext": "fb2"},
                 ])
+                from ui.pages import PAGE_SETTINGS_INDEX
+
                 win.lib_book_tree.topLevelItem(0).child(0).setCheckState(0, Qt.CheckState.Checked)
-                win.switch_page(3)
+                win.switch_page(PAGE_SETTINGS_INDEX)
                 self._app.processEvents()
 
                 target_lang = "en" if LOCALE.lang_code != "en" else "ru"
                 win.apply_language(target_lang, save=False)
                 self._app.processEvents()
 
-                self.assertEqual(win.pages.currentIndex(), 3)
+                self.assertEqual(win.pages.currentIndex(), PAGE_SETTINGS_INDEX)
                 self.assertEqual(win._settings_active_category, "delivery")
                 self.assertEqual(win.settings_search_edit.text(), "STARTTLS")
                 self.assertTrue(win.btn_toggle_css_code.isChecked())
@@ -1681,19 +1705,22 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.show()
                 self._app.processEvents()
 
-                # 1. Навигация без отдельной вкладки «Превью», Split View внутри «Стилей»
-                self.assertNotIn(2, win.nav_buttons)
+                from ui.pages import PAGE_CONVERTER_INDEX, PAGE_STYLES_INDEX
+
+                # 1. Навигация без отдельной вкладки «Превью» и без legacy-заглушки, Split View внутри «Стилей»
+                self.assertEqual(win.pages.count(), 6)
+                self.assertFalse(hasattr(win, "_page_preview_legacy_slot"))
                 self.assertIsInstance(win.styles_preview_splitter, QSplitter)
                 self.assertIs(win.styles_preview_splitter.widget(0), win.styles_editor_pane)
                 self.assertIs(win.styles_preview_splitter.widget(1), win.page_preview)
 
                 # 2. На другой вкладке refresh_preview() откладывается (_preview_dirty=True) и срабатывает при открытии «Стилей»
-                win.switch_page(0)
+                win.switch_page(PAGE_CONVERTER_INDEX)
                 win._preview_dirty = False
                 win.refresh_preview()
                 self.assertTrue(win._preview_dirty)
 
-                win.switch_page(1)
+                win.switch_page(PAGE_STYLES_INDEX)
                 self._app.processEvents()
                 self.assertFalse(win._preview_dirty)
 

@@ -31,6 +31,7 @@ from core.i18n import (
 from core.logger import get_logger
 from core.workers import BackgroundTaskWorker
 from ui.dialogs import show_themed_message
+from ui.pages import PAGE_STYLES_INDEX
 from ui.theme import load_font_preview_info
 
 logger = get_logger("app")
@@ -396,7 +397,7 @@ class PreviewController:
     def refresh_preview(self, force: bool = False):
         if getattr(self, "_closing", False) or not hasattr(self, 'preview_browser'):
             return
-        if not force and hasattr(self, "pages") and self.pages.currentIndex() != 1:
+        if not force and hasattr(self, "pages") and self.pages.currentIndex() != PAGE_STYLES_INDEX:
             self._preview_dirty = True
             return
         self._preview_dirty = False

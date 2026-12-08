@@ -55,6 +55,7 @@ from ui.dialogs import (
     apply_cover_studio_to_books,
     show_themed_message,
 )
+from ui.pages import PAGE_CONVERTER_INDEX
 from ui.widgets import BOOK_FORMAT_BADGE_ROLE
 
 logger = get_logger("app")
@@ -352,8 +353,8 @@ class QueueController:
         self.apply_table_filter()
 
     def focus_table_search(self):
-        if hasattr(self, "pages") and self.pages.currentIndex() != 0:
-            self.switch_page(0)
+        if hasattr(self, "pages") and self.pages.currentIndex() != PAGE_CONVERTER_INDEX:
+            self.switch_page(PAGE_CONVERTER_INDEX)
         if hasattr(self, "search_edit"):
             self.search_edit.setFocus()
             self.search_edit.selectAll()

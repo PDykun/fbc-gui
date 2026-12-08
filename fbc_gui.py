@@ -69,9 +69,15 @@ from ui.controllers import (
     TrayWatchController,
     UpdatesController,
 )
-from ui.controllers.library_controller import PAGE_LIBRARY_INDEX
-from ui.controllers.reader_controller import PAGE_READER_INDEX
 from ui.dialogs import show_themed_message
+from ui.pages import (
+    PAGE_ABOUT_INDEX,
+    PAGE_CONVERTER_INDEX,
+    PAGE_LIBRARY_INDEX,
+    PAGE_READER_INDEX,
+    PAGE_SETTINGS_INDEX,
+    PAGE_STYLES_INDEX,
+)
 from ui.pages.about_page import build_about_page
 from ui.pages.converter_page import build_converter_page
 from ui.pages.css_page import build_visual_css_page
@@ -398,7 +404,7 @@ class MainWindow(
         if prefs_seq.isEmpty():
             prefs_seq = QKeySequence("Ctrl+,")
         self._sc_preferences = QShortcut(prefs_seq, self)
-        self._sc_preferences.activated.connect(lambda: self.switch_page(3))
+        self._sc_preferences.activated.connect(lambda: self.switch_page(PAGE_SETTINGS_INDEX))
         self._sc_convert_all = QShortcut(QKeySequence("Ctrl+Return"), self)
         self._sc_convert_all.activated.connect(self.convert_all)
         self._sc_convert_sel = QShortcut(QKeySequence("Ctrl+Shift+Return"), self)
@@ -406,8 +412,8 @@ class MainWindow(
 
     def focus_active_search(self):
         """Фокусирует поле поиска на текущей активной странице (или переключается на Конвертер)."""
-        cur_idx = self.pages.currentIndex() if hasattr(self, "pages") else 0
-        if cur_idx == 3 and hasattr(self, "settings_search_edit"):
+        cur_idx = self.pages.currentIndex() if hasattr(self, "pages") else PAGE_CONVERTER_INDEX
+        if cur_idx == PAGE_SETTINGS_INDEX and hasattr(self, "settings_search_edit"):
             self.settings_search_edit.setFocus()
             self.settings_search_edit.selectAll()
             return
@@ -789,7 +795,7 @@ class MainWindow(
         act_check_updates.triggered.connect(lambda: self.check_for_updates(manual=True))
         help_menu.addSeparator()
         act_about = help_menu.addAction(tr("menu.about", app=APP_NAME))
-        act_about.triggered.connect(lambda: self.switch_page(4))
+        act_about.triggered.connect(lambda: self.switch_page(PAGE_ABOUT_INDEX))
 
     def open_user_guide(self):
         url = get_user_guide_url(LOCALE.lang_code)
@@ -998,16 +1004,16 @@ class MainWindow(
         nav_items = [
             (tr("nav.library"), PAGE_LIBRARY_INDEX),
             (tr("nav.reader"), PAGE_READER_INDEX),
-            (tr("nav.converter"), 0),
-            (tr("nav.styles"), 1),
-            (tr("nav.settings"), 3),
+            (tr("nav.converter"), PAGE_CONVERTER_INDEX),
+            (tr("nav.styles"), PAGE_STYLES_INDEX),
+            (tr("nav.settings"), PAGE_SETTINGS_INDEX),
         ]
         self.nav_buttons = {}
         for text, idx in nav_items:
             btn = NavTabButton(text)
             btn.setProperty("nav", True)
-            btn.setProperty("active", idx == 0)
-            btn.setObjectName("NavPillActive" if idx == 0 else "NavPill")
+            btn.setProperty("active", idx == PAGE_CONVERTER_INDEX)
+            btn.setObjectName("NavPillActive" if idx == PAGE_CONVERTER_INDEX else "NavPill")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             nav_layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
             self.nav_buttons[idx] = btn
@@ -1018,8 +1024,8 @@ class MainWindow(
         self.btn_about_icon = AboutIconButton()
         self.btn_about_icon.setToolTip(tr("nav.about"))
         self.btn_about_icon.setAccessibleName(tr("nav.about"))
-        self.btn_about_icon.clicked.connect(lambda checked=False: self.switch_page(4))
-        self.nav_buttons[4] = self.btn_about_icon
+        self.btn_about_icon.clicked.connect(lambda checked=False: self.switch_page(PAGE_ABOUT_INDEX))
+        self.nav_buttons[PAGE_ABOUT_INDEX] = self.btn_about_icon
         header_layout.addWidget(self.btn_about_icon, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         root_layout.addLayout(header_layout)
@@ -1034,10 +1040,6 @@ class MainWindow(
         self.page_css = QWidget()
         self.create_visual_css_page(self.page_css)
         self.pages.addWidget(self.page_css)
-
-        # Индекс 2 оставлен пустой заглушкой для стабильности индексов страниц (3..6); превью встроено в Стили (Split View)
-        self._page_preview_legacy_slot = QWidget()
-        self.pages.addWidget(self._page_preview_legacy_slot)
 
         self.page_settings = QWidget()
         self.create_settings_page(self.page_settings)
@@ -1064,7 +1066,7 @@ class MainWindow(
 
     def _update_converter_nav_badge(self):
         cnt = len(getattr(self, "files_data", None) or {})
-        btn = getattr(self, "nav_buttons", {}).get(0)
+        btn = getattr(self, "nav_buttons", {}).get(PAGE_CONVERTER_INDEX)
         if btn is not None:
             btn.setText(tr("nav.converter"))
             if hasattr(btn, "set_badge_count"):
@@ -1096,8 +1098,6 @@ class MainWindow(
             lbl.setToolTip(info_txt)
 
     def switch_page(self, idx):
-        if idx == 2:
-            idx = 1
         for i, btn in self.nav_buttons.items():
             is_active = (i == idx)
             btn.setProperty("active", is_active)
@@ -1106,7 +1106,7 @@ class MainWindow(
             btn.style().polish(btn)
             btn.update()
         self.pages.setCurrentIndex(idx)
-        if idx == 1:
+        if idx == PAGE_STYLES_INDEX:
             if getattr(self, "_preview_dirty", False):
                 self.refresh_preview(force=True)
         elif idx == PAGE_LIBRARY_INDEX:
@@ -1118,7 +1118,7 @@ class MainWindow(
         if (
             event.key() == Qt.Key.Key_Escape
             and hasattr(self, "pages")
-            and self.pages.currentIndex() == 1
+            and self.pages.currentIndex() == PAGE_STYLES_INDEX
             and getattr(self, "_preview_fullscreen", False)
         ):
             self.set_preview_fullscreen(False)
