@@ -731,6 +731,27 @@ class QueueController:
         else:
             self.clean_books_rows(rows, mode="review")
 
+    def _configure_ai_menu_actions(self, menu, act_xray, act_audio):
+        from core.ai.capabilities import get_llm_status, get_tts_status
+
+        menu.setToolTipsVisible(True)
+        lang = LOCALE.lang_code or "ru"
+        llm_st = get_llm_status(self.app_settings, lang=lang)
+        tts_st = get_tts_status(self.app_settings, lang=lang)
+
+        # X-Ray остаётся активным для работы офлайн-эвристики, с подсказкой о статусе LLM
+        if not llm_st.ready:
+            act_xray.setToolTip(tr("converter.tip_xray_offline", reason=llm_st.message))
+        else:
+            act_xray.setToolTip("")
+
+        if not tts_st.ready:
+            act_audio.setEnabled(False)
+            act_audio.setToolTip(tts_st.message)
+        else:
+            act_audio.setEnabled(True)
+            act_audio.setToolTip("")
+
     def _on_sel_ai_menu(self):
         rows = self._get_selected_visible_rows()
         if len(rows) != 1:
@@ -742,6 +763,7 @@ class QueueController:
         menu = QMenu(self)
         act_xray = menu.addAction(tr("converter.ctx_xray_wordwise"))
         act_audio = menu.addAction(tr("converter.ctx_export_audiobook"))
+        self._configure_ai_menu_actions(menu, act_xray, act_audio)
         btn = getattr(self, "btn_sel_ai", None)
         anchor = btn.mapToGlobal(btn.rect().topLeft()) if btn is not None else self.mapToGlobal(self.rect().center())
         chosen = menu.exec(anchor)
@@ -1023,6 +1045,7 @@ class QueueController:
             act_cover_studio = menu.addAction(tr("converter.ctx_cover_studio"))
             act_xray = menu.addAction(tr("converter.ctx_xray_wordwise"))
             act_audiobook = menu.addAction(tr("converter.ctx_export_audiobook"))
+            self._configure_ai_menu_actions(menu, act_xray, act_audiobook)
             act_save_src = menu.addAction(tr("converter.ctx_save_source"))
             act_organize = menu.addAction(tr("converter.ctx_organize_fb2"))
             act_autonum = menu.addAction(tr("converter.ctx_autonumber_series", count=1))

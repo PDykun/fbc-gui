@@ -1,6 +1,13 @@
 """Общий фундамент опционального интеллектуального слоя FBC GUI (HTTP, кэш, провайдеры AI)."""
 
 from core.ai.cache import DEFAULT_AI_CACHE_FILENAME, AiCache
+from core.ai.capabilities import (
+    AiCapabilityStatus,
+    get_all_ai_statuses,
+    get_image_status,
+    get_llm_status,
+    get_tts_status,
+)
 from core.ai.client import (
     DEFAULT_IMAGE_URLS,
     DEFAULT_LLM_URLS,
@@ -93,6 +100,7 @@ from core.ai.xray import (
 __all__ = [
     "AiCache",
     "AiCancelledError",
+    "AiCapabilityStatus",
     "AiHttpError",
     "AudiobookChapter",
     "AudiobookResult",
@@ -148,7 +156,11 @@ __all__ = [
     "generate_tts_server_bundle",
     "generate_wordwise_hints",
     "generate_xray_glossary",
+    "get_all_ai_statuses",
+    "get_image_status",
+    "get_llm_status",
     "get_piper_voice_spec",
+    "get_tts_status",
     "get_piper_voices_dir",
     "get_tts_server_preset",
     "get_voice_profiles_dir",

@@ -1163,22 +1163,52 @@ class SettingsController:
         except RuntimeError:
             pass
 
+    def refresh_ai_status_badges(self):
+        from core.ai import get_all_ai_statuses
+        from core.i18n import LOCALE
+
+        statuses = get_all_ai_statuses(self.app_settings, lang=LOCALE.lang_code or "ru")
+        mapping = (
+            ("lbl_ai_llm_status", "llm"),
+            ("lbl_ai_image_status", "image"),
+            ("lbl_ai_tts_status", "tts"),
+        )
+        for attr, svc in mapping:
+            lbl = getattr(self, attr, None)
+            if lbl is None:
+                continue
+            st = statuses[svc]
+            if st.ready:
+                text = tr("settings.ai_badge_ready")
+            elif not st.enabled:
+                text = tr("settings.ai_badge_off")
+            else:
+                text = tr("settings.ai_badge_not_configured")
+            try:
+                lbl.setText(text)
+                lbl.setToolTip(st.message)
+            except RuntimeError:
+                pass
+
     def on_ai_setting_changed(self, key, val):
         from core.ai import DEFAULT_IMAGE_URLS, DEFAULT_LLM_URLS, DEFAULT_TTS_MODELS, DEFAULT_TTS_URLS
 
         allowed = {
             "ai_enabled",
             "ai_allow_local_endpoints",
+            "ai_llm_enabled",
             "ai_llm_provider",
             "ai_llm_base_url",
             "ai_llm_model",
             "ai_llm_api_key",
             "ai_llm_timeout_sec",
             "ai_llm_num_ctx",
+            "ai_image_enabled",
             "ai_image_provider",
             "ai_image_base_url",
             "ai_image_model",
             "ai_image_api_key",
+            "ai_tts_enabled",
             "ai_tts_engine",
             "ai_tts_base_url",
             "ai_tts_voice",
@@ -1213,6 +1243,7 @@ class SettingsController:
                     self.ai_llm_url_edit.blockSignals(False)
             self.save_app_settings()
             self.refresh_settings_visibility()
+            self.refresh_ai_status_badges()
             return
 
         if key == "ai_image_provider":
@@ -1228,6 +1259,7 @@ class SettingsController:
                     self.ai_image_url_edit.blockSignals(False)
             self.save_app_settings()
             self.refresh_settings_visibility()
+            self.refresh_ai_status_badges()
             return
 
         if key == "ai_tts_engine":
@@ -1246,14 +1278,27 @@ class SettingsController:
                 self.ai_tts_model_edit.setPlaceholderText(def_model or tr("settings.ph_ai_tts_model"))
             self.save_app_settings()
             self.refresh_settings_visibility()
+            self.refresh_ai_status_badges()
             return
 
         self.app_settings[key] = clean
-        if key in ("ai_enabled", "ai_allow_local_endpoints", "ai_llm_num_ctx", "ai_tts_normalize_ru", "ai_tts_ruaccent", "ai_tts_loudnorm", "ai_tts_resume_enabled"):
+        if key in (
+            "ai_enabled",
+            "ai_allow_local_endpoints",
+            "ai_llm_enabled",
+            "ai_image_enabled",
+            "ai_tts_enabled",
+            "ai_llm_num_ctx",
+            "ai_tts_normalize_ru",
+            "ai_tts_ruaccent",
+            "ai_tts_loudnorm",
+            "ai_tts_resume_enabled",
+        ):
             self.save_app_settings()
             self.refresh_settings_visibility()
         else:
             self._schedule_settings_save(update_fbc_config=False)
+        self.refresh_ai_status_badges()
 
     def open_ai_tts_setup_clicked(self):
         from PyQt6.QtWidgets import QDialog
@@ -1291,6 +1336,7 @@ class SettingsController:
                         ed.blockSignals(False)
                 self.save_app_settings()
                 self.refresh_settings_visibility()
+                self.refresh_ai_status_badges()
         finally:
             dlg.deleteLater()
 

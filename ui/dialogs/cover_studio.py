@@ -829,10 +829,34 @@ class CoverStudioDialog(QDialog):
         except RuntimeError:
             pass
 
+    def _image_ai_status(self):
+        from core.ai.capabilities import get_image_status
+
+        return get_image_status(self._app_settings, lang=self._lang)
+
+    def _llm_ai_status(self):
+        from core.ai.capabilities import get_llm_status
+
+        return get_llm_status(self._app_settings, lang=self._lang)
+
     def _ai_is_enabled(self) -> bool:
-        return str(self._app_settings.get("ai_enabled", "false")).strip().lower() == "true"
+        return self._image_ai_status().ready
 
     def _refresh_ai_status_label(self, message: str | None = None) -> None:
+        img_st = self._image_ai_status()
+        llm_st = self._llm_ai_status()
+        if hasattr(self, "btn_ai_generate") and self._ai_gen_worker is None:
+            self.btn_ai_generate.setEnabled(img_st.ready)
+            self.btn_ai_generate.setCursor(
+                Qt.CursorShape.PointingHandCursor if img_st.ready else Qt.CursorShape.ArrowCursor
+            )
+            self.btn_ai_generate.setToolTip("" if img_st.ready else img_st.message)
+        if hasattr(self, "btn_ai_prompt") and self._ai_prompt_worker is None:
+            self.btn_ai_prompt.setToolTip(
+                ""
+                if llm_st.ready
+                else tr("cover_studio.ai_tip_prompt_offline", reason=llm_st.message)
+            )
         if not hasattr(self, "lbl_ai_status"):
             return
         if message:
@@ -840,8 +864,8 @@ class CoverStudioDialog(QDialog):
             return
         if self._ai_bg_image is not None:
             self.lbl_ai_status.setText(tr("cover_studio.ai_status_active"))
-        elif not self._ai_is_enabled():
-            self.lbl_ai_status.setText(tr("cover_studio.ai_status_disabled"))
+        elif not img_st.ready:
+            self.lbl_ai_status.setText(img_st.message)
         else:
             self.lbl_ai_status.setText(tr("cover_studio.ai_status_ready"))
 
@@ -897,8 +921,9 @@ class CoverStudioDialog(QDialog):
                 pass
             self._refresh_ai_status_label(tr("cover_studio.ai_status_cancelled"))
             return
-        if not self._ai_is_enabled():
-            self._refresh_ai_status_label(tr("cover_studio.ai_status_disabled"))
+        img_st = self._image_ai_status()
+        if not img_st.ready:
+            self._refresh_ai_status_label(img_st.message)
             return
         style = str(self.combo_ai_style.currentData() or "auto")
         prompt = self.edit_ai_prompt.text().strip()

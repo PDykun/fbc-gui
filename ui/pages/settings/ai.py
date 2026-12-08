@@ -8,10 +8,24 @@ from ui.pages.settings.common import _is_true, _register_card, _register_row
 from ui.theme import FormatComboBox, PillSelector, create_section_card
 
 
+def _make_service_toggle_widget(selector, status_label):
+    wrap = QWidget()
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(10)
+    status_label.setObjectName("RowDesc")
+    lay.addWidget(status_label)
+    lay.addWidget(selector)
+    return wrap
+
+
 def _build_ai_section(win, s_layout):
     from core.ai import DEFAULT_IMAGE_URLS, DEFAULT_LLM_URLS
 
     ai_on = lambda: _is_true(win, "ai_enabled", "false")  # noqa: E731
+    llm_on = lambda: ai_on() and _is_true(win, "ai_llm_enabled", "false")  # noqa: E731
+    img_on = lambda: ai_on() and _is_true(win, "ai_image_enabled", "false")  # noqa: E731
+    tts_on = lambda: ai_on() and _is_true(win, "ai_tts_enabled", "false")  # noqa: E731
     cur_llm_prov = lambda: str(win.app_settings.get("ai_llm_provider", "ollama") or "ollama").strip().lower()  # noqa: E731
     cur_img_prov = lambda: str(win.app_settings.get("ai_image_provider", "comfyui") or "comfyui").strip().lower()  # noqa: E731
 
@@ -70,6 +84,20 @@ def _build_ai_section(win, s_layout):
     card_llm, l_llm = create_section_card(title_llm)
     _register_card(win, card_llm, "ai", title_llm)
 
+    win.ai_llm_enabled_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("ai_llm_enabled", "false")),
+        callback=lambda v: win.on_ai_setting_changed("ai_llm_enabled", v),
+    )
+    win.lbl_ai_llm_status = QLabel("")
+    _register_row(
+        win, card_llm, "ai", l_llm,
+        tr("settings.lbl_ai_llm_enabled"),
+        tr("settings.desc_ai_llm_enabled"),
+        _make_service_toggle_widget(win.ai_llm_enabled_selector, win.lbl_ai_llm_status),
+        cond=ai_on,
+    )
+
     win.ai_llm_provider_combo = FormatComboBox()
     win.ai_llm_provider_combo.setMinimumWidth(240)
     for lbl_k, val in (
@@ -92,7 +120,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_llm_provider"),
         tr("settings.desc_ai_llm_provider"),
         win.ai_llm_provider_combo,
-        cond=ai_on,
+        cond=llm_on,
     )
 
     win.ai_llm_url_edit = QLineEdit(str(win.app_settings.get("ai_llm_base_url", DEFAULT_LLM_URLS["ollama"])))
@@ -104,7 +132,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_llm_url"),
         tr("settings.desc_ai_llm_url"),
         win.ai_llm_url_edit,
-        cond=ai_on,
+        cond=llm_on,
     )
 
     win.ai_llm_model_edit = QLineEdit(str(win.app_settings.get("ai_llm_model", "")))
@@ -116,7 +144,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_llm_model"),
         tr("settings.desc_ai_llm_model"),
         win.ai_llm_model_edit,
-        cond=ai_on,
+        cond=llm_on,
     )
 
     win.ai_llm_num_ctx_selector = PillSelector(
@@ -134,7 +162,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_llm_num_ctx"),
         tr("settings.desc_ai_llm_num_ctx"),
         win.ai_llm_num_ctx_selector,
-        cond=lambda: ai_on() and cur_llm_prov() == "ollama",
+        cond=lambda: llm_on() and cur_llm_prov() == "ollama",
     )
 
     win.ai_llm_key_edit = QLineEdit(str(win.app_settings.get("ai_llm_api_key", "")))
@@ -147,7 +175,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_llm_key"),
         tr("settings.desc_ai_llm_key"),
         win.ai_llm_key_edit,
-        cond=lambda: ai_on() and cur_llm_prov() != "ollama",
+        cond=lambda: llm_on() and cur_llm_prov() != "ollama",
     )
 
     win.btn_ai_test_llm = QPushButton(tr("settings.btn_ai_test"))
@@ -160,7 +188,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_llm_test"),
         tr("settings.desc_ai_llm_test"),
         win.btn_ai_test_llm,
-        cond=ai_on,
+        cond=llm_on,
     )
     s_layout.addWidget(card_llm)
 
@@ -168,6 +196,20 @@ def _build_ai_section(win, s_layout):
     title_img = tr("settings.sec_ai_image")
     card_img_ai, l_img_ai = create_section_card(title_img)
     _register_card(win, card_img_ai, "ai", title_img)
+
+    win.ai_image_enabled_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("ai_image_enabled", "false")),
+        callback=lambda v: win.on_ai_setting_changed("ai_image_enabled", v),
+    )
+    win.lbl_ai_image_status = QLabel("")
+    _register_row(
+        win, card_img_ai, "ai", l_img_ai,
+        tr("settings.lbl_ai_image_enabled"),
+        tr("settings.desc_ai_image_enabled"),
+        _make_service_toggle_widget(win.ai_image_enabled_selector, win.lbl_ai_image_status),
+        cond=ai_on,
+    )
 
     win.ai_image_provider_combo = FormatComboBox()
     win.ai_image_provider_combo.setMinimumWidth(240)
@@ -191,7 +233,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_image_provider"),
         tr("settings.desc_ai_image_provider"),
         win.ai_image_provider_combo,
-        cond=ai_on,
+        cond=img_on,
     )
 
     win.ai_image_url_edit = QLineEdit(str(win.app_settings.get("ai_image_base_url", DEFAULT_IMAGE_URLS["comfyui"])))
@@ -203,7 +245,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_image_url"),
         tr("settings.desc_ai_image_url"),
         win.ai_image_url_edit,
-        cond=ai_on,
+        cond=img_on,
     )
 
     win.ai_image_model_edit = QLineEdit(str(win.app_settings.get("ai_image_model", "")))
@@ -215,7 +257,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_image_model"),
         tr("settings.desc_ai_image_model"),
         win.ai_image_model_edit,
-        cond=ai_on,
+        cond=img_on,
     )
 
     win.ai_image_key_edit = QLineEdit(str(win.app_settings.get("ai_image_api_key", "")))
@@ -228,7 +270,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_image_key"),
         tr("settings.desc_ai_image_key"),
         win.ai_image_key_edit,
-        cond=lambda: ai_on() and cur_img_prov() == "openai_images",
+        cond=lambda: img_on() and cur_img_prov() == "openai_images",
     )
 
     win.btn_ai_test_image = QPushButton(tr("settings.btn_ai_test"))
@@ -241,7 +283,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_image_test"),
         tr("settings.desc_ai_image_test"),
         win.btn_ai_test_image,
-        cond=ai_on,
+        cond=img_on,
     )
     s_layout.addWidget(card_img_ai)
 
@@ -252,6 +294,20 @@ def _build_ai_section(win, s_layout):
     title_tts = tr("settings.sec_ai_tts")
     card_tts, l_tts = create_section_card(title_tts)
     _register_card(win, card_tts, "ai", title_tts)
+
+    win.ai_tts_enabled_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("ai_tts_enabled", "false")),
+        callback=lambda v: win.on_ai_setting_changed("ai_tts_enabled", v),
+    )
+    win.lbl_ai_tts_status = QLabel("")
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_enabled"),
+        tr("settings.desc_ai_tts_enabled"),
+        _make_service_toggle_widget(win.ai_tts_enabled_selector, win.lbl_ai_tts_status),
+        cond=ai_on,
+    )
 
     win.ai_tts_engine_combo = FormatComboBox()
     win.ai_tts_engine_combo.setMinimumWidth(260)
@@ -279,7 +335,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_engine"),
         tr("settings.desc_ai_tts_engine"),
         win.ai_tts_engine_combo,
-        cond=ai_on,
+        cond=tts_on,
     )
 
     win.ai_tts_url_edit = QLineEdit(str(win.app_settings.get("ai_tts_base_url", DEFAULT_TTS_URLS["kokoro"])))
@@ -291,7 +347,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_url"),
         tr("settings.desc_ai_tts_url"),
         win.ai_tts_url_edit,
-        cond=lambda: ai_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "silero"),
+        cond=lambda: tts_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "silero"),
     )
 
     tts_voice_widget = QWidget()
@@ -314,7 +370,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_voice"),
         tr("settings.desc_ai_tts_voice"),
         tts_voice_widget,
-        cond=ai_on,
+        cond=tts_on,
     )
 
     tts_clone_widget = QWidget()
@@ -338,7 +394,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_voice_profile"),
         tr("settings.desc_ai_tts_voice_profile"),
         tts_clone_widget,
-        cond=lambda: ai_on() and cur_tts_eng() in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2"),
+        cond=lambda: tts_on() and cur_tts_eng() in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2"),
     )
 
     win.ai_tts_instruct_edit = QLineEdit(str(win.app_settings.get("ai_tts_instruct", "")))
@@ -350,7 +406,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_instruct"),
         tr("settings.desc_ai_tts_instruct"),
         win.ai_tts_instruct_edit,
-        cond=lambda: ai_on() and cur_tts_eng() == "qwen3_tts",
+        cond=lambda: tts_on() and cur_tts_eng() == "qwen3_tts",
     )
 
     cb_params_widget = QWidget()
@@ -374,7 +430,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_chatterbox_params"),
         tr("settings.desc_ai_tts_chatterbox_params"),
         cb_params_widget,
-        cond=lambda: ai_on() and cur_tts_eng() == "chatterbox",
+        cond=lambda: tts_on() and cur_tts_eng() == "chatterbox",
     )
 
     win.ai_tts_model_edit = QLineEdit(str(win.app_settings.get("ai_tts_model", "")))
@@ -386,7 +442,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_model"),
         tr("settings.desc_ai_tts_model"),
         win.ai_tts_model_edit,
-        cond=lambda: ai_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "piper"),
+        cond=lambda: tts_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "piper"),
     )
 
     win.ai_tts_bitrate_selector = PillSelector(
@@ -399,7 +455,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_bitrate"),
         tr("settings.desc_ai_tts_bitrate"),
         win.ai_tts_bitrate_selector,
-        cond=ai_on,
+        cond=tts_on,
     )
 
     win.ai_tts_norm_ru_selector = PillSelector(
@@ -412,7 +468,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_normalize_ru"),
         tr("settings.desc_ai_tts_normalize_ru"),
         win.ai_tts_norm_ru_selector,
-        cond=ai_on,
+        cond=tts_on,
     )
 
     win.ai_tts_ruaccent_selector = PillSelector(
@@ -425,7 +481,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_ruaccent"),
         tr("settings.desc_ai_tts_ruaccent"),
         win.ai_tts_ruaccent_selector,
-        cond=lambda: ai_on() and _is_true(win, "ai_tts_normalize_ru", "true"),
+        cond=lambda: tts_on() and _is_true(win, "ai_tts_normalize_ru", "true"),
     )
 
     win.ai_tts_loudnorm_selector = PillSelector(
@@ -438,7 +494,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_loudnorm"),
         tr("settings.desc_ai_tts_loudnorm"),
         win.ai_tts_loudnorm_selector,
-        cond=ai_on,
+        cond=tts_on,
     )
 
     win.ai_tts_resume_selector = PillSelector(
@@ -451,7 +507,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_resume"),
         tr("settings.desc_ai_tts_resume"),
         win.ai_tts_resume_selector,
-        cond=ai_on,
+        cond=tts_on,
     )
 
     win.btn_ai_tts_setup = QPushButton(tr("settings.btn_ai_tts_setup"))
@@ -464,7 +520,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_setup"),
         tr("settings.desc_ai_tts_setup"),
         win.btn_ai_tts_setup,
-        cond=ai_on,
+        cond=tts_on,
     )
 
     win.btn_ai_test_tts = QPushButton(tr("settings.btn_ai_test"))
@@ -477,9 +533,11 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_test"),
         tr("settings.desc_ai_tts_test"),
         win.btn_ai_test_tts,
-        cond=ai_on,
+        cond=tts_on,
     )
     s_layout.addWidget(card_tts)
 
     if hasattr(win, "refresh_ai_cache_stats_label"):
         win.refresh_ai_cache_stats_label()
+    if hasattr(win, "refresh_ai_status_badges"):
+        win.refresh_ai_status_badges()

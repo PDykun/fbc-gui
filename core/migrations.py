@@ -385,6 +385,72 @@ def _migrate_bw_grayscale_luma(ctx: MigrationContext) -> None:
                     update_fbc_config_file(ctx.fbc_config_path, ctx.css_path, st_data)
 
 
+@register_migration("285_split_ai_service_toggles")
+def _migrate_split_ai_service_toggles(ctx: MigrationContext) -> None:
+    """
+    Для пользователей, у которых ранее был включён общий флаг ai_enabled='true',
+    автоматически включает раздельные выключатели только для тех AI-сервисов,
+    которые были реально настроены (LLM / генерация обложек / TTS).
+    """
+    if not ctx.settings_path or not os.path.isfile(ctx.settings_path):
+        return
+    try:
+        with open(ctx.settings_path, encoding="utf-8-sig") as fh:
+            st_data = json.load(fh)
+    except Exception:
+        return
+    if not isinstance(st_data, dict):
+        return
+
+    if str(st_data.get("ai_enabled", "false")).strip().lower() != "true":
+        return
+
+    from core.ai.client import DEFAULT_IMAGE_URLS
+    from core.ai.tts import DEFAULT_TTS_URLS
+
+    changed_keys: list[str] = []
+
+    if "ai_llm_enabled" not in st_data:
+        has_llm = bool(str(st_data.get("ai_llm_model") or "").strip())
+        st_data["ai_llm_enabled"] = "true" if has_llm else "false"
+        changed_keys.append("ai_llm_enabled")
+
+    if "ai_image_enabled" not in st_data:
+        img_prov = str(st_data.get("ai_image_provider") or "comfyui").strip().lower()
+        img_url = str(st_data.get("ai_image_base_url") or "").strip()
+        has_img = bool(
+            str(st_data.get("ai_image_model") or "").strip()
+            or str(st_data.get("ai_image_api_key") or "").strip()
+            or (img_url and img_url not in DEFAULT_IMAGE_URLS.values())
+            or img_prov != "comfyui"
+        )
+        st_data["ai_image_enabled"] = "true" if has_img else "false"
+        changed_keys.append("ai_image_enabled")
+
+    if "ai_tts_enabled" not in st_data:
+        tts_eng = str(st_data.get("ai_tts_engine") or "kokoro").strip().lower()
+        tts_url = str(st_data.get("ai_tts_base_url") or "").strip()
+        has_tts = bool(
+            str(st_data.get("ai_tts_voice") or "").strip()
+            or str(st_data.get("ai_tts_model") or "").strip()
+            or str(st_data.get("ai_tts_voice_profile") or "").strip()
+            or (tts_url and tts_url not in DEFAULT_TTS_URLS.values())
+            or tts_eng != "kokoro"
+        )
+        st_data["ai_tts_enabled"] = "true" if has_tts else "false"
+        changed_keys.append("ai_tts_enabled")
+
+    if changed_keys:
+        ctx.backup_file(ctx.settings_path)
+        atomic_write_text(ctx.settings_path, json.dumps(st_data, ensure_ascii=False, indent=2))
+        entry = ctx.report.get_or_create_entry(ctx.settings_path, "settings.json", "settings")
+        for k in changed_keys:
+            if k not in entry.added_keys:
+                entry.added_keys.append(k)
+        if "285_split_ai_service_toggles" not in entry.migration_ids:
+            entry.migration_ids.append("285_split_ai_service_toggles")
+
+
 def _sync_builtin_presets_3way(
     bundled_dir: str,
     presets_dir: str,

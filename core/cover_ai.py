@@ -24,8 +24,6 @@ from core.ai.cache import DEFAULT_AI_CACHE_FILENAME, AiCache
 from core.ai.client import (
     DEFAULT_IMAGE_URLS,
     ENV_IMAGE_API_KEY,
-    LOCAL_IMAGE_PROVIDERS,
-    LOCAL_LLM_PROVIDERS,
     chat_completion,
     resolve_ai_secret,
 )
@@ -151,16 +149,9 @@ def resolve_ai_cache_path(base_dir: str | Path | None = None) -> Path:
 
 
 def _is_llm_usable(app_settings: Mapping[str, Any] | None) -> bool:
-    if not isinstance(app_settings, Mapping):
-        return False
-    if str(app_settings.get("ai_enabled", "false")).strip().lower() != "true":
-        return False
-    provider = str(app_settings.get("ai_llm_provider", "ollama") or "ollama").strip().lower()
-    if provider in LOCAL_LLM_PROVIDERS:
-        return str(app_settings.get("ai_allow_local_endpoints", "false")).strip().lower() == "true"
-    from core.ai.client import ENV_LLM_API_KEY
+    from core.ai.capabilities import get_llm_status
 
-    return bool(resolve_ai_secret(app_settings, "ai_llm_api_key", ENV_LLM_API_KEY))
+    return get_llm_status(app_settings).ready
 
 
 def _genre_style_phrase(genre: str) -> str:
@@ -548,22 +539,21 @@ def generate_cover_background(
 
     Returns ``(png_bytes, cache_key)``.
     """
+    from core.ai.capabilities import get_image_status
+
     clean_prompt = re.sub(r"\s+", " ", (prompt or "").strip())
     if not clean_prompt:
         raise CoverAiError("Prompt cannot be empty")
-    if str(app_settings.get("ai_enabled", "false")).strip().lower() != "true":
-        raise CoverAiError("AI features are disabled in Settings -> AI & Plugins")
+    img_status = get_image_status(app_settings, lang="en")
+    if not img_status.ready:
+        raise CoverAiError(img_status.message)
 
     provider = str(app_settings.get("ai_image_provider", "comfyui") or "comfyui").strip().lower()
     base_url = str(app_settings.get("ai_image_base_url", "") or "").strip() or DEFAULT_IMAGE_URLS.get(provider, "")
     if not base_url:
         raise CoverAiError(f"Unsupported image provider or empty URL: {provider}")
 
-    allow_local = str(app_settings.get("ai_allow_local_endpoints", "false")).strip().lower() == "true"
-    if provider in LOCAL_IMAGE_PROVIDERS and not allow_local:
-        raise CoverAiError(
-            "Local AI endpoints are disabled. Enable 'Allow local endpoints' in Settings -> AI & Plugins."
-        )
+    allow_local = str(app_settings.get("ai_allow_local_endpoints", "true")).strip().lower() != "false"
 
     model = str(app_settings.get("ai_image_model", "") or "").strip()
     try:

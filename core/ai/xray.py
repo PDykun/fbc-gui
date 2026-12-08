@@ -24,10 +24,8 @@ from typing import Any
 
 from core.ai.cache import AiCache
 from core.ai.client import (
-    ENV_LLM_API_KEY,
     LOCAL_LLM_PROVIDERS,
     chat_completion,
-    resolve_ai_secret,
 )
 from core.ai.http import AiCancelledError
 from core.fb2.xml_io import (
@@ -333,49 +331,15 @@ class WordWiseResult:
 
 
 def _is_llm_ready(app_settings: Mapping[str, Any] | None) -> bool:
-    if not isinstance(app_settings, Mapping):
-        return False
-    if str(app_settings.get("ai_enabled", "false")).strip().lower() != "true":
-        return False
-    model = str(app_settings.get("ai_llm_model") or "").strip()
-    if not model:
-        return False
-    provider = str(app_settings.get("ai_llm_provider") or "ollama").strip().lower()
-    if provider in LOCAL_LLM_PROVIDERS:
-        return str(app_settings.get("ai_allow_local_endpoints", "true")).strip().lower() != "false"
-    return bool(resolve_ai_secret(dict(app_settings), "ai_llm_api_key", ENV_LLM_API_KEY))
+    from core.ai.capabilities import get_llm_status
+
+    return get_llm_status(app_settings).ready
 
 
 def _explain_llm_unready(app_settings: Mapping[str, Any] | None, lang: str = "ru") -> str:
-    is_ru = (lang or "ru").strip().lower().startswith("ru")
-    if not isinstance(app_settings, Mapping) or str(app_settings.get("ai_enabled", "false")).strip().lower() != "true":
-        return (
-            "AI-модули выключены в «Настройки → AI и плагины»."
-            if is_ru
-            else "AI modules are disabled in Settings → AI & Plugins."
-        )
-    model = str(app_settings.get("ai_llm_model") or "").strip()
-    if not model:
-        return (
-            "Не указана модель LLM в «Настройки → AI и плагины»."
-            if is_ru
-            else "LLM model is not configured in Settings → AI & Plugins."
-        )
-    provider = str(app_settings.get("ai_llm_provider") or "ollama").strip().lower()
-    if provider in LOCAL_LLM_PROVIDERS:
-        if str(app_settings.get("ai_allow_local_endpoints", "true")).strip().lower() == "false":
-            return (
-                "Локальные серверы AI запрещены в «Настройки → AI и плагины»."
-                if is_ru
-                else "Local AI endpoints are disabled in Settings → AI & Plugins."
-            )
-    elif not resolve_ai_secret(dict(app_settings), "ai_llm_api_key", ENV_LLM_API_KEY):
-        return (
-            f"Не указан API-ключ для провайдера {provider} в «Настройки → AI и плагины»."
-            if is_ru
-            else f"Missing API key for provider {provider} in Settings → AI & Plugins."
-        )
-    return "LLM недоступна." if is_ru else "LLM is not ready."
+    from core.ai.capabilities import get_llm_status
+
+    return get_llm_status(app_settings, lang=lang).message
 
 
 def _element_plain_text(el: ET.Element) -> str:
