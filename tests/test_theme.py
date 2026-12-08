@@ -499,8 +499,12 @@ class TestThemeRegistry(unittest.TestCase):
                     win.on_header_day_night_toggled(mode)
                     app.processEvents()
                     self.assertEqual(win.lib_book_tree.contentsMargins().top(), 1)
+                    self.assertEqual(win.lib_book_tree.contentsMargins().left(), 1)
                     self.assertEqual(win.lib_book_tree.header().geometry().top(), initial_hdr.top())
                     self.assertEqual(win.lib_book_tree.header().geometry().left(), initial_hdr.left())
+                    for tbl in (win.table, win.reader_table, win.watch_table):
+                        cm = tbl.contentsMargins()
+                        self.assertEqual((cm.left(), cm.top(), cm.right()), (1, 1, 1))
             finally:
                 win._force_quit = True
                 win.close()

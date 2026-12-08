@@ -453,7 +453,7 @@ QTableWidget, QTableView {
     selection-background-color: transparent;
     selection-color: {{text_strong}};
     outline: none;
-    padding: 2px 4px;
+    padding: 0px;
 }
 
 QTableWidget::item, QTableView::item {
