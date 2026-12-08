@@ -369,18 +369,79 @@ If you already run **Ollama v0.40.11+** (`v0.40.13+` for `lfm3-audio` on Linux/W
   pip install silero-api-server
   python -m silero_api_server --port 8010
   ```
-- **Qwen3-TTS on Apple Silicon (MLX):**
-  `mlx_audio.server` lazy-downloads the model on the first synthesis request (or you can pre-download it into your Hugging Face cache). **No separate voice installation is needed** — the 9 built-in speakers (`Ryan`, `Vivian`, `Serena`, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`) are bundled inside the `CustomVoice` model:
-  ```bash
-  brew install uv
-  # (Optional) pre-download the CustomVoice model (~2.1 GB) into the Hugging Face cache:
-  uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
-  # Start the local MLX server on port 8880:
-  uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880
-  ```
-  - For built-in voices + style control (`instruct`), use **`mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`** (speakers: `Ryan` male, `Vivian`/`Serena` female, `Aiden`, `Ono_Anna`, `Sohee`, `Uncle_Fu`, `Dylan`, `Eric`).
-  - For zero-shot voice cloning via **Clones...**, set *TTS model* to **`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`**.
 - **Dynamic voice picker:** click **Voices...** next to **Voice / speaker** (in Settings or the Audiobook dialog) to query voices from your running TTS server (passing `?model=...` for `mlx_audio.server`, and falling back to the 9 built-in Qwen3-TTS `CustomVoice` speakers before the model is lazy-loaded).
+
+#### Which Model Names to Enter in “TTS model / model file” (Reference Across All Engines)
+
+The **TTS model / model file** field under **Settings → AI & Plugins → AUDIOBOOK NARRATION** tells FBC GUI which checkpoint or model file to use. Pick the value matching your engine and use case:
+
+| Engine in FBC GUI | Value for “TTS model / model file” | When to Use / Notes |
+| :--- | :--- | :--- |
+| **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | **Default for Mac (built-in speakers + `instruct` style)** — 9 bundled voices, ~2.1 GB; does not use voice cloning. |
+| **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` *(or `...-Base-bf16`)* | **Zero-shot voice cloning via Clones...** on Apple Silicon (requires reference WAV + `ref_text`). |
+| **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit` *(or `...-0.6B-Base-bf16`)* | **Lightweight voice cloning** for 8–16 GB Macs or faster synthesis. |
+| **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16` | **Voice design from text description** via `Reading style (instruct)` without a reference audio clip. |
+| **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` *(or `...0.6B-CustomVoice`)* | Built-in speakers + `instruct` on NVIDIA GPU *(must match `TTS_MODEL` in `docker-compose.yml`)*. |
+| **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` *(or `...0.6B-Base`)* | Voice cloning on NVIDIA GPU *(also update `TTS_MODEL` in `docker-compose.yml` and restart the container)*. |
+| **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | Voice creation from text prompt (`instruct`) on NVIDIA GPU. |
+| **F5-TTS Russian** | `F5TTS_v1_Base_v2` *(or `Misha24-10/F5-TTS_RUSSIAN`)* | Display identifier (actual weights are loaded by `server.py` from `models/`). |
+| **Chatterbox Multilingual** | `chatterbox-multilingual` *(or `chatterbox`)* | Default for the `chatterbox-tts-server` Docker container. |
+| **XTTS v2 / OpenedAI-Speech** | `tts-1-hd` *(or `tts-1`)* | In `openedai-speech`, `tts-1-hd` selects XTTS v2 (multilingual + voice cloning), while `tts-1` uses fast Piper. |
+| **Ollama TTS** | `phonon`, `phonon:40m`, or `lfm3-audio` | Pick/download via **Models...** / **Pull...** next to the field (Russian not supported yet). |
+| **Kokoro-FastAPI / OpenAI** | `kokoro` *(local)* or `tts-1` / `gpt-4o-mini-tts` *(OpenAI API)* | Keep `kokoro` for local Kokoro-FastAPI. |
+| **Piper CLI (ONNX)** | Full path to `.onnx` file *(e.g. `.../en_US-lessac-medium.onnx`)* | Filled automatically via **Voices & Servers Manager... → Use in Settings**. |
+| **Silero / Edge-TTS / System** | *Leave blank* | Select the speaker in **Voice / speaker** only. |
+
+#### Complete Qwen3-TTS Guide: Model Variants, `instruct` Style & Voice Cloning
+
+**Qwen3-TTS** supports 10 major languages (including **English** and **Russian**) and ships as **three distinct checkpoint families**. Key rule: **a single checkpoint does not combine built-in speakers and voice cloning** — choose the checkpoint matching your workflow:
+
+| Checkpoint Family | What It Does | “Voice / speaker” Field | “Clones...” Profile | “Reading style (`instruct`)” |
+| :--- | :--- | :--- | :--- | :--- |
+| **`CustomVoice`** | 9 built-in studio speakers + natural-language emotion & style control | Pick a speaker (`Ryan`, `Vivian`, `Serena`, `Aiden`, etc.) | **Not used** *(FBC GUI automatically ignores any active clone profile to prevent errors)* | ✅ Supported (including dynamic per-line prompts in Professional LLM mode) |
+| **`Base`** | **Zero-shot voice cloning** from a 6–12s audio sample | Leave blank or `Ryan` | ✅ **Required** — select a profile with WAV + exact `ref_text` | Limited *(prosody primarily follows the reference clip)* |
+| **`VoiceDesign`** | Invents a brand-new voice from a text description (age, timbre, delivery) | Leave blank | Not used | ✅ **Required** — describe the voice (e.g., *“Warm, deep male narrator in his 40s, calm steady audiobook delivery”*) |
+
+##### 1. Running Qwen3-TTS on Apple Silicon (MLX)
+`mlx_audio.server` downloads and switches models lazily based on the model ID sent by FBC GUI — **you do not need to restart the server when switching between `CustomVoice` and `Base`**:
+```bash
+brew install uv
+# Start the local MLX server on port 8880:
+uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880
+```
+To avoid waiting on the first synthesis request, you can pre-download checkpoints into your Hugging Face cache:
+```bash
+# Built-in voices + instruct style (~2.1 GB):
+uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit
+
+# Zero-shot voice cloning (~2.1 GB):
+uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit
+```
+*(For 8–16 GB Macs or faster speed, use `mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit` or `...-0.6B-Base-bf16`.)*
+
+##### 2. Built-In Speakers + `instruct` Style (`CustomVoice`)
+1. In **Settings → AI & Plugins → AUDIOBOOK NARRATION**, choose **`Qwen3-TTS (OpenAI / MLX, Local)`** with URL `http://localhost:8880`.
+2. Set **TTS model** to **`mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`** (on NVIDIA Docker: `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`).
+3. Click **Voices...** and pick one of the 9 built-in speakers (all support all 10 languages including English and Russian):
+   - Male: **`Ryan`** *(clear dynamic narrator, recommended default)*, **`Aiden`** *(warm bright tone)*, **`Uncle_Fu`** *(mature deep timbre)*, **`Dylan`**, **`Eric`**.
+   - Female: **`Vivian`** *(bright youthful voice)*, **`Serena`** *(warm gentle voice)*, **`Ono_Anna`**, **`Sohee`**.
+4. Enter a style prompt in **Reading style (`instruct`)** (e.g., `Calm, steady audiobook narrator voice`). In **Professional mode (LLM)**, FBC GUI dynamically adapts `instruct` per segment (whisper, tense, ironic, etc.).
+
+##### 3. Step-by-Step Voice Cloning with Qwen3-TTS (`Base`)
+1. **Prepare a clean 6–12s voice sample** without music or reverb (see [Step 4](#step-4-voice-cloning--reference-voices-manager-clones) below for recording tips).
+2. Open **Clones...** → **+ Add WAV/MP3...** — FBC GUI automatically normalizes the clip to **24 kHz mono WAV**.
+3. Enter the **exact verbatim transcript** with punctuation in **Exact transcript (`ref_text`)** and click **Save Text**. *Providing accurate `ref_text` dramatically improves voice similarity and pronunciation in Qwen3-TTS Base.*
+4. Click **Use Profile**, close the dialog, and **switch “TTS model” to a Base checkpoint**:
+   - **macOS (MLX):** **`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`** *(or `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16` for maximum fidelity, or `mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit` for lower RAM usage)*.
+   - **Docker + NVIDIA CUDA:** update `TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base` in `docker-compose.yml`, run `docker compose up -d`, and set **TTS model** to `Qwen/Qwen3-TTS-12Hz-1.7B-Base`.
+5. Open **Clones...** again and click **Test TTS (1 sentence)** — FBC GUI passes the local WAV path and `ref_text` to `mlx_audio.server` and plays back the cloned test sentence.
+   - *Note:* the first request with a `Base` checkpoint on MLX takes ~1–2 minutes while `mlx_audio.server` downloads the weights (~2.1 GB); subsequent requests are fast.
+   - *Switching back to built-in speakers:* simply change **TTS model** back to `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` — even if a clone profile remains selected, FBC GUI automatically ignores it for `CustomVoice` so built-in voices work cleanly without errors.
+
+##### 4. Multi-Voice Dialogues with Qwen3-TTS (Professional Mode)
+In **Export as Audiobook (.m4b)...** with **Professional mode (LLM)** checked, click **Script...**:
+- With **`CustomVoice`**: assign built-in speakers per role (e.g., narrator `Ryan`, female dialogue `Serena` or `Vivian`, male dialogue `Aiden` or `Uncle_Fu`).
+- With **`Base`**: create 2–3 voice profiles in **Clones...** (e.g., narrator + male/female voices) and assign them in the role profile dropdowns inside **Script...** — each dialogue line is synthesized with its own cloned voice.
 
 #### Detailed Setup: F5-TTS Russian (Where to Download & How to Run on Port `7860`)
 
@@ -681,6 +742,8 @@ python3 fbc_cli.py tts book.fb2 \
 | **`ffmpeg was not found on your system` when exporting `.m4b`** | `ffmpeg` is not installed or not in `PATH`. | Install via `brew install ffmpeg` (macOS), `winget install Gyan.FFmpeg` (Windows), or `sudo apt install ffmpeg` (Linux), then restart FBC GUI. |
 | **Piper voice downloaded, but synthesis fails** | `piper` binary is not installed or `.onnx.json` is missing. | Run `pip install piper-tts` and download/apply the voice through **Voices & Servers Manager...** (downloads both files and sets the path automatically). |
 | **Cloned voice in F5-TTS / Qwen3-TTS has artifacts** | Mismatched `ref_text` or noisy/long reference clip. | Use a clean **6–12s** recording with no music/reverb, verify the exact `ref_text` in **Clones...**, and check with **Test TTS (1 sentence)**. |
+| **Qwen3-TTS ignores my voice clone and speaks with `Ryan`** | *TTS model* is set to a `CustomVoice` checkpoint instead of `Base`. | Switch *TTS model* to **`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`** (MLX) or **`Qwen/Qwen3-TTS-12Hz-1.7B-Base`** (CUDA Docker) for voice cloning. |
+| **`Reference audio file not found` error in `mlx_audio.server`** | Older FBC GUI build sent base64 `ref_audio` instead of a local file path. | Update to **FBC GUI v2.18 build 304+** — FBC GUI now passes the local WAV path for MLX `Base` models and automatically skips clone profiles on `CustomVoice`. |
 | **Incorrect Russian word stress** | Neural model mispronounces rare words or homographs. | Install `pip install ruaccent` and enable **RUAccent stress marks (if installed)** in TTS settings. |
 | **Long audiobook narration stopped midway** | User cancellation or TTS server restart. | Re-run narration with **Resume from last completed chapter (chapter cache)** enabled — finished chapters are reused automatically. |
 | **Cover Studio keeps showing a previous background** | Cached result in `ai_cache.sqlite` matched the same prompt & style. | Adjust the prompt/style or click **Clear Cache** in **Settings → AI & Plugins**. |
