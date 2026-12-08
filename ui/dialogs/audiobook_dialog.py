@@ -70,6 +70,9 @@ class _AudiobookWorker(QThread):
         fonts_dir: str | None,
         voices_dir: str | None = None,
         mode: str = "standard",
+        role_voices: dict | None = None,
+        role_profiles: dict | None = None,
+        directed_scripts: dict | None = None,
         cache_path: str | None = None,
         resume_dir: str | None = None,
         resume: bool = True,
@@ -89,6 +92,9 @@ class _AudiobookWorker(QThread):
         self._fonts_dir = fonts_dir
         self._voices_dir = voices_dir
         self._mode = str(mode or "standard").strip().lower()
+        self._role_voices = dict(role_voices or {})
+        self._role_profiles = dict(role_profiles or {})
+        self._directed_scripts = dict(directed_scripts or {})
         self._cache_path = cache_path
         self._resume_dir = resume_dir
         self._resume = bool(resume)
@@ -114,6 +120,9 @@ class _AudiobookWorker(QThread):
                 fonts_dir=self._fonts_dir,
                 voices_dir=self._voices_dir,
                 mode=self._mode,
+                role_voices=self._role_voices,
+                role_profiles=self._role_profiles,
+                directed_scripts=self._directed_scripts,
                 cache_path=self._cache_path,
                 resume_dir=self._resume_dir,
                 resume=self._resume,
@@ -164,10 +173,21 @@ class AudiobookDialog(QDialog):
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._refresh_elapsed_label)
 
+        self._edited_scripts: dict = {}
+        self._role_voices: dict[str, str] = {
+            "male": str(self._app_settings.get("ai_tts_role_male_voice") or "").strip(),
+            "female": str(self._app_settings.get("ai_tts_role_female_voice") or "").strip(),
+        }
+        self._role_profiles: dict[str, str] = {
+            "male": str(self._app_settings.get("ai_tts_role_male_profile") or "").strip(),
+            "female": str(self._app_settings.get("ai_tts_role_female_profile") or "").strip(),
+        }
         try:
-            _title, _lang, self._chapters = extract_fb2_chapters(xml_bytes)
+            _title, book_lang, self._chapters = extract_fb2_chapters(xml_bytes)
+            self._book_lang = book_lang or "ru"
         except Exception:
             self._chapters: list[ChapterChunk] = []
+            self._book_lang = "ru"
 
         self.setWindowTitle(tr("audiobook.title"))
         apply_themed_dialog_style(self, parent)
@@ -289,6 +309,13 @@ class AudiobookDialog(QDialog):
             self.chk_pro_mode.setChecked(False)
             self.chk_pro_mode.setToolTip(tr("audiobook.tip_pro_mode_no_llm", reason=llm_st.message))
         row_opts.addWidget(self.chk_pro_mode)
+        self.btn_edit_script = QPushButton(tr("audiobook.btn_edit_script"))
+        self.btn_edit_script.setToolTip(tr("audiobook.tip_edit_script"))
+        self.btn_edit_script.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_edit_script.setEnabled(self.chk_pro_mode.isEnabled() and self.chk_pro_mode.isChecked() and bool(self._chapters))
+        self.btn_edit_script.clicked.connect(self._on_edit_script)
+        self.chk_pro_mode.toggled.connect(lambda on: self.btn_edit_script.setEnabled(bool(on) and bool(self._chapters)))
+        row_opts.addWidget(self.btn_edit_script)
         self.chk_resume = QCheckBox(tr("audiobook.chk_resume"))
         self.chk_resume.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_resume.setChecked(str(self._app_settings.get("ai_tts_resume_enabled", "true")).strip().lower() == "true")
@@ -453,6 +480,40 @@ class AudiobookDialog(QDialog):
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
+    def _on_edit_script(self) -> None:
+        if self._closing or not self._chapters:
+            return
+        from ui.dialogs.tts_script_dialog import TtsScriptDialog
+
+        indices = set(self._selected_chapter_indices())
+        chapters_to_edit = [c for c in self._chapters if c.index in indices] or list(self._chapters)
+        eng = str(self.combo_engine.currentData() or "kokoro").strip().lower()
+        voices_dir = str(get_voice_profiles_dir(self._base_dir or ".")) if self._base_dir else None
+        cache_path = os.path.join(self._base_dir, DEFAULT_AI_CACHE_FILENAME) if self._base_dir else None
+        dlg = TtsScriptDialog(
+            self,
+            self._xml_bytes,
+            chapters_to_edit,
+            engine=eng,
+            lang=self._book_lang,
+            app_settings=self._app_settings,
+            voices_dir=voices_dir,
+            cache_path=cache_path,
+            existing_scripts=self._edited_scripts,
+            role_voices=self._role_voices,
+            role_profiles=self._role_profiles,
+        )
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self._edited_scripts.update(dlg.edited_scripts())
+                self._role_voices, self._role_profiles = dlg.role_assignments()
+                self._app_settings["ai_tts_role_male_voice"] = self._role_voices.get("male", "")
+                self._app_settings["ai_tts_role_female_voice"] = self._role_voices.get("female", "")
+                self._app_settings["ai_tts_role_male_profile"] = self._role_profiles.get("male", "")
+                self._app_settings["ai_tts_role_female_profile"] = self._role_profiles.get("female", "")
+        finally:
+            dlg.deleteLater()
+
     def _on_manage_voice_profiles(self) -> None:
         from ui.dialogs.voice_profiles_dialog import VoiceProfilesDialog
 
@@ -563,6 +624,9 @@ class AudiobookDialog(QDialog):
             fonts_dir=self._fonts_dir,
             voices_dir=voices_dir,
             mode=pro_mode,
+            role_voices=self._role_voices,
+            role_profiles=self._role_profiles,
+            directed_scripts=self._edited_scripts,
             cache_path=cache_path,
             resume_dir=resume_dir,
             resume=self.chk_resume.isChecked(),

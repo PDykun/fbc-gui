@@ -249,9 +249,105 @@ class TestAudiobookDialogProModeUiSmoke(unittest.TestCase):
         try:
             self.assertTrue(dlg_ok.chk_pro_mode.isEnabled())
             self.assertTrue(dlg_ok.chk_pro_mode.isChecked())
+            self.assertTrue(dlg_ok.btn_edit_script.isEnabled())
         finally:
             dlg_ok.close()
             dlg_ok.deleteLater()
+
+    def test_multivoice_role_dispatch_and_custom_edited_script_override(self):
+        from core.ai.tts_director import DirectedSegment
+
+        cfg = get_default_app_settings()
+        cfg["ai_enabled"] = "true"
+        cfg["ai_llm_enabled"] = "true"
+        cfg["ai_llm_model"] = "qwen2.5:7b"
+        cfg["ai_tts_engine"] = "kokoro"
+        cfg["ai_tts_loudnorm"] = "false"
+
+        custom_segs = [
+            DirectedSegment(text="Авторский текст.", kind="narration", role="narrator", emotion="calm", pause_after_ms=350),
+            DirectedSegment(text="— Привет! — сказал он.", kind="dialogue", role="male", emotion="excited", pause_after_ms=450),
+            DirectedSegment(text="— Здравствуй! — ответила она.", kind="dialogue", role="female", emotion="calm", pause_after_ms=450),
+        ]
+        synth_voices: list[tuple[str, str]] = []
+
+        def _fake_synth(text, out_dir, stem, **kwargs):
+            synth_voices.append((text, str(kwargs.get("voice") or "")))
+            return make_silence_wav(Path(out_dir) / f"{stem}.wav", duration_ms=150)
+
+        def _fake_subproc(cmd, **kwargs):
+            out_file = Path(cmd[-1])
+            if out_file.suffix == ".wav":
+                make_silence_wav(out_file, duration_ms=500)
+            else:
+                out_file.write_bytes(b"fake-m4b")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_m4b = Path(tmp) / "multivoice.m4b"
+            with (
+                mock.patch("core.ai.tts_director.chat_completion") as mock_llm,
+                mock.patch("core.ai.tts.find_ffmpeg_binary", return_value="/usr/bin/ffmpeg"),
+                mock.patch("core.ai.tts.find_ffprobe_binary", return_value=""),
+                mock.patch("core.ai.tts.synthesize_text_chunk", side_effect=_fake_synth),
+                mock.patch("core.ai.tts._run_subprocess_cancellable", side_effect=_fake_subproc),
+            ):
+                export_book_to_m4b(
+                    _SAMPLE_FB2,
+                    out_m4b,
+                    cfg,
+                    engine="kokoro",
+                    voice="af_heart",
+                    mode="professional",
+                    role_voices={"male": "am_michael", "female": "af_bella"},
+                    directed_scripts={1: custom_segs},
+                    use_cover_studio_if_missing=False,
+                    resume=False,
+                )
+            # Edited script bypasses LLM completely
+            self.assertEqual(mock_llm.call_count, 0)
+            self.assertEqual(
+                synth_voices,
+                [
+                    ("Авторский текст.", "af_heart"),
+                    ("— Привет! — сказал он.", "am_michael"),
+                    ("— Здравствуй! — ответила она.", "af_bella"),
+                ],
+            )
+
+    def test_tts_script_dialog_edit_and_role_assignments(self):
+        from core.ai.tts_director import DirectedSegment
+        from core.ai.xray import extract_fb2_chapters
+        from ui.dialogs.tts_script_dialog import TtsScriptDialog
+
+        _t, lang, chapters = extract_fb2_chapters(_SAMPLE_FB2)
+        initial = [
+            DirectedSegment(text="Исходная реплика", kind="dialogue", role="male", emotion="calm", pause_after_ms=400),
+        ]
+        dlg = TtsScriptDialog(
+            None,
+            _SAMPLE_FB2,
+            chapters,
+            engine="qwen3_tts",
+            lang=lang or "ru",
+            existing_scripts={1: initial},
+            role_voices={"male": "Ryan", "female": "Anna"},
+        )
+        try:
+            self.assertEqual(dlg.table.rowCount(), 1)
+            dlg.table.item(0, 5).setText("Отредактированная реплика")
+            dlg.table.item(0, 4).setText("800")
+            dlg._on_apply()
+            scripts = dlg.edited_scripts()
+            r_voices, _r_profs = dlg.role_assignments()
+            self.assertEqual(scripts[1][0].text, "Отредактированная реплика")
+            self.assertEqual(scripts[1][0].pause_after_ms, 800)
+            self.assertEqual(scripts[1][0].voice_override, "Ryan")
+            self.assertEqual(r_voices["male"], "Ryan")
+            self.assertEqual(r_voices["female"], "Anna")
+        finally:
+            dlg.close()
+            dlg.deleteLater()
 
 
 if __name__ == "__main__":

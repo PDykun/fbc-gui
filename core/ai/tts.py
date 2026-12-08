@@ -1144,6 +1144,9 @@ def export_book_to_m4b(
     exaggeration: float | None = None,
     cfg_weight: float | None = None,
     mode: str = "",
+    role_voices: Mapping[str, str] | None = None,
+    role_profiles: Mapping[str, str] | None = None,
+    directed_scripts: Mapping[int, list[Any]] | None = None,
     cache_path: str | Path | None = None,
     resume_dir: str | Path | None = None,
     resume: bool | None = None,
@@ -1237,6 +1240,9 @@ def export_book_to_m4b(
                 "cfg_w": cfg_weight if cfg_weight is not None else str(cfg.get("ai_tts_cfg_weight", "0.5")),
                 "norm_ru": eff_norm_ru,
                 "ruaccent": eff_ruaccent,
+                "role_voices": dict(role_voices or {}),
+                "role_profiles": dict(role_profiles or {}),
+                "edited_chs": sorted(int(k) for k in (directed_scripts or {}).keys()),
             },
             sort_keys=True,
         )
@@ -1305,10 +1311,20 @@ def export_book_to_m4b(
         extract_fb2_chapter_blocks,
         extract_text_blocks_from_chapter,
         prepare_directed_chapter_segments,
+        recompute_segment_prosody,
     )
 
     fb2_blocks_map = extract_fb2_chapter_blocks(xml_bytes) if eff_mode == "professional" else {}
     base_instruct = (instruct or str(cfg.get("ai_tts_instruct") or "")).strip()
+    eff_role_voices = {
+        "male": str((role_voices or {}).get("male") or cfg.get("ai_tts_role_male_voice") or "").strip(),
+        "female": str((role_voices or {}).get("female") or cfg.get("ai_tts_role_female_voice") or "").strip(),
+    }
+    eff_role_profiles = {
+        "male": str((role_profiles or {}).get("male") or cfg.get("ai_tts_role_male_profile") or "").strip(),
+        "female": str((role_profiles or {}).get("female") or cfg.get("ai_tts_role_female_profile") or "").strip(),
+    }
+    edited_scripts_map = dict(directed_scripts or {})
 
     # Pre-plan chapter segments so progress bar & ETA know the exact workload up front.
     planned: list[tuple[ChapterChunk, Path | None, list[DirectedSegment], bool]] = []
@@ -1320,20 +1336,36 @@ def export_book_to_m4b(
             planned.append((ch, cached_ch_wav, [], True))
             continue
         if eff_mode == "professional":
-            _emit_detail("analyzing", ch_pos, ch.title, 0, 0)
-            blocks = fb2_blocks_map.get(ch.index) or extract_text_blocks_from_chapter(ch.title, ch.text)
-            ch_segments = prepare_directed_chapter_segments(
-                blocks,
-                engine=eff_engine,
-                app_settings=cfg,
-                lang=book_lang or "ru",
-                normalize_ru=eff_norm_ru,
-                use_ruaccent=eff_ruaccent,
-                use_llm=True,
-                base_instruct=base_instruct,
-                cache_path=cache_path,
-                cancel_event=cancel_event,
-            )
+            if ch.index in edited_scripts_map and edited_scripts_map[ch.index]:
+                ch_segments = [
+                    recompute_segment_prosody(
+                        s,
+                        engine=eff_engine,
+                        is_ru=is_ru,
+                        base_instruct=base_instruct,
+                        role_voices=eff_role_voices,
+                        role_profiles=eff_role_profiles,
+                    )
+                    for s in edited_scripts_map[ch.index]
+                    if isinstance(s, DirectedSegment) and s.text.strip()
+                ]
+            else:
+                _emit_detail("analyzing", ch_pos, ch.title, 0, 0)
+                blocks = fb2_blocks_map.get(ch.index) or extract_text_blocks_from_chapter(ch.title, ch.text)
+                ch_segments = prepare_directed_chapter_segments(
+                    blocks,
+                    engine=eff_engine,
+                    app_settings=cfg,
+                    lang=book_lang or "ru",
+                    normalize_ru=eff_norm_ru,
+                    use_ruaccent=eff_ruaccent,
+                    use_llm=True,
+                    base_instruct=base_instruct,
+                    role_voices=eff_role_voices,
+                    role_profiles=eff_role_profiles,
+                    cache_path=cache_path,
+                    cancel_event=cancel_event,
+                )
             planned.append((ch, cached_ch_wav, ch_segments, False))
         else:
             narration_text = f"{ch.title}.\n{ch.text}" if ch.title else ch.text
@@ -1359,6 +1391,16 @@ def export_book_to_m4b(
             if ms not in silence_cache:
                 silence_cache[ms] = make_silence_wav(tmp_dir / f"pause_{ms}.wav", duration_ms=ms, sample_rate=24000)
             return silence_cache[ms]
+
+        loaded_profiles_cache: dict[str, VoiceProfile | None] = {}
+
+        def _resolve_seg_profile(slug: str) -> VoiceProfile | None:
+            clean_slug = str(slug or "").strip()
+            if not clean_slug or not voices_dir:
+                return eff_profile
+            if clean_slug not in loaded_profiles_cache:
+                loaded_profiles_cache[clean_slug] = load_voice_profile(voices_dir, clean_slug)
+            return loaded_profiles_cache[clean_slug] or eff_profile
 
         chapter_wavs: list[tuple[ChapterChunk, Path, int]] = []
 
@@ -1396,6 +1438,8 @@ def export_book_to_m4b(
                 seg_instruct = seg.instruct if (eff_mode == "professional" and seg.instruct) else instruct
                 seg_exag = seg.exaggeration if (eff_mode == "professional" and seg.exaggeration is not None) else exaggeration
                 seg_cfg_w = seg.cfg_weight if (eff_mode == "professional" and seg.cfg_weight is not None) else cfg_weight
+                seg_voice = seg.voice_override if (eff_mode == "professional" and seg.voice_override) else voice
+                seg_profile = _resolve_seg_profile(seg.profile_slug) if (eff_mode == "professional" and seg.profile_slug) else eff_profile
                 t0 = time.monotonic()
                 cf = synthesize_text_chunk(
                     chunk_txt,
@@ -1403,11 +1447,11 @@ def export_book_to_m4b(
                     f"ch{idx:04d}_part{c_idx:04d}",
                     engine=eff_engine,
                     app_settings=cfg,
-                    voice=voice,
+                    voice=seg_voice,
                     model=model,
                     speed=seg_speed,
                     lang=book_lang or "ru",
-                    voice_profile=eff_profile,
+                    voice_profile=seg_profile,
                     voices_dir=voices_dir,
                     instruct=seg_instruct,
                     exaggeration=seg_exag,

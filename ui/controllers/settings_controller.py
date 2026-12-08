@@ -1224,6 +1224,10 @@ class SettingsController:
             "ai_tts_cfg_weight",
             "ai_tts_resume_enabled",
             "ai_tts_mode",
+            "ai_tts_role_male_voice",
+            "ai_tts_role_female_voice",
+            "ai_tts_role_male_profile",
+            "ai_tts_role_female_profile",
         }
         if key not in allowed:
             return

@@ -4,11 +4,13 @@ Pure-Python headless module (zero PyQt6 imports) implementing a hybrid pipeline:
   1. Structural FB2 block extraction (headings, epigraphs, poems, dialogues, scene breaks).
   2. Deterministic baseline normalization (abbreviations, typography, Roman numerals).
   3. Targeted LLM analysis via the user's configured LLM (contextual number/date cases,
-     homograph disambiguation, emotion/pace/pause direction — strictly JSON annotations,
-     never free-form rewriting of the author's prose, cached in ``ai_cache.sqlite``).
+     homograph disambiguation, dialogue roles narrator/male/female, emotion/pace/pause
+     direction — strictly JSON annotations, never free-form rewriting of the author's
+     prose, cached in ``ai_cache.sqlite``).
   4. Text-preservation guardrail validator rejecting unsafe or hallucinated replacements.
   5. Smart prosody-aware chunking & engine-specific adaptation (Qwen3-TTS ``instruct``,
-     Chatterbox ``exaggeration``/``cfg_weight``, Silero ``+`` stress marks, variable pauses).
+     Chatterbox ``exaggeration``/``cfg_weight``, Silero ``+`` stress marks, multi-voice
+     role mapping via voice IDs or ``VoiceProfile`` slugs, and variable pauses).
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ logger = get_logger("ai_tts_director")
 __all__ = [
     "DIRECTED_EMOTIONS",
     "DIRECTED_PACES",
+    "DIRECTED_ROLES",
     "DirectedSegment",
     "TextBlock",
     "apply_validated_replacements",
@@ -42,6 +45,7 @@ __all__ = [
     "extract_fb2_chapter_blocks",
     "extract_text_blocks_from_chapter",
     "prepare_directed_chapter_segments",
+    "recompute_segment_prosody",
 ]
 
 DIRECTED_EMOTIONS = (
@@ -58,6 +62,9 @@ _VALID_EMOTIONS = frozenset(DIRECTED_EMOTIONS)
 
 DIRECTED_PACES = ("slow", "normal", "fast")
 _VALID_PACES = frozenset(DIRECTED_PACES)
+
+DIRECTED_ROLES = ("narrator", "male", "female")
+_VALID_ROLES = frozenset(DIRECTED_ROLES)
 
 _DEFAULT_BLOCK_PAUSE_MS: dict[str, int] = {
     "heading": 1200,
@@ -119,23 +126,25 @@ _COMBINING_ACUTE_RE = re.compile(r"([А-Яа-яЁёA-Za-z])\u0301")
 
 _SYSTEM_PROMPT_TTS_DIRECTOR = (
     "You are a professional audiobook director and pronunciation editor preparing book blocks for TTS synthesis.\n"
-    "You receive a JSON list of numbered text blocks: [{\"id\": 0, \"kind\": \"narration|dialogue|...\", \"text\": \"...\"}].\n"
+    'You receive a JSON list of numbered text blocks: [{"id": 0, "kind": "narration|dialogue|...", "text": "..."}].\n'
     "STRICT RULES:\n"
     "1. NEVER rewrite, summarize, or drop the author's prose. Return ONLY structured prosody metadata and "
     "minimal targeted `replacements` pairs `[exact_substring, spoken_form]` for genuine TTS trouble spots:\n"
     "   - Numbers, years, percentages, fractions, measurements, or Roman numerals spelled out in the EXACT grammatical case "
-    "(e.g., Russian: [\"в 1812 г.\", \"в тысяча восемьсот двенадцатом году\"], [\"5%\", \"пять процентов\"]).\n"
+    '(e.g., Russian: ["в 1812 г.", "в тысяча восемьсот двенадцатом году"], ["5%", "пять процентов"]).\n'
     "   - Contextual homographs with a combining acute accent U+0301 on the stressed vowel "
-    "(e.g., [\"замок\", \"замо\\u0301к\"] for a door lock vs [\"замок\", \"за\\u0301мок\"] for a castle; "
-    "[\"стоит\", \"сто\\u0301ит\"] vs [\"стоит\", \"стои\\u0301т\"]).\n"
+    '(e.g., ["замок", "замо\\u0301к"] for a door lock vs ["замок", "за\\u0301мок"] for a castle; '
+    '["стоит", "сто\\u0301ит"] vs ["стоит", "стои\\u0301т"]).\n'
     "   - Uncommon abbreviations expanded for speech.\n"
     "   - If a block needs no text replacements, omit `replacements` or pass `[]`.\n"
     "2. For each block, choose:\n"
-    "   - `emotion`: one of \"neutral\", \"calm\", \"tense\", \"whisper\", \"angry\", \"sad\", \"ironic\", \"excited\".\n"
-    "   - `pace`: one of \"slow\", \"normal\", \"fast\".\n"
+    '   - `role`: one of "narrator" (narration, headings, epigraphs, poems, or unclear speaker), '
+    '"male" (dialogue clearly spoken by a male character), or "female" (dialogue clearly spoken by a female character).\n'
+    '   - `emotion`: one of "neutral", "calm", "tense", "whisper", "angry", "sad", "ironic", "excited".\n'
+    '   - `pace`: one of "slow", "normal", "fast".\n'
     "   - `pause_ms`: natural pause after this block in milliseconds (integer 250..1500).\n"
     "3. Respond with valid JSON ONLY:\n"
-    '{"blocks": [{"id": 0, "emotion": "calm", "pace": "normal", "pause_ms": 400, "replacements": [["old", "new"]]}]}'
+    '{"blocks": [{"id": 0, "role": "narrator", "emotion": "calm", "pace": "normal", "pause_ms": 400, "replacements": [["old", "new"]]}]}'
 )
 
 
@@ -150,10 +159,11 @@ class TextBlock:
 
 @dataclass(frozen=True)
 class DirectedSegment:
-    """TTS-ready segment with prosody direction and engine-adapted parameters."""
+    """TTS-ready segment with prosody direction, dialogue role, and engine-adapted parameters."""
 
     text: str
     kind: str = "narration"
+    role: str = "narrator"
     emotion: str = "neutral"
     pace: str = "normal"
     pause_after_ms: int = 350
@@ -161,6 +171,8 @@ class DirectedSegment:
     exaggeration: float | None = None
     cfg_weight: float | None = None
     speed_factor: float = 1.0
+    voice_override: str = ""
+    profile_slug: str = ""
 
 
 def _plain_text(el: ET.Element) -> str:
@@ -297,7 +309,6 @@ def apply_validated_replacements(text: str, replacements: Any) -> str:
             continue
         if old_s not in result:
             continue
-        # Guard against deleting a large chunk of text by replacing with a tiny fragment
         if len(old_s) >= 20 and len(new_s) < max(3, len(old_s) // 3):
             continue
         result = result.replace(old_s, new_s, 1)
@@ -356,7 +367,7 @@ def _analyze_blocks_with_llm(
     cache_path: str | Path | None = None,
     cancel_event: threading.Event | None = None,
 ) -> dict[int, dict[str, Any]]:
-    """Run targeted LLM prosody & pronunciation analysis on non-empty blocks with caching."""
+    """Run targeted LLM prosody, role & pronunciation analysis on non-empty blocks with caching."""
     spoken = [b for b in blocks if b.kind != "scene_break" and b.text.strip()]
     if not spoken:
         return {}
@@ -365,7 +376,6 @@ def _analyze_blocks_with_llm(
     model = str(app_settings.get("ai_llm_model") or "").strip()
     batch_limit, eff_num_ctx = _resolve_director_batch_chars(app_settings)
 
-    # Group spoken blocks into context-safe batches
     batches: list[list[TextBlock]] = []
     cur_batch: list[TextBlock] = []
     cur_chars = 0
@@ -391,7 +401,7 @@ def _analyze_blocks_with_llm(
         batch_hash = hashlib.sha256(
             json.dumps(payload_blocks, ensure_ascii=False, sort_keys=True).encode("utf-8")
         ).hexdigest()
-        cache_key = AiCache.make_key("tts_director_v1", provider, model, lang_label, batch_hash)
+        cache_key = AiCache.make_key("tts_director_v2", provider, model, lang_label, batch_hash)
 
         parsed: dict[str, Any] | None = None
         if cache_path is not None:
@@ -446,6 +456,9 @@ def _analyze_blocks_with_llm(
                 continue
             if bid < 0:
                 continue
+            role = str(item.get("role") or "narrator").strip().lower()
+            if role not in _VALID_ROLES:
+                role = "narrator"
             emo = str(item.get("emotion") or "neutral").strip().lower()
             if emo not in _VALID_EMOTIONS:
                 emo = "neutral"
@@ -457,6 +470,7 @@ def _analyze_blocks_with_llm(
             except (TypeError, ValueError):
                 pause_ms = 350
             results[bid] = {
+                "role": role,
                 "emotion": emo,
                 "pace": pace,
                 "pause_ms": pause_ms,
@@ -478,6 +492,52 @@ def _build_qwen_instruct(emotion: str, pace: str, *, is_ru: bool, base_instruct:
     return desc
 
 
+def recompute_segment_prosody(
+    seg: DirectedSegment,
+    *,
+    engine: str,
+    is_ru: bool = True,
+    base_instruct: str = "",
+    role_voices: Mapping[str, str] | None = None,
+    role_profiles: Mapping[str, str] | None = None,
+) -> DirectedSegment:
+    """Recompute engine-adapted prosody & role voice/profile overrides after manual script edits."""
+    eng = (engine or "kokoro").strip().lower()
+    role = seg.role if seg.role in _VALID_ROLES else "narrator"
+    emotion = seg.emotion if seg.emotion in _VALID_EMOTIONS else "neutral"
+    pace = seg.pace if seg.pace in _VALID_PACES else "normal"
+    pause_ms = max(0, min(3000, int(seg.pause_after_ms)))
+
+    seg_instruct = ""
+    seg_exag: float | None = None
+    seg_cfg: float | None = None
+    if eng == "qwen3_tts":
+        seg_instruct = _build_qwen_instruct(emotion, pace, is_ru=is_ru, base_instruct=base_instruct)
+    elif eng == "chatterbox":
+        seg_exag = _CHATTERBOX_EMOTION_EXAG.get(emotion, 0.45)
+        seg_cfg = _CHATTERBOX_PACE_CFG.get(pace, 0.50)
+
+    r_voices = role_voices or {}
+    r_profiles = role_profiles or {}
+    voice_ovr = str(r_voices.get(role) or "").strip()
+    prof_slug = str(r_profiles.get(role) or "").strip()
+
+    return DirectedSegment(
+        text=seg.text,
+        kind=seg.kind,
+        role=role,
+        emotion=emotion,
+        pace=pace,
+        pause_after_ms=pause_ms,
+        instruct=seg_instruct,
+        exaggeration=seg_exag,
+        cfg_weight=seg_cfg,
+        speed_factor=_PACE_SPEED_FACTOR.get(pace, 1.0),
+        voice_override=voice_ovr,
+        profile_slug=prof_slug,
+    )
+
+
 def prepare_directed_chapter_segments(
     blocks: list[TextBlock],
     *,
@@ -488,6 +548,8 @@ def prepare_directed_chapter_segments(
     use_ruaccent: bool = False,
     use_llm: bool = True,
     base_instruct: str = "",
+    role_voices: Mapping[str, str] | None = None,
+    role_profiles: Mapping[str, str] | None = None,
     cache_path: str | Path | None = None,
     cancel_event: threading.Event | None = None,
 ) -> list[DirectedSegment]:
@@ -503,6 +565,15 @@ def prepare_directed_chapter_segments(
     is_ru = (lang or "ru").strip().lower().startswith("ru")
     max_chars = DEFAULT_TTS_CHUNK_CHARS.get(eng, 900)
 
+    eff_role_voices = {
+        "male": str((role_voices or {}).get("male") or cfg.get("ai_tts_role_male_voice") or "").strip(),
+        "female": str((role_voices or {}).get("female") or cfg.get("ai_tts_role_female_voice") or "").strip(),
+    }
+    eff_role_profiles = {
+        "male": str((role_profiles or {}).get("male") or cfg.get("ai_tts_role_male_profile") or "").strip(),
+        "female": str((role_profiles or {}).get("female") or cfg.get("ai_tts_role_female_profile") or "").strip(),
+    }
+
     # Stage 1: Deterministic baseline normalization per block
     norm_blocks: list[TextBlock] = []
     for blk in blocks:
@@ -515,7 +586,7 @@ def prepare_directed_chapter_segments(
         if txt:
             norm_blocks.append(TextBlock(index=blk.index, kind=blk.kind, text=txt))
 
-    # Stage 2: Targeted LLM prosody & pronunciation analysis
+    # Stage 2: Targeted LLM prosody, role & pronunciation analysis
     llm_annotations: dict[int, dict[str, Any]] = {}
     if use_llm and get_llm_status(cfg).ready:
         llm_annotations = _analyze_blocks_with_llm(
@@ -530,12 +601,12 @@ def prepare_directed_chapter_segments(
     segments: list[DirectedSegment] = []
     for blk in norm_blocks:
         if blk.kind == "scene_break":
-            # Stretch the pause after the preceding segment instead of emitting empty audio
             if segments:
                 prev = segments[-1]
                 segments[-1] = DirectedSegment(
                     text=prev.text,
                     kind=prev.kind,
+                    role=prev.role,
                     emotion=prev.emotion,
                     pace=prev.pace,
                     pause_after_ms=max(prev.pause_after_ms, _DEFAULT_BLOCK_PAUSE_MS["scene_break"]),
@@ -543,6 +614,8 @@ def prepare_directed_chapter_segments(
                     exaggeration=prev.exaggeration,
                     cfg_weight=prev.cfg_weight,
                     speed_factor=prev.speed_factor,
+                    voice_override=prev.voice_override,
+                    profile_slug=prev.profile_slug,
                 )
             continue
 
@@ -554,12 +627,14 @@ def prepare_directed_chapter_segments(
         if is_ru and normalize_ru and use_ruaccent:
             txt = normalize_russian_text_for_tts(txt, apply_ruaccent=True)
 
-        # Engine-specific accent formatting
         if eng == "silero":
             txt = convert_accents_for_silero(txt)
         elif eng not in ("f5_tts", "qwen3_tts", "xtts_v2"):
             txt = _strip_combining_accents(txt)
 
+        role = (ann or {}).get("role") or "narrator"
+        if blk.kind in ("heading", "epigraph", "poem"):
+            role = "narrator"
         emotion = (ann or {}).get("emotion") or ("calm" if blk.kind in ("heading", "epigraph") else "neutral")
         pace = (ann or {}).get("pace") or ("slow" if blk.kind in ("heading", "epigraph", "poem") else "normal")
         default_pause = _DEFAULT_BLOCK_PAUSE_MS.get(blk.kind, 350)
@@ -569,30 +644,25 @@ def prepare_directed_chapter_segments(
         ) else int((ann or {}).get("pause_ms") or default_pause)
         pause_after = max(150, min(2000, pause_after))
 
-        seg_instruct = ""
-        seg_exag: float | None = None
-        seg_cfg: float | None = None
-        if eng == "qwen3_tts":
-            seg_instruct = _build_qwen_instruct(emotion, pace, is_ru=is_ru, base_instruct=base_instruct)
-        elif eng == "chatterbox":
-            seg_exag = _CHATTERBOX_EMOTION_EXAG.get(emotion, 0.45)
-            seg_cfg = _CHATTERBOX_PACE_CFG.get(pace, 0.50)
-
-        speed_factor = _PACE_SPEED_FACTOR.get(pace, 1.0)
         parts = split_text_for_tts(txt, max_chars=max_chars)
         for p_idx, part in enumerate(parts):
             is_last_part = p_idx == len(parts) - 1
+            raw_seg = DirectedSegment(
+                text=part,
+                kind=blk.kind,
+                role=role,
+                emotion=emotion,
+                pace=pace,
+                pause_after_ms=pause_after if is_last_part else 220,
+            )
             segments.append(
-                DirectedSegment(
-                    text=part,
-                    kind=blk.kind,
-                    emotion=emotion,
-                    pace=pace,
-                    pause_after_ms=pause_after if is_last_part else 220,
-                    instruct=seg_instruct,
-                    exaggeration=seg_exag,
-                    cfg_weight=seg_cfg,
-                    speed_factor=speed_factor,
+                recompute_segment_prosody(
+                    raw_seg,
+                    engine=eng,
+                    is_ru=is_ru,
+                    base_instruct=base_instruct,
+                    role_voices=eff_role_voices,
+                    role_profiles=eff_role_profiles,
                 )
             )
 

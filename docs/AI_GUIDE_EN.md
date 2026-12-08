@@ -524,6 +524,7 @@ Under **AUDIOBOOK NARRATION (TTS → M4B)** you can tune:
     1. Preserves FB2 structure (headings, epigraphs, poetry, dialogues, scene breaks).
     2. Runs targeted JSON LLM direction (never rewriting the author's prose, guarded by a strict text-preservation validator): spells out numbers/dates/units in grammatical context, disambiguates homographs, and assigns per-block emotion (`calm`, `tense`, `whisper`, `angry`, `sad`, `ironic`, `excited`), pacing, and pauses.
     3. Adapts prosody to your TTS engine: dynamic per-segment `instruct` for **Qwen3-TTS**, `exaggeration`/`cfg_weight` modulation for **Chatterbox**, `+` stress notation for **Silero**, variable structural pauses, and smooth chapter micro-fade.
+    4. **Multi-Voice Dialogue Cast & Script Editor (“Script...”):** when Professional mode is enabled in the Audiobook dialog, click **Script...** to assign separate voices or voice clones for male (`male`) and female (`female`) dialogue lines, analyze any chapter via LLM up front, and manually tweak roles, emotions, pacing, pauses, or tricky stress marks before audio synthesis starts.
   - Toggle per book via **Professional mode (LLM)** in the Audiobook dialog (or pass `--pro` to `fbc_cli.py tts`).
 
 - **Reading style (`Qwen3-TTS instruct`)** *(shown for Qwen3-TTS)*: natural-language style prompt, e.g. `Calm, steady audiobook narrator voice` or `Warm storytelling tone with gentle pacing`.

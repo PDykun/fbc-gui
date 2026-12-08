@@ -63,6 +63,7 @@ from core.ai.tts import (
 from core.ai.tts_director import (
     DIRECTED_EMOTIONS,
     DIRECTED_PACES,
+    DIRECTED_ROLES,
     DirectedSegment,
     TextBlock,
     apply_validated_replacements,
@@ -70,6 +71,7 @@ from core.ai.tts_director import (
     extract_fb2_chapter_blocks,
     extract_text_blocks_from_chapter,
     prepare_directed_chapter_segments,
+    recompute_segment_prosody,
 )
 from core.ai.tts_installer import (
     PIPER_HF_BASE_URL,
@@ -147,6 +149,7 @@ __all__ = [
     "SUPPORTED_VOICE_AUDIO_EXTS",
     "DIRECTED_EMOTIONS",
     "DIRECTED_PACES",
+    "DIRECTED_ROLES",
     "DirectedSegment",
     "TTS_BITRATES",
     "TTS_ENGINES",
@@ -172,6 +175,7 @@ __all__ = [
     "extract_fb2_chapter_blocks",
     "extract_text_blocks_from_chapter",
     "prepare_directed_chapter_segments",
+    "recompute_segment_prosody",
     "chat_completion",
     "delete_piper_voice",
     "delete_voice_profile",

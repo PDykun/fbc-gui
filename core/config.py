@@ -389,6 +389,10 @@ def get_default_app_settings():
         "ai_tts_cfg_weight": "0.5",
         "ai_tts_resume_enabled": "true",
         "ai_tts_mode": "standard",
+        "ai_tts_role_male_voice": "",
+        "ai_tts_role_female_voice": "",
+        "ai_tts_role_male_profile": "",
+        "ai_tts_role_female_profile": "",
         "debug_logging": "false",
         "last_update_check": 0
     }
