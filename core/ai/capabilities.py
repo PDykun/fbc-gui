@@ -33,7 +33,7 @@ __all__ = [
     "get_tts_status",
 ]
 
-NETWORK_TTS_ENGINES: frozenset[str] = frozenset((*OPENAI_COMPAT_TTS_ENGINES, "silero"))
+NETWORK_TTS_ENGINES: frozenset[str] = frozenset((*OPENAI_COMPAT_TTS_ENGINES, "ollama_tts", "silero"))
 
 
 @dataclass(frozen=True)

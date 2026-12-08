@@ -1243,6 +1243,7 @@ class SettingsController:
                     self.ai_llm_url_edit.blockSignals(False)
             self.save_app_settings()
             self.refresh_settings_visibility()
+            self.refresh_ai_ollama_controls()
             self.refresh_ai_status_badges()
             return
 
@@ -1278,6 +1279,7 @@ class SettingsController:
                 self.ai_tts_model_edit.setPlaceholderText(def_model or tr("settings.ph_ai_tts_model"))
             self.save_app_settings()
             self.refresh_settings_visibility()
+            self.refresh_ai_ollama_controls()
             self.refresh_ai_status_badges()
             return
 
@@ -1481,6 +1483,150 @@ class SettingsController:
         from core.ai import test_image_connection
 
         self._run_ai_connection_test(test_image_connection, "btn_ai_test_image")
+
+    def refresh_ai_ollama_controls(self):
+        llm_is_ollama = str(self.app_settings.get("ai_llm_provider", "ollama") or "ollama").strip().lower() == "ollama"
+        tts_is_ollama = str(self.app_settings.get("ai_tts_engine", "kokoro") or "kokoro").strip().lower() == "ollama_tts"
+        for attr, visible in (
+            ("btn_ai_llm_fetch_models", llm_is_ollama),
+            ("btn_ai_llm_pull_model", llm_is_ollama),
+            ("btn_ai_tts_fetch_models", tts_is_ollama),
+            ("btn_ai_tts_pull_model", tts_is_ollama),
+        ):
+            w = getattr(self, attr, None)
+            if w is not None:
+                try:
+                    w.setVisible(visible)
+                except RuntimeError:
+                    pass
+
+    def _fetch_ollama_models_into(self, *, mode: str):
+        if getattr(self, "_ai_ollama_models_worker", None) is not None and self._ai_ollama_models_worker.isRunning():
+            return
+        from core.ai import DEFAULT_LLM_URLS, DEFAULT_TTS_URLS, fetch_ollama_models
+
+        is_tts = mode == "tts"
+        cfg_snapshot = dict(self.app_settings)
+        base_url = (
+            str(cfg_snapshot.get("ai_tts_base_url") or DEFAULT_TTS_URLS["ollama_tts"]).strip()
+            if is_tts
+            else str(cfg_snapshot.get("ai_llm_base_url") or DEFAULT_LLM_URLS["ollama"]).strip()
+        )
+        btn_attr = "btn_ai_tts_fetch_models" if is_tts else "btn_ai_llm_fetch_models"
+        edit_attr = "ai_tts_model_edit" if is_tts else "ai_llm_model_edit"
+        setting_key = "ai_tts_model" if is_tts else "ai_llm_model"
+        btn = getattr(self, btn_attr, None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText(tr("settings.btn_ai_tts_fetching"))
+
+        worker = BackgroundTaskWorker(
+            lambda: fetch_ollama_models(cfg_snapshot, base_url=base_url, speech_only=is_tts),
+            parent=self,
+        )
+        self._ai_ollama_models_worker = worker
+
+        def _on_done(res, err, w=worker, b=btn):
+            if getattr(self, "_ai_ollama_models_worker", None) is w:
+                self._ai_ollama_models_worker = None
+            if getattr(self, "_closing", False):
+                return
+            if b is not None:
+                try:
+                    b.setEnabled(True)
+                    b.setText(tr("settings.btn_ollama_models"))
+                except RuntimeError:
+                    pass
+            if err is not None:
+                show_themed_message(
+                    self,
+                    tr("settings.dlg_ollama_models_title"),
+                    tr("settings.msg_ollama_models_err", e=str(err)),
+                    "warning",
+                )
+                return
+            models, note = res
+            if not models:
+                msg_key = "settings.msg_ollama_models_empty_tts" if is_tts else "settings.msg_ollama_models_empty_llm"
+                show_themed_message(
+                    self,
+                    tr("settings.dlg_ollama_models_title"),
+                    tr(msg_key, note=note),
+                    "info",
+                )
+                return
+            cur_model = str(self.app_settings.get(setting_key) or "").strip()
+            cur_idx = models.index(cur_model) if cur_model in models else 0
+            chosen, ok = QInputDialog.getItem(
+                self,
+                tr("settings.dlg_ollama_models_title"),
+                tr("settings.dlg_ollama_models_prompt", note=note),
+                models,
+                cur_idx,
+                False,
+            )
+            if ok and chosen:
+                self.app_settings[setting_key] = chosen
+                ed = getattr(self, edit_attr, None)
+                if ed is not None:
+                    ed.blockSignals(True)
+                    ed.setText(chosen)
+                    ed.blockSignals(False)
+                self.save_app_settings()
+                self.refresh_ai_status_badges()
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _pull_ollama_model_into(self, *, mode: str):
+        from PyQt6.QtWidgets import QDialog
+
+        from core.ai import DEFAULT_LLM_URLS, DEFAULT_TTS_URLS
+        from ui.dialogs import OllamaPullDialog
+
+        is_tts = mode == "tts"
+        base_url = (
+            str(self.app_settings.get("ai_tts_base_url") or DEFAULT_TTS_URLS["ollama_tts"]).strip()
+            if is_tts
+            else str(self.app_settings.get("ai_llm_base_url") or DEFAULT_LLM_URLS["ollama"]).strip()
+        )
+        setting_key = "ai_tts_model" if is_tts else "ai_llm_model"
+        edit_attr = "ai_tts_model_edit" if is_tts else "ai_llm_model_edit"
+        initial_model = str(self.app_settings.get(setting_key) or "").strip()
+        dlg = OllamaPullDialog(
+            self,
+            self.app_settings,
+            mode=mode,
+            base_url=base_url,
+            initial_model=initial_model,
+        )
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                pulled = dlg.pulled_model()
+                if pulled:
+                    self.app_settings[setting_key] = pulled
+                    ed = getattr(self, edit_attr, None)
+                    if ed is not None:
+                        ed.blockSignals(True)
+                        ed.setText(pulled)
+                        ed.blockSignals(False)
+                    self.save_app_settings()
+                    self.refresh_ai_status_badges()
+        finally:
+            dlg.deleteLater()
+
+    def fetch_ai_llm_ollama_models_clicked(self):
+        self._fetch_ollama_models_into(mode="llm")
+
+    def pull_ai_llm_ollama_model_clicked(self):
+        self._pull_ollama_model_into(mode="llm")
+
+    def fetch_ai_tts_ollama_models_clicked(self):
+        self._fetch_ollama_models_into(mode="tts")
+
+    def pull_ai_tts_ollama_model_clicked(self):
+        self._pull_ollama_model_into(mode="tts")
 
     def test_ai_tts_connection_clicked(self):
         from core.ai import test_tts_connection

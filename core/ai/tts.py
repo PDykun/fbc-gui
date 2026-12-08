@@ -26,7 +26,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from core.ai.client import ENV_LLM_API_KEY, resolve_ai_secret
+from core.ai.client import (
+    ENV_LLM_API_KEY,
+    fetch_ollama_model_info,
+    fetch_ollama_models,
+    resolve_ai_secret,
+)
 from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes
 from core.ai.tts_voices import VoiceProfile, encode_profile_wav_base64, load_voice_profile
 from core.ai.xray import ChapterChunk, extract_fb2_chapters
@@ -67,6 +72,7 @@ TTS_ENGINES = (
     "f5_tts",
     "chatterbox",
     "xtts_v2",
+    "ollama_tts",
     "piper",
     "silero",
     "edge_tts",
@@ -81,6 +87,7 @@ DEFAULT_TTS_URLS: dict[str, str] = {
     "f5_tts": "http://localhost:7860",
     "chatterbox": "http://localhost:8004",
     "xtts_v2": "http://localhost:8000",
+    "ollama_tts": "http://localhost:11434",
     "silero": "http://localhost:8010",
     "piper": "",
     "edge_tts": "",
@@ -93,6 +100,7 @@ DEFAULT_TTS_MODELS: dict[str, str] = {
     "f5_tts": "F5TTS_v1_Base_v2",
     "chatterbox": "chatterbox",
     "xtts_v2": "tts-1-hd",
+    "ollama_tts": "phonon",
     "silero": "",
     "piper": "",
     "edge_tts": "",
@@ -105,6 +113,7 @@ DEFAULT_TTS_VOICES: dict[str, str] = {
     "f5_tts": "default",
     "chatterbox": "default",
     "xtts_v2": "alloy",
+    "ollama_tts": "default",
     "silero": "aidar",
     "edge_tts": "ru-RU-DmitryNeural",
     "piper": "",
@@ -117,6 +126,7 @@ DEFAULT_TTS_CHUNK_CHARS: dict[str, int] = {
     "f5_tts": 300,
     "chatterbox": 350,
     "xtts_v2": 320,
+    "ollama_tts": 900,
     "piper": 900,
     "silero": 750,
     "edge_tts": 900,
@@ -129,6 +139,7 @@ _ENGINE_LABELS: dict[str, str] = {
     "f5_tts": "F5-TTS Russian",
     "chatterbox": "Chatterbox TTS",
     "xtts_v2": "XTTS v2 / OpenedAI-Speech",
+    "ollama_tts": "Ollama TTS",
 }
 
 TTS_BITRATES = ("48k", "64k", "96k", "128k")
@@ -514,6 +525,20 @@ def fetch_tts_voices(
                 continue
         return [], f"No voice list endpoint found at {url}"
 
+    if eng == "ollama_tts":
+        url = (base_url or str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["ollama_tts"])).strip().rstrip("/")
+        if not url:
+            return [], "Ollama TTS server URL is empty"
+        eff_model = str(cfg.get("ai_tts_model") or DEFAULT_TTS_MODELS["ollama_tts"]).strip() or "phonon"
+        try:
+            info = fetch_ollama_model_info(cfg, eff_model, base_url=url)
+        except AiHttpError as e:
+            return [], f"Ollama model '{eff_model}' unavailable at {url}: {e}"
+        voices = info.get("voices") or []
+        if voices:
+            return voices, f"{len(voices)} voice(s) for Ollama model '{eff_model}'"
+        return ["default"], f"Ollama model '{eff_model}' (using default voice)"
+
     if eng == "silero":
         url = (base_url or str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["silero"])).strip().rstrip("/")
         if url:
@@ -603,6 +628,42 @@ def test_tts_connection(app_settings: Mapping[str, Any] | None = None) -> tuple[
             except AiHttpError:
                 continue
         return False, f"{label} server unreachable at {base_url} · {ffmpeg_note}"
+
+    if engine == "ollama_tts":
+        base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["ollama_tts"]).strip().rstrip("/")
+        if not base_url:
+            return False, "Ollama TTS base URL is empty"
+        eff_model = str(cfg.get("ai_tts_model") or DEFAULT_TTS_MODELS["ollama_tts"]).strip() or "phonon"
+        try:
+            installed, _note = fetch_ollama_models(cfg, base_url=base_url, speech_only=False)
+        except AiHttpError as e:
+            return False, f"Ollama TTS unreachable at {base_url}: {e} · {ffmpeg_note}"
+        installed_low = {m.lower() for m in installed}
+        eff_low = eff_model.lower()
+        is_installed = eff_low in installed_low or f"{eff_low}:latest" in installed_low
+        if not is_installed:
+            return (
+                False,
+                f"Ollama OK ({len(installed)} model(s)), but speech model '{eff_model}' is not installed "
+                f"(run Pull or 'ollama pull {eff_model}') · {ffmpeg_note}",
+            )
+        voices_count = 0
+        has_speech_cap = True
+        try:
+            info = fetch_ollama_model_info(cfg, eff_model, base_url=base_url)
+            voices_count = len(info.get("voices") or [])
+            caps = info.get("capabilities") or []
+            if caps:
+                has_speech_cap = "speech" in caps
+        except AiHttpError:
+            pass
+        if not has_speech_cap:
+            return (
+                False,
+                f"Ollama model '{eff_model}' is installed, but does not report 'speech' capability · {ffmpeg_note}",
+            )
+        voice_note = f", {voices_count} voice(s)" if voices_count else ""
+        return bool(ffmpeg_bin), f"Ollama TTS OK (model '{eff_model}'{voice_note}) · {ffmpeg_note}"
 
     if engine == "silero":
         base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["silero"]).strip().rstrip("/")
@@ -816,6 +877,31 @@ def synthesize_text_chunk(
         out_path.write_bytes(body)
         return out_path
 
+    if eng == "ollama_tts":
+        base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["ollama_tts"]).strip().rstrip("/")
+        if not base_url:
+            raise TtsError("Ollama TTS base URL is not configured")
+        # Ollama /v1/audio/speech strictly rejects unsupported fields (speed, instructions, language) with HTTP 400.
+        payload = {
+            "model": eff_model or DEFAULT_TTS_MODELS["ollama_tts"],
+            "input": text,
+            "voice": eff_voice or DEFAULT_TTS_VOICES["ollama_tts"],
+            "response_format": "wav",
+        }
+        _status, _resp_hdrs, body = ai_http_bytes(
+            f"{base_url}/v1/audio/speech",
+            method="POST",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            timeout=180.0,
+            allow_local=_allow_local(cfg),
+            max_bytes=64 * 1024 * 1024,
+            cancel_event=cancel_event,
+        )
+        out_path = out_dir / f"{chunk_stem}.wav"
+        out_path.write_bytes(body)
+        return out_path
+
     if eng == "silero":
         base_url = str(cfg.get("ai_tts_base_url") or DEFAULT_TTS_URLS["silero"]).strip().rstrip("/")
         if not base_url:
@@ -1022,6 +1108,14 @@ def build_ffmetadata(
 
 def _escape_concat_path(path: Path) -> str:
     return str(path.resolve()).replace("'", "'\\''")
+
+
+def _build_atempo_filter(speed: float) -> str:
+    """Return an ffmpeg ``atempo`` filter for engines without native speed control (e.g. Ollama TTS)."""
+    eff = max(0.5, min(2.0, float(speed or 1.0)))
+    if abs(eff - 1.0) <= 0.01:
+        return ""
+    return f"atempo={eff:.3f}"
 
 
 def export_book_to_m4b(
@@ -1270,7 +1364,15 @@ def export_book_to_m4b(
                 _emit_detail("synthesizing", idx, ch.title, c_idx, len(chunks))
 
             ch_wav = tmp_dir / f"chapter_{idx:04d}.wav"
-            if len(chunk_files) == 1 and chunk_files[0].suffix.lower() == ".wav":
+            atempo_filter = _build_atempo_filter(eff_speed) if eff_engine == "ollama_tts" else ""
+            # Ollama streaming WAV uses max-size header fields; always normalize via ffmpeg
+            # (and apply atempo when speech speed != 1.0).
+            if (
+                len(chunk_files) == 1
+                and chunk_files[0].suffix.lower() == ".wav"
+                and eff_engine != "ollama_tts"
+                and not atempo_filter
+            ):
                 ch_wav = chunk_files[0]
             else:
                 ch_concat = tmp_dir / f"chapter_{idx:04d}_concat.txt"
@@ -1280,24 +1382,29 @@ def export_book_to_m4b(
                     if pause_wav is not None and p_i < len(chunk_files) - 1:
                         concat_lines.append(f"file '{_escape_concat_path(pause_wav)}'\n")
                 ch_concat.write_text("".join(concat_lines), encoding="utf-8")
+                merge_cmd = [
+                    ffmpeg_bin,
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(ch_concat),
+                ]
+                if atempo_filter:
+                    merge_cmd.extend(["-af", atempo_filter])
+                merge_cmd.extend([
+                    "-ar",
+                    "24000",
+                    "-ac",
+                    "1",
+                    "-c:a",
+                    "pcm_s16le",
+                    str(ch_wav),
+                ])
                 res = _run_subprocess_cancellable(
-                    [
-                        ffmpeg_bin,
-                        "-y",
-                        "-f",
-                        "concat",
-                        "-safe",
-                        "0",
-                        "-i",
-                        str(ch_concat),
-                        "-ar",
-                        "24000",
-                        "-ac",
-                        "1",
-                        "-c:a",
-                        "pcm_s16le",
-                        str(ch_wav),
-                    ],
+                    merge_cmd,
                     cancel_event=cancel_event,
                 )
                 if res.returncode != 0 or not ch_wav.is_file():

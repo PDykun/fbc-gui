@@ -195,6 +195,7 @@ class AudiobookDialog(QDialog):
             ("settings.opt_ai_tts_f5", "f5_tts"),
             ("settings.opt_ai_tts_chatterbox", "chatterbox"),
             ("settings.opt_ai_tts_xtts_v2", "xtts_v2"),
+            ("settings.opt_ai_tts_ollama", "ollama_tts"),
             ("settings.opt_ai_tts_piper", "piper"),
             ("settings.opt_ai_tts_silero", "silero"),
             ("settings.opt_ai_tts_edge", "edge_tts"),

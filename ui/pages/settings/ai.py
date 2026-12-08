@@ -135,15 +135,34 @@ def _build_ai_section(win, s_layout):
         cond=llm_on,
     )
 
+    llm_model_widget = QWidget()
+    llm_model_lay = QHBoxLayout(llm_model_widget)
+    llm_model_lay.setContentsMargins(0, 0, 0, 0)
+    llm_model_lay.setSpacing(8)
     win.ai_llm_model_edit = QLineEdit(str(win.app_settings.get("ai_llm_model", "")))
     win.ai_llm_model_edit.setPlaceholderText(tr("settings.ph_ai_llm_model"))
-    win.ai_llm_model_edit.setMinimumWidth(240)
+    win.ai_llm_model_edit.setMinimumWidth(190)
     win.ai_llm_model_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_llm_model", v))
+    llm_model_lay.addWidget(win.ai_llm_model_edit, 1)
+    win.btn_ai_llm_fetch_models = QPushButton(tr("settings.btn_ollama_models"))
+    win.btn_ai_llm_fetch_models.setObjectName("SecondaryButton")
+    win.btn_ai_llm_fetch_models.setProperty("variant", "secondary")
+    win.btn_ai_llm_fetch_models.setToolTip(tr("settings.tip_ollama_models_llm"))
+    win.btn_ai_llm_fetch_models.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_llm_fetch_models.clicked.connect(win.fetch_ai_llm_ollama_models_clicked)
+    llm_model_lay.addWidget(win.btn_ai_llm_fetch_models)
+    win.btn_ai_llm_pull_model = QPushButton(tr("settings.btn_ollama_pull"))
+    win.btn_ai_llm_pull_model.setObjectName("SecondaryButton")
+    win.btn_ai_llm_pull_model.setProperty("variant", "secondary")
+    win.btn_ai_llm_pull_model.setToolTip(tr("settings.tip_ollama_pull_llm"))
+    win.btn_ai_llm_pull_model.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_llm_pull_model.clicked.connect(win.pull_ai_llm_ollama_model_clicked)
+    llm_model_lay.addWidget(win.btn_ai_llm_pull_model)
     _register_row(
         win, card_llm, "ai", l_llm,
         tr("settings.lbl_ai_llm_model"),
         tr("settings.desc_ai_llm_model"),
-        win.ai_llm_model_edit,
+        llm_model_widget,
         cond=llm_on,
     )
 
@@ -317,6 +336,7 @@ def _build_ai_section(win, s_layout):
         ("settings.opt_ai_tts_f5", "f5_tts"),
         ("settings.opt_ai_tts_chatterbox", "chatterbox"),
         ("settings.opt_ai_tts_xtts_v2", "xtts_v2"),
+        ("settings.opt_ai_tts_ollama", "ollama_tts"),
         ("settings.opt_ai_tts_piper", "piper"),
         ("settings.opt_ai_tts_silero", "silero"),
         ("settings.opt_ai_tts_edge", "edge_tts"),
@@ -338,6 +358,17 @@ def _build_ai_section(win, s_layout):
         cond=tts_on,
     )
 
+    win.lbl_ai_tts_ollama_note = QLabel(tr("settings.ai_tts_ollama_lang_badge"))
+    win.lbl_ai_tts_ollama_note.setObjectName("RowDesc")
+    win.lbl_ai_tts_ollama_note.setToolTip(tr("settings.desc_ai_tts_ollama_note"))
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_ollama_note"),
+        tr("settings.desc_ai_tts_ollama_note"),
+        win.lbl_ai_tts_ollama_note,
+        cond=lambda: tts_on() and cur_tts_eng() == "ollama_tts",
+    )
+
     win.ai_tts_url_edit = QLineEdit(str(win.app_settings.get("ai_tts_base_url", DEFAULT_TTS_URLS["kokoro"])))
     win.ai_tts_url_edit.setPlaceholderText(DEFAULT_TTS_URLS.get(cur_tts_eng(), DEFAULT_TTS_URLS["kokoro"]))
     win.ai_tts_url_edit.setMinimumWidth(260)
@@ -347,7 +378,7 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_tts_url"),
         tr("settings.desc_ai_tts_url"),
         win.ai_tts_url_edit,
-        cond=lambda: tts_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "silero"),
+        cond=lambda: tts_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "ollama_tts", "silero"),
     )
 
     tts_voice_widget = QWidget()
@@ -433,16 +464,35 @@ def _build_ai_section(win, s_layout):
         cond=lambda: tts_on() and cur_tts_eng() == "chatterbox",
     )
 
+    tts_model_widget = QWidget()
+    tts_model_lay = QHBoxLayout(tts_model_widget)
+    tts_model_lay.setContentsMargins(0, 0, 0, 0)
+    tts_model_lay.setSpacing(8)
     win.ai_tts_model_edit = QLineEdit(str(win.app_settings.get("ai_tts_model", "")))
     win.ai_tts_model_edit.setPlaceholderText(tr("settings.ph_ai_tts_model"))
-    win.ai_tts_model_edit.setMinimumWidth(240)
+    win.ai_tts_model_edit.setMinimumWidth(190)
     win.ai_tts_model_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_tts_model", v))
+    tts_model_lay.addWidget(win.ai_tts_model_edit, 1)
+    win.btn_ai_tts_fetch_models = QPushButton(tr("settings.btn_ollama_models"))
+    win.btn_ai_tts_fetch_models.setObjectName("SecondaryButton")
+    win.btn_ai_tts_fetch_models.setProperty("variant", "secondary")
+    win.btn_ai_tts_fetch_models.setToolTip(tr("settings.tip_ollama_models_tts"))
+    win.btn_ai_tts_fetch_models.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_tts_fetch_models.clicked.connect(win.fetch_ai_tts_ollama_models_clicked)
+    tts_model_lay.addWidget(win.btn_ai_tts_fetch_models)
+    win.btn_ai_tts_pull_model = QPushButton(tr("settings.btn_ollama_pull"))
+    win.btn_ai_tts_pull_model.setObjectName("SecondaryButton")
+    win.btn_ai_tts_pull_model.setProperty("variant", "secondary")
+    win.btn_ai_tts_pull_model.setToolTip(tr("settings.tip_ollama_pull_tts"))
+    win.btn_ai_tts_pull_model.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_tts_pull_model.clicked.connect(win.pull_ai_tts_ollama_model_clicked)
+    tts_model_lay.addWidget(win.btn_ai_tts_pull_model)
     _register_row(
         win, card_tts, "ai", l_tts,
         tr("settings.lbl_ai_tts_model"),
         tr("settings.desc_ai_tts_model"),
-        win.ai_tts_model_edit,
-        cond=lambda: tts_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "piper"),
+        tts_model_widget,
+        cond=lambda: tts_on() and cur_tts_eng() in (*OPENAI_COMPAT_TTS_ENGINES, "ollama_tts", "piper"),
     )
 
     win.ai_tts_bitrate_selector = PillSelector(
@@ -541,3 +591,5 @@ def _build_ai_section(win, s_layout):
         win.refresh_ai_cache_stats_label()
     if hasattr(win, "refresh_ai_status_badges"):
         win.refresh_ai_status_badges()
+    if hasattr(win, "refresh_ai_ollama_controls"):
+        win.refresh_ai_ollama_controls()

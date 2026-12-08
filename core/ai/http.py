@@ -161,3 +161,97 @@ def ai_http_json(
     if not isinstance(parsed, (dict, list)):
         raise AiHttpError(f"Unexpected JSON root type: {type(parsed).__name__}", status_code=status)
     return parsed
+
+
+def ai_http_ndjson_stream(
+    url: str,
+    *,
+    method: str = "POST",
+    payload: dict | list | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float = 120.0,
+    allow_local: bool = False,
+    on_event=None,
+    cancel_event=None,
+) -> list[dict]:
+    """Выполняет потоковый HTTP-запрос NDJSON (например, Ollama /api/pull) с SSRF-защитой и отменой."""
+    _check_cancel(cancel_event)
+
+    clean_url = str(url or "").strip()
+    require_https = not bool(allow_local)
+    if not is_safe_http_url(clean_url, allow_relative=False, require_https=require_https):
+        scheme_hint = "HTTPS" if require_https else "HTTP/HTTPS"
+        raise AiHttpError(f"Unsupported or unsafe AI URL (requires {scheme_hint}): {clean_url}")
+
+    if not is_allowed_network_target(clean_url, allow_private=bool(allow_local)):
+        raise AiHttpError(f"Blocked disallowed AI network address: {clean_url}")
+
+    req_headers = {
+        "User-Agent": f"FBC-GUI/{__version__}",
+        "Accept": "application/x-ndjson, application/json",
+    }
+    if headers:
+        for k, v in headers.items():
+            if k and v is not None:
+                req_headers[str(k)] = str(v)
+
+    data = None
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
+
+    req = urllib.request.Request(
+        clean_url,
+        data=data,
+        headers=req_headers,
+        method=str(method or "POST").upper(),
+    )
+    ctx = _build_ssl_context() if clean_url.lower().startswith("https://") else None
+    max_redirects = 0 if allow_local else 3
+
+    events: list[dict] = []
+    try:
+        with safe_urlopen(
+            req,
+            timeout=max(5.0, float(timeout)),
+            context=ctx,
+            require_https=require_https,
+            max_redirects=max_redirects,
+            allow_private_ips=bool(allow_local),
+        ) as resp:
+            status = int(getattr(resp, "status", 200) or 200)
+            while True:
+                _check_cancel(cancel_event)
+                raw_line = resp.readline(65536)
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    evt = json.loads(line)
+                except Exception as e:
+                    raise AiHttpError(f"Invalid NDJSON line (HTTP {status}): {e}", status_code=status) from e
+                if isinstance(evt, dict):
+                    if evt.get("error"):
+                        raise AiHttpError(str(evt.get("error")), status_code=status)
+                    events.append(evt)
+                    if on_event is not None:
+                        on_event(evt)
+            return events
+    except AiCancelledError:
+        raise
+    except AiHttpError:
+        raise
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        try:
+            err_body = e.read(4096).decode("utf-8", errors="replace").strip()
+        except Exception:
+            pass
+        detail = f"HTTP {e.code}: {err_body[:240]}" if err_body else f"HTTP {e.code}: {e.reason}"
+        raise AiHttpError(detail, status_code=e.code, body=err_body) from e
+    except ValueError as e:
+        raise AiHttpError(str(e)) from e
+    except Exception as e:
+        raise AiHttpError(f"Connection error: {e}") from e

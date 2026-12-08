@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import urllib.parse
+from collections.abc import Callable, Mapping
 from typing import Any
 
-from core.ai.http import AiHttpError, ai_http_json
+from core.ai.http import AiHttpError, ai_http_json, ai_http_ndjson_stream
 from core.logger import get_logger
 
 logger = get_logger("ai_client")
@@ -34,6 +35,20 @@ DEFAULT_IMAGE_URLS = {
 
 ENV_LLM_API_KEY = "FBC_LLM_API_KEY"
 ENV_IMAGE_API_KEY = "FBC_IMAGE_API_KEY"
+
+OLLAMA_RECOMMENDED_LLM_MODELS = (
+    "qwen2.5:7b",
+    "qwen2.5:3b",
+    "qwen3:8b",
+    "gemma3:12b",
+    "llama3.1:8b",
+)
+
+OLLAMA_RECOMMENDED_TTS_MODELS = (
+    "phonon",
+    "phonon:40m",
+    "lfm3-audio",
+)
 
 
 def resolve_ai_secret(app_settings: dict[str, Any] | None, field_name: str, env_var: str) -> str:
@@ -360,3 +375,161 @@ def chat_completion(
         raise AiHttpError("LLM returned no choices")
     msg = choices[0].get("message") or {}
     return str(msg.get("content") or "").strip()
+
+
+def _resolve_ollama_base_url(app_settings: Mapping[str, Any] | None, base_url: str = "") -> str:
+    cfg = app_settings or {}
+    raw = str(base_url or cfg.get("ai_llm_base_url") or "").strip()
+    return _normalize_base_url(raw, DEFAULT_LLM_URLS["ollama"])
+
+
+def _extract_ollama_voices(data: Mapping[str, Any]) -> list[str]:
+    raw_voices = data.get("voices")
+    if not isinstance(raw_voices, list):
+        return []
+    voices: list[str] = []
+    seen: set[str] = set()
+    for item in raw_voices:
+        name = ""
+        if isinstance(item, str):
+            name = item.strip()
+        elif isinstance(item, dict):
+            for k in ("name", "id", "voice", "voice_id"):
+                val = item.get(k)
+                if isinstance(val, str) and val.strip():
+                    name = val.strip()
+                    break
+        if name and name not in seen:
+            seen.add(name)
+            voices.append(name)
+    return voices
+
+
+def fetch_ollama_model_info(
+    app_settings: Mapping[str, Any] | None,
+    model: str,
+    *,
+    base_url: str = "",
+    cancel_event=None,
+) -> dict[str, Any]:
+    """Запрашивает метаданные модели Ollama (capabilities, voices) через POST /api/show."""
+    cfg = dict(app_settings or {})
+    clean_model = str(model or "").strip()
+    if not clean_model:
+        raise AiHttpError("Ollama model name is empty")
+    url = _resolve_ollama_base_url(cfg, base_url)
+    allow_local = _allow_local_for_provider("ollama", LOCAL_LLM_PROVIDERS, cfg)
+    timeout = min(15.0, _get_timeout(cfg, 15.0))
+    data = ai_http_json(
+        f"{url}/api/show",
+        method="POST",
+        payload={"model": clean_model},
+        timeout=timeout,
+        allow_local=allow_local,
+        cancel_event=cancel_event,
+    )
+    if not isinstance(data, dict):
+        raise AiHttpError("Unexpected Ollama /api/show response")
+    raw_caps = data.get("capabilities")
+    caps = [str(c).strip().lower() for c in raw_caps if str(c).strip()] if isinstance(raw_caps, list) else []
+    voices = _extract_ollama_voices(data)
+    return {
+        "model": clean_model,
+        "capabilities": caps,
+        "voices": voices,
+        "raw": data,
+    }
+
+
+def fetch_ollama_models(
+    app_settings: Mapping[str, Any] | None,
+    *,
+    base_url: str = "",
+    speech_only: bool = False,
+    cancel_event=None,
+) -> tuple[list[str], str]:
+    """Возвращает список установленных моделей Ollama через GET /api/tags (с опциональным фильтром speech)."""
+    cfg = dict(app_settings or {})
+    url = _resolve_ollama_base_url(cfg, base_url)
+    allow_local = _allow_local_for_provider("ollama", LOCAL_LLM_PROVIDERS, cfg)
+    timeout = min(15.0, _get_timeout(cfg, 15.0))
+    data = ai_http_json(
+        f"{url}/api/tags",
+        method="GET",
+        timeout=timeout,
+        allow_local=allow_local,
+        cancel_event=cancel_event,
+    )
+    models = data.get("models") if isinstance(data, dict) else []
+    names: list[str] = []
+    seen: set[str] = set()
+    for m in models or []:
+        if isinstance(m, dict):
+            name = str(m.get("name") or "").strip()
+            if name and name not in seen:
+                seen.add(name)
+                names.append(name)
+
+    if not speech_only:
+        note = f"{len(names)} installed model(s) at {url}" if names else f"No models installed at {url}"
+        return names, note
+
+    speech_models: list[str] = []
+    for name in names:
+        try:
+            info = fetch_ollama_model_info(cfg, name, base_url=url, cancel_event=cancel_event)
+            if "speech" in info["capabilities"] or info["voices"]:
+                speech_models.append(name)
+        except AiHttpError:
+            continue
+    if speech_models:
+        return speech_models, f"{len(speech_models)} speech model(s) at {url}"
+    if names:
+        return [], f"No speech models installed at {url} ({len(names)} other model(s) found)"
+    return [], f"No models installed at {url}"
+
+
+def pull_ollama_model(
+    app_settings: Mapping[str, Any] | None,
+    model: str,
+    *,
+    base_url: str = "",
+    progress_cb: Callable[[str, int, int], None] | None = None,
+    cancel_event=None,
+) -> str:
+    """Предварительно скачивает модель в Ollama через потоковый POST /api/pull."""
+    cfg = dict(app_settings or {})
+    clean_model = str(model or "").strip()
+    if not clean_model:
+        raise AiHttpError("Ollama model name is empty")
+    url = _resolve_ollama_base_url(cfg, base_url)
+    allow_local = _allow_local_for_provider("ollama", LOCAL_LLM_PROVIDERS, cfg)
+
+    last_status = ""
+
+    def _on_evt(evt: dict[str, Any]) -> None:
+        nonlocal last_status
+        st = str(evt.get("status") or "").strip()
+        if st:
+            last_status = st
+        if progress_cb is not None:
+            try:
+                completed = int(evt.get("completed") or 0)
+            except (TypeError, ValueError):
+                completed = 0
+            try:
+                total = int(evt.get("total") or 0)
+            except (TypeError, ValueError):
+                total = 0
+            progress_cb(st or last_status, completed, total)
+
+    ai_http_ndjson_stream(
+        f"{url}/api/pull",
+        method="POST",
+        payload={"model": clean_model, "stream": True},
+        timeout=180.0,
+        allow_local=allow_local,
+        on_event=_on_evt,
+        cancel_event=cancel_event,
+    )
+    return last_status or "success"

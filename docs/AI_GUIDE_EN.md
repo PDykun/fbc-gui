@@ -29,7 +29,7 @@ This guide walks you through everything step by step — from what to install fi
 | **🎨 Cover Studio AI Backgrounds** | Generates atmospheric background artwork from the book's annotation and automatically preserves text legibility on E Ink screens (*E Ink Contrast Guard*). | An image generator (local ComfyUI / Flux / Automatic1111 / Forge or OpenAI Images) + optional LLM to craft the visual scene prompt. | ✅ Yes (with local generator) |
 | **🔎 Spoiler-Free X-Ray Glossary** | Reads chapters in order and builds a reference glossary of characters, locations, and terms **strictly without spoilers** from later chapters. Embeds into any format (`EPUB`/`KEPUB`/`AZW3`/`KFX`/`PDF`) or exports `XRAY.entities.<ASIN>.asc` for Kindle. | Any LLM (Ollama / LM Studio / OpenAI / Gemini / OpenRouter) — **or works without AI at all** using built-in offline heuristics. | ✅ Yes (100%) |
 | **📖 Word Wise (Rare Words)** | Finds difficult, rare, or foreign words in a book and creates concise explanations or translations (great for reading in a second language). | Any LLM (local or cloud) — or built-in offline heuristics. | ✅ Yes (100%) |
-| **🎧 Audiobook Narration (TTS → `.m4b`)** | Converts selected chapters into a chaptered `.m4b` audiobook with cover art (or automatic Cover Studio cover), voice cloning, loudness normalization, and resumable chapter caching. | `ffmpeg` + any of the 9 TTS backends (**Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox**, **XTTS v2**, **Kokoro**, **Piper**, **Silero**, **Edge-TTS**, or **OS System TTS**). | ✅ Yes (except Edge-TTS) |
+| **🎧 Audiobook Narration (TTS → `.m4b`)** | Converts selected chapters into a chaptered `.m4b` audiobook with cover art (or automatic Cover Studio cover), voice cloning, loudness normalization, and resumable chapter caching. | `ffmpeg` + any of the 10 TTS backends (**Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox**, **XTTS v2**, **Ollama TTS**, **Kokoro**, **Piper**, **Silero**, **Edge-TTS**, or **OS System TTS**). | ✅ Yes (except Edge-TTS) |
 | **🖥️ Headless CLI (`fbc_cli.py`)** | Runs `ai-check`, `xray`, `tts`, `convert`, `watch`, and `serve` on Linux / Docker / NAS without a GUI. | Python 3.11+ and `requirements-headless.txt` (no PyQt6). | ✅ Yes |
 
 > **Good to know:** you do **not** need to install everything at once. If you only want X-Ray and Word Wise, set up Ollama (or a cloud LLM key). If you only want audiobooks, install `ffmpeg` and pick a TTS engine.
@@ -119,13 +119,15 @@ ollama list
 ```
 If the background service isn't running, start it in a terminal with `ollama serve`.
 
-#### Step 3. Connect in FBC GUI
+#### Step 3. Connect & Manage Models Directly in FBC GUI
 1. Open **Settings → AI & Plugins**.
 2. Enable **Enable AI modules** and **Local AI endpoints**.
 3. Under **LANGUAGE MODEL (LLM)**:
    - **LLM provider:** `Ollama (Local)`
    - **LLM server URL:** `http://localhost:11434` *(or your LAN server IP with port `11434`)*
-   - **LLM model:** `qwen2.5:7b` *(exact name from `ollama list`)*
+   - **LLM model:** type a model name or use the built-in buttons next to the field:
+     - **Models...** — queries installed models from your local Ollama server (`GET /api/tags`) and lets you pick one in 1 click.
+     - **Pull...** — opens a pre-download dialog (`POST /api/pull` with live MB progress and Stop button) pre-filled with recommended models (`qwen2.5:7b`, `qwen2.5:3b`, `qwen3:8b`, `gemma3:12b`, `llama3.1:8b`) or any custom Ollama tag, and selects the model automatically when done.
    - No API key is needed (the key field is hidden automatically).
 4. Click **Test** under **Test LLM connection**.
 
@@ -323,7 +325,7 @@ Ideal for high-realism neural models with expressive delivery and voice cloning 
 5. Click **Copy Start Command**, open a terminal in the generated folder, and run it (e.g., `docker compose up -d` or `uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880`).
 6. Click **Test** next to **Test TTS & ffmpeg** in Settings.
 
-### Step 3. Comparing All 9 Built-In TTS Engines
+### Step 3. Comparing All 10 Built-In TTS Engines
 
 | Engine in FBC GUI | Russian Quality | Voice Cloning | Requirements | Default Endpoint |
 | :--- | :---: | :---: | :--- | :---: |
@@ -331,11 +333,33 @@ Ideal for high-realism neural models with expressive delivery and voice cloning 
 | **F5-TTS Russian** | ★★★★★ | ✅ + exact `ref_text` | NVIDIA GPU 6+ GB or Apple Silicon MPS | `http://localhost:7860` |
 | **Chatterbox Multilingual** | ★★★★☆ | ✅ + `exaggeration` | NVIDIA / AMD / Apple Silicon (Docker) | `http://localhost:8004` |
 | **XTTS v2 / OpenedAI-Speech** | ★★★☆☆ | ✅ | NVIDIA GPU or CPU (Docker) | `http://localhost:8000` |
+| **Ollama TTS (Phonon / LFM3)** | — *(EN / 18+ langs ★★★★★)* | — | Ollama v0.40.11+ (no extra TTS server) | `http://localhost:11434` |
 | **Kokoro-FastAPI / OpenAI TTS** | ★★☆☆☆ *(EN ★★★★★)* | — | Any PC (Docker CPU/GPU) or OpenAI API | `http://localhost:8880` |
 | **Piper CLI (ONNX)** | ★★★☆☆ | — | Any CPU (`pip install piper-tts`) | local `.onnx` file |
 | **Silero TTS API** | ★★★★☆ | — | Any CPU (`pip install silero-api-server`) | `http://localhost:8010` |
 | **Edge-TTS (Cloud)** | ★★★★☆ | — | Internet + `pip install edge-tts` | Microsoft Cloud |
 | **OS System TTS** | ★★☆☆☆ | — | Built into macOS / Windows / Linux | OS built-in |
+
+#### Native Ollama TTS (Phonon / LFM3 — Zero Extra TTS Server)
+
+If you already run **Ollama v0.40.11+** (`v0.40.13+` for `lfm3-audio` on Linux/Windows), you can narrate English and multilingual books directly through Ollama without Docker or Python environments:
+
+| Ollama Model | Size | Speech Languages | Platform | Notes |
+| :--- | :---: | :--- | :--- | :--- |
+| **`phonon`** | ~65 MB | English (EN) | macOS Apple Silicon | Ultra-lightweight Gradium Phonon 31M (Apache 2.0); voices include `default`, `Zoey`, `Easton`, `Freya`. |
+| **`phonon:40m`** | ~141 MB | EN, FR, DE, ES, PT | macOS Apple Silicon | 5 Western European languages (CC BY-NC). |
+| **`lfm3-audio`** | ~1.7–2.1 GB | 18+ languages (EN, DE, FR, ES, IT, PT, PL, JP, ZH, etc.) | macOS, Linux, Windows | Liquid AI LFM3 2B (24 kHz), cross-platform since Ollama v0.40.13. |
+
+> **Note on Russian:** current official Ollama speech models (`phonon`, `lfm3-audio`) **do not support Russian speech yet**. For Russian audiobooks, use **Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox Multilingual**, **Piper**, or **Silero**.
+
+**Configuring Ollama TTS in FBC GUI (no terminal required):**
+1. Under **Settings → AI & Plugins → AUDIOBOOK NARRATION (TTS → M4B)**, choose **`Ollama TTS (Phonon / LFM3, Local)`** — the URL `http://localhost:11434` fills in automatically.
+2. Next to **TTS model**, use the built-in buttons:
+   - **Pull...** — downloads `phonon`, `phonon:40m`, or `lfm3-audio` straight into Ollama with live progress and cancellation (`POST /api/pull`).
+   - **Models...** — lists speech-capable models already installed in your Ollama server.
+3. Click **Voices...** next to **Voice / speaker** — FBC GUI queries `/api/show` for the selected model's voice list.
+4. Click **Test** to verify Ollama connectivity, model availability, and `ffmpeg`.
+5. *Speech speed (`0.8×`–`1.5×`):* because Ollama's `/v1/audio/speech` strictly rejects unsupported fields like `speed`, FBC GUI sends a minimal request and applies your chosen playback speed cleanly via `ffmpeg`'s `atempo` filter during chapter assembly.
 
 #### Quick Manual Commands (Optional)
 - **OS System TTS:** zero setup — on macOS, list voices with `say -v '?'`.
@@ -573,6 +597,14 @@ python3 fbc_cli.py tts book.fb2 \
   --engine qwen3_tts \
   --voice anna \
   --chapters 1-5
+
+# Narrate an English book via native Ollama TTS (phonon / lfm3-audio):
+python3 fbc_cli.py tts book.fb2 \
+  --out book.m4b \
+  --engine ollama_tts \
+  --model phonon \
+  --voice Zoey \
+  --chapters 1-3
 
 # Narrate via Chatterbox Multilingual or F5-TTS Russian:
 python3 fbc_cli.py tts book.fb2 \
