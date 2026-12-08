@@ -219,17 +219,43 @@ class ExternalThemeRegistry:
         return ""
 
     def load_qss(self, family, mode):
-        # 1. Кастомный standalone .qss-файл в пользовательской папке имеет приоритет, если присутствует
-        qss_path = self.resolve_qss_path(family, mode)
-        if qss_path and os.path.isfile(qss_path):
-            try:
-                with open(qss_path, encoding="utf-8") as f:
-                    return f.read()
-            except Exception as e:
-                get_logger("theme").warning("Ошибка чтения файла темы %s: %s", qss_path, e)
-                return ""
+        fam_slug = (family or "Modern").strip().lower()
+        mode_slug = "light" if (mode or "").strip().lower() == "light" else "dark"
+        json_candidates = (f"{fam_slug}_{mode_slug}.json", f"{fam_slug}.json")
+        qss_candidates = [f"{fam_slug}_{mode_slug}.qss", f"{fam_slug}.qss"]
+        if fam_slug == "modern":
+            qss_candidates.append(f"{mode_slug}.qss")
 
-        # 2. Единый шаблон base.qss + JSON-палитра токенов темы
+        # В каждом каталоге приоритет у шаблона base.qss + <family>_<mode>.json,
+        # чтобы оставшиеся от старых версий modern_light.qss и т.п. не перекрывали обновлённые темы.
+        # Пользовательские кастомные .qss (без соответствующего .json) продолжают работать.
+        for d in self._search_dirs():
+            base_path = os.path.join(d, "base.qss")
+            if os.path.isfile(base_path):
+                for cand in json_candidates:
+                    json_path = os.path.join(d, cand)
+                    if os.path.isfile(json_path):
+                        try:
+                            with open(json_path, encoding="utf-8") as f_tok:
+                                tokens = json.load(f_tok)
+                            with open(base_path, encoding="utf-8") as f_base:
+                                template = f_base.read()
+                            return render_qss_template(template, tokens)
+                        except Exception as e:
+                            get_logger("theme").warning("Ошибка сборки темы %s (%s): %s", json_path, base_path, e)
+                            return ""
+
+            for cand in qss_candidates:
+                qss_path = os.path.join(d, cand)
+                if os.path.isfile(qss_path):
+                    try:
+                        with open(qss_path, encoding="utf-8") as f:
+                            return f.read()
+                    except Exception as e:
+                        get_logger("theme").warning("Ошибка чтения файла темы %s: %s", qss_path, e)
+                        return ""
+
+        # Резервный вариант: .json в одном каталоге (например, пользовательском), base.qss — в другом (bundled)
         json_path = self.resolve_token_json_path(family, mode)
         base_path = self._resolve_base_qss_path()
         if json_path and base_path:

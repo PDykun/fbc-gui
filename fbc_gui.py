@@ -145,6 +145,21 @@ def setup_app_environment():
                     d_fp = os.path.join(dst_sub, f)
                     if os.path.isfile(s_fp) and (not os.path.exists(d_fp) or sub_dir in ("themes", "locales", "icons")):
                         shutil.copy2(s_fp, d_fp)
+                if sub_dir == "themes" and os.path.isfile(os.path.join(dst_sub, "base.qss")):
+                    for legacy_qss in (
+                        "modern_light.qss",
+                        "modern_dark.qss",
+                        "golden_light.qss",
+                        "golden_dark.qss",
+                        "light.qss",
+                        "dark.qss",
+                    ):
+                        legacy_fp = os.path.join(dst_sub, legacy_qss)
+                        if os.path.isfile(legacy_fp):
+                            try:
+                                os.remove(legacy_fp)
+                            except OSError:
+                                pass
 
     # Дистрибутив не включает сторонний бинарник fbc: ищем локально только криптографически подтверждённый бинарник
     local_fbc = resolve_local_fbc(user_data_dir=user_data_dir)

@@ -444,6 +444,25 @@ class TestThemeRegistry(unittest.TestCase):
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()
 
+    def test_base_qss_and_json_take_precedence_over_stale_builtin_qss(self):
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "base.qss"), "w", encoding="utf-8") as f:
+                f.write("QPushButton { border: 1px solid {{border_control}}; }")
+            with open(os.path.join(td, "modern_light.json"), "w", encoding="utf-8") as f:
+                f.write('{"border_control": "rgba(24, 28, 36, 0.12)"}')
+            with open(os.path.join(td, "modern_light.qss"), "w", encoding="utf-8") as f:
+                f.write("QPushButton { border-top: 1px solid rgba(255, 255, 255, 0.72); }")
+            with open(os.path.join(td, "custom_light.qss"), "w", encoding="utf-8") as f:
+                f.write("QPushButton { color: #123456; }")
+
+            reg = ExternalThemeRegistry(themes_dir=td, bundled_dir=td)
+            modern_qss = reg.load_qss("Modern", "light")
+            self.assertIn("rgba(24, 28, 36, 0.12)", modern_qss)
+            self.assertNotIn("rgba(255, 255, 255, 0.72)", modern_qss)
+
+            custom_qss = reg.load_qss("Custom", "light")
+            self.assertIn("#123456", custom_qss)
+
 
 if __name__ == "__main__":
     unittest.main()
