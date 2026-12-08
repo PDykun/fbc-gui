@@ -518,6 +518,14 @@ Read this sentence in a calm, unhurried audiobook voice in a quiet room (15–20
 
 Under **AUDIOBOOK NARRATION (TTS → M4B)** you can tune:
 
+- **Text preparation mode (“Standard” / “Professional (LLM)”):**
+  - **Standard** — fast baseline normalization and sentence splitting without LLM calls.
+  - **Professional (LLM)** — multi-stage preparation pipeline powered by your configured LLM (Ollama, LM Studio, OpenAI, OpenRouter, or Gemini; cached in `ai_cache.sqlite`):
+    1. Preserves FB2 structure (headings, epigraphs, poetry, dialogues, scene breaks).
+    2. Runs targeted JSON LLM direction (never rewriting the author's prose, guarded by a strict text-preservation validator): spells out numbers/dates/units in grammatical context, disambiguates homographs, and assigns per-block emotion (`calm`, `tense`, `whisper`, `angry`, `sad`, `ironic`, `excited`), pacing, and pauses.
+    3. Adapts prosody to your TTS engine: dynamic per-segment `instruct` for **Qwen3-TTS**, `exaggeration`/`cfg_weight` modulation for **Chatterbox**, `+` stress notation for **Silero**, variable structural pauses, and smooth chapter micro-fade.
+  - Toggle per book via **Professional mode (LLM)** in the Audiobook dialog (or pass `--pro` to `fbc_cli.py tts`).
+
 - **Reading style (`Qwen3-TTS instruct`)** *(shown for Qwen3-TTS)*: natural-language style prompt, e.g. `Calm, steady audiobook narrator voice` or `Warm storytelling tone with gentle pacing`.
 - **Emotion & pace (`Chatterbox`)** *(shown for Chatterbox)*:
   - **Emotion (`exaggeration`):** `0.35–0.50` for balanced book narration, `0.60–0.80` for more expressive delivery.
@@ -591,11 +599,12 @@ python3 fbc_cli.py tts book.fb2 \
   --model ~/piper-voices/en_US-lessac-medium.onnx \
   --bitrate 64k
 
-# Narrate chapters 1–5 via local Qwen3-TTS (MLX / Docker):
+# Narrate chapters 1–5 via local Qwen3-TTS in Professional mode (LLM text prep & prosody):
 python3 fbc_cli.py tts book.fb2 \
   --out book.m4b \
   --engine qwen3_tts \
   --voice anna \
+  --pro \
   --chapters 1-5
 
 # Narrate an English book via native Ollama TTS (phonon / lfm3-audio):

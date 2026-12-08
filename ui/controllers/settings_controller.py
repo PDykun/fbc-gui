@@ -1223,6 +1223,7 @@ class SettingsController:
             "ai_tts_exaggeration",
             "ai_tts_cfg_weight",
             "ai_tts_resume_enabled",
+            "ai_tts_mode",
         }
         if key not in allowed:
             return
@@ -1295,6 +1296,7 @@ class SettingsController:
             "ai_tts_ruaccent",
             "ai_tts_loudnorm",
             "ai_tts_resume_enabled",
+            "ai_tts_mode",
         ):
             self.save_app_settings()
             self.refresh_settings_visibility()

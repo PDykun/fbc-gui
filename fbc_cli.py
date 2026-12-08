@@ -535,6 +535,7 @@ def cmd_ai_check(args: argparse.Namespace) -> int:
 
 
 def cmd_tts(args: argparse.Namespace) -> int:
+    from core.ai.cache import DEFAULT_AI_CACHE_FILENAME
     from core.ai.tts import export_book_to_m4b, parse_chapter_selection
     from core.ai.xray import extract_fb2_chapters
 
@@ -574,6 +575,8 @@ def cmd_tts(args: argparse.Namespace) -> int:
             chapter_indices=chapter_indices,
             use_cover_studio_if_missing=not bool(args.no_cover_studio),
             fonts_dir=rt["fonts_dir"],
+            mode="professional" if getattr(args, "pro", False) else "",
+            cache_path=os.path.join(rt["base_dir"], DEFAULT_AI_CACHE_FILENAME),
             progress_callback=lambda cur, tot, title: print(f"[{cur}/{tot}] {title}"),
             cancel_event=cancel_event,
         )
@@ -714,6 +717,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tts.add_argument("--speed", type=float, default=None, help="Speech speed multiplier (0.5..2.0)")
     p_tts.add_argument("--bitrate", choices=TTS_BITRATES, default="", help="AAC audio bitrate")
     p_tts.add_argument("--chapters", default="", help="1-based chapter selection, e.g. 1,3-5")
+    p_tts.add_argument("--pro", action="store_true", help="Enable Professional multi-stage LLM text preparation & prosody mode")
     p_tts.add_argument("--no-cover-studio", action="store_true", help="Disable Cover Studio fallback when cover is missing")
     p_tts.set_defaults(func=cmd_tts)
 

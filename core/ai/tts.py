@@ -51,6 +51,7 @@ __all__ = [
     "OPENAI_COMPAT_TTS_ENGINES",
     "TTS_BITRATES",
     "TTS_ENGINES",
+    "TTS_MODES",
     "TtsError",
     "build_ffmetadata",
     "export_book_to_m4b",
@@ -143,6 +144,7 @@ _ENGINE_LABELS: dict[str, str] = {
 }
 
 TTS_BITRATES = ("48k", "64k", "96k", "128k")
+TTS_MODES = ("standard", "professional")
 
 _EXTRA_BIN_DIRS = (
     "/opt/homebrew/bin",
@@ -1141,6 +1143,8 @@ def export_book_to_m4b(
     instruct: str = "",
     exaggeration: float | None = None,
     cfg_weight: float | None = None,
+    mode: str = "",
+    cache_path: str | Path | None = None,
     resume_dir: str | Path | None = None,
     resume: bool | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
@@ -1157,6 +1161,9 @@ def export_book_to_m4b(
     eff_engine = (engine or str(cfg.get("ai_tts_engine") or "kokoro")).strip().lower()
     if eff_engine not in TTS_ENGINES:
         raise TtsError(f"Unsupported TTS engine: {eff_engine}")
+    eff_mode = (mode or str(cfg.get("ai_tts_mode") or "standard")).strip().lower()
+    if eff_mode not in TTS_MODES:
+        eff_mode = "standard"
     eff_bitrate = (bitrate or str(cfg.get("ai_tts_bitrate") or "64k")).strip()
     if eff_bitrate not in TTS_BITRATES:
         eff_bitrate = "64k"
@@ -1220,6 +1227,7 @@ def export_book_to_m4b(
             {
                 "book": hashlib.sha256(xml_bytes).hexdigest()[:24],
                 "engine": eff_engine,
+                "mode": eff_mode,
                 "voice": (voice or str(cfg.get("ai_tts_voice") or "")).strip(),
                 "model": (model or str(cfg.get("ai_tts_model") or "")).strip(),
                 "speed": round(eff_speed, 2),
@@ -1239,26 +1247,12 @@ def export_book_to_m4b(
     is_ru = (book_lang or "ru").lower().startswith("ru")
     total_ch = len(selected)
     resumed_chapters = 0
-
-    # Pre-plan chapter chunks so progress bar & ETA know the exact workload up front.
-    planned: list[tuple[ChapterChunk, Path | None, list[str], bool]] = []
-    for ch in selected:
-        cached_ch_wav = (cache_job_dir / f"chapter_{ch.index:04d}.wav") if cache_job_dir is not None else None
-        if cached_ch_wav is not None and cached_ch_wav.is_file() and cached_ch_wav.stat().st_size > 44:
-            planned.append((ch, cached_ch_wav, [], True))
-            continue
-        narration_text = f"{ch.title}.\n{ch.text}" if ch.title else ch.text
-        if is_ru and eff_norm_ru:
-            narration_text = normalize_russian_text_for_tts(narration_text, apply_ruaccent=False)
-        ch_chunks = split_text_for_tts(narration_text, max_chars=eff_max_chars)
-        planned.append((ch, cached_ch_wav, ch_chunks, False))
-
-    total_chunks = sum(len(chunks) for _, _, chunks, is_cached in planned if not is_cached)
-    total_synth_chars = sum(sum(len(c) for c in chunks) for _, _, chunks, is_cached in planned if not is_cached)
     started_at = time.monotonic()
     done_chunks = 0
     done_synth_chars = 0
     synth_time_sec = 0.0
+    total_chunks = 0
+    total_synth_chars = 0
 
     def _emit_detail(
         stage: str,
@@ -1270,15 +1264,20 @@ def export_book_to_m4b(
         if detail_progress_callback is None:
             return
         elapsed = max(0.0, time.monotonic() - started_at)
-        if stage == "muxing":
-            pct = 97.0
+        if stage == "analyzing":
+            pct = min(15.0, max(1.0, (ch_idx / max(1, total_ch)) * 15.0))
             eta: float | None = None
+        elif stage == "muxing":
+            pct = 97.0
+            eta = None
         elif stage == "done":
             pct = 100.0
             eta = 0.0
         else:
+            base_pct = 15.0 if eff_mode == "professional" else 0.0
+            span_pct = 96.0 - base_pct
             ratio = (done_chunks / total_chunks) if total_chunks > 0 else (ch_idx / max(1, total_ch))
-            pct = min(96.0, max(0.0, ratio * 96.0))
+            pct = min(96.0, max(base_pct, base_pct + ratio * span_pct))
             if done_synth_chars > 0 and synth_time_sec > 0.05 and total_synth_chars > done_synth_chars:
                 eta = (total_synth_chars - done_synth_chars) * (synth_time_sec / done_synth_chars)
             elif total_synth_chars > 0 and done_synth_chars >= total_synth_chars:
@@ -1301,15 +1300,69 @@ def export_book_to_m4b(
             )
         )
 
+    from core.ai.tts_director import (
+        DirectedSegment,
+        extract_fb2_chapter_blocks,
+        extract_text_blocks_from_chapter,
+        prepare_directed_chapter_segments,
+    )
+
+    fb2_blocks_map = extract_fb2_chapter_blocks(xml_bytes) if eff_mode == "professional" else {}
+    base_instruct = (instruct or str(cfg.get("ai_tts_instruct") or "")).strip()
+
+    # Pre-plan chapter segments so progress bar & ETA know the exact workload up front.
+    planned: list[tuple[ChapterChunk, Path | None, list[DirectedSegment], bool]] = []
+    for ch_pos, ch in enumerate(selected, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise AiCancelledError("Audiobook export cancelled")
+        cached_ch_wav = (cache_job_dir / f"chapter_{ch.index:04d}.wav") if cache_job_dir is not None else None
+        if cached_ch_wav is not None and cached_ch_wav.is_file() and cached_ch_wav.stat().st_size > 44:
+            planned.append((ch, cached_ch_wav, [], True))
+            continue
+        if eff_mode == "professional":
+            _emit_detail("analyzing", ch_pos, ch.title, 0, 0)
+            blocks = fb2_blocks_map.get(ch.index) or extract_text_blocks_from_chapter(ch.title, ch.text)
+            ch_segments = prepare_directed_chapter_segments(
+                blocks,
+                engine=eff_engine,
+                app_settings=cfg,
+                lang=book_lang or "ru",
+                normalize_ru=eff_norm_ru,
+                use_ruaccent=eff_ruaccent,
+                use_llm=True,
+                base_instruct=base_instruct,
+                cache_path=cache_path,
+                cancel_event=cancel_event,
+            )
+            planned.append((ch, cached_ch_wav, ch_segments, False))
+        else:
+            narration_text = f"{ch.title}.\n{ch.text}" if ch.title else ch.text
+            if is_ru and eff_norm_ru:
+                narration_text = normalize_russian_text_for_tts(narration_text, apply_ruaccent=False)
+            ch_chunks = split_text_for_tts(narration_text, max_chars=eff_max_chars)
+            ch_segments = [
+                DirectedSegment(text=c, pause_after_ms=max(0, int(paragraph_pause_ms))) for c in ch_chunks
+            ]
+            planned.append((ch, cached_ch_wav, ch_segments, False))
+
+    total_chunks = sum(len(segs) for _, _, segs, is_cached in planned if not is_cached)
+    total_synth_chars = sum(sum(len(s.text) for s in segs) for _, _, segs, is_cached in planned if not is_cached)
+
     with tempfile.TemporaryDirectory(prefix="fbc_tts_") as tmp_str:
         tmp_dir = Path(tmp_str)
-        pause_wav: Path | None = None
-        if paragraph_pause_ms > 0:
-            pause_wav = make_silence_wav(tmp_dir / "pause.wav", duration_ms=paragraph_pause_ms, sample_rate=24000)
+        silence_cache: dict[int, Path] = {}
+
+        def _get_silence_wav(dur_ms: int) -> Path | None:
+            ms = int(dur_ms)
+            if ms <= 0:
+                return None
+            if ms not in silence_cache:
+                silence_cache[ms] = make_silence_wav(tmp_dir / f"pause_{ms}.wav", duration_ms=ms, sample_rate=24000)
+            return silence_cache[ms]
 
         chapter_wavs: list[tuple[ChapterChunk, Path, int]] = []
 
-        for idx, (ch, cached_ch_wav, chunks, is_cached) in enumerate(planned, start=1):
+        for idx, (ch, cached_ch_wav, segments, is_cached) in enumerate(planned, start=1):
             if cancel_event is not None and cancel_event.is_set():
                 raise AiCancelledError("Audiobook export cancelled")
             if progress_callback is not None:
@@ -1322,23 +1375,27 @@ def export_book_to_m4b(
                 _emit_detail("cached", idx, ch.title, 0, 0)
                 continue
 
-            if not chunks:
+            if not segments:
                 continue
 
-            _emit_detail("synthesizing", idx, ch.title, 0, len(chunks))
+            _emit_detail("synthesizing", idx, ch.title, 0, len(segments))
 
-            chunk_files: list[Path] = []
-            for c_idx, raw_chunk in enumerate(chunks, start=1):
+            chunk_entries: list[tuple[Path, int]] = []
+            for c_idx, seg in enumerate(segments, start=1):
                 if cancel_event is not None and cancel_event.is_set():
                     raise AiCancelledError("Audiobook export cancelled")
-                chunk_txt = raw_chunk
-                if is_ru and eff_norm_ru and eff_ruaccent:
+                chunk_txt = seg.text
+                if eff_mode != "professional" and is_ru and eff_norm_ru and eff_ruaccent:
                     acc = _get_ruaccent_instance()
                     if acc is not None:
                         try:
                             chunk_txt = str(acc.process_all(chunk_txt) or chunk_txt)
                         except Exception as e:
                             logger.debug("RUAccent chunk processing failed: %s", e)
+                seg_speed = max(0.5, min(2.0, eff_speed * float(seg.speed_factor or 1.0)))
+                seg_instruct = seg.instruct if (eff_mode == "professional" and seg.instruct) else instruct
+                seg_exag = seg.exaggeration if (eff_mode == "professional" and seg.exaggeration is not None) else exaggeration
+                seg_cfg_w = seg.cfg_weight if (eff_mode == "professional" and seg.cfg_weight is not None) else cfg_weight
                 t0 = time.monotonic()
                 cf = synthesize_text_chunk(
                     chunk_txt,
@@ -1348,39 +1405,41 @@ def export_book_to_m4b(
                     app_settings=cfg,
                     voice=voice,
                     model=model,
-                    speed=eff_speed,
+                    speed=seg_speed,
                     lang=book_lang or "ru",
                     voice_profile=eff_profile,
                     voices_dir=voices_dir,
-                    instruct=instruct,
-                    exaggeration=exaggeration,
-                    cfg_weight=cfg_weight,
+                    instruct=seg_instruct,
+                    exaggeration=seg_exag,
+                    cfg_weight=seg_cfg_w,
                     cancel_event=cancel_event,
                 )
                 synth_time_sec += max(0.0, time.monotonic() - t0)
-                chunk_files.append(cf)
+                chunk_entries.append((cf, seg.pause_after_ms))
                 done_chunks += 1
-                done_synth_chars += len(raw_chunk)
-                _emit_detail("synthesizing", idx, ch.title, c_idx, len(chunks))
+                done_synth_chars += len(seg.text)
+                _emit_detail("synthesizing", idx, ch.title, c_idx, len(segments))
 
             ch_wav = tmp_dir / f"chapter_{idx:04d}.wav"
             atempo_filter = _build_atempo_filter(eff_speed) if eff_engine == "ollama_tts" else ""
             # Ollama streaming WAV uses max-size header fields; always normalize via ffmpeg
             # (and apply atempo when speech speed != 1.0).
             if (
-                len(chunk_files) == 1
-                and chunk_files[0].suffix.lower() == ".wav"
+                len(chunk_entries) == 1
+                and chunk_entries[0][0].suffix.lower() == ".wav"
                 and eff_engine != "ollama_tts"
                 and not atempo_filter
             ):
-                ch_wav = chunk_files[0]
+                ch_wav = chunk_entries[0][0]
             else:
                 ch_concat = tmp_dir / f"chapter_{idx:04d}_concat.txt"
                 concat_lines: list[str] = []
-                for p_i, p in enumerate(chunk_files):
+                for p_i, (p, pause_ms) in enumerate(chunk_entries):
                     concat_lines.append(f"file '{_escape_concat_path(p)}'\n")
-                    if pause_wav is not None and p_i < len(chunk_files) - 1:
-                        concat_lines.append(f"file '{_escape_concat_path(pause_wav)}'\n")
+                    if p_i < len(chunk_entries) - 1:
+                        p_wav = _get_silence_wav(pause_ms)
+                        if p_wav is not None:
+                            concat_lines.append(f"file '{_escape_concat_path(p_wav)}'\n")
                 ch_concat.write_text("".join(concat_lines), encoding="utf-8")
                 merge_cmd = [
                     ffmpeg_bin,
@@ -1392,8 +1451,13 @@ def export_book_to_m4b(
                     "-i",
                     str(ch_concat),
                 ]
+                af_parts: list[str] = []
                 if atempo_filter:
-                    merge_cmd.extend(["-af", atempo_filter])
+                    af_parts.append(atempo_filter)
+                if eff_mode == "professional":
+                    af_parts.append("afade=t=in:st=0:d=0.015")
+                if af_parts:
+                    merge_cmd.extend(["-af", ",".join(af_parts)])
                 merge_cmd.extend([
                     "-ar",
                     "24000",

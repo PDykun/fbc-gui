@@ -22,6 +22,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from core.ai.cache import DEFAULT_AI_CACHE_FILENAME
+from core.ai.capabilities import get_llm_status
 from core.ai.http import AiCancelledError
 from core.ai.tts import (
     DEFAULT_TTS_URLS,
@@ -67,6 +69,8 @@ class _AudiobookWorker(QThread):
         use_cover_studio: bool,
         fonts_dir: str | None,
         voices_dir: str | None = None,
+        mode: str = "standard",
+        cache_path: str | None = None,
         resume_dir: str | None = None,
         resume: bool = True,
         parent=None,
@@ -84,6 +88,8 @@ class _AudiobookWorker(QThread):
         self._use_cover_studio = bool(use_cover_studio)
         self._fonts_dir = fonts_dir
         self._voices_dir = voices_dir
+        self._mode = str(mode or "standard").strip().lower()
+        self._cache_path = cache_path
         self._resume_dir = resume_dir
         self._resume = bool(resume)
         self._cancel_event = threading.Event()
@@ -107,6 +113,8 @@ class _AudiobookWorker(QThread):
                 use_cover_studio_if_missing=self._use_cover_studio,
                 fonts_dir=self._fonts_dir,
                 voices_dir=self._voices_dir,
+                mode=self._mode,
+                cache_path=self._cache_path,
                 resume_dir=self._resume_dir,
                 resume=self._resume,
                 progress_callback=lambda cur, tot, title: self.progress.emit(cur, tot, title),
@@ -264,7 +272,23 @@ class AudiobookDialog(QDialog):
         root.addLayout(row2)
 
         row_opts = QHBoxLayout()
-        row_opts.setSpacing(10)
+        row_opts.setSpacing(12)
+        self.chk_pro_mode = QCheckBox(tr("audiobook.chk_pro_mode"))
+        self.chk_pro_mode.setCursor(Qt.CursorShape.PointingHandCursor)
+        from core.i18n import LOCALE
+
+        llm_st = get_llm_status(self._app_settings, lang=LOCALE.lang_code or "ru")
+        if llm_st.ready:
+            self.chk_pro_mode.setEnabled(True)
+            self.chk_pro_mode.setChecked(
+                str(self._app_settings.get("ai_tts_mode", "standard") or "standard").strip().lower() == "professional"
+            )
+            self.chk_pro_mode.setToolTip(tr("audiobook.tip_pro_mode"))
+        else:
+            self.chk_pro_mode.setEnabled(False)
+            self.chk_pro_mode.setChecked(False)
+            self.chk_pro_mode.setToolTip(tr("audiobook.tip_pro_mode_no_llm", reason=llm_st.message))
+        row_opts.addWidget(self.chk_pro_mode)
         self.chk_resume = QCheckBox(tr("audiobook.chk_resume"))
         self.chk_resume.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_resume.setChecked(str(self._app_settings.get("ai_tts_resume_enabled", "true")).strip().lower() == "true")
@@ -522,7 +546,9 @@ class AudiobookDialog(QDialog):
         self._elapsed_timer.start()
 
         voices_dir = str(get_voice_profiles_dir(self._base_dir or ".")) if self._base_dir else None
+        cache_path = os.path.join(self._base_dir, DEFAULT_AI_CACHE_FILENAME) if self._base_dir else None
         resume_dir = os.path.join(os.path.dirname(os.path.abspath(out_path)), ".fbc_tts_cache") if self.chk_resume.isChecked() else None
+        pro_mode = "professional" if (self.chk_pro_mode.isEnabled() and self.chk_pro_mode.isChecked()) else "standard"
         worker = _AudiobookWorker(
             self._xml_bytes,
             out_path,
@@ -536,6 +562,8 @@ class AudiobookDialog(QDialog):
             use_cover_studio=self.chk_cover_studio.isChecked(),
             fonts_dir=self._fonts_dir,
             voices_dir=voices_dir,
+            mode=pro_mode,
+            cache_path=cache_path,
             resume_dir=resume_dir,
             resume=self.chk_resume.isChecked(),
             parent=self,
@@ -567,7 +595,16 @@ class AudiobookDialog(QDialog):
         self._last_eta_at = time.monotonic()
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(max(0, min(1000, int(round(prog.percent * 10.0)))))
-        if prog.stage == "muxing":
+        if prog.stage == "analyzing":
+            self.lbl_status.setText(
+                tr(
+                    "audiobook.status_analyzing",
+                    cur=prog.chapter_index,
+                    total=prog.chapters_total,
+                    name=prog.chapter_title,
+                )
+            )
+        elif prog.stage == "muxing":
             self.lbl_status.setText(tr("audiobook.status_muxing"))
         elif prog.chunks_total > 0:
             self.lbl_status.setText(

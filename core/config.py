@@ -388,6 +388,7 @@ def get_default_app_settings():
         "ai_tts_exaggeration": "0.5",
         "ai_tts_cfg_weight": "0.5",
         "ai_tts_resume_enabled": "true",
+        "ai_tts_mode": "standard",
         "debug_logging": "false",
         "last_update_check": 0
     }

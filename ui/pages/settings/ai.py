@@ -508,6 +508,22 @@ def _build_ai_section(win, s_layout):
         cond=tts_on,
     )
 
+    win.ai_tts_mode_selector = PillSelector(
+        [
+            (tr("settings.opt_ai_tts_mode_standard"), "standard"),
+            (tr("settings.opt_ai_tts_mode_pro"), "professional"),
+        ],
+        default=str(win.app_settings.get("ai_tts_mode", "standard") or "standard"),
+        callback=lambda v: win.on_ai_setting_changed("ai_tts_mode", v),
+    )
+    _register_row(
+        win, card_tts, "ai", l_tts,
+        tr("settings.lbl_ai_tts_mode"),
+        tr("settings.desc_ai_tts_mode"),
+        win.ai_tts_mode_selector,
+        cond=tts_on,
+    )
+
     win.ai_tts_norm_ru_selector = PillSelector(
         [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
         default=str(win.app_settings.get("ai_tts_normalize_ru", "true")),
