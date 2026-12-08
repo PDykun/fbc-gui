@@ -457,6 +457,14 @@ def _allow_local(app_settings: Mapping[str, Any] | None) -> bool:
     return str((app_settings or {}).get("ai_allow_local_endpoints", "true")).strip().lower() == "true"
 
 
+def _is_loopback_url(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlparse(url).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
 def _is_setting_true(cfg: Mapping[str, Any], key: str, default: bool = False) -> bool:
     raw = cfg.get(key)
     if raw is None:
@@ -864,11 +872,28 @@ def synthesize_text_chunk(
         api_key = resolve_ai_secret(cfg, "ai_llm_api_key", ENV_LLM_API_KEY)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        voice_field = eff_voice or DEFAULT_TTS_VOICES.get(eng, "af_heart")
-        if eff_profile is not None and eng == "qwen3_tts" and not (voice or str(cfg.get("ai_tts_voice") or "").strip()):
-            voice_field = f"clone:{eff_profile.name}"
+        eff_model_str = eff_model or DEFAULT_TTS_MODELS.get(eng, "kokoro")
+        model_low = eff_model_str.lower()
+        is_qwen_customvoice = eng == "qwen3_tts" and "customvoice" in model_low
+        is_qwen_mlx = eng == "qwen3_tts" and "mlx" in model_low
+        use_profile = eff_profile if (eff_profile is not None and not is_qwen_customvoice) else None
+        if eff_profile is not None and is_qwen_customvoice:
+            logger.debug(
+                "Ignoring voice clone profile %r for Qwen3-TTS CustomVoice model %r",
+                eff_profile.name,
+                eff_model_str,
+            )
+        default_voice_field = eff_voice or DEFAULT_TTS_VOICES.get(eng, "af_heart")
+        voice_field = default_voice_field
+        if (
+            use_profile is not None
+            and eng == "qwen3_tts"
+            and not is_qwen_mlx
+            and not (voice or str(cfg.get("ai_tts_voice") or "").strip())
+        ):
+            voice_field = f"clone:{use_profile.name}"
         payload: dict[str, Any] = {
-            "model": eff_model or DEFAULT_TTS_MODELS.get(eng, "kokoro"),
+            "model": eff_model_str,
             "input": text,
             "voice": voice_field,
             "speed": eff_speed,
@@ -887,21 +912,55 @@ def synthesize_text_chunk(
                 if use_ruaccent is None
                 else bool(use_ruaccent)
             )
-        if eff_profile is not None and eng in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2"):
-            payload["ref_audio"] = encode_profile_wav_base64(eff_profile)
-            if eff_profile.ref_text:
-                payload["ref_text"] = eff_profile.ref_text
+        sent_ref_as_b64 = False
+        if use_profile is not None and eng in ("qwen3_tts", "f5_tts", "chatterbox", "xtts_v2"):
+            if is_qwen_mlx and _is_loopback_url(base_url) and use_profile.wav_path.is_file():
+                payload["ref_audio"] = str(use_profile.wav_path)
+            else:
+                payload["ref_audio"] = encode_profile_wav_base64(use_profile)
+                sent_ref_as_b64 = True
+            if use_profile.ref_text:
+                payload["ref_text"] = use_profile.ref_text
         headers["Content-Type"] = "application/json; charset=utf-8"
-        _status, resp_hdrs, body = ai_http_bytes(
-            f"{base_url}/v1/audio/speech",
-            method="POST",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=headers,
-            timeout=180.0,
-            allow_local=_allow_local(cfg),
-            max_bytes=64 * 1024 * 1024,
-            cancel_event=cancel_event,
-        )
+        try:
+            _status, resp_hdrs, body = ai_http_bytes(
+                f"{base_url}/v1/audio/speech",
+                method="POST",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                timeout=180.0,
+                allow_local=_allow_local(cfg),
+                max_bytes=64 * 1024 * 1024,
+                cancel_event=cancel_event,
+            )
+        except AiHttpError as exc:
+            if (
+                sent_ref_as_b64
+                and use_profile is not None
+                and eng == "qwen3_tts"
+                and _is_loopback_url(base_url)
+                and use_profile.wav_path.is_file()
+                and "reference audio file not found" in str(exc).lower()
+            ):
+                logger.debug(
+                    "Retrying Qwen3-TTS request with local ref_audio path %s after HTTP 400",
+                    use_profile.wav_path,
+                )
+                payload["ref_audio"] = str(use_profile.wav_path)
+                if str(payload.get("voice") or "").startswith("clone:"):
+                    payload["voice"] = default_voice_field
+                _status, resp_hdrs, body = ai_http_bytes(
+                    f"{base_url}/v1/audio/speech",
+                    method="POST",
+                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers=headers,
+                    timeout=180.0,
+                    allow_local=_allow_local(cfg),
+                    max_bytes=64 * 1024 * 1024,
+                    cancel_event=cancel_event,
+                )
+            else:
+                raise
         ctype = str(resp_hdrs.get("content-type") or "").lower()
         ext = ".mp3" if "mpeg" in ctype else ".wav"
         out_path = out_dir / f"{chunk_stem}{ext}"

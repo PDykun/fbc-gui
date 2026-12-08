@@ -676,6 +676,81 @@ class TestProfessionalModePolish(unittest.TestCase):
         self.assertEqual(fallback_voices, list(QWEN3_CUSTOMVOICE_SPEAKERS))
         self.assertIn("Qwen3-TTS", note)
 
+    def test_qwen3_voice_profile_handling_customvoice_and_mlx_base(self):
+        from core.ai.http import AiHttpError
+        from core.ai.tts import synthesize_text_chunk
+        from core.ai.tts_voices import VoiceProfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav_file = make_silence_wav(tmp_path / "pavel.wav", duration_ms=100)
+            profile = VoiceProfile(
+                slug="pavel",
+                name="Павел",
+                wav_path=wav_file,
+                ref_text="Тестовая фраза эталона.",
+                lang="ru",
+            )
+
+            # 1) CustomVoice model ignores leftover voice clone profile and keeps built-in speaker
+            cfg_cv = get_default_app_settings()
+            cfg_cv["ai_tts_engine"] = "qwen3_tts"
+            cfg_cv["ai_tts_base_url"] = "http://localhost:8880"
+            cfg_cv["ai_tts_model"] = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"
+            cfg_cv["ai_tts_voice"] = ""
+
+            sent_cv: list[dict] = []
+
+            def _fake_http_cv(_url, *, data=None, **_kwargs):
+                sent_cv.append(json.loads(data.decode("utf-8")))
+                return 200, {"content-type": "audio/wav"}, b"RIFF0000WAVE"
+
+            with mock.patch("core.ai.tts.ai_http_bytes", side_effect=_fake_http_cv):
+                synthesize_text_chunk("Привет.", tmp_path, "cv1", engine="qwen3_tts", app_settings=cfg_cv, voice_profile=profile)
+            self.assertEqual(len(sent_cv), 1)
+            self.assertNotIn("ref_audio", sent_cv[0])
+            self.assertNotIn("ref_text", sent_cv[0])
+            self.assertEqual(sent_cv[0]["voice"], "Ryan")
+
+            # 2) MLX Base model on localhost sends local wav_path directly as ref_audio
+            cfg_mlx_base = dict(cfg_cv)
+            cfg_mlx_base["ai_tts_model"] = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+            sent_mlx: list[dict] = []
+
+            def _fake_http_mlx(_url, *, data=None, **_kwargs):
+                sent_mlx.append(json.loads(data.decode("utf-8")))
+                return 200, {"content-type": "audio/wav"}, b"RIFF0000WAVE"
+
+            with mock.patch("core.ai.tts.ai_http_bytes", side_effect=_fake_http_mlx):
+                synthesize_text_chunk(
+                    "Привет.", tmp_path, "mlx1", engine="qwen3_tts", app_settings=cfg_mlx_base, voice_profile=profile
+                )
+            self.assertEqual(len(sent_mlx), 1)
+            self.assertEqual(sent_mlx[0]["ref_audio"], str(wav_file))
+            self.assertEqual(sent_mlx[0]["ref_text"], "Тестовая фраза эталона.")
+            self.assertEqual(sent_mlx[0]["voice"], "Ryan")
+
+            # 3) Non-MLX model name on localhost retries with local wav_path on HTTP 400 "Reference audio file not found"
+            cfg_generic = dict(cfg_cv)
+            cfg_generic["ai_tts_model"] = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+            sent_retry: list[dict] = []
+
+            def _fake_http_retry(_url, *, data=None, **_kwargs):
+                payload = json.loads(data.decode("utf-8"))
+                sent_retry.append(payload)
+                if len(sent_retry) == 1:
+                    raise AiHttpError('HTTP 400: {"detail":"Reference audio file not found: UklGR..."}')
+                return 200, {"content-type": "audio/wav"}, b"RIFF0000WAVE"
+
+            with mock.patch("core.ai.tts.ai_http_bytes", side_effect=_fake_http_retry):
+                synthesize_text_chunk(
+                    "Привет.", tmp_path, "ret1", engine="qwen3_tts", app_settings=cfg_generic, voice_profile=profile
+                )
+            self.assertEqual(len(sent_retry), 2)
+            self.assertNotEqual(sent_retry[0]["ref_audio"], str(wav_file))
+            self.assertEqual(sent_retry[1]["ref_audio"], str(wav_file))
+            self.assertEqual(sent_retry[1]["voice"], "Ryan")
+
 
 if __name__ == "__main__":
     unittest.main()
