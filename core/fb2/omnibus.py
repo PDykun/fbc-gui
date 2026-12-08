@@ -1,12 +1,11 @@
 """Объединение нескольких книг FB2 (например, серии) в один том (Омнибус)."""
 
 import os
-import tempfile
 import xml.etree.ElementTree as ET
 
 from core.fb2.common import FB2_NS, MAX_FB2_XML_BYTES, XLINK_NS, logger
 from core.fb2.xml_io import _find_title_info, _local_tag, _parse_fb2_root, _qtag, get_book_xml, serialize_fb2_root
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_write_bytes
 
 
 def _normalize_element_tree(el, prefix, target_ns=FB2_NS):
@@ -29,29 +28,6 @@ def _normalize_element_tree(el, prefix, target_ns=FB2_NS):
     for child in el:
         new_el.append(_normalize_element_tree(child, prefix, target_ns=target_ns))
     return new_el
-
-
-def _atomic_write_bytes(filepath, data):
-    abs_path = os.path.abspath(filepath)
-    parent = os.path.dirname(abs_path) or "."
-    os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".fbc_omnibus_", suffix=".tmp", dir=parent)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        atomic_replace(tmp_path, abs_path)
-    except Exception:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-        raise
 
 
 def merge_fb2_books_to_omnibus(
@@ -220,7 +196,7 @@ def merge_fb2_books_to_omnibus(
         raise ValueError(
             f"Merged omnibus exceeds maximum FB2 size limit ({len(xml_out)} > {max_xml_bytes} bytes)"
         )
-    _atomic_write_bytes(output_path, xml_out)
+    atomic_write_bytes(output_path, xml_out, prefix=".fbc_omnibus_")
     logger.info("Создан омнибус (%d книг): %s", len(parsed_books), output_path)
     return {
         "path": os.path.abspath(output_path),

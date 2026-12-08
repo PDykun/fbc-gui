@@ -16,6 +16,7 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.fs_utils import ensure_within_dir
 from core.logger import get_logger
 
 logger = get_logger("ai_tts_voices")
@@ -92,13 +93,12 @@ def _is_clean_24k_mono_wav(path: Path) -> bool:
 
 
 def _ensure_within_dir(root: Path, candidate: Path) -> Path:
-    root_real = root.resolve()
-    cand_real = candidate.resolve()
-    try:
-        cand_real.relative_to(root_real)
-    except ValueError as e:
-        raise VoiceProfileError("Invalid voice profile path") from e
-    return cand_real
+    return ensure_within_dir(
+        root,
+        candidate,
+        error_cls=VoiceProfileError,
+        error_message="Invalid voice profile path",
+    )
 
 
 def list_voice_profiles(voices_dir: str | Path) -> list[VoiceProfile]:

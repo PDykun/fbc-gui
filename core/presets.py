@@ -5,7 +5,7 @@ import re
 
 from core.config import atomic_write_text
 from core.css_preview import normalize_css_obfuscation
-from core.fb2.organizer import _WIN_RESERVED_NAMES
+from core.fs_utils import WIN_RESERVED_NAMES
 from core.logger import get_logger
 
 logger = get_logger("presets")
@@ -143,7 +143,7 @@ def slugify_preset_name(name):
     raw = str(name or "").strip()
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw)
     cleaned = re.sub(r"\s+", "_", cleaned).strip("._ ")[:80]
-    if cleaned.upper() in _WIN_RESERVED_NAMES:
+    if cleaned.upper() in WIN_RESERVED_NAMES:
         cleaned = f"{cleaned}_"
     return cleaned or "preset"
 

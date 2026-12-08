@@ -671,11 +671,6 @@ def load_cached_ai_background(
 # ── WCAG Luminance & E Ink Contrast Guard ────────────────────────────────────
 
 
-def _hex_to_rgb(color: str) -> tuple[int, int, int]:
-    c = color.lstrip("#")
-    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
-
-
 def relative_luminance(rgb: tuple[int, int, int]) -> float:
     """Compute WCAG 2.1 relative luminance in [0.0, 1.0]."""
     channels = []
@@ -781,7 +776,7 @@ def compose_ai_background_canvas(
 
     Returns ``(rgb_canvas, adjusted_palette)`` ensuring readable typography contrast.
     """
-    from core.cover_studio import CoverPalette
+    from core.cover_studio import CoverPalette, hex_to_rgb
 
     fitted = ImageOps.fit(
         bg_image.convert("RGB"),
@@ -790,7 +785,7 @@ def compose_ai_background_canvas(
     )
 
     tint = max(0.0, min(0.5, float(series_tint)))
-    bg_rgb = _hex_to_rgb(pal.bg)
+    bg_rgb = hex_to_rgb(pal.bg)
     if tint > 0.0:
         solid = Image.new("RGB", canvas_size, color=bg_rgb)
         fitted = Image.blend(fitted, solid, tint)
@@ -800,7 +795,7 @@ def compose_ai_background_canvas(
     is_dark_scrim = pal_lum <= 0.42
     scrim_rgb = (14, 17, 23) if is_dark_scrim else (248, 246, 241)
     fg_hex = "#F5F5F5" if is_dark_scrim else "#141414"
-    fg_rgb = _hex_to_rgb(fg_hex)
+    fg_rgb = hex_to_rgb(fg_hex)
 
     strength = max(0.0, min(0.95, float(scrim_strength)))
     base_rgba = fitted.convert("RGBA")
@@ -817,7 +812,7 @@ def compose_ai_background_canvas(
         strength = min(0.94, strength + 0.08)
 
     # Ensure accent also has decent contrast against scrim
-    acc_rgb = _hex_to_rgb(pal.accent)
+    acc_rgb = hex_to_rgb(pal.accent)
     accent_hex = pal.accent
     if contrast_ratio(acc_rgb, scrim_rgb) < 4.5:
         accent_hex = "#E5C158" if is_dark_scrim else "#3B3B3B"

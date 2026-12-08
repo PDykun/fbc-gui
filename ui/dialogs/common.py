@@ -23,6 +23,17 @@ from ui.svg_icons import SvgIconLabel
 
 _format_bytes_human = format_bytes_human
 
+
+def format_duration(seconds: float) -> str:
+    """Форматирует длительность в секундах в строку MM:SS или H:MM:SS."""
+    total_s = max(0, int(round(seconds)))
+    h, rem = divmod(total_s, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
 _DIALOG_ICON_META = {
     "info": ("sparkles", "info"),
     "warning": ("warning", "warn"),

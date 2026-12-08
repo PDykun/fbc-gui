@@ -36,17 +36,13 @@ from core.ai.xray import (
     generate_xray_glossary,
 )
 from core.i18n import LOCALE, tr
-from ui.dialogs.common import apply_themed_dialog_style, create_segmented_tabs, show_themed_message
+from ui.dialogs.common import (
+    apply_themed_dialog_style,
+    create_segmented_tabs,
+    format_duration,
+    show_themed_message,
+)
 from ui.theme import FormatComboBox, RoundedRowDelegate
-
-
-def _format_duration(seconds: float) -> str:
-    total_s = max(0, int(round(seconds)))
-    h, rem = divmod(total_s, 3600)
-    m, s = divmod(rem, 60)
-    if h > 0:
-        return f"{h}:{m:02d}:{s:02d}"
-    return f"{m:02d}:{s:02d}"
 
 
 class _XRayWorker(QThread):
@@ -460,13 +456,13 @@ class XRayDialog(QDialog):
         if self._closing or self._xray_started_at <= 0:
             return
         now = time.monotonic()
-        elapsed_str = _format_duration(now - self._xray_started_at)
+        elapsed_str = format_duration(now - self._xray_started_at)
         if self._xray_done_state:
             self.lbl_xray_time.setText(tr("audiobook.time_elapsed_only", elapsed=elapsed_str))
         elif self._xray_eta_sec is not None:
             rem = max(0.0, self._xray_eta_sec - (now - self._xray_eta_at))
             self.lbl_xray_time.setText(
-                tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=_format_duration(rem))
+                tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=format_duration(rem))
             )
         else:
             self.lbl_xray_time.setText(tr("audiobook.time_elapsed_estimating", elapsed=elapsed_str))
@@ -603,13 +599,13 @@ class XRayDialog(QDialog):
         if self._closing or self._ww_started_at <= 0:
             return
         now = time.monotonic()
-        elapsed_str = _format_duration(now - self._ww_started_at)
+        elapsed_str = format_duration(now - self._ww_started_at)
         if self._ww_done_state:
             self.lbl_ww_time.setText(tr("audiobook.time_elapsed_only", elapsed=elapsed_str))
         elif self._ww_eta_sec is not None:
             rem = max(0.0, self._ww_eta_sec - (now - self._ww_eta_at))
             self.lbl_ww_time.setText(
-                tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=_format_duration(rem))
+                tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=format_duration(rem))
             )
         else:
             self.lbl_ww_time.setText(tr("audiobook.time_elapsed_estimating", elapsed=elapsed_str))

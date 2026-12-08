@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.ai.http import AiCancelledError
+from core.fs_utils import ensure_within_dir
 from core.logger import get_logger
 
 logger = get_logger("ai_tts_installer")
@@ -513,13 +514,12 @@ def get_tts_server_preset(preset_id: str) -> TtsServerPreset | None:
 
 
 def _ensure_within_dir(root: Path, candidate: Path) -> Path:
-    root_real = root.resolve()
-    cand_real = candidate.resolve()
-    try:
-        cand_real.relative_to(root_real)
-    except ValueError as e:
-        raise TtsInstallerError("Invalid target path outside voices directory") from e
-    return cand_real
+    return ensure_within_dir(
+        root,
+        candidate,
+        error_cls=TtsInstallerError,
+        error_message="Invalid target path outside voices directory",
+    )
 
 
 def _validate_voice_id(voice_id: str) -> str:

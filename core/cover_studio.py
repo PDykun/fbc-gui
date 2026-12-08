@@ -34,6 +34,7 @@ __all__ = [
     "apply_eink_profile",
     "discover_available_fonts",
     "fit_text_block",
+    "hex_to_rgb",
     "render_cover_bytes",
     "render_cover_image",
     "render_cover_preview_pair",
@@ -394,9 +395,13 @@ def _normalize_hex(value: str) -> str:
     return "#" + cleaned.lstrip("#").upper()
 
 
-def _hex_to_rgb(color: str) -> tuple[int, int, int]:
+def hex_to_rgb(color: str) -> tuple[int, int, int]:
+    """Преобразует HEX-цвет '#RRGGBB' в кортеж (r, g, b)."""
     c = color.lstrip("#")
     return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+
+_hex_to_rgb = hex_to_rgb
 
 
 def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:

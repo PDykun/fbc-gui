@@ -5,6 +5,7 @@ import shutil
 from core.fb2.common import _WHITESPACE_RE
 from core.fb2.templates import render_filename_from_tokens
 from core.fs_utils import (
+    WIN_RESERVED_NAMES,
     WIN_SAFE_PATH_LIMIT,
     fit_windows_path,
     prepare_windows_io_path,
@@ -12,11 +13,6 @@ from core.fs_utils import (
 )
 
 _INVALID_PATH_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
-_WIN_RESERVED_NAMES = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"COM{i}" for i in range(1, 10)}
-    | {f"LPT{i}" for i in range(1, 10)}
-)
 
 
 def _sanitize_fs_component(text, fallback="_", max_len=100):
@@ -24,7 +20,7 @@ def _sanitize_fs_component(text, fallback="_", max_len=100):
     cleaned = _WHITESPACE_RE.sub(" ", cleaned)
     if max_len and len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip(" .")
-    if cleaned.upper() in _WIN_RESERVED_NAMES:
+    if cleaned.upper() in WIN_RESERVED_NAMES:
         cleaned = f"{cleaned}_"
     return cleaned or fallback
 

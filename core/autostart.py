@@ -3,9 +3,8 @@
 import os
 import plistlib
 import sys
-import tempfile
 
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_write_bytes
 from core.logger import get_logger
 
 logger = get_logger("autostart")
@@ -63,29 +62,6 @@ def format_windows_run_command(args):
             s = '"' + s.replace('"', '\\"') + '"'
         quoted.append(s)
     return " ".join(quoted)
-
-
-def _atomic_write_bytes(filepath, data):
-    abs_path = os.path.abspath(filepath)
-    parent = os.path.dirname(abs_path) or "."
-    os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".fbc_plist_", suffix=".tmp", dir=parent)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        atomic_replace(tmp_path, abs_path)
-    except Exception:
-        try:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
 
 
 def is_autostart_enabled(*, platform=None, macos_plist_path=None, winreg_module=None, verify_executable=None):
@@ -149,7 +125,7 @@ def set_autostart_enabled(
                     "KeepAlive": False,
                     "ProcessType": "Interactive",
                 }
-                _atomic_write_bytes(plist_path, plistlib.dumps(payload, fmt=plistlib.FMT_XML))
+                atomic_write_bytes(plist_path, plistlib.dumps(payload, fmt=plistlib.FMT_XML), prefix=".fbc_plist_")
                 logger.info("Автозапуск macOS включён: %s", plist_path)
             else:
                 if os.path.exists(plist_path):

@@ -36,17 +36,13 @@ from core.ai.tts_voices import get_voice_profiles_dir
 from core.ai.xray import ChapterChunk, extract_fb2_chapters
 from core.i18n import tr
 from core.workers import BackgroundTaskWorker, stop_qthread_safely
-from ui.dialogs.common import apply_themed_dialog_style, show_themed_confirm, show_themed_message
+from ui.dialogs.common import (
+    apply_themed_dialog_style,
+    format_duration,
+    show_themed_confirm,
+    show_themed_message,
+)
 from ui.theme import FormatComboBox
-
-
-def _format_duration(seconds: float) -> str:
-    total_s = max(0, int(round(seconds)))
-    h, rem = divmod(total_s, 3600)
-    m, s = divmod(rem, 60)
-    if h > 0:
-        return f"{h}:{m:02d}:{s:02d}"
-    return f"{m:02d}:{s:02d}"
 
 
 class _AudiobookWorker(QThread):
@@ -553,12 +549,12 @@ class AudiobookDialog(QDialog):
         if self._closing or self._export_started_at <= 0:
             return
         now = time.monotonic()
-        elapsed_str = _format_duration(now - self._export_started_at)
+        elapsed_str = format_duration(now - self._export_started_at)
         if self._last_stage in ("muxing", "done"):
             self.lbl_time.setText(tr("audiobook.time_elapsed_only", elapsed=elapsed_str))
         elif self._last_eta_sec is not None:
             rem = max(0.0, self._last_eta_sec - (now - self._last_eta_at))
-            self.lbl_time.setText(tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=_format_duration(rem)))
+            self.lbl_time.setText(tr("audiobook.time_elapsed_eta", elapsed=elapsed_str, eta=format_duration(rem)))
         else:
             self.lbl_time.setText(tr("audiobook.time_elapsed_estimating", elapsed=elapsed_str))
 

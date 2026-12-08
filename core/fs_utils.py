@@ -6,9 +6,11 @@ import errno
 import os
 import re
 import sys
+import tempfile
 import time
 from collections.abc import Sequence
 from os import PathLike
+from pathlib import Path
 
 _RETRYABLE_WINERRORS = frozenset({5, 32})
 
@@ -17,11 +19,12 @@ WIN_MAX_PATH = 260
 WIN_SAFE_PATH_LIMIT = 248
 
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
-_WIN_RESERVED_NAMES = frozenset(
+WIN_RESERVED_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL"}
     | {f"COM{i}" for i in range(1, 10)}
     | {f"LPT{i}" for i in range(1, 10)}
 )
+_WIN_RESERVED_NAMES = WIN_RESERVED_NAMES
 _COMPOUND_EBOOK_EXTS = (".fb2.zip", ".kepub.epub", ".mobi.prc")
 
 
@@ -60,6 +63,52 @@ def atomic_replace(
             delay = min(max_delay, base_delay * (2**attempt))
             if delay > 0:
                 time.sleep(delay)
+
+
+def atomic_write_bytes(
+    filepath: str | PathLike[str],
+    data: bytes,
+    *,
+    prefix: str = ".fbc_tmp_",
+) -> None:
+    """Атомарно записывает байты в файл через временный файл в той же папке и atomic_replace()."""
+    abs_path = os.path.abspath(os.fspath(filepath))
+    parent = os.path.dirname(abs_path) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        atomic_replace(tmp_path, abs_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def ensure_within_dir(
+    root: str | PathLike[str],
+    candidate: str | PathLike[str],
+    *,
+    error_cls: type[Exception] = ValueError,
+    error_message: str = "Target path is outside root directory",
+) -> Path:
+    """Проверяет, что разрешённый путь ``candidate`` лежит внутри ``root``, иначе поднимает ``error_cls``."""
+    root_real = Path(root).resolve()
+    cand_real = Path(candidate).resolve()
+    try:
+        cand_real.relative_to(root_real)
+    except ValueError as exc:
+        raise error_cls(error_message) from exc
+    return cand_real
 
 
 def split_ebook_ext(filename: str) -> tuple[str, str]:
