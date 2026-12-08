@@ -959,7 +959,7 @@ class TestControllers(unittest.TestCase):
         from PyQt6.QtCore import qInstallMessageHandler
         from PyQt6.QtWidgets import QApplication
 
-        from core import mtp_browser
+        from core import mtp
         from ui.dialogs.watch_folder import WatchFolderRuleDialog
         from ui.theme import build_theme_qss, init_themes
 
@@ -976,7 +976,7 @@ class TestControllers(unittest.TestCase):
             "_LibMtpBackend",
             "_WpdBackend",
         ):
-            self.assertTrue(hasattr(mtp_browser, sym), f"Missing mtp_browser.{sym}")
+            self.assertTrue(hasattr(mtp, sym), f"Missing core.mtp.{sym}")
 
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         app = QApplication.instance() or QApplication([])

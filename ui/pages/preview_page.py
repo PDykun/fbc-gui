@@ -104,13 +104,3 @@ def build_preview_pane(win, parent=None) -> QWidget:
     c_layout.addWidget(win.preview_browser, 1)
     layout.addWidget(card, 1)
     return pane
-
-
-def build_preview_page(win, parent):
-    """Совместимая обёртка: встраивает панель предпросмотра в переданный контейнер parent."""
-    layout = QVBoxLayout(parent)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(0)
-    pane = build_preview_pane(win, parent)
-    pane.layout().setContentsMargins(0, 0, 0, 0)
-    layout.addWidget(pane, 1)

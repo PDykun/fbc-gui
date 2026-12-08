@@ -310,53 +310,6 @@ def apply_preset_to_settings(app_settings, payload, *, reset_default_tokens=Fals
                 app_settings[tok_key] = copy.deepcopy(raw_settings[tok_key])
 
 
-def _deep_fill_missing(dst_dict, src_dict):
-    """Рекурсивно добавляет отсутствующие ключи из src_dict в dst_dict, не затирая существующие значения."""
-    changed = False
-    for k, v in src_dict.items():
-        if k not in dst_dict:
-            dst_dict[k] = copy.deepcopy(v)
-            changed = True
-        elif isinstance(dst_dict[k], dict) and isinstance(v, dict):
-            if _deep_fill_missing(dst_dict[k], v):
-                changed = True
-    return changed
-
-
-def sync_bundled_presets(bundled_dir, presets_dir):
-    """Копирует отсутствующие встроенные пресеты и рекурсивно дописывает новые ключи настроек без перезаписи правок пользователя."""
-    if not bundled_dir or not presets_dir or not os.path.isdir(bundled_dir):
-        return []
-    os.makedirs(presets_dir, exist_ok=True)
-    copied = []
-    for fname in sorted(os.listdir(bundled_dir)):
-        if not fname.lower().endswith(PRESET_FILE_EXT):
-            continue
-        src_fp = os.path.join(bundled_dir, fname)
-        dst_fp = os.path.join(presets_dir, fname)
-        if not os.path.isfile(src_fp):
-            continue
-        if not os.path.exists(dst_fp):
-            with open(src_fp, encoding="utf-8") as sf:
-                atomic_write_text(dst_fp, sf.read())
-            copied.append(dst_fp)
-            continue
-        # Мягкая миграция: рекурсивно добавляем отсутствующие новые ключи из эталона, не трогая существующие значения
-        try:
-            with open(src_fp, encoding="utf-8") as sf:
-                src_data = json.load(sf)
-            with open(dst_fp, encoding="utf-8") as df:
-                dst_data = json.load(df)
-            src_settings = src_data.get("settings") if isinstance(src_data, dict) else None
-            dst_settings = dst_data.get("settings") if isinstance(dst_data, dict) else None
-            if isinstance(src_settings, dict) and isinstance(dst_settings, dict):
-                if _deep_fill_missing(dst_settings, src_settings):
-                    atomic_write_text(dst_fp, json.dumps(dst_data, ensure_ascii=False, indent=2))
-        except Exception as e:
-            logger.debug("Пропущена мягкая миграция пресета %s: %s", fname, e)
-    return copied
-
-
 def find_builtin_preset_path(bundled_dir, name=None, filename=None):
     """Ищет эталонный встроенный пресет по имени файла или названию пресета."""
     if not bundled_dir or not os.path.isdir(bundled_dir):
@@ -382,31 +335,6 @@ def find_builtin_preset_path(bundled_dir, name=None, filename=None):
                 logger.debug("Пропущен некорректный встроенный пресет %s: %s", fname, e)
                 continue
     return None
-
-
-def is_builtin_preset_modified(user_filepath, bundled_dir):
-    """Возвращает True, если пользовательский пресет отличается от встроенного эталона."""
-    if not user_filepath or not os.path.isfile(user_filepath):
-        return False
-    try:
-        user_payload = load_preset_file(user_filepath)
-    except Exception:
-        return False
-    builtin_fp = find_builtin_preset_path(
-        bundled_dir,
-        name=user_payload.get("name"),
-        filename=os.path.basename(user_filepath),
-    )
-    if not builtin_fp:
-        return False
-    try:
-        builtin_payload = load_preset_file(builtin_fp)
-    except Exception:
-        return False
-    return (
-        user_payload.get("settings") != builtin_payload.get("settings")
-        or user_payload.get("css_content") != builtin_payload.get("css_content")
-    )
 
 
 def restore_builtin_preset(presets_dir, bundled_dir, name=None, filename=None):

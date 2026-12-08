@@ -1573,7 +1573,7 @@ class TestFb2Processor(unittest.TestCase):
 
     def test_mtp_browser_facade_reexports_and_go_template_empty_title_fallback(self):
         from core.fb2.templates import build_fbc_output_name_template, render_filename_from_tokens
-        from core.mtp_browser import (
+        from core.mtp import (
             _CYR_TRANSLIT_ALT,
             _CYR_TRANSLIT_PRIMARY,
             matches_reader_keys,

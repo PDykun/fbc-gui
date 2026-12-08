@@ -6,7 +6,7 @@ import unicodedata
 import unittest
 
 from core.device_sync import DEVICE_SYNC_EXEC_LOCK
-from core.mtp_browser import (
+from core.mtp import (
     MtpCancelledError,
     MtpDeviceBusyError,
     MtpDeviceInfo,
@@ -328,7 +328,7 @@ class TestMtpBrowser(unittest.TestCase):
     def test_libmtp_clear_force_reset_on_close_clears_only_matching_device(self):
         import ctypes
 
-        from core.mtp_browser import (
+        from core.mtp import (
             _LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE,
             _LibMtpBackend,
             _LibMtpDevice,
@@ -363,8 +363,8 @@ class TestMtpBrowser(unittest.TestCase):
         import ctypes
         from unittest.mock import patch
 
+        import core.mtp as mb
         import core.mtp.windows_wpd as wpd_mod
-        import core.mtp_browser as mb
 
         calls = []
 
@@ -441,7 +441,7 @@ class TestMtpBrowser(unittest.TestCase):
     def test_propvariant_struct_size_matches_platform_abi(self):
         import ctypes
 
-        from core.mtp_browser import _PROPVARIANT
+        from core.mtp import _PROPVARIANT
 
         expected = 24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 16
         self.assertEqual(ctypes.sizeof(_PROPVARIANT), expected)
@@ -462,7 +462,7 @@ class TestMtpBrowser(unittest.TestCase):
         DEVICE_SYNC_EXEC_LOCK.release()
 
     def test_libmtp_matches_usb_vid_pid_device_id_and_rejects_mismatch(self):
-        from core.mtp_browser import _LibMtpBackend, _LibMtpRawDevice
+        from core.mtp import _LibMtpBackend, _LibMtpRawDevice
 
         arr = (_LibMtpRawDevice * 2)()
         arr[0].device_entry.vendor_id = 0x1949
@@ -511,7 +511,7 @@ class TestMtpBrowser(unittest.TestCase):
             self.assertEqual(len(by_name["Solo.kfx"].sidecars), 1)
 
     def test_libmtp_delete_object_guards_against_cycles_and_excessive_depth(self):
-        from core.mtp_browser import MtpOperationError, _LibMtpBackend
+        from core.mtp import MtpOperationError, _LibMtpBackend
 
         deleted = []
 
@@ -537,7 +537,7 @@ class TestMtpBrowser(unittest.TestCase):
             be.delete_object("10", recursive=True, storage_id="1", _depth=be._MAX_DELETE_DEPTH)
 
     def test_wpd_uninit_com_skips_wrong_thread(self):
-        from core.mtp_browser import _WpdBackend
+        from core.mtp import _WpdBackend
 
         uninit_calls = []
         be = _WpdBackend()
@@ -553,7 +553,7 @@ class TestMtpBrowser(unittest.TestCase):
         from unittest.mock import patch
 
         import core.mtp.windows_wpd as wpd_mod
-        from core.mtp_browser import MtpOperationError, _WpdBackend
+        from core.mtp import MtpOperationError, _WpdBackend
 
         MGR_PTR = 101
         CLIENT_INFO_PTR = 202

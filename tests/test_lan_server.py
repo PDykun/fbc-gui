@@ -783,7 +783,7 @@ class TestLanServerDialogUI(unittest.TestCase):
 
         from ui.controllers.lan_server_controller import LanServerController
         from ui.controllers.tray_controller import TrayWatchController
-        from ui.pages.settings_page import apply_settings_filter_and_visibility, build_settings_page
+        from ui.pages.settings import apply_settings_filter_and_visibility, build_settings_page
 
         app = QApplication.instance() or QApplication([])
 

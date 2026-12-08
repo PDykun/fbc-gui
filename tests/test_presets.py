@@ -11,13 +11,11 @@ from core.presets import (
     export_preset_to_file,
     extract_preset_settings,
     import_preset_from_file,
-    is_builtin_preset_modified,
     list_presets,
     load_preset_file,
     restore_builtin_preset,
     save_preset,
     slugify_preset_name,
-    sync_bundled_presets,
 )
 
 
@@ -136,25 +134,18 @@ class TestPresets(unittest.TestCase):
                 )
 
         with tempfile.TemporaryDirectory() as td:
-            copied = sync_bundled_presets(bundled_dir, td)
-            self.assertEqual(len(copied), len(items))
-            target_item = list_presets(td)[0]
-            self.assertFalse(is_builtin_preset_modified(target_item["path"], bundled_dir))
-
-            payload = load_preset_file(target_item["path"])
+            src_item = items[0]
+            payload = load_preset_file(src_item["path"])
             payload["settings"]["jpeg_quality_level"] = "75"
-            save_preset(td, payload["name"], payload["settings"], payload["css_content"])
-            self.assertTrue(is_builtin_preset_modified(target_item["path"], bundled_dir))
-
-            sync_bundled_presets(bundled_dir, td)
-            self.assertEqual(load_preset_file(target_item["path"])["settings"]["jpeg_quality_level"], "75")
+            saved_path = save_preset(td, payload["name"], payload["settings"], payload["css_content"])
+            self.assertEqual(load_preset_file(saved_path)["settings"]["jpeg_quality_level"], "75")
 
             restored_name, restored_path, restored_payload = restore_builtin_preset(
-                td, bundled_dir, name=payload["name"], filename=target_item["filename"]
+                td, bundled_dir, name=payload["name"], filename=src_item["filename"]
             )
             self.assertEqual(restored_name, payload["name"])
             self.assertEqual(restored_payload["settings"]["jpeg_quality_level"], "95")
-            self.assertFalse(is_builtin_preset_modified(restored_path, bundled_dir))
+            self.assertEqual(load_preset_file(restored_path)["settings"]["jpeg_quality_level"], "95")
 
     def test_builtin_color_and_monochrome_presets_styles(self):
         from core.css_preview import (

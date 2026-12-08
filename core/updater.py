@@ -149,12 +149,6 @@ def normalize_update_platform_arch(sys_platform=None, machine=None):
     return os_name, arch
 
 
-def get_current_platform_id(sys_platform=None, machine=None):
-    """Возвращает идентификатор текущей платформы и архитектуры, например 'macos-arm64' или 'windows-x64'."""
-    os_name, arch = normalize_update_platform_arch(sys_platform=sys_platform, machine=machine)
-    return f"{os_name}-{arch}"
-
-
 def parse_version_tuple(ver_str):
     """Преобразует строку версии ('1.0.2') в кортеж целых чисел (1, 0, 2)."""
     parts = []

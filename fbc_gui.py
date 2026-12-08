@@ -76,9 +76,8 @@ from ui.pages.about_page import build_about_page
 from ui.pages.converter_page import build_converter_page
 from ui.pages.css_page import build_visual_css_page
 from ui.pages.library_page import build_library_page
-from ui.pages.preview_page import build_preview_page
 from ui.pages.reader_page import build_reader_page
-from ui.pages.settings_page import build_settings_page
+from ui.pages.settings import build_settings_page
 from ui.state_snapshot import capture_ui_state, restore_converter_scroll, restore_ui_state
 from ui.theme import (
     LEGACY_THEME_MAP,
@@ -1163,9 +1162,6 @@ class MainWindow(
 
     def create_visual_css_page(self, parent):
         build_visual_css_page(self, parent)
-
-    def create_preview_page(self, parent):
-        build_preview_page(self, parent)
 
     def create_settings_page(self, parent):
         build_settings_page(self, parent)

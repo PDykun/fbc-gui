@@ -49,12 +49,12 @@ class SettingsController:
     """Контроллер настроек приложения, профилей устройств, SMTP и синхронизации ридера."""
 
     def refresh_settings_visibility(self):
-        from ui.pages.settings_page import apply_settings_filter_and_visibility
+        from ui.pages.settings import apply_settings_filter_and_visibility
 
         apply_settings_filter_and_visibility(self, reset_scroll=False)
 
     def select_settings_category(self, category_key):
-        from ui.pages.settings_page import apply_settings_filter_and_visibility
+        from ui.pages.settings import apply_settings_filter_and_visibility
 
         self._settings_active_category = str(category_key or "general")
         search_edit = getattr(self, "settings_search_edit", None)
@@ -65,7 +65,7 @@ class SettingsController:
         apply_settings_filter_and_visibility(self, reset_scroll=True)
 
     def on_settings_search_changed(self, _text=None):
-        from ui.pages.settings_page import apply_settings_filter_and_visibility
+        from ui.pages.settings import apply_settings_filter_and_visibility
 
         apply_settings_filter_and_visibility(self, reset_scroll=True)
 

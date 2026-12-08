@@ -34,6 +34,7 @@ _KEYCHAIN_ACCOUNT_RE = re.compile(r"^[a-z0-9_]+$")
 
 from core.fb2_processor import (
     DEFAULT_FILENAME_TOKENS,
+    DEFAULT_OUTPUT_FORMAT,
     DEFAULT_TITLE_TOKENS,
     LEGACY_DEFAULT_FILENAME_TOKENS,
     build_fbc_output_name_template,
@@ -44,8 +45,6 @@ from core.logger import get_logger
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
 
 logger = get_logger("config")
-
-DEFAULT_OUTPUT_FORMAT = "epub3"
 
 DEFAULT_OUTPUT_NAME_TEMPLATE = build_fbc_output_name_template(DEFAULT_FILENAME_TOKENS)
 

@@ -16,22 +16,13 @@ from PyQt6.QtWidgets import (
     QPushButton,
 )
 
+from core.config import LEGACY_THEME_MAP
 from core.logger import get_logger
 
 COLOR_HEX_MAP = {
     "red": "#ff3b30", "blue": "#007aff", "purple": "#af52de", "green": "#28cd41",
     "magenta": "#ff2d55", "fuchsia": "#ff2d55", "black": "#000000", "navy": "#000080",
     "darkred": "#8b0000", "dimgray": "#696969"
-}
-
-LEGACY_THEME_MAP = {
-    "Tuck Midnight": "Golden",
-    "Midnight": "Golden",
-    "Light": "Golden",
-    "macOS Light": "Golden",
-    "macOS Dark": "Golden",
-    "Nordic Slate": "Modern",
-    "Авто": "Auto"
 }
 
 DEFAULT_PALETTES = {

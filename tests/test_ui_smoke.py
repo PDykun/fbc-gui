@@ -521,7 +521,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
         from unittest.mock import patch
 
         import fbc_gui
-        from ui.pages.settings_page import SETTINGS_CATEGORIES
+        from ui.pages.settings import SETTINGS_CATEGORIES
 
         with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
             fbc_gui.MainWindow, "init_reader_monitor"
@@ -1587,15 +1587,11 @@ class TestUiDialogsSmoke(unittest.TestCase):
         from core.i18n import LOCALE
         from core.reader_monitor import ReaderConnectionInfo
         from ui.pages import settings as settings_pkg
-        from ui.pages import settings_page as settings_facade
 
-        # 1. Фасад ui.pages.settings_page реэкспортирует публичный API пакета ui.pages.settings
-        self.assertIs(settings_facade.SETTINGS_CATEGORIES, settings_pkg.SETTINGS_CATEGORIES)
-        self.assertIs(settings_facade.build_settings_page, settings_pkg.build_settings_page)
-        self.assertIs(
-            settings_facade.apply_settings_filter_and_visibility,
-            settings_pkg.apply_settings_filter_and_visibility,
-        )
+        # 1. Пакет ui.pages.settings предоставляет публичный API страницы настроек
+        self.assertTrue(callable(settings_pkg.build_settings_page))
+        self.assertTrue(callable(settings_pkg.apply_settings_filter_and_visibility))
+        self.assertTrue(bool(settings_pkg.SETTINGS_CATEGORIES))
 
         prev_lang = LOCALE.lang_code
         with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(

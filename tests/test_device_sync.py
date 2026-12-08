@@ -17,7 +17,7 @@ from core.device_sync import (
     sync_books_to_mtp_device,
     sync_folder_to_mounted_device,
 )
-from core.mtp_browser import MtpCancelledError, MtpSession, MtpUnavailableError
+from core.mtp import MtpCancelledError, MtpSession, MtpUnavailableError
 from core.workers import DeviceSyncWorker
 from tests.test_mtp_browser import _FakeMtpBackend
 

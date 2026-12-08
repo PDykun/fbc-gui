@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import urllib.parse
 from typing import Any
 
@@ -42,23 +41,6 @@ def resolve_ai_secret(app_settings: dict[str, Any] | None, field_name: str, env_
     from core.config import get_ai_secret_value
 
     return get_ai_secret_value(app_settings, field_name, env_var)
-
-
-def is_local_endpoint_url(url: str) -> bool:
-    """Проверяет, указывает ли URL на loopback или приватную локальную сеть."""
-    parsed = urllib.parse.urlparse(str(url or "").strip())
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
-        return False
-    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
-        return True
-    try:
-        ip = ipaddress.ip_address(host.split("%", 1)[0])
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        return bool(ip.is_loopback or ip.is_private)
-    except ValueError:
-        return False
 
 
 def _allow_local_for_provider(provider: str, local_providers: frozenset[str], app_settings: dict[str, Any]) -> bool:

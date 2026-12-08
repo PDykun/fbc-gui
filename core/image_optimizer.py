@@ -142,11 +142,6 @@ def register_image_display_profile(profile_id, spec):
     return key
 
 
-def get_image_display_profile_ids():
-    """Возвращает упорядоченный кортеж всех зарегистрированных идентификаторов профилей экрана."""
-    return tuple(IMAGE_DISPLAY_PROFILES.keys())
-
-
 def get_image_display_profile_choices(translator=None):
     """Возвращает список пар (label, profile_id) для выпадающего списка UI."""
     choices = []
