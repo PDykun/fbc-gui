@@ -1,4 +1,4 @@
-# FBC GUI v2.18 (build 292)
+# FBC GUI v2.18 (build 293)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -20,6 +20,7 @@
 - **Linux / Headless CLI (`fbc_cli.py`) и отвязка `core/` от `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): сделаны опциональными импорты `PyQt6` в `core/i18n.py` и `core/watch_folder.py`, добавлен консольный интерфейс `fbc_cli.py` без зависимости от Qt (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`) и минимальный `requirements-headless.txt`.
 
 *_Исправления ошибок и техническое обслуживание_*
+- *Исправлено случайное переключение значений выпадающих списков и числовых полей при прокрутке страниц трэкпадом/колёсиком (, ): глобальный фильтр событий  игнорирует  на  и , пробрасывая прокрутку родительской , при этом прокрутка внутри открытого выпадающего списка работает штатно.*
 - *Завершена финальная чистка остаточного мёртвого кода, устаревших имён и скрипта  (, , , , , , , , , ): удалены неиспользуемые хелперы и методы (, , , , , , , , /, , , ), подключена автоматическая очистка протухших записей , логгер  переименован в , а  переведён на стабильную генерацию  и  через Pillow.*
 - *Обновлены иконки приложения и системного трея (, , , ): выполнена новая иконка в эстетике темы  (раскрытая книга с переходом от матовой бумаги E Ink к цифровому кобальтовому слою с закладкой) со стандартным сквирклом Apple macOS HIG ( на прозрачном холсте  с мягкой тенью), уменьшен вес  с 3,56 до 1,4 МБ и обновлены монохромные иконки меню-бара macOS и трея Windows.*
 - *Устранены магические индексы страниц `QStackedWidget` и удалена устаревшая заглушка `_page_preview_legacy_slot` (`ui/pages/__init__.py`, `fbc_gui.py`, `ui/controllers/{library,reader,preview,queue,tray}_controller.py`, `tests/test_{controllers,ui_smoke}.py`): введены канонические константы `PAGE_CONVERTER_INDEX..PAGE_READER_INDEX` (`0..5`), стек главного окна сокращён до 6 реальных страниц без редиректа `idx == 2 -> 1`.*
@@ -61,7 +62,7 @@
 - *Переработан LLM-пайплайн X-Ray на двухэтапный Map-Reduce (`core/ai/xray.py`, `core/ai/client.py`, `ui/dialogs/xray_dialog.py`): полный чанкинг глав вместо обрезки до 3800 символов, строгий именительный падеж и запрет цитат/диалогов в описаниях, глобальное объединение дубликатов/титулов/алиасов на Этапе 2 строго по ранним главам без спойлеров, отображение алиасов, прогресс-бара, прошедшего времени и ETA в `XRayDialog`, исправлены дефолт `ai_allow_local_endpoints`, отключение режима `think` для Ollama (включая модели семейства Qwen3), таймауты локальных LLM, тихий откат в офлайн и поддержка апострофов/падежей в офлайн-режиме.*
 - *Исправлено падение приложения (`SIGABRT` в `QThread::~QThread()`) при нажатии **«Отмена»** или закрытии AI-диалогов (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) во время активного сетевого запроса: остановка фоновых потоков переведена на безопасный `stop_qthread_safely` с отсоединением незавершённого потока до его естественного выхода и гарантированной разблокировкой сигнала `finished`.*
 - *Добавлены подробные пошаговые руководства по настройке локальных и облачных AI-моделей (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) со ссылками из `README.md`, `docs/README.md` и руководств пользователя.*
-- *Версия приложения обновлена до `2.18` (`build 290`) в `core/version.py`. Пройдены `ruff check` (0 ошибок) и **592 CI unit-теста** (0 пропусков).*
+- *Версия приложения обновлена до `2.18` (`build 290`) в `core/version.py`. Пройдены `ruff check` (0 ошибок) и **593 CI unit-теста** (0 пропусков).*
 
 ---
 
@@ -85,6 +86,7 @@
 - **Linux / Headless CLI (`fbc_cli.py`) & `core/` Decoupling from `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): guarded `PyQt6` imports in `core/i18n.py` and `core/watch_folder.py`, added the Qt-free `fbc_cli.py` CLI (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`), and added `requirements-headless.txt`.
 
 *_Bug Fixes & Maintenance_*
+- *Fixed accidental value changes in dropdowns and spinboxes when scrolling pages with a trackpad or mouse wheel (, ):  now ignores  on  and  so scrolling propagates cleanly to the parent , while wheel scrolling inside an open dropdown popup continues to scroll the menu itself.*
 - *Completed final dead-code and legacy-name cleanup (, , , , , , , , , ): removed unused helpers and methods (, , , , , , , , /, , , ), wired automatic  on startup, renamed the legacy  logger to , and updated  to generate  and  reliably via Pillow.*
 - *Redesigned the application and system tray icons (, , , ): adopted a new -palette open-book icon transitioning from matte E Ink paper to a translucent cobalt digital page with a bookmark, formatted to Apple macOS HIG squircle margins ( on a transparent  canvas with soft Dock shadow, reducing  from 3.56 MB to 1.4 MB) alongside matching monochrome macOS menu bar and Windows tray icons.*
 - *Replaced hardcoded `QStackedWidget` page indices with named constants and removed the legacy `_page_preview_legacy_slot` placeholder (`ui/pages/__init__.py`, `fbc_gui.py`, `ui/controllers/{library,reader,preview,queue,tray}_controller.py`, `tests/test_{controllers,ui_smoke}.py`): introduced canonical `PAGE_CONVERTER_INDEX..PAGE_READER_INDEX` (`0..5`) constants and reduced the main stack to 6 real pages without the `idx == 2 -> 1` redirect.*
@@ -126,4 +128,4 @@
 - *Upgraded the X-Ray LLM pipeline to a two-stage Map-Reduce architecture (`core/ai/xray.py`, `core/ai/client.py`, `ui/dialogs/xray_dialog.py`): full overlapping chapter chunking instead of 3800-char truncation, strict nominative case and encyclopedic third-person summaries (no dialogue quotes), global Stage 2 entity resolution/alias merging anchored strictly to introductory chapters, aliases + progress bar + live elapsed/ETA timer in `XRayDialog`, fixed `ai_allow_local_endpoints` default, disabled `think` mode and extended timeouts for local Ollama reasoning models (e.g., Qwen3), removed silent offline fallback when LLM is requested, and improved apostrophe/case handling in offline mode.*
 - *Fixed a crash (`SIGABRT` in `QThread::~QThread()`) when clicking **Cancel** or closing AI dialogs (`XRayDialog`, `CoverStudioDialog`, `AudiobookDialog`) while an HTTP/TTS request is still in flight: worker teardown now uses `stop_qthread_safely` to detach still-running threads until natural completion and ensures `finished` signals are unblocked for cleanup.*
 - *Added detailed step-by-step AI setup and usage guides (`docs/AI_GUIDE_RU.md`, `docs/AI_GUIDE_EN.md`) linked from `README.md`, `docs/README.md`, and the user guides.*
-- *Updated build number to `2.18` (`build 290`) in `core/version.py`. Verified with `ruff check` (0 errors) and **592 CI unit tests** (0 skipped).*
+- *Updated build number to `2.18` (`build 290`) in `core/version.py`. Verified with `ruff check` (0 errors) and **593 CI unit tests** (0 skipped).*

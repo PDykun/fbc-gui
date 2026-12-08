@@ -20,6 +20,7 @@ from PyQt6.QtGui import (
     QRawFont,
 )
 from PyQt6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QColorDialog,
     QComboBox,
@@ -2246,7 +2247,8 @@ def _configure_rounded_popup_widget(obj):
 
 
 class RoundedPopupEventFilter(QObject):
-    """Убирает прямоугольные углы системного окна у выпадающих списков QComboBox и меню QMenu."""
+    """Убирает прямоугольные углы системного окна у QComboBox/QMenu и не даёт колёсику/трэкпаду
+    переключать значения в QComboBox/QAbstractSpinBox вместо прокрутки страницы."""
 
     def eventFilter(self, obj, event):
         if event is not None:
@@ -2257,6 +2259,9 @@ class RoundedPopupEventFilter(QObject):
                 view = obj.view()
                 if view is not None:
                     _configure_rounded_popup_widget(view.window())
+            elif etype == QEvent.Type.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox)):
+                event.ignore()
+                return True
         return False
 
 

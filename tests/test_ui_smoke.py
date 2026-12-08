@@ -1763,5 +1763,85 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self._app.processEvents()
 
 
+    def test_wheel_over_closed_combo_and_spinbox_scrolls_page_not_value(self):
+        from PyQt6.QtCore import QPoint, QPointF, Qt
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtWidgets import QComboBox, QLabel, QScrollArea, QSpinBox, QVBoxLayout, QWidget
+
+        from ui.widgets import install_rounded_popup_filter
+
+        install_rounded_popup_filter(self._app)
+
+        sa = QScrollArea()
+        sa.resize(320, 200)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        cb = QComboBox()
+        cb.addItems([f"Item {i}" for i in range(40)])
+        cb_edit = QComboBox()
+        cb_edit.setEditable(True)
+        cb_edit.addItems(["black", "navy", "dimgray"])
+        sp = QSpinBox()
+        sp.setRange(0, 100)
+        sp.setValue(10)
+        lay.addWidget(cb)
+        lay.addWidget(cb_edit)
+        lay.addWidget(sp)
+        for i in range(30):
+            lay.addWidget(QLabel(f"Row {i}"))
+        sa.setWidget(inner)
+        sa.setWidgetResizable(True)
+        sa.show()
+        self._app.processEvents()
+
+        def _deliver_wheel(target, delta_y=-120):
+            ev = QWheelEvent(
+                QPointF(10, 10),
+                QPointF(10, 10),
+                QPoint(0, 0),
+                QPoint(0, delta_y),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            w = target
+            while w is not None:
+                ev.accept()
+                QApplication.sendEvent(w, ev)
+                if ev.isAccepted():
+                    break
+                w = w.parentWidget()
+
+        try:
+            self.assertEqual(sa.verticalScrollBar().value(), 0)
+            _deliver_wheel(cb, -120)
+            self.assertEqual(cb.currentIndex(), 0)
+            self.assertGreater(sa.verticalScrollBar().value(), 0)
+
+            prev_scroll = sa.verticalScrollBar().value()
+            _deliver_wheel(cb_edit, -120)
+            self.assertEqual(cb_edit.currentText(), "black")
+            self.assertGreater(sa.verticalScrollBar().value(), prev_scroll)
+
+            prev_scroll = sa.verticalScrollBar().value()
+            _deliver_wheel(sp, -120)
+            self.assertEqual(sp.value(), 10)
+            self.assertGreater(sa.verticalScrollBar().value(), prev_scroll)
+
+            cb.showPopup()
+            self._app.processEvents()
+            vp = cb.view().viewport()
+            sb = cb.view().verticalScrollBar()
+            if sb.maximum() > 0:
+                _deliver_wheel(vp, -120)
+                self.assertGreater(sb.value(), 0)
+            cb.hidePopup()
+        finally:
+            sa.close()
+            sa.deleteLater()
+            self._app.processEvents()
+
+
 if __name__ == "__main__":
     unittest.main()
