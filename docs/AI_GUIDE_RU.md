@@ -386,8 +386,10 @@ ffmpeg -version
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` *(или `...-Base-bf16`)* | **Для клонирования голоса через «Клоны...»** на Mac Apple Silicon (обязательны эталонный WAV и `ref_text`). |
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit` *(или `...-0.6B-Base-bf16`)* | **Облегчённое клонирование** для Mac с 8–16 ГБ памяти или более быстрого синтеза. |
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16` | **Создание голоса по текстовому описанию** из поля `Стиль чтения (instruct)` без эталонного аудио. |
+| **Qwen3-TTS (MLX, macOS, рус. ударения)** | `3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4` | **Стресс-дообученная `Base`-модель (MLX 4-bit)** с поддержкой `U+0301` (~96% точности ударений) + клонирование через **«Клоны...»** и `RUAccent`. |
 | **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` *(или `...0.6B-CustomVoice`)* | Встроенные голоса + `instruct` на NVIDIA GPU *(должно совпадать с `TTS_MODEL` в `docker-compose.yml`)*. |
 | **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` *(или `...0.6B-Base`)* | Клонирование голоса на NVIDIA GPU *(поменяйте также `TTS_MODEL` в `docker-compose.yml` и перезапустите контейнер)*. |
+| **Qwen3-TTS (Docker / CUDA, рус. ударения)** | `siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf` *(или зеркало `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`)* | **Стресс-дообученная `Base`-модель (PyTorch)** с поддержкой `U+0301` и клонированием голоса *(укажите также в `TTS_MODEL`)*. |
 | **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | Генерация голоса по описанию (`instruct`) на NVIDIA GPU. |
 | **F5-TTS Russian** | `F5TTS_v1_Base_v2` *(или `Misha24-10/F5-TTS_RUSSIAN`)* | Информационное имя модели (фактические веса задаются в `server.py` в папке `models/`). |
 | **Chatterbox Multilingual** | `chatterbox-multilingual` *(или `chatterbox`)* | По умолчанию для Docker-сервера `chatterbox-tts-server`. |
@@ -448,7 +450,7 @@ uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8b
 - С моделью **`CustomVoice`**: назначьте встроенные голоса по ролям (например, диктор — `Ryan`, женские реплики — `Serena` или `Vivian`, мужские реплики — `Aiden` или `Uncle_Fu`).
 - С моделью **`Base`**: добавьте 2–3 эталонных профиля в **«Клоны...»** (например, мужской и женский голоса) и выберите их в колонке профилей ролей в окне **«Сценарий...»** — каждая реплика будет синтезироваться своим клонированным голосом.
 
-##### 5. Русские ударения (`RUAccent`) в Qwen3-TTS: как подключить и важные ограничения
+##### 5. Русские ударения (`RUAccent`) и стресс-дообученные модели (`ru-stress-cf`) для Qwen3-TTS
 В отличие от `f5_tts_russian/server.py`, сторонние серверы Qwen3-TTS (`mlx_audio.server`, Docker `qwen3-tts-openai-fastapi`) **не** запускают `RUAccent` на своей стороне — для Qwen3-TTS он работает **на стороне FBC GUI**:
 1. **Установка `ruaccent` в Python-окружение FBC GUI** *(при запуске из исходников / CLI; если пакет не установлен, FBC GUI просто пропустит шаг без ошибок)*:
    ```bash
@@ -459,9 +461,20 @@ uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8b
 2. Включите **«Нормализация русского текста»** и **«Ударения RUAccent (если установлен)»** в **Настройки → AI и плагины → ОЗВУЧКА В АУДИОКНИГУ**.
 3. FBC GUI автоматически прогонит текст через `RUAccent` и переведёт его `+`-метки (`зам+ок`) в формат комбинируемого ударения Unicode **`U+0301`** (`замо́к`), который нужен для Qwen3-TTS (сохраняя омографы из Профессионального режима LLM).
 
-> **Важно про базовые чекпоинты Qwen3-TTS:** официальные модели `Qwen/Qwen3-TTS-*` и `mlx-community/Qwen3-TTS-*` обучались без разметки ударений — они слушаются `U+0301` лишь примерно в 17–31% спорных случаев, а сплошная разметка каждого слова на базовой модели может сделать речь чуть более «роботизированной». Поэтому:
-> - для **базовых** моделей Qwen3-TTS обычно лучше оставить `RUAccent` выключенным и использовать **Профессиональный режим (LLM)** (он точечно ставит `U+0301` только на омографы); 
-> - включать `RUAccent` с Qwen3-TTS имеет смысл прежде всего при использовании дообученных моделей/адаптеров с поддержкой `U+0301` (например, `Ru-Stress-CF`, ~96% точности) или когда нужна максимальная автоматическая разметка (а для гарантированных русских ударений из коробки используйте **F5-TTS Russian** с `RUAccent`).
+**Стресс-дообученные модели Qwen3-TTS (`ru-stress-cf`):**
+Официальные чекпоинты `Qwen/Qwen3-TTS-*` и `mlx-community/Qwen3-TTS-*` обучались без разметки ударений — на них знак `U+0301` срабатывает лишь в ~17–31% нестандартных случаев (и сплошная разметка каждого слова на базовой модели может сделать речь чуть «роботизированной»). Сообщество выпустило **стресс-дообученные `Base`-модели `ru-stress-cf`** (LoRA-дообучение `Qwen3-TTS-12Hz-1.7B-Base` на Russian LibriSpeech с разметкой `RUAccent` и контрафактным штрафом, лицензия Apache-2.0), которые понимают `U+0301` с высокой точностью:
+
+| Модель Qwen3-TTS | Точность по словарю (`U+0301`) | Точность против словаря / редкие слова | Омографы (`за́мок`/`замо́к`) | Платформа и ID модели в FBC GUI |
+| :--- | :---: | :---: | :---: | :--- |
+| Базовая `Qwen3-TTS-12Hz-1.7B-Base` | ~65% | ~17% | нестабильно | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` / `Qwen/Qwen3-TTS-12Hz-1.7B-Base` |
+| **`ru-stress-cf` (MLX 4-bit)** | **100%** | **96%** | **98–100%** | **`3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4`** *(macOS Apple Silicon, `mlx_audio.server`)* |
+| **`ru-stress-cf` (PyTorch merged)** | **100%** | **96%** | **98–100%** | **`siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf`** *(или зеркало `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`, Docker CUDA)* |
+
+**Как использовать стресс-дообученную модель в FBC GUI:**
+- Так как `ru-stress-cf` основана на **`Base`**, она работает в режиме **клонирования голоса** — выберите профиль в **«Клоны...»** (WAV 6–12 сек + точный `ref_text`).
+- **На macOS (MLX):** впишите `3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4` в поле **Модель TTS** *(при желании заранее скачайте: `uvx --from huggingface_hub hf download 3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4`)*, установите `ruaccent` в `.venv` FBC GUI и включите **«Ударения RUAccent»** — FBC GUI сам передаст локальный путь WAV и текст в формате `U+0301`.
+- **На Docker + NVIDIA CUDA:** пропишите `TTS_MODEL=siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf` (или `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`) в `docker-compose.yml` и в поле **Модель TTS**, перезапустите контейнер (`docker compose up -d`) и включите **«Ударения RUAccent»**.
+- *Если вы остаётесь на базовой `CustomVoice` / `Base` без `ru-stress-cf`:* лучше оставить `RUAccent` выключенным и использовать **Профессиональный режим (LLM)** (точечные `U+0301` только на омографы) — либо выбрать **F5-TTS Russian** + `RUAccent`.
 
 #### Подробная установка F5-TTS Russian (откуда скачать модель и как запустить на порту `7860`)
 

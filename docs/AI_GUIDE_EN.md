@@ -381,8 +381,10 @@ The **TTS model / model file** field under **Settings → AI & Plugins → AUDIO
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` *(or `...-Base-bf16`)* | **Zero-shot voice cloning via Clones...** on Apple Silicon (requires reference WAV + `ref_text`). |
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit` *(or `...-0.6B-Base-bf16`)* | **Lightweight voice cloning** for 8–16 GB Macs or faster synthesis. |
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16` | **Voice design from text description** via `Reading style (instruct)` without a reference audio clip. |
+| **Qwen3-TTS (MLX, macOS, RU stress)** | `3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4` | **Stress-tuned `Base` model (MLX 4-bit)** following `U+0301` Russian stress marks (~96% accuracy) + voice cloning via **Clones...** and `RUAccent`. |
 | **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` *(or `...0.6B-CustomVoice`)* | Built-in speakers + `instruct` on NVIDIA GPU *(must match `TTS_MODEL` in `docker-compose.yml`)*. |
 | **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` *(or `...0.6B-Base`)* | Voice cloning on NVIDIA GPU *(also update `TTS_MODEL` in `docker-compose.yml` and restart the container)*. |
+| **Qwen3-TTS (Docker / CUDA, RU stress)** | `siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf` *(or mirror `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`)* | **Stress-tuned `Base` model (PyTorch)** following `U+0301` Russian stress marks + voice cloning *(also set in `TTS_MODEL`)*. |
 | **Qwen3-TTS (Docker / CUDA)** | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | Voice creation from text prompt (`instruct`) on NVIDIA GPU. |
 | **F5-TTS Russian** | `F5TTS_v1_Base_v2` *(or `Misha24-10/F5-TTS_RUSSIAN`)* | Display identifier (actual weights are loaded by `server.py` from `models/`). |
 | **Chatterbox Multilingual** | `chatterbox-multilingual` *(or `chatterbox`)* | Default for the `chatterbox-tts-server` Docker container. |
@@ -443,7 +445,7 @@ In **Export as Audiobook (.m4b)...** with **Professional mode (LLM)** checked, c
 - With **`CustomVoice`**: assign built-in speakers per role (e.g., narrator `Ryan`, female dialogue `Serena` or `Vivian`, male dialogue `Aiden` or `Uncle_Fu`).
 - With **`Base`**: create 2–3 voice profiles in **Clones...** (e.g., narrator + male/female voices) and assign them in the role profile dropdowns inside **Script...** — each dialogue line is synthesized with its own cloned voice.
 
-##### 5. Russian Stress Marks (`RUAccent`) with Qwen3-TTS: Setup & Caveats
+##### 5. Russian Stress Marks (`RUAccent`) & Stress-Tuned Qwen3-TTS Models (`ru-stress-cf`)
 Unlike `f5_tts_russian/server.py`, external Qwen3-TTS servers (`mlx_audio.server`, Docker `qwen3-tts-openai-fastapi`) do **not** run `RUAccent` server-side — for Qwen3-TTS it runs **client-side inside FBC GUI**:
 1. **Install `ruaccent` in FBC GUI's Python environment** *(when running from source / CLI; if not installed, FBC GUI safely skips it without errors)*:
    ```bash
@@ -454,7 +456,20 @@ Unlike `f5_tts_russian/server.py`, external Qwen3-TTS servers (`mlx_audio.server
 2. Enable **Russian text normalization** and **RUAccent stress marks (if installed)** in **Settings → AI & Plugins → AUDIOBOOK NARRATION**.
 3. FBC GUI runs `RUAccent` and automatically converts its `+` marks (`зам+ок`) into Unicode combining acute **`U+0301`** (`замо́к`) for Qwen3-TTS (preserving LLM homograph accents from Professional mode).
 
-> **Important caveat for stock Qwen3-TTS checkpoints:** official `Qwen/Qwen3-TTS-*` and `mlx-community/Qwen3-TTS-*` models were trained without stress marks — they follow `U+0301` only ~17–31% of the time on disputed words, and marking every word can make stock models sound slightly robotic. For **stock** Qwen3-TTS, keeping `RUAccent` off and using **Professional mode (LLM)** for targeted homograph stress is usually best; enable `RUAccent` with Qwen3-TTS primarily when using stress-tuned checkpoints/LoRAs (such as `Ru-Stress-CF`, ~96% accuracy) — or use **F5-TTS Russian** + `RUAccent` for rock-solid Russian stress out of the box.
+**Stress-tuned Qwen3-TTS models (`ru-stress-cf`):**
+Official `Qwen/Qwen3-TTS-*` and `mlx-community/Qwen3-TTS-*` checkpoints were trained without stress marks — they follow `U+0301` only ~17–31% of the time on non-dictionary/disputed words (and full-text stress marks can make stock models sound robotic). Community **stress-tuned `Base` checkpoints (`ru-stress-cf`)** (LoRA fine-tunes of `Qwen3-TTS-12Hz-1.7B-Base` trained on Russian LibriSpeech + `RUAccent` `U+0301` labels with counterfactual stress loss, Apache-2.0) follow `U+0301` reliably:
+
+| Qwen3-TTS Model | Dictionary Stress (`U+0301`) | Non-Dictionary / Shifted Stress | Homographs (`за́мок`/`замо́к`) | Platform & Model ID in FBC GUI |
+| :--- | :---: | :---: | :---: | :--- |
+| Stock `Qwen3-TTS-12Hz-1.7B-Base` | ~65% | ~17% | inconsistent | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` / `Qwen/Qwen3-TTS-12Hz-1.7B-Base` |
+| **`ru-stress-cf` (MLX 4-bit)** | **100%** | **96%** | **98–100%** | **`3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4`** *(macOS Apple Silicon, `mlx_audio.server`)* |
+| **`ru-stress-cf` (PyTorch merged)** | **100%** | **96%** | **98–100%** | **`siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf`** *(or mirror `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`, Docker CUDA)* |
+
+**Using a stress-tuned model in FBC GUI:**
+- Because `ru-stress-cf` is fine-tuned from **`Base`**, it operates in **voice cloning mode** — select a profile in **Clones...** (6–12s WAV + exact `ref_text`).
+- **macOS (MLX):** enter `3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4` in **TTS model** *(optional pre-download: `uvx --from huggingface_hub hf download 3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4`)*, install `ruaccent` in FBC GUI's `.venv`, and enable **RUAccent stress marks** — FBC GUI automatically passes the local WAV path and `U+0301`-accented text.
+- **Docker + NVIDIA CUDA:** set `TTS_MODEL=siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf` (or `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`) in `docker-compose.yml` and in **TTS model**, restart with `docker compose up -d`, and enable **RUAccent stress marks**.
+- *If staying on stock `CustomVoice` / `Base` without `ru-stress-cf`:* keep `RUAccent` off and use **Professional mode (LLM)** for targeted homograph stress, or use **F5-TTS Russian** + `RUAccent`.
 
 #### Detailed Setup: F5-TTS Russian (Where to Download & How to Run on Port `7860`)
 
