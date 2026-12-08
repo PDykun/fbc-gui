@@ -75,13 +75,16 @@ DIRECTED_ROLES = ("narrator", "male", "female")
 _VALID_ROLES = frozenset(DIRECTED_ROLES)
 
 _DEFAULT_BLOCK_PAUSE_MS: dict[str, int] = {
-    "heading": 1200,
+    "heading": 1500,
     "scene_break": 1200,
     "epigraph": 750,
     "poem": 500,
     "dialogue": 450,
     "narration": 350,
 }
+
+_TERMINAL_PUNCT_CHARS = frozenset(".!?…,:;—–-")
+_CLOSING_WRAP_CHARS = frozenset("\"'»”’)]")
 
 _POEM_LINE_PAUSE_MS = 280
 _POEM_STANZA_PAUSE_MS = 550
@@ -518,6 +521,19 @@ def _strip_combining_accents(text: str) -> str:
     return text.replace("\u0301", "") if "\u0301" in text else text
 
 
+def _pad_terminal_punctuation(text: str) -> str:
+    """Ensure F5-TTS / XTTS v2 chunks end with terminal punctuation to prevent tail syllable clipping."""
+    s = (text or "").strip()
+    if not s:
+        return s
+    core = s.rstrip("".join(_CLOSING_WRAP_CHARS))
+    if not core:
+        return s
+    if core[-1] in _TERMINAL_PUNCT_CHARS:
+        return s
+    return f"{s}."
+
+
 def _apply_ruaccent_preserving_llm_accents(text: str) -> str:
     """Run ``RUAccent`` while shielding words that already carry LLM-disambiguated ``\\u0301`` marks."""
     from core.ai.tts import normalize_russian_text_for_tts
@@ -904,6 +920,8 @@ def prepare_directed_chapter_segments(
             ]
 
         for part, part_pause in part_pairs:
+            if eng in ("f5_tts", "xtts_v2"):
+                part = _pad_terminal_punctuation(part)
             raw_seg = DirectedSegment(
                 text=part,
                 kind=blk.kind,

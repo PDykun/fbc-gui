@@ -575,6 +575,35 @@ class TestProfessionalModePolish(unittest.TestCase):
             self.assertTrue(any("atempo=0.920" in c and "afade=t=out" in c for c in joined_cmds))
             self.assertTrue(any("atempo=1.080" in c and "afade=t=in:st=0:d=0.015" in c for c in joined_cmds))
 
+    def test_cloning_engines_pad_terminal_punctuation_and_heading_pause(self):
+        blocks = [
+            TextBlock(0, "heading", "Глава 1"),
+            TextBlock(1, "narration", "Фраза без точки"),
+            TextBlock(2, "narration", "Фраза в «кавычках»"),
+            TextBlock(3, "narration", "Уже с восклицанием!"),
+            TextBlock(4, "narration", "«И в кавычках с точкой.»"),
+        ]
+        cfg = get_default_app_settings()
+        cfg["ai_enabled"] = "false"
+
+        f5_segs = prepare_directed_chapter_segments(blocks, engine="f5_tts", app_settings=cfg, lang="ru", use_llm=False)
+        self.assertEqual(
+            [s.text for s in f5_segs],
+            [
+                "Глава 1.",
+                "Фраза без точки.",
+                "Фраза в «кавычках».",
+                "Уже с восклицанием!",
+                "«И в кавычках с точкой.»",
+            ],
+        )
+        self.assertEqual(f5_segs[0].pause_after_ms, 1500)
+
+        # Non-cloning engines (e.g. kokoro) leave unpunctuated text untouched
+        kokoro_segs = prepare_directed_chapter_segments(blocks, engine="kokoro", app_settings=cfg, lang="ru", use_llm=False)
+        self.assertEqual(kokoro_segs[0].text, "Глава 1")
+        self.assertEqual(kokoro_segs[1].text, "Фраза без точки")
+
 
 if __name__ == "__main__":
     unittest.main()
