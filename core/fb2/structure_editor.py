@@ -380,27 +380,6 @@ class StructureEditorSession:
         self._reindex()
         return self._el_to_id.get(prev_el)
 
-    def merge_with_next(self, section_id: str) -> str | None:
-        """Склеивает следующую соседнюю секцию в выбранную и возвращает её ID."""
-        el = self._id_to_el.get(section_id)
-        if el is None:
-            return None
-        parent = self._parent_map.get(el)
-        if parent is None:
-            return None
-        siblings = self._sibling_sections(parent)
-        s_idx = siblings.index(el) if el in siblings else -1
-        if s_idx < 0 or s_idx >= len(siblings) - 1:
-            return None
-        next_el = siblings[s_idx + 1]
-
-        self._push_undo()
-        self._merge_second_into_first(el, next_el)
-        parent.remove(next_el)
-        self._modified = True
-        self._reindex()
-        return self._el_to_id.get(el)
-
     def _merge_second_into_first(self, first_el: ET.Element, second_el: ET.Element) -> None:
         first_has_kids = _has_child_sections(first_el)
         second_has_kids = _has_child_sections(second_el)

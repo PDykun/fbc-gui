@@ -1124,10 +1124,6 @@ class WatchFolderManager(QObject):
     def paused(self):
         return self._paused
 
-    @property
-    def is_busy(self):
-        return self._active_worker is not None and self._active_worker.isRunning()
-
     def active_rules_count(self):
         return sum(1 for r in self._rules if r.get("enabled"))
 

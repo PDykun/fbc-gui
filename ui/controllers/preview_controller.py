@@ -173,9 +173,6 @@ class PreviewController:
         if flag and getattr(self, "_preview_dirty", False):
             self.refresh_preview(force=True)
 
-    def toggle_preview_fullscreen(self):
-        self.set_preview_fullscreen(not bool(getattr(self, "_preview_fullscreen", False)))
-
     def _notify_preview_info(self, title, text):
         if hasattr(self, "show_toast"):
             self.show_toast(text, kind="success")

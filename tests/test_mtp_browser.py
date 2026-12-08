@@ -1242,7 +1242,7 @@ class TestMtpBrowser(unittest.TestCase):
             with open(src, "wb") as fh:
                 fh.write(b"KFXDATA")
             be = _FailUploadBackend()
-            with self.assertLogs("fbc_gui.mtp_browser", level="WARNING") as cm:
+            with self.assertLogs("fbc_gui.mtp", level="WARNING") as cm:
                 with MtpSession(backend=be) as mtp:
                     with self.assertRaises(MtpOperationError):
                         mtp.upload_file(src, target_folder_path="books", overwrite=True)

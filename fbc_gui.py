@@ -1042,7 +1042,7 @@ class MainWindow(
         self.pages.addWidget(self.page_css)
 
         self.page_settings = QWidget()
-        self.create_settings_page(self.page_settings)
+        build_settings_page(self, self.page_settings)
         self.pages.addWidget(self.page_settings)
 
         self.page_about = QWidget()
@@ -1162,9 +1162,6 @@ class MainWindow(
 
     def create_visual_css_page(self, parent):
         build_visual_css_page(self, parent)
-
-    def create_settings_page(self, parent):
-        build_settings_page(self, parent)
 
     def create_about_page(self, parent):
         build_about_page(

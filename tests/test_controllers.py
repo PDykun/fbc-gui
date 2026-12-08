@@ -960,7 +960,7 @@ class TestControllers(unittest.TestCase):
             gc.collect()
             app.processEvents()
 
-    def test_mtp_browser_facade_and_segmented_tab_bar_zero_warnings(self):
+    def test_mtp_exports_and_segmented_tab_bar_zero_warnings(self):
         import gc
         import os
 

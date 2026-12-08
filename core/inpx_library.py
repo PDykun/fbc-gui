@@ -85,11 +85,6 @@ def _split_inpx_genres(raw_genres):
     return out
 
 
-def _format_inpx_genres(raw_genres):
-    """Преобразует 'sf_fantasy:prose:' в 'sf_fantasy, prose'."""
-    return ", ".join(_split_inpx_genres(raw_genres))
-
-
 def _parse_serno_int(serno_str):
     s = str(serno_str or "").strip()
     if s.isdigit():

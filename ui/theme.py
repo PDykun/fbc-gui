@@ -190,25 +190,6 @@ class ExternalThemeRegistry:
                     return p
         return ""
 
-    def resolve_qss_path(self, family, mode):
-        """Возвращает путь к внешнему .qss файлу для заданного семейства и режима ('light'/'dark')."""
-        fam_slug = (family or "Modern").strip().lower()
-        mode_slug = "light" if (mode or "").strip().lower() == "light" else "dark"
-
-        candidates = [
-            f"{fam_slug}_{mode_slug}.qss",
-            f"{fam_slug}.qss",
-        ]
-        if fam_slug == "modern":
-            candidates.append(f"{mode_slug}.qss")
-
-        for d in self._search_dirs():
-            for cand in candidates:
-                p = os.path.join(d, cand)
-                if os.path.isfile(p):
-                    return p
-        return ""
-
     def load_qss(self, family, mode):
         fam_slug = (family or "Modern").strip().lower()
         mode_slug = "light" if (mode or "").strip().lower() == "light" else "dark"

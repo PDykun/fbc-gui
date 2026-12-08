@@ -271,12 +271,6 @@ class UserStateStore:
         self._shelves = shelves
         self._book_shelves = book_shelves
 
-    def reload(self) -> None:
-        """Перечитывает in-memory кэш из SQLite."""
-        with self._lock:
-            self._ensure_open_and_loaded()
-            self._reload_cache_locked()
-
     def close(self) -> None:
         """Закрывает соединение SQLite (безопасно для повторного вызова)."""
         with self._lock:
@@ -561,39 +555,6 @@ class UserStateStore:
                 started_at=existing.started_at if existing else None,
                 finished_at=existing.finished_at if existing else None,
                 user_note=clean_note,
-                source_device=existing.source_device if existing else None,
-                updated_at=ts,
-            )
-            with conn:
-                self._upsert_item_locked(conn, item)
-            return item
-
-    def set_progress(
-        self,
-        book_key_or_row: str | dict,
-        progress_pct: int,
-        *,
-        fallback_fp: str | None = None,
-        now_iso: str | None = None,
-    ) -> ReadingItem:
-        """Обновляет процент прочтения (0..100)."""
-        key, fp = self._normalize_target(book_key_or_row, fallback_fp=fallback_fp)
-        pct = max(0, min(100, int(progress_pct)))
-        ts = now_iso or utc_now_iso()
-        with self._lock:
-            conn = self._ensure_open_and_loaded()
-            existing = self._items_by_key.get(key)
-            status = existing.status if existing else "reading"
-            started_at = existing.started_at if existing else (ts if status == "reading" else None)
-            item = ReadingItem(
-                book_key=key,
-                fallback_fp=fp or (existing.fallback_fp if existing else ""),
-                status=status,
-                rating=existing.rating if existing else None,
-                progress_pct=pct,
-                started_at=started_at,
-                finished_at=existing.finished_at if existing else None,
-                user_note=existing.user_note if existing else "",
                 source_device=existing.source_device if existing else None,
                 updated_at=ts,
             )

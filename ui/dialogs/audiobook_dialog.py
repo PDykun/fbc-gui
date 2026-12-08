@@ -649,6 +649,4 @@ class AudiobookDialog(QDialog):
         self._stop_worker()
         super().closeEvent(event)
 
-    def get_result(self) -> AudiobookResult | None:
-        """Возвращает результат экспорта ``AudiobookResult`` (если завершён успешно)."""
-        return self._result
+

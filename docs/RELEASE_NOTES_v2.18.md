@@ -1,4 +1,4 @@
-# FBC GUI v2.18 (build 291)
+# FBC GUI v2.18 (build 292)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -20,6 +20,7 @@
 - **Linux / Headless CLI (`fbc_cli.py`) и отвязка `core/` от `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): сделаны опциональными импорты `PyQt6` в `core/i18n.py` и `core/watch_folder.py`, добавлен консольный интерфейс `fbc_cli.py` без зависимости от Qt (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`) и минимальный `requirements-headless.txt`.
 
 *_Исправления ошибок и техническое обслуживание_*
+- *Завершена финальная чистка остаточного мёртвого кода, устаревших имён и скрипта  (, , , , , , , , , ): удалены неиспользуемые хелперы и методы (, , , , , , , , /, , , ), подключена автоматическая очистка протухших записей , логгер  переименован в , а  переведён на стабильную генерацию  и  через Pillow.*
 - *Обновлены иконки приложения и системного трея (, , , ): выполнена новая иконка в эстетике темы  (раскрытая книга с переходом от матовой бумаги E Ink к цифровому кобальтовому слою с закладкой) со стандартным сквирклом Apple macOS HIG ( на прозрачном холсте  с мягкой тенью), уменьшен вес  с 3,56 до 1,4 МБ и обновлены монохромные иконки меню-бара macOS и трея Windows.*
 - *Устранены магические индексы страниц `QStackedWidget` и удалена устаревшая заглушка `_page_preview_legacy_slot` (`ui/pages/__init__.py`, `fbc_gui.py`, `ui/controllers/{library,reader,preview,queue,tray}_controller.py`, `tests/test_{controllers,ui_smoke}.py`): введены канонические константы `PAGE_CONVERTER_INDEX..PAGE_READER_INDEX` (`0..5`), стек главного окна сокращён до 6 реальных страниц без редиректа `idx == 2 -> 1`.*
 - *Дедуплицированы общие служебные утилиты (`core/fs_utils.py`, `core/fb2/{organizer,omnibus}.py`, `core/{presets,autostart,cover_studio,cover_ai}.py`, `core/ai/{tts_installer,tts_voices}.py`, `ui/dialogs/{common,audiobook_dialog,xray_dialog}.py`): в `core/fs_utils.py` вынесены общие `WIN_RESERVED_NAMES`, `atomic_write_bytes()` и `ensure_within_dir()`, в `core/cover_studio.py` — `hex_to_rgb()`, в `ui/dialogs/common.py` — `format_duration()`.*
@@ -84,6 +85,7 @@
 - **Linux / Headless CLI (`fbc_cli.py`) & `core/` Decoupling from `PyQt6`** (`fbc_cli.py`, `requirements-headless.txt`, `core/i18n.py`, `core/watch_folder.py`): guarded `PyQt6` imports in `core/i18n.py` and `core/watch_folder.py`, added the Qt-free `fbc_cli.py` CLI (`convert`, `watch`, `serve`, `ai-check`, `xray`, `tts`, `--version`), and added `requirements-headless.txt`.
 
 *_Bug Fixes & Maintenance_*
+- *Completed final dead-code and legacy-name cleanup (, , , , , , , , , ): removed unused helpers and methods (, , , , , , , , /, , , ), wired automatic  on startup, renamed the legacy  logger to , and updated  to generate  and  reliably via Pillow.*
 - *Redesigned the application and system tray icons (, , , ): adopted a new -palette open-book icon transitioning from matte E Ink paper to a translucent cobalt digital page with a bookmark, formatted to Apple macOS HIG squircle margins ( on a transparent  canvas with soft Dock shadow, reducing  from 3.56 MB to 1.4 MB) alongside matching monochrome macOS menu bar and Windows tray icons.*
 - *Replaced hardcoded `QStackedWidget` page indices with named constants and removed the legacy `_page_preview_legacy_slot` placeholder (`ui/pages/__init__.py`, `fbc_gui.py`, `ui/controllers/{library,reader,preview,queue,tray}_controller.py`, `tests/test_{controllers,ui_smoke}.py`): introduced canonical `PAGE_CONVERTER_INDEX..PAGE_READER_INDEX` (`0..5`) constants and reduced the main stack to 6 real pages without the `idx == 2 -> 1` redirect.*
 - *Deduplicated shared utility helpers (`core/fs_utils.py`, `core/fb2/{organizer,omnibus}.py`, `core/{presets,autostart,cover_studio,cover_ai}.py`, `core/ai/{tts_installer,tts_voices}.py`, `ui/dialogs/{common,audiobook_dialog,xray_dialog}.py`): consolidated `WIN_RESERVED_NAMES`, `atomic_write_bytes()`, and `ensure_within_dir()` in `core/fs_utils.py`, `hex_to_rgb()` in `core/cover_studio.py`, and `format_duration()` in `ui/dialogs/common.py`.*

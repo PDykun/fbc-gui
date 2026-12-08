@@ -27,6 +27,7 @@ from core.presets import (
     save_preset as save_user_preset_file,
 )
 from ui.dialogs import show_themed_message
+from ui.pages.settings import build_settings_page
 
 logger = get_logger("app")
 
@@ -131,13 +132,13 @@ class PresetsController:
 
     def _sync_ui_after_preset_apply(self, active_name):
         # 1. Пересобираем только страницу настроек на месте (очередь, поиск и WebView превью не пересоздаются)
-        if hasattr(self, "pages") and hasattr(self, "create_settings_page"):
+        if hasattr(self, "pages") and hasattr(self, "page_settings"):
             cur_page = self.pages.currentIndex()
             old_settings_page = getattr(self, "page_settings", None)
             settings_idx = self.pages.indexOf(old_settings_page) if old_settings_page is not None else -1
             if settings_idx >= 0:
                 new_settings_page = QWidget()
-                self.create_settings_page(new_settings_page)
+                build_settings_page(self, new_settings_page)
                 self.pages.removeWidget(old_settings_page)
                 old_settings_page.deleteLater()
                 self.pages.insertWidget(settings_idx, new_settings_page)

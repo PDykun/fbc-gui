@@ -26,6 +26,10 @@ class AiCache:
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._ensure_open()
+        try:
+            self.prune_expired()
+        except Exception as e:
+            logger.debug("Ошибка очистки протухших записей ai_cache.sqlite: %s", e)
 
     def _ensure_open(self) -> sqlite3.Connection:
         with self._lock:

@@ -17,7 +17,7 @@ from core.device_sync import (
 )
 from core.logger import get_logger
 
-logger = get_logger("mtp_browser")
+logger = get_logger("mtp")
 
 # Расширения служебных папок/файлов, связанных с книгами на ридерах (Kindle .sdr, .apnx)
 MTP_SIDECAR_DIR_EXTENSIONS = (".sdr",)
@@ -69,12 +69,6 @@ class MtpStorageInfo:
     description: str
     max_capacity: int = 0
     free_space: int = 0
-
-    @property
-    def used_space(self) -> int:
-        if self.max_capacity <= 0:
-            return 0
-        return max(0, self.max_capacity - max(0, self.free_space))
 
 
 @dataclass(frozen=True)

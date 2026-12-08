@@ -73,13 +73,6 @@ _PRIMARY_PALETTE_IDS = (
 
 
 
-def _pil_to_qpixmap(img) -> QPixmap:
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    pix = QPixmap()
-    pix.loadFromData(buf.getvalue(), "PNG")
-    return pix
-
 
 def _make_swatch_icon(bg_hex: str, accent_hex: str, size: int = 14) -> QIcon:
     """Рисует аккуратную круглую иконку палитры (фон + точка акцента) в HiDPI."""
@@ -838,9 +831,6 @@ class CoverStudioDialog(QDialog):
         from core.ai.capabilities import get_llm_status
 
         return get_llm_status(self._app_settings, lang=self._lang)
-
-    def _ai_is_enabled(self) -> bool:
-        return self._image_ai_status().ready
 
     def _refresh_ai_status_label(self, message: str | None = None) -> None:
         img_st = self._image_ai_status()

@@ -96,11 +96,6 @@ class ReaderController:
         self.save_app_settings()
         self._refresh_reader_highlights_everywhere()
 
-    def get_reader_book_match_keys(self) -> set[str]:
-        if not self.is_reader_highlight_enabled():
-            return set()
-        return set(getattr(self, "_reader_book_match_keys", set()) or ())
-
     def _is_transliterate_enabled(self) -> bool:
         return str(self.app_settings.get("file_name_transliterate", "false")).strip().lower() == "true"
 

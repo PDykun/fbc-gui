@@ -1571,7 +1571,7 @@ class TestFb2Processor(unittest.TestCase):
             os.utime(src_fb2, (now + 60, now + 60))
             self.assertFalse(should_skip_existing_conversion(data, out_dir, target_name, transliterate=True))
 
-    def test_mtp_browser_facade_reexports_and_go_template_empty_title_fallback(self):
+    def test_mtp_package_reexports_and_go_template_empty_title_fallback(self):
         from core.fb2.templates import build_fbc_output_name_template, render_filename_from_tokens
         from core.mtp import (
             _CYR_TRANSLIT_ALT,
