@@ -1,0 +1,751 @@
+"""Локальное хранилище, шаблонизатор раскладки и SQLite FTS5 кэш-индекс сетевых библиотек."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import time
+from collections.abc import Sequence
+from contextlib import contextmanager
+
+from core.fb2.organizer import _sanitize_fs_component
+from core.fb2.templates import render_filename_from_tokens
+from core.fs_utils import (
+    WIN_SAFE_PATH_LIMIT,
+    ensure_within_dir,
+    fit_windows_path,
+    split_ebook_ext,
+)
+from core.logger import get_logger
+from core.online_libraries.models import (
+    DEFAULT_PATH_TEMPLATE,
+    DEFAULT_STORAGE_SUBDIR,
+    FILENAME_MODE_SETTINGS,
+    MEDIA_TYPE_TEXT,
+    STORAGE_MODE_CUSTOM,
+    LibrarySourceConfig,
+    RemoteBook,
+    parse_series_index_int,
+    sanitize_source_id,
+)
+
+logger = get_logger("online_libraries.storage")
+
+ONLINE_CATALOG_SCHEMA_VERSION = "1"
+MAX_ONLINE_SEARCH_LIMIT = 500
+
+ALLOWED_PATH_PLACEHOLDERS = frozenset(
+    {
+        "author",
+        "author_last",
+        "author_first",
+        "series",
+        "serno",
+        "serno_raw",
+        "title",
+        "format",
+        "remote_id",
+        "year",
+    }
+)
+
+_PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
+_FTS_TOKEN_RE = re.compile(r"[\w]+", re.UNICODE)
+_DANGLING_SEP_RE = re.compile(r"(?:^[\s\-–—._,;:]+|[\s\-–—._,;:]+$)")
+_DOUBLE_DASH_RE = re.compile(r"\s*[-–—]\s*[-–—]+\s*")
+_MULTI_SPACE_RE = re.compile(r"\s{2,}")
+
+
+def validate_path_template(template: str) -> tuple[bool, str]:
+    """Проверяет шаблон раскладки файлов на безопасность и корректность плейсхолдеров."""
+    raw = str(template or "").strip()
+    if not raw:
+        return False, "Path template must not be empty"
+    norm = raw.replace("\\", "/")
+    if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
+        return False, "Path template must be relative"
+    segments = [seg.strip() for seg in norm.split("/") if seg.strip()]
+    if not segments:
+        return False, "Path template must contain at least one segment"
+    for seg in segments:
+        if seg in (".", "..") or ".." in seg:
+            return False, "Path template must not contain parent directory traversal"
+    placeholders = _PLACEHOLDER_RE.findall(norm)
+    unknown = sorted({p.lower() for p in placeholders if p.lower() not in ALLOWED_PATH_PLACEHOLDERS})
+    if unknown:
+        return False, f"Unknown placeholder(s): {', '.join(unknown)}"
+    if "{" in _PLACEHOLDER_RE.sub("", norm) or "}" in _PLACEHOLDER_RE.sub("", norm):
+        return False, "Unbalanced braces in path template"
+    return True, ""
+
+
+def _build_template_values(book: RemoteBook, ext_format: str = "") -> dict[str, str]:
+    meta = book.to_organizer_meta()
+    serno_raw = (book.series_index or "").strip()
+    if serno_raw.isdigit() and int(serno_raw) > 0:
+        serno_padded = f"{int(serno_raw):02d}"
+    elif serno_raw and serno_raw != "0":
+        serno_padded = serno_raw
+    else:
+        serno_padded = ""
+
+    author_primary = book.authors[0] if book.authors else ""
+    author_display = book.author_display or author_primary
+    return {
+        "author": author_display,
+        "author_last": meta.get("last") or author_primary,
+        "author_first": meta.get("first") or "",
+        "series": book.series,
+        "serno": serno_padded,
+        "serno_raw": serno_raw if (serno_raw and serno_raw != "0") else "",
+        "title": book.title,
+        "format": str(ext_format or "").strip().lower().lstrip("."),
+        "remote_id": book.remote_id,
+        "year": book.year,
+    }
+
+
+def _render_segment(segment_tpl: str, values: dict[str, str]) -> str:
+    """Рендерит один сегмент пути, аккуратно убирая висячие разделители вокруг пустых плейсхолдеров."""
+    has_placeholder = bool(_PLACEHOLDER_RE.search(segment_tpl))
+    any_non_empty = False
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal any_non_empty
+        key = match.group(1).lower()
+        val = str(values.get(key, "") or "").strip()
+        if val:
+            any_non_empty = True
+        return val
+
+    rendered = _PLACEHOLDER_RE.sub(_replace, segment_tpl)
+    if has_placeholder and not any_non_empty:
+        return ""
+    rendered = _DOUBLE_DASH_RE.sub(" - ", rendered)
+    rendered = _MULTI_SPACE_RE.sub(" ", rendered).strip()
+    rendered = _DANGLING_SEP_RE.sub("", rendered).strip()
+    return rendered
+
+
+def resolve_source_storage_dir(source: LibrarySourceConfig, app_data_dir: str) -> str:
+    """Возвращает корневую локальную папку хранения файлов для указанного источника."""
+    if source.storage_mode == STORAGE_MODE_CUSTOM and source.custom_dir:
+        return os.path.abspath(os.path.expanduser(source.custom_dir))
+    base_dir = os.path.abspath(os.path.expanduser(app_data_dir))
+    return os.path.join(base_dir, DEFAULT_STORAGE_SUBDIR, sanitize_source_id(source.source_id))
+
+
+def normalize_ebook_ext(ext_or_format: str) -> str:
+    """Нормализует расширение книги к виду '.fb2', '.fb2.zip', '.epub'."""
+    clean = str(ext_or_format or "").strip().lower().lstrip(".")
+    if not clean:
+        return ".fb2"
+    return f".{clean}"
+
+
+def render_book_relative_path(
+    book: RemoteBook,
+    ext_or_format: str = "fb2",
+    *,
+    path_template: str = DEFAULT_PATH_TEMPLATE,
+    filename_mode: str = "template",
+    filename_tokens: Sequence[dict] | None = None,
+) -> tuple[list[str], str, str]:
+    """Вычисляет (подпапки, имя_файла_без_расширения, расширение) для книги."""
+    ok, _ = validate_path_template(path_template)
+    tpl = path_template if ok else DEFAULT_PATH_TEMPLATE
+    ext = normalize_ebook_ext(ext_or_format)
+    fmt_clean = ext.lstrip(".")
+    values = _build_template_values(book, ext_format=fmt_clean)
+
+    raw_segments = [seg.strip() for seg in tpl.replace("\\", "/").split("/") if seg.strip()]
+    dir_tpls = raw_segments[:-1]
+    file_tpl = raw_segments[-1] if raw_segments else "{title}"
+
+    sub_parts: list[str] = []
+    for seg_tpl in dir_tpls:
+        rendered = _render_segment(seg_tpl, values)
+        if not rendered:
+            # Если плейсхолдер {author} пуст — подставляем понятную папку, а пустую серию пропускаем
+            if "{author" in seg_tpl.lower():
+                rendered = "Unknown Author"
+            else:
+                continue
+        sub_parts.append(_sanitize_fs_component(rendered, fallback="Unknown", max_len=96))
+
+    if filename_mode == FILENAME_MODE_SETTINGS and filename_tokens:
+        stem_raw = render_filename_from_tokens(filename_tokens, book.to_organizer_meta(), fmt_clean)
+    else:
+        stem_raw = _render_segment(file_tpl, values)
+        if not stem_raw:
+            stem_raw = book.title or book.remote_id or "book"
+    stem = _sanitize_fs_component(stem_raw, fallback="book", max_len=120)
+    return sub_parts, stem, ext
+
+
+def build_book_target_path(
+    book: RemoteBook,
+    root_dir: str,
+    ext_or_format: str = "fb2",
+    *,
+    path_template: str = DEFAULT_PATH_TEMPLATE,
+    filename_mode: str = "template",
+    filename_tokens: Sequence[dict] | None = None,
+    platform_name: str | None = None,
+    max_path: int = WIN_SAFE_PATH_LIMIT,
+) -> str:
+    """Строит полный безопасный путь назначения внутри root_dir с учётом Windows MAX_PATH."""
+    abs_root = os.path.abspath(root_dir)
+    sub_parts, stem, ext = render_book_relative_path(
+        book,
+        ext_or_format=ext_or_format,
+        path_template=path_template,
+        filename_mode=filename_mode,
+        filename_tokens=filename_tokens,
+    )
+    fitted_parts, fitted_stem, _ = fit_windows_path(
+        abs_root,
+        sub_parts,
+        stem,
+        ext,
+        max_path=max_path,
+        platform_name=platform_name,
+    )
+    target_dir = os.path.join(abs_root, *fitted_parts) if fitted_parts else abs_root
+    candidate = os.path.join(target_dir, f"{fitted_stem}{ext}")
+    ensure_within_dir(abs_root, candidate, error_message=f"Target book path escapes root directory: {candidate}")
+    return os.path.abspath(candidate)
+
+
+def resolve_non_colliding_path(
+    candidate_path: str,
+    root_dir: str,
+    *,
+    platform_name: str | None = None,
+    max_path: int = WIN_SAFE_PATH_LIMIT,
+) -> str:
+    """Если candidate_path уже занят, подбирает свободное имя с суффиксом ' (2)', соблюдая MAX_PATH."""
+    abs_root = os.path.abspath(root_dir)
+    abs_cand = os.path.abspath(candidate_path)
+    ensure_within_dir(abs_root, abs_cand)
+    if not os.path.exists(abs_cand):
+        return abs_cand
+
+    parent = os.path.dirname(abs_cand)
+    stem, ext = split_ebook_ext(os.path.basename(abs_cand))
+    idx = 2
+    while True:
+        suffix = f" ({idx})"
+        _, fitted_stem, _ = fit_windows_path(
+            parent,
+            (),
+            stem,
+            f"{suffix}{ext}",
+            max_path=max_path,
+            platform_name=platform_name,
+        )
+        next_path = os.path.join(parent, f"{fitted_stem}{suffix}{ext}")
+        ensure_within_dir(abs_root, next_path)
+        if not os.path.exists(next_path):
+            return os.path.abspath(next_path)
+        idx += 1
+
+
+def _escape_like_pattern(text: str) -> str:
+    return str(text or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _has_like_wildcards(text: str) -> bool:
+    s = str(text or "")
+    return ("%" in s) or ("_" in s) or ("\\" in s)
+
+
+def _build_fts_match_expr(query: str) -> str:
+    tokens = [t for t in _FTS_TOKEN_RE.findall(str(query or "").strip()) if t]
+    if not tokens:
+        return ""
+    return " AND ".join(f'"{tok}"*' for tok in tokens)
+
+
+def _has_fts5_support(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS _online_fts5_probe USING fts5(x)")
+        conn.execute("DROP TABLE IF EXISTS _online_fts5_probe")
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def _row_to_remote_book(row: sqlite3.Row) -> RemoteBook:
+    def _loads_list(raw: str) -> tuple[str, ...]:
+        try:
+            parsed = json.loads(raw or "[]")
+            return tuple(parsed) if isinstance(parsed, list) else ()
+        except (ValueError, TypeError):
+            return ()
+
+    def _loads_dict(raw: str) -> dict[str, str]:
+        try:
+            parsed = json.loads(raw or "{}")
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    return RemoteBook(
+        source_id=row["source_id"],
+        remote_id=row["remote_id"],
+        title=row["title"],
+        authors=_loads_list(row["authors_json"]),
+        series=row["series"],
+        series_index=row["series_index"],
+        genres=_loads_list(row["genres_json"]),
+        lang=row["lang"],
+        annotation=row["annotation"],
+        cover_url=row["cover_url"],
+        media_type=row["media_type"],
+        available_formats=_loads_list(row["available_formats_json"]),
+        download_urls=_loads_dict(row["download_urls_json"]),
+        is_drm_only=bool(row["is_drm_only"]),
+        size_bytes=int(row["size_bytes"] or 0),
+        purchased_at=row["purchased_at"],
+        year=row["year"],
+        local_path=row["local_path"],
+        local_format=row["local_format"],
+        local_size=int(row["local_size"] or 0),
+        local_mtime_ns=int(row["local_mtime_ns"] or 0),
+        downloaded_at=float(row["downloaded_at"] or 0.0),
+        extra_json=row["extra_json"] or "{}",
+    )
+
+
+class OnlineLibraryCatalogIndex:
+    """Пересобираемый SQLite FTS5 кэш-индекс каталогов сетевых библиотек."""
+
+    def __init__(self, db_path: str) -> None:
+        self.db_path = os.path.abspath(db_path)
+        self._has_fts5: bool | None = None
+        self._ensure_schema()
+
+    @contextmanager
+    def _connect(self):
+        os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 5000")
+            yield conn
+        finally:
+            conn.close()
+
+    def _ensure_schema(self) -> None:
+        with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS remote_books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source_id TEXT NOT NULL,
+                    remote_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    title_low TEXT NOT NULL,
+                    author_display TEXT NOT NULL,
+                    author_low TEXT NOT NULL,
+                    authors_json TEXT NOT NULL,
+                    series TEXT NOT NULL,
+                    series_low TEXT NOT NULL,
+                    series_index TEXT NOT NULL,
+                    serno_num INTEGER NOT NULL,
+                    genres_json TEXT NOT NULL,
+                    genres_text TEXT NOT NULL,
+                    lang TEXT NOT NULL,
+                    annotation TEXT NOT NULL,
+                    cover_url TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    available_formats_json TEXT NOT NULL,
+                    download_urls_json TEXT NOT NULL,
+                    is_drm_only INTEGER NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    purchased_at TEXT NOT NULL,
+                    year TEXT NOT NULL,
+                    local_path TEXT NOT NULL DEFAULT '',
+                    local_format TEXT NOT NULL DEFAULT '',
+                    local_size INTEGER NOT NULL DEFAULT 0,
+                    local_mtime_ns INTEGER NOT NULL DEFAULT 0,
+                    downloaded_at REAL NOT NULL DEFAULT 0.0,
+                    extra_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at REAL NOT NULL DEFAULT 0.0,
+                    UNIQUE(source_id, remote_id)
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_rb_source_media ON remote_books(source_id, media_type)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_rb_source_sort ON remote_books(source_id, author_low, series_low, serno_num, title_low)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_rb_source_local ON remote_books(source_id, local_path)")
+
+            use_fts5 = _has_fts5_support(conn)
+            self._has_fts5 = use_fts5
+            if use_fts5:
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS remote_books_fts USING fts5(
+                        author_display, title, series, genres_text,
+                        content='remote_books', content_rowid='id',
+                        tokenize='unicode61 remove_diacritics 2'
+                    )
+                    """
+                )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                ("schema_version", ONLINE_CATALOG_SCHEMA_VERSION),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                ("has_fts5", "1" if use_fts5 else "0"),
+            )
+            conn.commit()
+
+    def _rebuild_fts(self, conn: sqlite3.Connection) -> None:
+        if not self._has_fts5:
+            return
+        conn.execute("INSERT INTO remote_books_fts(remote_books_fts) VALUES('rebuild')")
+
+    def upsert_books(
+        self,
+        source_id: str,
+        books: Sequence[RemoteBook],
+        *,
+        prune_missing: bool = False,
+    ) -> dict[str, int]:
+        """Обновляет каталог источника, сохраняя отметки уже скачанных локальных файлов."""
+        sid = sanitize_source_id(source_id)
+        now = time.time()
+        added = 0
+        updated = 0
+        removed = 0
+        seen_ids: set[str] = set()
+
+        with self._connect() as conn:
+            existing_rows = conn.execute(
+                "SELECT remote_id, local_path, local_format, local_size, local_mtime_ns, downloaded_at "
+                "FROM remote_books WHERE source_id = ?",
+                (sid,),
+            ).fetchall()
+            existing_map = {r["remote_id"]: dict(r) for r in existing_rows}
+
+            for book in books or ():
+                seen_ids.add(book.remote_id)
+                prev = existing_map.get(book.remote_id)
+                local_path = book.local_path or (prev["local_path"] if prev else "")
+                local_format = book.local_format or (prev["local_format"] if prev else "")
+                local_size = book.local_size or (int(prev["local_size"]) if prev else 0)
+                local_mtime_ns = book.local_mtime_ns or (int(prev["local_mtime_ns"]) if prev else 0)
+                downloaded_at = book.downloaded_at or (float(prev["downloaded_at"]) if prev else 0.0)
+
+                author_disp = book.author_display
+                genres_text = ", ".join(book.genres)
+                params = (
+                    sid,
+                    book.remote_id,
+                    book.title,
+                    book.title.lower(),
+                    author_disp,
+                    author_disp.lower(),
+                    json.dumps(list(book.authors), ensure_ascii=False),
+                    book.series,
+                    book.series.lower(),
+                    book.series_index,
+                    parse_series_index_int(book.series_index),
+                    json.dumps(list(book.genres), ensure_ascii=False),
+                    genres_text,
+                    book.lang,
+                    book.annotation,
+                    book.cover_url,
+                    book.media_type,
+                    json.dumps(list(book.available_formats), ensure_ascii=False),
+                    json.dumps(book.download_urls, ensure_ascii=False),
+                    1 if book.is_drm_only else 0,
+                    int(book.size_bytes or 0),
+                    book.purchased_at,
+                    book.year,
+                    local_path,
+                    local_format,
+                    local_size,
+                    local_mtime_ns,
+                    downloaded_at,
+                    book.extra_json,
+                    now,
+                )
+                if prev is None:
+                    added += 1
+                    conn.execute(
+                        """
+                        INSERT INTO remote_books (
+                            source_id, remote_id, title, title_low, author_display, author_low,
+                            authors_json, series, series_low, series_index, serno_num,
+                            genres_json, genres_text, lang, annotation, cover_url, media_type,
+                            available_formats_json, download_urls_json, is_drm_only, size_bytes,
+                            purchased_at, year, local_path, local_format, local_size,
+                            local_mtime_ns, downloaded_at, extra_json, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        params,
+                    )
+                else:
+                    updated += 1
+                    conn.execute(
+                        """
+                        UPDATE remote_books SET
+                            title = ?, title_low = ?, author_display = ?, author_low = ?,
+                            authors_json = ?, series = ?, series_low = ?, series_index = ?, serno_num = ?,
+                            genres_json = ?, genres_text = ?, lang = ?, annotation = ?, cover_url = ?,
+                            media_type = ?, available_formats_json = ?, download_urls_json = ?,
+                            is_drm_only = ?, size_bytes = ?, purchased_at = ?, year = ?,
+                            local_path = ?, local_format = ?, local_size = ?, local_mtime_ns = ?,
+                            downloaded_at = ?, extra_json = ?, updated_at = ?
+                        WHERE source_id = ? AND remote_id = ?
+                        """,
+                        params[2:] + (sid, book.remote_id),
+                    )
+
+            if prune_missing:
+                missing_ids = [rid for rid in existing_map if rid not in seen_ids]
+                for start in range(0, len(missing_ids), 400):
+                    chunk = missing_ids[start : start + 400]
+                    placeholders = ",".join("?" for _ in chunk)
+                    cur = conn.execute(
+                        f"DELETE FROM remote_books WHERE source_id = ? AND remote_id IN ({placeholders})",
+                        [sid] + chunk,
+                    )
+                    removed += cur.rowcount
+
+            self._rebuild_fts(conn)
+            conn.commit()
+        return {"added": added, "updated": updated, "removed": removed}
+
+    def get_book(self, source_id: str, remote_id: str) -> RemoteBook | None:
+        sid = sanitize_source_id(source_id)
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM remote_books WHERE source_id = ? AND remote_id = ?",
+                (sid, str(remote_id or "").strip()),
+            ).fetchone()
+            return _row_to_remote_book(row) if row is not None else None
+
+    def mark_downloaded(
+        self,
+        source_id: str,
+        remote_id: str,
+        local_path: str,
+        local_format: str,
+        *,
+        local_size: int | None = None,
+        local_mtime_ns: int | None = None,
+    ) -> bool:
+        sid = sanitize_source_id(source_id)
+        abs_path = os.path.abspath(local_path)
+        size_val = local_size
+        mtime_val = local_mtime_ns
+        if (size_val is None or mtime_val is None) and os.path.isfile(abs_path):
+            try:
+                st = os.stat(abs_path)
+                if size_val is None:
+                    size_val = st.st_size
+                if mtime_val is None:
+                    mtime_val = st.st_mtime_ns
+            except OSError:
+                pass
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE remote_books
+                SET local_path = ?, local_format = ?, local_size = ?, local_mtime_ns = ?, downloaded_at = ?
+                WHERE source_id = ? AND remote_id = ?
+                """,
+                (
+                    abs_path,
+                    str(local_format or "").strip().lower().lstrip("."),
+                    max(0, int(size_val or 0)),
+                    max(0, int(mtime_val or 0)),
+                    time.time(),
+                    sid,
+                    str(remote_id or "").strip(),
+                ),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def clear_local_copy(self, source_id: str, remote_id: str) -> bool:
+        sid = sanitize_source_id(source_id)
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE remote_books
+                SET local_path = '', local_format = '', local_size = 0, local_mtime_ns = 0, downloaded_at = 0.0
+                WHERE source_id = ? AND remote_id = ?
+                """,
+                (sid, str(remote_id or "").strip()),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def verify_local_files(self, source_id: str) -> dict[str, int]:
+        """Проверяет фактическое наличие скачанных файлов на диске и сбрасывает устаревшие пути."""
+        sid = sanitize_source_id(source_id)
+        present = 0
+        cleared = 0
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, local_path FROM remote_books WHERE source_id = ? AND local_path != ''",
+                (sid,),
+            ).fetchall()
+            stale_ids = []
+            for r in rows:
+                lp = r["local_path"]
+                if lp and os.path.isfile(lp):
+                    present += 1
+                else:
+                    stale_ids.append(r["id"])
+            for start in range(0, len(stale_ids), 400):
+                chunk = stale_ids[start : start + 400]
+                placeholders = ",".join("?" for _ in chunk)
+                cur = conn.execute(
+                    f"UPDATE remote_books SET local_path = '', local_format = '', local_size = 0, "
+                    f"local_mtime_ns = 0, downloaded_at = 0.0 WHERE id IN ({placeholders})",
+                    chunk,
+                )
+                cleared += cur.rowcount
+            if cleared:
+                conn.commit()
+        return {"present": present, "cleared": cleared}
+
+    def get_counts(
+        self,
+        source_id: str,
+        *,
+        media_types: Sequence[str] = (MEDIA_TYPE_TEXT,),
+    ) -> dict[str, int]:
+        sid = sanitize_source_id(source_id)
+        mtypes = tuple(m for m in (media_types or (MEDIA_TYPE_TEXT,)) if m)
+        with self._connect() as conn:
+            all_total = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM remote_books WHERE source_id = ?",
+                (sid,),
+            ).fetchone()["cnt"]
+            if not mtypes:
+                return {"total": 0, "downloaded": 0, "cloud": 0, "drm": 0, "skipped_media": int(all_total)}
+            placeholders = ",".join("?" for _ in mtypes)
+            row = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN local_path != '' THEN 1 ELSE 0 END) AS downloaded,
+                    SUM(CASE WHEN is_drm_only = 1 THEN 1 ELSE 0 END) AS drm,
+                    SUM(CASE WHEN local_path = '' AND is_drm_only = 0 THEN 1 ELSE 0 END) AS cloud
+                FROM remote_books
+                WHERE source_id = ? AND media_type IN ({placeholders})
+                """,
+                [sid] + list(mtypes),
+            ).fetchone()
+            total = int(row["total"] or 0)
+            return {
+                "total": total,
+                "downloaded": int(row["downloaded"] or 0),
+                "cloud": int(row["cloud"] or 0),
+                "drm": int(row["drm"] or 0),
+                "skipped_media": max(0, int(all_total) - total),
+            }
+
+    def search(
+        self,
+        source_id: str,
+        query: str = "",
+        *,
+        media_types: Sequence[str] = (MEDIA_TYPE_TEXT,),
+        status_filter: str = "all",
+        limit: int = 300,
+        offset: int = 0,
+    ) -> dict:
+        """Ищет книги источника через FTS5 (с фолбэком на LIKE ESCAPE '\\') и фильтрами статуса."""
+        sid = sanitize_source_id(source_id)
+        lim = max(1, min(MAX_ONLINE_SEARCH_LIMIT, int(limit or 300)))
+        off = max(0, int(offset or 0))
+        q = str(query or "").strip()
+
+        where = ["b.source_id = ?"]
+        params: list = [sid]
+
+        mtypes = tuple(m for m in (media_types or ()) if m)
+        if mtypes:
+            placeholders = ",".join("?" for _ in mtypes)
+            where.append(f"b.media_type IN ({placeholders})")
+            params.extend(mtypes)
+
+        st_f = str(status_filter or "all").strip().lower()
+        if st_f == "downloaded":
+            where.append("b.local_path != ''")
+        elif st_f == "cloud":
+            where.append("b.local_path = '' AND b.is_drm_only = 0")
+        elif st_f == "drm":
+            where.append("b.is_drm_only = 1")
+
+        has_wildcards = _has_like_wildcards(q)
+        with self._connect() as conn:
+            if q and self._has_fts5 and not has_wildcards:
+                fts_expr = _build_fts_match_expr(q)
+                if fts_expr:
+                    where_sql = " AND ".join(where)
+                    total = conn.execute(
+                        f"SELECT COUNT(*) AS cnt FROM remote_books_fts f "
+                        f"JOIN remote_books b ON b.id = f.rowid "
+                        f"WHERE remote_books_fts MATCH ? AND {where_sql}",
+                        [fts_expr] + params,
+                    ).fetchone()["cnt"]
+                    rows = conn.execute(
+                        f"SELECT b.* FROM remote_books_fts f "
+                        f"JOIN remote_books b ON b.id = f.rowid "
+                        f"WHERE remote_books_fts MATCH ? AND {where_sql} "
+                        f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
+                        f"LIMIT ? OFFSET ?",
+                        [fts_expr] + params + [lim, off],
+                    ).fetchall()
+                    return {
+                        "items": [_row_to_remote_book(r) for r in rows],
+                        "total": int(total),
+                        "truncated": int(total) > (off + len(rows)),
+                    }
+
+            if q:
+                like_val = f"%{_escape_like_pattern(q.lower())}%"
+                where.append(
+                    "(b.author_low LIKE ? ESCAPE '\\' OR b.title_low LIKE ? ESCAPE '\\' "
+                    "OR b.series_low LIKE ? ESCAPE '\\' OR b.genres_text LIKE ? ESCAPE '\\')"
+                )
+                params.extend([like_val, like_val, like_val, like_val])
+
+            where_sql = " AND ".join(where)
+            total = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM remote_books b WHERE {where_sql}",
+                params,
+            ).fetchone()["cnt"]
+            rows = conn.execute(
+                f"SELECT b.* FROM remote_books b WHERE {where_sql} "
+                f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
+                f"LIMIT ? OFFSET ?",
+                params + [lim, off],
+            ).fetchall()
+            return {
+                "items": [_row_to_remote_book(r) for r in rows],
+                "total": int(total),
+                "truncated": int(total) > (off + len(rows)),
+            }
+
+    def delete_source(self, source_id: str) -> int:
+        sid = sanitize_source_id(source_id)
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM remote_books WHERE source_id = ?", (sid,))
+            self._rebuild_fts(conn)
+            conn.commit()
+            return cur.rowcount

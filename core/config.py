@@ -359,6 +359,10 @@ def get_default_app_settings():
         "library_inpx_path": "",
         "library_output_dir": get_default_library_output_dir(),
         "user_state_db_path": "",
+        "online_libraries": [],
+        "online_libraries_dir": "",
+        "online_libraries_path_template": "{author}/{series}/{serno} - {title}",
+        "online_libraries_sidebar_collapsed": "false",
         "ai_enabled": "false",
         "ai_allow_local_endpoints": "true",
         "ai_llm_enabled": "false",
@@ -748,6 +752,13 @@ def save_app_settings(settings_path, app_settings):
                 "Защищённое хранилище секретов (keyring) недоступно; %s оставлен только в памяти сессии и не записан в settings.json",
                 label,
             )
+    raw_online = data_to_save.get("online_libraries")
+    if isinstance(raw_online, list):
+        from core.online_libraries.models import strip_secret_fields
+
+        data_to_save["online_libraries"] = [
+            strip_secret_fields(entry) for entry in raw_online if isinstance(entry, dict)
+        ]
     _LAST_PLAINTEXT_SECRET_FIELDS = tuple(unsaved_fields)
     try:
         payload = json.dumps(data_to_save, ensure_ascii=False, indent=2)
@@ -807,6 +818,26 @@ def load_app_settings(settings_path, app_settings):
         raw_watch = app_settings.get("watch_folders")
         if not isinstance(raw_watch, list):
             app_settings["watch_folders"] = []
+            changed = True
+        raw_online_libs = app_settings.get("online_libraries")
+        if not isinstance(raw_online_libs, list):
+            app_settings["online_libraries"] = []
+            changed = True
+        else:
+            from core.online_libraries.models import strip_secret_fields
+
+            cleaned_online = [strip_secret_fields(e) for e in raw_online_libs if isinstance(e, dict)]
+            if cleaned_online != raw_online_libs:
+                app_settings["online_libraries"] = cleaned_online
+                changed = True
+        if not isinstance(app_settings.get("online_libraries_dir"), str):
+            app_settings["online_libraries_dir"] = ""
+            changed = True
+        if not isinstance(app_settings.get("online_libraries_path_template"), str) or not app_settings.get("online_libraries_path_template", "").strip():
+            app_settings["online_libraries_path_template"] = "{author}/{series}/{serno} - {title}"
+            changed = True
+        if str(app_settings.get("online_libraries_sidebar_collapsed", "false")).strip().lower() not in ("true", "false"):
+            app_settings["online_libraries_sidebar_collapsed"] = "false"
             changed = True
         raw_hidden_cols = app_settings.get("converter_hidden_columns")
         if not isinstance(raw_hidden_cols, list):

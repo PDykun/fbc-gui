@@ -1,0 +1,338 @@
+"""Модели данных и константы для сетевых библиотек (Литрес, OPDS и др.)."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+PROVIDER_LITRES = "litres"
+PROVIDER_OPDS = "opds"
+VALID_PROVIDER_TYPES = (PROVIDER_LITRES, PROVIDER_OPDS)
+
+MEDIA_TYPE_TEXT = "text"
+MEDIA_TYPE_AUDIO = "audio"
+MEDIA_TYPE_COMIC = "comic"
+VALID_MEDIA_TYPES = (MEDIA_TYPE_TEXT, MEDIA_TYPE_AUDIO, MEDIA_TYPE_COMIC)
+
+AUTH_NONE = "none"
+AUTH_BASIC = "basic"
+AUTH_BEARER = "bearer"
+AUTH_WEB_SESSION = "web_session"
+AUTH_PASSWORD = "password"
+VALID_AUTH_TYPES = (AUTH_NONE, AUTH_BASIC, AUTH_BEARER, AUTH_WEB_SESSION, AUTH_PASSWORD)
+
+STORAGE_MODE_APP = "app"
+STORAGE_MODE_CUSTOM = "custom"
+VALID_STORAGE_MODES = (STORAGE_MODE_APP, STORAGE_MODE_CUSTOM)
+
+FILENAME_MODE_TEMPLATE = "template"
+FILENAME_MODE_SETTINGS = "settings"
+VALID_FILENAME_MODES = (FILENAME_MODE_TEMPLATE, FILENAME_MODE_SETTINGS)
+
+DEFAULT_FORMAT_PRIORITY = ("fb2", "fb2.zip", "epub", "pdf", "mobi", "rtf", "txt")
+DEFAULT_PATH_TEMPLATE = "{author}/{series}/{serno} - {title}"
+DEFAULT_STORAGE_SUBDIR = "online_libraries"
+DEFAULT_LITRES_URL = "https://www.litres.ru"
+
+_SECRET_FIELD_NAMES = frozenset(
+    {"password", "token", "access_token", "refresh_token", "cookie", "cookies", "session", "secret", "api_key"}
+)
+_SOURCE_ID_CLEAN_RE = re.compile(r"[^a-z0-9_]+")
+_MULTI_UNDERSCORE_RE = re.compile(r"_+")
+_SERNO_LEADING_DIGITS_RE = re.compile(r"^(\d+)")
+
+
+def sanitize_source_id(raw_id: str, fallback: str = "source") -> str:
+    """Нормализует идентификатор источника к безопасному формату [a-z0-9_]."""
+    text = str(raw_id or "").strip().lower()
+    cleaned = _SOURCE_ID_CLEAN_RE.sub("_", text)
+    cleaned = _MULTI_UNDERSCORE_RE.sub("_", cleaned).strip("_")
+    if len(cleaned) > 48:
+        cleaned = cleaned[:48].rstrip("_")
+    return cleaned or fallback
+
+
+def parse_series_index_int(serno: str) -> int:
+    """Преобразует строковый номер в серии в целое число для сортировки (999999 если нет номера)."""
+    s = str(serno or "").strip()
+    if s.isdigit():
+        return int(s)
+    m = _SERNO_LEADING_DIGITS_RE.match(s)
+    return int(m.group(1)) if m else 999999
+
+
+def strip_secret_fields(raw: dict) -> dict:
+    """Удаляет потенциальные секретные поля перед сериализацией конфигурации источника на диск."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if str(k).strip().lower() not in _SECRET_FIELD_NAMES}
+
+
+@dataclass(slots=True)
+class LibrarySourceConfig:
+    """Конфигурация подключённого источника сетевой библиотеки (без секретов)."""
+
+    source_id: str
+    provider_type: str
+    name: str
+    enabled: bool = True
+    url: str = ""
+    auth_type: str = AUTH_NONE
+    username: str = ""
+    storage_mode: str = STORAGE_MODE_APP
+    custom_dir: str = ""
+    path_template: str = DEFAULT_PATH_TEMPLATE
+    filename_mode: str = FILENAME_MODE_TEMPLATE
+    format_priority: tuple[str, ...] = DEFAULT_FORMAT_PRIORITY
+    allow_private_ips: bool = False
+    skip_drm_only: bool = True
+    include_media_types: tuple[str, ...] = (MEDIA_TYPE_TEXT,)
+    last_sync_ts: float = 0.0
+
+    def __post_init__(self) -> None:
+        self.source_id = sanitize_source_id(self.source_id, fallback=self.provider_type or "source")
+        if self.provider_type not in VALID_PROVIDER_TYPES:
+            raise ValueError(f"Unsupported provider_type: {self.provider_type!r}")
+        self.name = str(self.name or "").strip() or (
+            "Литрес" if self.provider_type == PROVIDER_LITRES else self.source_id
+        )
+        self.enabled = bool(self.enabled)
+        self.url = str(self.url or "").strip()
+        if not self.url and self.provider_type == PROVIDER_LITRES:
+            self.url = DEFAULT_LITRES_URL
+        if self.auth_type not in VALID_AUTH_TYPES:
+            self.auth_type = AUTH_WEB_SESSION if self.provider_type == PROVIDER_LITRES else AUTH_NONE
+        self.username = str(self.username or "").strip()
+        if self.storage_mode not in VALID_STORAGE_MODES:
+            self.storage_mode = STORAGE_MODE_APP
+        self.custom_dir = str(self.custom_dir or "").strip()
+        tpl = str(self.path_template or "").strip()
+        self.path_template = tpl or DEFAULT_PATH_TEMPLATE
+        if self.filename_mode not in VALID_FILENAME_MODES:
+            self.filename_mode = FILENAME_MODE_TEMPLATE
+
+        fmts = tuple(
+            dict.fromkeys(
+                str(f).strip().lower().lstrip(".")
+                for f in (self.format_priority or DEFAULT_FORMAT_PRIORITY)
+                if str(f or "").strip()
+            )
+        )
+        self.format_priority = fmts or DEFAULT_FORMAT_PRIORITY
+
+        self.allow_private_ips = bool(self.allow_private_ips) if self.provider_type == PROVIDER_OPDS else False
+        self.skip_drm_only = bool(self.skip_drm_only)
+
+        mtypes = tuple(
+            dict.fromkeys(
+                str(m).strip().lower()
+                for m in (self.include_media_types or (MEDIA_TYPE_TEXT,))
+                if str(m or "").strip().lower() in VALID_MEDIA_TYPES
+            )
+        )
+        self.include_media_types = mtypes or (MEDIA_TYPE_TEXT,)
+        try:
+            self.last_sync_ts = max(0.0, float(self.last_sync_ts or 0.0))
+        except (TypeError, ValueError):
+            self.last_sync_ts = 0.0
+
+    def to_dict(self) -> dict:
+        return {
+            "source_id": self.source_id,
+            "provider_type": self.provider_type,
+            "name": self.name,
+            "enabled": self.enabled,
+            "url": self.url,
+            "auth_type": self.auth_type,
+            "username": self.username,
+            "storage_mode": self.storage_mode,
+            "custom_dir": self.custom_dir,
+            "path_template": self.path_template,
+            "filename_mode": self.filename_mode,
+            "format_priority": list(self.format_priority),
+            "allow_private_ips": self.allow_private_ips,
+            "skip_drm_only": self.skip_drm_only,
+            "include_media_types": list(self.include_media_types),
+            "last_sync_ts": self.last_sync_ts,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> LibrarySourceConfig:
+        if not isinstance(raw, dict):
+            raise ValueError("LibrarySourceConfig payload must be a dict")
+        clean = strip_secret_fields(raw)
+        provider_type = str(clean.get("provider_type") or "").strip().lower()
+        if provider_type not in VALID_PROVIDER_TYPES:
+            raise ValueError(f"Unsupported provider_type: {provider_type!r}")
+        raw_fmts = clean.get("format_priority")
+        fmts = tuple(raw_fmts) if isinstance(raw_fmts, (list, tuple)) else DEFAULT_FORMAT_PRIORITY
+        raw_mtypes = clean.get("include_media_types")
+        mtypes = tuple(raw_mtypes) if isinstance(raw_mtypes, (list, tuple)) else (MEDIA_TYPE_TEXT,)
+        return cls(
+            source_id=str(clean.get("source_id") or provider_type),
+            provider_type=provider_type,
+            name=str(clean.get("name") or ""),
+            enabled=bool(clean.get("enabled", True)),
+            url=str(clean.get("url") or ""),
+            auth_type=str(clean.get("auth_type") or (AUTH_WEB_SESSION if provider_type == PROVIDER_LITRES else AUTH_NONE)),
+            username=str(clean.get("username") or ""),
+            storage_mode=str(clean.get("storage_mode") or STORAGE_MODE_APP),
+            custom_dir=str(clean.get("custom_dir") or ""),
+            path_template=str(clean.get("path_template") or DEFAULT_PATH_TEMPLATE),
+            filename_mode=str(clean.get("filename_mode") or FILENAME_MODE_TEMPLATE),
+            format_priority=fmts,
+            allow_private_ips=bool(clean.get("allow_private_ips", False)),
+            skip_drm_only=bool(clean.get("skip_drm_only", True)),
+            include_media_types=mtypes,
+            last_sync_ts=float(clean.get("last_sync_ts") or 0.0),
+        )
+
+
+@dataclass(slots=True)
+class RemoteBook:
+    """Единая модель книги из сетевой библиотеки (с заделом на аудиокниги и комиксы)."""
+
+    source_id: str
+    remote_id: str
+    title: str
+    authors: tuple[str, ...] = ()
+    series: str = ""
+    series_index: str = ""
+    genres: tuple[str, ...] = ()
+    lang: str = ""
+    annotation: str = ""
+    cover_url: str = ""
+    media_type: str = MEDIA_TYPE_TEXT
+    available_formats: tuple[str, ...] = ()
+    download_urls: dict[str, str] = field(default_factory=dict)
+    is_drm_only: bool = False
+    size_bytes: int = 0
+    purchased_at: str = ""
+    year: str = ""
+    local_path: str = ""
+    local_format: str = ""
+    local_size: int = 0
+    local_mtime_ns: int = 0
+    downloaded_at: float = 0.0
+    extra_json: str = "{}"
+
+    def __post_init__(self) -> None:
+        self.source_id = sanitize_source_id(self.source_id)
+        self.remote_id = str(self.remote_id or "").strip()
+        if not self.remote_id:
+            raise ValueError("RemoteBook.remote_id must not be empty")
+        self.title = str(self.title or "").strip() or self.remote_id
+        self.authors = tuple(
+            dict.fromkeys(str(a).strip() for a in (self.authors or ()) if str(a or "").strip())
+        )
+        self.series = str(self.series or "").strip()
+        self.series_index = str(self.series_index or "").strip()
+        self.genres = tuple(
+            dict.fromkeys(str(g).strip().lower() for g in (self.genres or ()) if str(g or "").strip())
+        )
+        self.lang = str(self.lang or "").strip().lower()
+        self.annotation = str(self.annotation or "").strip()
+        self.cover_url = str(self.cover_url or "").strip()
+        mt = str(self.media_type or MEDIA_TYPE_TEXT).strip().lower()
+        self.media_type = mt if mt in VALID_MEDIA_TYPES else MEDIA_TYPE_TEXT
+        self.available_formats = tuple(
+            dict.fromkeys(
+                str(f).strip().lower().lstrip(".")
+                for f in (self.available_formats or ())
+                if str(f or "").strip()
+            )
+        )
+        if isinstance(self.download_urls, dict):
+            self.download_urls = {
+                str(k).strip().lower().lstrip("."): str(v).strip()
+                for k, v in self.download_urls.items()
+                if str(k or "").strip() and str(v or "").strip()
+            }
+        else:
+            self.download_urls = {}
+        self.is_drm_only = bool(self.is_drm_only)
+        self.size_bytes = max(0, int(self.size_bytes or 0))
+        self.purchased_at = str(self.purchased_at or "").strip()
+        self.year = str(self.year or "").strip()
+        self.local_path = str(self.local_path or "").strip()
+        self.local_format = str(self.local_format or "").strip().lower().lstrip(".")
+        self.local_size = max(0, int(self.local_size or 0))
+        self.local_mtime_ns = max(0, int(self.local_mtime_ns or 0))
+        try:
+            self.downloaded_at = max(0.0, float(self.downloaded_at or 0.0))
+        except (TypeError, ValueError):
+            self.downloaded_at = 0.0
+        if not isinstance(self.extra_json, str):
+            self.extra_json = json.dumps(self.extra_json or {}, ensure_ascii=False)
+        elif not self.extra_json.strip():
+            self.extra_json = "{}"
+
+    @property
+    def author_display(self) -> str:
+        return ", ".join(self.authors)
+
+    @property
+    def serno_num(self) -> int:
+        return parse_series_index_int(self.series_index)
+
+    @property
+    def is_text(self) -> bool:
+        return self.media_type == MEDIA_TYPE_TEXT
+
+    @property
+    def is_downloaded(self) -> bool:
+        return bool(self.local_path)
+
+    def to_organizer_meta(self) -> dict:
+        """Возвращает словарь метаданных, совместимый с core.fb2.templates.render_filename_from_tokens."""
+        primary = self.authors[0] if self.authors else ""
+        parts = primary.split()
+        if len(parts) >= 3:
+            first, mid, last = parts[0], parts[1], " ".join(parts[2:])
+        elif len(parts) == 2:
+            first, mid, last = parts[0], "", parts[1]
+        elif len(parts) == 1:
+            first, mid, last = "", "", parts[0]
+        else:
+            first, mid, last = "", "", ""
+        return {
+            "title": self.title,
+            "series": self.series,
+            "num": self.series_index,
+            "last": last,
+            "first": first,
+            "mid": mid,
+            "author": self.author_display,
+            "lang": self.lang,
+            "year": self.year,
+        }
+
+
+@dataclass(slots=True)
+class DownloadTask:
+    """Элемент очереди загрузки книги из сетевой библиотеки."""
+
+    source_id: str
+    remote_id: str
+    title: str
+    target_format: str = ""
+    expected_bytes: int = 0
+    downloaded_bytes: int = 0
+    status: str = "pending"  # pending | running | done | skipped | failed | cancelled
+    local_path: str = ""
+    error: str = ""
+
+
+@dataclass(slots=True)
+class SyncResult:
+    """Сводка результатов синхронизации каталога сетевой библиотеки."""
+
+    source_id: str
+    total_remote: int = 0
+    added: int = 0
+    updated: int = 0
+    removed: int = 0
+    skipped_media: int = 0
+    drm_only: int = 0
+    error: str = ""
