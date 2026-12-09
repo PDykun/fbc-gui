@@ -327,14 +327,15 @@ class OnlineLibraryControllerMixin:
                 st.unpolish(btn)
                 st.polish(btn)
 
-    def _select_library_source(self, source_id: str) -> None:
+    def _select_library_source(self, source_id: str, *, preserve_checks: bool = False) -> None:
         self._ensure_online_library_state()
         sid = str(source_id or "local").strip() or "local"
         if sid != "local" and self._get_online_source_by_id(sid) is None:
             sid = "local"
 
         self._active_library_source_id = sid
-        self._online_checked_rids.clear()
+        if not preserve_checks:
+            self._online_checked_rids.clear()
         self._update_library_rail_active_styles()
 
         stack = getattr(self, "lib_source_stack", None)
@@ -345,12 +346,16 @@ class OnlineLibraryControllerMixin:
             stack.setCurrentIndex(LIB_SOURCE_VIEW_LOCAL)
         else:
             stack.setCurrentIndex(LIB_SOURCE_VIEW_ONLINE)
+            try:
+                self._get_online_catalog_index().verify_local_files(sid)
+            except Exception as exc:
+                logger.debug("Не удалось сверить локальные файлы источника %s: %s", sid, exc)
             self._refresh_online_books_view()
 
-    def _refresh_online_library_view_on_show(self) -> None:
+    def _refresh_online_library_view_on_show(self, *, preserve_checks: bool = False) -> None:
         self._ensure_online_library_state()
         self._rebuild_library_source_rail()
-        self._select_library_source(self._active_library_source_id)
+        self._select_library_source(self._active_library_source_id, preserve_checks=preserve_checks)
 
     def _notify_online_toast(self, text: str, kind: str = "info") -> None:
         if hasattr(self, "show_toast"):

@@ -29,6 +29,9 @@ class UiStateSnapshot:
     library_checked_book_ids: set[int] = field(default_factory=set)
     library_scroll: int = 0
     library_active_source_id: str = "local"
+    online_lib_search: str = ""
+    online_lib_status_filter: str = "all"
+    online_lib_checked_rids: set[str] = field(default_factory=set)
 
 
 def capture_ui_state(win) -> UiStateSnapshot:
@@ -91,6 +94,11 @@ def capture_ui_state(win) -> UiStateSnapshot:
         if sb is not None:
             snap.library_scroll = sb.value()
     snap.library_active_source_id = getattr(win, "_active_library_source_id", "local") or "local"
+    if hasattr(win, "online_lib_search_edit"):
+        snap.online_lib_search = win.online_lib_search_edit.text()
+    if hasattr(win, "online_lib_status_filter"):
+        snap.online_lib_status_filter = str(win.online_lib_status_filter.currentData() or "all")
+    snap.online_lib_checked_rids = set(getattr(win, "_online_checked_rids", set()) or set())
 
     return snap
 
@@ -192,8 +200,20 @@ def restore_ui_state(win, snap: UiStateSnapshot) -> None:
                 if sb is not None:
                     sb.setValue(snap.library_scroll)
     win._active_library_source_id = snap.library_active_source_id or "local"
+    if hasattr(win, "online_lib_search_edit"):
+        win.online_lib_search_edit.blockSignals(True)
+        win.online_lib_search_edit.setText(snap.online_lib_search)
+        win.online_lib_search_edit.blockSignals(False)
+    if hasattr(win, "online_lib_status_filter"):
+        ol_idx = win.online_lib_status_filter.findData(snap.online_lib_status_filter)
+        if ol_idx >= 0:
+            win.online_lib_status_filter.blockSignals(True)
+            win.online_lib_status_filter.setCurrentIndex(ol_idx)
+            win.online_lib_status_filter.blockSignals(False)
+    if hasattr(win, "_online_checked_rids"):
+        win._online_checked_rids = set(snap.online_lib_checked_rids)
     if hasattr(win, "_refresh_online_library_view_on_show"):
-        win._refresh_online_library_view_on_show()
+        win._refresh_online_library_view_on_show(preserve_checks=True)
 
 
 def restore_converter_scroll(win, snap: UiStateSnapshot) -> None:

@@ -566,6 +566,88 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win._close_online_catalog_index()
             win.deleteLater()
 
+    def test_offline_verify_local_files_and_snapshot_preserves_online_state(self) -> None:
+        win = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            src = LibrarySourceConfig(
+                source_id="opds_offline",
+                provider_type=PROVIDER_OPDS,
+                name="Offline OPDS",
+                url="https://offline.example.test/opds",
+                auth_type=AUTH_NONE,
+            )
+            win.app_settings["online_libraries"] = [src.to_dict()]
+
+            vanished_fp = os.path.join(self.base_dir, "vanished_book.fb2")
+            with open(vanished_fp, "w", encoding="utf-8") as f:
+                f.write("<FictionBook/>")
+
+            idx = OnlineLibraryCatalogIndex(win._online_catalog_db_path())
+            idx.upsert_books(
+                "opds_offline",
+                [
+                    RemoteBook(
+                        source_id="opds_offline",
+                        remote_id="off1",
+                        title="Vanished Local Book",
+                        authors=["Author One"],
+                        media_type=MEDIA_TYPE_TEXT,
+                        available_formats=["fb2"],
+                        local_path=vanished_fp,
+                        local_format="fb2",
+                    ),
+                    RemoteBook(
+                        source_id="opds_offline",
+                        remote_id="off2",
+                        title="Persistent Cloud Book",
+                        authors=["Author Two"],
+                        media_type=MEDIA_TYPE_TEXT,
+                        available_formats=["epub"],
+                    ),
+                ],
+            )
+
+            # Remove file externally while offline, then open source (no network needed)
+            os.remove(vanished_fp)
+            win._refresh_online_library_view_on_show()
+            win._select_library_source("opds_offline")
+
+            # verify_local_files() should have cleared stale local_path
+            self.assertEqual(idx.get_book("opds_offline", "off1").local_path, "")
+            idx_dl = win.online_lib_status_filter.findData("downloaded")
+            win.online_lib_status_filter.setCurrentIndex(idx_dl)
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 0)
+
+            # Set search, filter, and checked item, then round-trip through UiStateSnapshot
+            idx_cloud = win.online_lib_status_filter.findData("cloud")
+            win.online_lib_status_filter.setCurrentIndex(idx_cloud)
+            win.online_lib_search_edit.setText("Vanished")
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
+            win.online_lib_tree.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
+            self.assertEqual(win._online_checked_rids, {"off1"})
+
+            snap = capture_ui_state(win)
+            self.assertEqual(snap.online_lib_search, "Vanished")
+            self.assertEqual(snap.online_lib_status_filter, "cloud")
+            self.assertEqual(snap.online_lib_checked_rids, {"off1"})
+
+            # Mutate state and restore snapshot (simulating apply_language())
+            win._select_library_source("local")
+            win.online_lib_search_edit.setText("")
+            win.online_lib_status_filter.setCurrentIndex(0)
+            win._online_checked_rids.clear()
+
+            restore_ui_state(win, snap)
+            self.assertEqual(win._active_library_source_id, "opds_offline")
+            self.assertEqual(win.online_lib_search_edit.text(), "Vanished")
+            self.assertEqual(win.online_lib_status_filter.currentData(), "cloud")
+            self.assertEqual(win._online_checked_rids, {"off1"})
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
+            self.assertEqual(win.online_lib_tree.topLevelItem(0).checkState(0), Qt.CheckState.Checked)
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

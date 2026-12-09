@@ -394,6 +394,45 @@ class TestOnlineLibrariesConfigIntegration(unittest.TestCase):
             self.assertEqual(reloaded["online_libraries"][0]["source_id"], "litres_main")
             self.assertEqual(reloaded["online_libraries_sidebar_collapsed"], "false")
 
+    def test_presets_exclude_online_libraries_and_core_is_qt_free(self):
+        import ast
+        from pathlib import Path
+
+        from core.presets import build_preset_payload, extract_preset_settings
+
+        app_settings = get_default_app_settings()
+        app_settings["online_libraries"] = [
+            {
+                "source_id": "litres_main",
+                "provider_type": PROVIDER_LITRES,
+                "name": "Private Source",
+                "username": "user@example.test",
+            }
+        ]
+        app_settings["online_libraries_path_template"] = "{author}/{title}"
+        app_settings["online_libraries_sidebar_collapsed"] = "true"
+
+        extracted = extract_preset_settings(app_settings)
+        for key in (
+            "online_libraries",
+            "online_libraries_path_template",
+            "online_libraries_sidebar_collapsed",
+        ):
+            self.assertNotIn(key, extracted)
+
+        payload = build_preset_payload("Portable", app_settings, "")
+        self.assertNotIn("online_libraries", payload["settings"])
+
+        pkg_dir = Path(__file__).resolve().parent.parent / "core" / "online_libraries"
+        for py_file in sorted(pkg_dir.glob("*.py")):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertFalse(alias.name.startswith("PyQt6"), f"PyQt6 import in {py_file}")
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    self.assertFalse(node.module.startswith("PyQt6"), f"PyQt6 import in {py_file}")
+
 
 if __name__ == "__main__":
     unittest.main()
