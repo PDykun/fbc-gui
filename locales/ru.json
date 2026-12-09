@@ -2038,6 +2038,11 @@
     "btn_open_folder": "Папка",
     "btn_delete": "Удалить",
     "ph_search": "Поиск по названию, автору или серии (⌘F / Ctrl+F)...",
+    "filter_all": "Все",
+    "filter_downloaded": "Скачанные",
+    "filter_cloud": "В облаке",
+    "filter_drm": "Только онлайн (DRM)",
+    "filter_on_reader": "✓ На ридере",
     "tree_columns": [
       "Название",
       "Автор",

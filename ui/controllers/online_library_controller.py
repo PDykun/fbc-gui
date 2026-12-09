@@ -6,7 +6,7 @@ import os
 import threading
 import time
 
-from PyQt6.QtCore import Qt, QThread, QUrl, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QMenu, QTreeWidgetItem
 
@@ -30,7 +30,9 @@ from core.online_libraries import (
     create_provider,
     resolve_source_storage_dir,
 )
+from core.workers import FileImportWorker
 from ui.dialogs import (
+    ImportProgressDialog,
     OnlineLibrarySourceDialog,
     show_themed_confirm,
     show_themed_message,
@@ -48,6 +50,7 @@ ONLINE_RAIL_WIDTH_EXPANDED = 192
 ONLINE_RAIL_WIDTH_COLLAPSED = 52
 
 _ROLE_REMOTE_ID = Qt.ItemDataRole.UserRole + 101
+_ROLE_ONLINE_RAW_TITLE = Qt.ItemDataRole.UserRole + 102
 
 
 class OnlineLibrarySyncWorker(QThread):
@@ -472,6 +475,7 @@ class OnlineLibraryControllerMixin:
             "online_lib_delete_btn",
             "online_lib_download_sel_btn",
             "online_lib_download_all_btn",
+            "online_lib_send_reader_btn",
         ):
             w = getattr(self, attr, None)
             if w is not None:
@@ -744,16 +748,27 @@ class OnlineLibraryControllerMixin:
 
         status_combo = getattr(self, "online_lib_status_filter", None)
         status_filter = str(status_combo.currentData() or "all") if status_combo is not None else "all"
+        query_status_filter = "all" if status_filter == "on_reader" else status_filter
 
         res = index.search(
             src.source_id,
             query,
             media_types=(MEDIA_TYPE_TEXT,),
-            status_filter=status_filter,
+            status_filter=query_status_filter,
             limit=500,
         )
         items: list[RemoteBook] = list(res.get("items") or [])
         total = int(res.get("total") or 0)
+        truncated = bool(res.get("truncated"))
+
+        if status_filter == "on_reader":
+            items = [
+                b
+                for b in items
+                if hasattr(self, "is_online_book_on_reader") and self.is_online_book_on_reader(b)
+            ]
+            total = len(items)
+            truncated = False
 
         tree = getattr(self, "online_lib_tree", None)
         if tree is None:
@@ -775,6 +790,7 @@ class OnlineLibraryControllerMixin:
 
             item = QTreeWidgetItem([book.title, book.author_display, series_txt, fmts_txt, status_txt])
             item.setData(0, _ROLE_REMOTE_ID, book.remote_id)
+            item.setData(0, _ROLE_ONLINE_RAW_TITLE, book.title)
             if not book.is_drm_only and book.is_text:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 checked = book.remote_id in self._online_checked_rids
@@ -786,15 +802,64 @@ class OnlineLibraryControllerMixin:
             tree.addTopLevelItem(item)
 
         tree.blockSignals(False)
+        self._refresh_online_library_reader_highlights(_from_view=True)
 
         count_lbl = getattr(self, "online_lib_count_lbl", None)
         if count_lbl is not None:
-            if res.get("truncated"):
+            if truncated:
                 count_lbl.setText(tr("library.results_truncated", shown=len(items), total=total))
             else:
                 count_lbl.setText(tr("library.results_count", total=total))
 
         self._update_online_selection_buttons()
+
+    def _refresh_online_library_reader_highlights(self, *, _from_view: bool = False) -> None:
+        self._ensure_online_library_state()
+        if not _from_view:
+            status_combo = getattr(self, "online_lib_status_filter", None)
+            if (
+                self._active_library_source_id != "local"
+                and status_combo is not None
+                and str(status_combo.currentData() or "all") == "on_reader"
+            ):
+                self._refresh_online_books_view()
+                return
+
+        tree = getattr(self, "online_lib_tree", None)
+        if tree is None:
+            return
+
+        reader_color = self._get_reader_highlight_color() if hasattr(self, "_get_reader_highlight_color") else None
+        reader_tip = tr("reader.tooltip_on_reader")
+
+        tree.blockSignals(True)
+        try:
+            for i in range(tree.topLevelItemCount()):
+                item = tree.topLevelItem(i)
+                if item is None:
+                    continue
+                rid = str(item.data(0, _ROLE_REMOTE_ID) or "")
+                book = self._online_books_by_rid.get(rid)
+                raw_title = item.data(0, _ROLE_ONLINE_RAW_TITLE)
+                if raw_title is None:
+                    raw_title = book.title if book is not None else item.text(0)
+                    item.setData(0, _ROLE_ONLINE_RAW_TITLE, raw_title)
+                on_r = bool(
+                    book is not None
+                    and hasattr(self, "is_online_book_on_reader")
+                    and self.is_online_book_on_reader(book)
+                )
+                if on_r:
+                    item.setText(0, f"✓ {raw_title}")
+                    item.setToolTip(0, reader_tip)
+                    if reader_color is not None:
+                        item.setForeground(0, reader_color)
+                else:
+                    item.setText(0, str(raw_title))
+                    item.setToolTip(0, "")
+                    item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+        finally:
+            tree.blockSignals(False)
 
     def _on_online_book_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
         self._ensure_online_library_state()
@@ -869,6 +934,15 @@ class OnlineLibraryControllerMixin:
                 else tr("library.btn_add_to_converter_empty")
             )
 
+        send_btn = getattr(self, "online_lib_send_reader_btn", None)
+        if send_btn is not None:
+            send_btn.setEnabled((not busy) and downloaded_sel > 0)
+            send_btn.setText(
+                tr("library.btn_send_to_reader", count=downloaded_sel)
+                if downloaded_sel > 0
+                else tr("library.btn_send_to_reader_empty")
+            )
+
     def _add_online_books_to_converter(self) -> None:
         books = self._get_selected_online_books()
         paths = [b.local_path for b in books if b.is_downloaded and os.path.isfile(b.local_path)]
@@ -877,6 +951,74 @@ class OnlineLibraryControllerMixin:
             return
         self.enqueue_import_paths(paths)
         self._notify_online_toast(tr("library.msg_added_to_converter", count=len(paths)), kind="success")
+
+    def _send_online_books_to_reader(self) -> None:
+        self._ensure_online_library_state()
+        if hasattr(self, "_has_blocking_workers") and self._has_blocking_workers():
+            show_themed_message(self, tr("common.warning"), tr("common.busy_workers_warning"), "warning")
+            return
+        if self._is_online_library_busy():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        books = self._get_selected_online_books()
+        paths = [b.local_path for b in books if b.is_downloaded and os.path.isfile(b.local_path)]
+        if not paths:
+            self._notify_online_toast(tr("online_lib.msg_no_downloaded_selected"), kind="info")
+            return
+
+        self._import_progress_dlg = ImportProgressDialog(self)
+        worker = FileImportWorker(paths, set(), parent=self)
+        self._import_worker = worker
+        worker.progress.connect(self._import_progress_dlg.update_progress)
+        if hasattr(self, "_cancel_import_worker"):
+            self._import_progress_dlg.cancel_requested.connect(self._cancel_import_worker)
+        else:
+            self._import_progress_dlg.cancel_requested.connect(worker.requestInterruption)
+
+        def _on_loaded(imported_items, cancelled, skipped_items=None):
+            self._import_worker = None
+            if getattr(self, "_closing", False):
+                return
+            timer = getattr(self, "_import_dlg_timer", None)
+            if timer is not None and timer.isActive():
+                timer.stop()
+            dlg = getattr(self, "_import_progress_dlg", None)
+            if dlg is not None:
+                self._import_progress_dlg = None
+                try:
+                    dlg.finish_and_close()
+                    dlg.deleteLater()
+                except RuntimeError:
+                    pass
+            skipped = list(skipped_items or [])
+            if skipped and not cancelled:
+                max_shown = 10
+                lines = [tr("converter.msg_import_skipped_header", count=len(skipped)), ""]
+                for item in skipped[:max_shown]:
+                    name = (item.get("name") if isinstance(item, dict) else str(item)) or "?"
+                    reason_code = item.get("reason") if isinstance(item, dict) else "parse_error"
+                    reason_label = (
+                        tr("converter.import_reason_drm")
+                        if reason_code == "drm"
+                        else tr("converter.import_reason_error")
+                    )
+                    lines.append(f"• {name} — {reason_label}")
+                if len(skipped) > max_shown:
+                    lines.append(tr("converter.msg_import_skipped_more", count=len(skipped) - max_shown))
+                show_themed_message(self, tr("common.warning"), "\n".join(lines), "warning")
+            if cancelled or not imported_items:
+                return
+            self.send_to_reader_clicked(target_items=imported_items)
+
+        worker.finished_import.connect(_on_loaded)
+        worker.finished.connect(worker.deleteLater)
+
+        self._import_dlg_timer = QTimer(self)
+        self._import_dlg_timer.setSingleShot(True)
+        if hasattr(self, "_show_import_progress_dialog"):
+            self._import_dlg_timer.timeout.connect(self._show_import_progress_dialog)
+        self._import_dlg_timer.start(180)
+        worker.start()
 
     def _show_online_tree_context_menu(self, pos) -> None:
         tree = getattr(self, "online_lib_tree", None)
@@ -895,8 +1037,21 @@ class OnlineLibraryControllerMixin:
             act_dl.triggered.connect(self._download_selected_online_books)
 
         if downloaded:
-            act_add = menu.addAction(tr("library.ctx_add_multi", count=len(downloaded)))
+            act_add = menu.addAction(
+                tr("library.ctx_add_one")
+                if len(downloaded) == 1
+                else tr("library.ctx_add_multi", count=len(downloaded))
+            )
             act_add.triggered.connect(self._add_online_books_to_converter)
+
+            act_reader = menu.addAction(
+                tr("library.ctx_send_to_reader_one")
+                if len(downloaded) == 1
+                else tr("library.ctx_send_to_reader_multi", count=len(downloaded))
+            )
+            act_reader.setEnabled(not self._is_online_library_busy())
+            act_reader.triggered.connect(self._send_online_books_to_reader)
+
             if len(downloaded) == 1:
                 act_open = menu.addAction(tr("online_lib.ctx_show_in_folder"))
                 folder = os.path.dirname(downloaded[0].local_path)

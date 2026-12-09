@@ -144,6 +144,39 @@ class ReaderController:
             return True
         return False
 
+    def is_online_book_on_reader(self, book) -> bool:
+        """Возвращает True, если книга из сетевой библиотеки совпадает с книгой на ридере."""
+        keys = getattr(self, "_reader_book_match_keys", None)
+        if not keys or not self.is_reader_highlight_enabled() or book is None:
+            return False
+        translit = self._is_transliterate_enabled()
+        authors = getattr(book, "authors", None) or []
+        author_raw = str(authors[0] if authors else getattr(book, "author_display", "") or "").split(",")[0].strip()
+        parts = author_raw.split()
+        meta = {
+            "last": parts[0] if len(parts) >= 1 else "",
+            "first": parts[1] if len(parts) >= 2 else "",
+            "mid": parts[2] if len(parts) >= 3 else "",
+            "series": str(getattr(book, "series", "") or "").strip(),
+            "num": str(getattr(book, "series_index", "") or "").strip(),
+            "title": str(getattr(book, "title", "") or "").strip(),
+        }
+        target_name = simulate_fbc_target(
+            meta,
+            self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT),
+            self.app_settings.get("filename_mode", "default"),
+            self.app_settings.get("filename_tokens"),
+        )
+        if _matches_reader_keys(target_name, keys, transliterate=translit):
+            return True
+        local_path = str(getattr(book, "local_path", "") or "").strip()
+        if local_path and _matches_reader_keys(os.path.basename(local_path), keys, transliterate=translit):
+            return True
+        title = meta["title"]
+        if title and _matches_reader_keys(title, keys, transliterate=translit):
+            return True
+        return False
+
     def _get_reader_highlight_color(self) -> QColor:
         tokens = getattr(self, "_current_theme_tokens", None) or {}
         mode = getattr(self, "_current_eff_mode", "dark")
@@ -155,6 +188,8 @@ class ReaderController:
             self._refresh_converter_reader_highlights()
         if hasattr(self, "_refresh_library_reader_highlights"):
             self._refresh_library_reader_highlights()
+        if hasattr(self, "_refresh_online_library_reader_highlights"):
+            self._refresh_online_library_reader_highlights()
 
     # --- Видимость вкладки и реакция на подключение / отключение ---
 

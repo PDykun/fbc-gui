@@ -2038,6 +2038,11 @@
     "btn_open_folder": "Folder",
     "btn_delete": "Delete",
     "ph_search": "Search by title, author, or series (⌘F / Ctrl+F)...",
+    "filter_all": "All",
+    "filter_downloaded": "Downloaded",
+    "filter_cloud": "In cloud",
+    "filter_drm": "Online only (DRM)",
+    "filter_on_reader": "✓ On reader",
     "tree_columns": [
       "Title",
       "Author",

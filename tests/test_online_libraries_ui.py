@@ -1,9 +1,10 @@
-"""Offscreen PyQt6 tests for Stage 4 Online Libraries UI (collapsible rail, dialog, controller)."""
+"""Offscreen PyQt6 tests for Online Libraries UI (collapsible rail, dialog, controller, reader integration)."""
 
 from __future__ import annotations
 
 import os
 import tempfile
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -11,7 +12,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget
 
-from core.i18n import LOCALE, init_locale
+from core.i18n import LOCALE, init_locale, tr
+from core.mtp.models import normalize_book_match_key
 from core.online_libraries import (
     AUTH_BASIC,
     AUTH_NONE,
@@ -33,6 +35,7 @@ from ui.controllers.online_library_controller import (
     ONLINE_RAIL_WIDTH_EXPANDED,
     OnlineLibraryControllerMixin,
 )
+from ui.controllers.reader_controller import ReaderController
 from ui.dialogs.online_library_dialog import OnlineLibrarySourceDialog
 from ui.pages.library_page import (
     LIB_SOURCE_VIEW_LOCAL,
@@ -59,7 +62,7 @@ def _make_memory_credentials() -> OnlineLibraryCredentials:
     return OnlineLibraryCredentials(saver_fn=_save, loader_fn=_load, availability_fn=lambda: True)
 
 
-class _DummyLibraryWindow(OnlineLibraryControllerMixin, QMainWindow):
+class _DummyLibraryWindow(OnlineLibraryControllerMixin, ReaderController, QMainWindow):
     """Lightweight harness mimicking MainWindow hooks used by build_library_page & OnlineLibraryControllerMixin."""
 
     def __init__(self, base_dir: str, credentials: OnlineLibraryCredentials):
@@ -72,10 +75,17 @@ class _DummyLibraryWindow(OnlineLibraryControllerMixin, QMainWindow):
             "library_inpx_path": "",
             "library_hide_deleted": "true",
             "library_language_filter": "",
+            "reader_highlight_existing": "true",
+            "file_name_transliterate": "false",
+            "output_format": "epub",
+            "filename_mode": "default",
         }
         self._online_credentials = credentials
+        self._reader_book_match_keys: set[str] = set()
+        self._closing = False
         self.saved_count = 0
         self.enqueued_paths: list[str] = []
+        self.sent_to_reader_items: list[dict] = []
         self.toasts: list[tuple[str, str]] = []
 
         # Minimal stubs required by build_library_page's existing INPX section
@@ -91,6 +101,13 @@ class _DummyLibraryWindow(OnlineLibraryControllerMixin, QMainWindow):
 
     def enqueue_import_paths(self, paths: list[str]) -> None:
         self.enqueued_paths.extend(paths)
+
+    def _has_blocking_workers(self) -> bool:
+        return False
+
+    def send_to_reader_clicked(self, target_items=None) -> None:
+        if target_items:
+            self.sent_to_reader_items.extend(target_items)
 
     def show_toast(self, text: str, kind: str = "info", **_kwargs) -> None:
         self.toasts.append((kind, text))
@@ -362,6 +379,189 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win.online_lib_search_edit.setText("Beta")
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertEqual(win.online_lib_tree.topLevelItem(0).text(0), "Beta Cloud Novel")
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
+
+    def test_online_book_on_reader_matching_highlight_and_filter(self) -> None:
+        win = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            src = LibrarySourceConfig(
+                source_id="opds_reader_test",
+                provider_type=PROVIDER_OPDS,
+                name="Synthetic OPDS",
+                url="https://catalog.example.test/opds",
+                auth_type=AUTH_NONE,
+            )
+            win.app_settings["online_libraries"] = [src.to_dict()]
+
+            local_fp = os.path.join(self.base_dir, "Custom_Local_File_01.fb2")
+            with open(local_fp, "w", encoding="utf-8") as f:
+                f.write("<FictionBook/>")
+
+            idx = OnlineLibraryCatalogIndex(win._online_catalog_db_path())
+            books = [
+                RemoteBook(
+                    source_id="opds_reader_test",
+                    remote_id="r1",
+                    title="Starlight Journey",
+                    authors=["Petrov Petr"],
+                    media_type=MEDIA_TYPE_TEXT,
+                    available_formats=["fb2"],
+                ),
+                RemoteBook(
+                    source_id="opds_reader_test",
+                    remote_id="r2",
+                    title="Local Filename Match",
+                    authors=["Sidorov Sid"],
+                    media_type=MEDIA_TYPE_TEXT,
+                    available_formats=["fb2"],
+                    local_path=local_fp,
+                    local_format="fb2",
+                ),
+                RemoteBook(
+                    source_id="opds_reader_test",
+                    remote_id="r3",
+                    title="Unmatched Cloud Book",
+                    authors=["Kuznetsov Kirill"],
+                    media_type=MEDIA_TYPE_TEXT,
+                    available_formats=["epub"],
+                ),
+            ]
+            idx.upsert_books("opds_reader_test", books)
+
+            win._refresh_online_library_view_on_show()
+            win._select_library_source("opds_reader_test")
+
+            # Initially no reader connected -> no highlights
+            self.assertFalse(win.is_online_book_on_reader(books[0]))
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 3)
+            for i in range(3):
+                self.assertFalse(win.online_lib_tree.topLevelItem(i).text(0).startswith("✓ "))
+
+            # Simulate reader with keys matching r1 by title and r2 by local filename
+            win._reader_book_match_keys = {
+                normalize_book_match_key("Starlight Journey.epub"),
+                normalize_book_match_key("Custom_Local_File_01.kfx"),
+            }
+            win._refresh_reader_highlights_everywhere()
+
+            self.assertTrue(win.is_online_book_on_reader(books[0]))
+            self.assertTrue(win.is_online_book_on_reader(books[1]))
+            self.assertFalse(win.is_online_book_on_reader(books[2]))
+
+            items_by_text = {
+                win.online_lib_tree.topLevelItem(i).text(0): win.online_lib_tree.topLevelItem(i)
+                for i in range(win.online_lib_tree.topLevelItemCount())
+            }
+            self.assertIn("✓ Starlight Journey", items_by_text)
+            self.assertIn("✓ Local Filename Match", items_by_text)
+            self.assertIn("Unmatched Cloud Book", items_by_text)
+            self.assertEqual(items_by_text["✓ Starlight Journey"].toolTip(0), tr("reader.tooltip_on_reader"))
+            self.assertEqual(items_by_text["Unmatched Cloud Book"].toolTip(0), "")
+
+            # Filter by on_reader shows only the 2 matched books
+            idx_on_r = win.online_lib_status_filter.findData("on_reader")
+            self.assertGreaterEqual(idx_on_r, 0)
+            win.online_lib_status_filter.setCurrentIndex(idx_on_r)
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 2)
+
+            # Removing a key from reader refreshes the on_reader filtered view live
+            win._reader_book_match_keys = {normalize_book_match_key("Starlight Journey.epub")}
+            win._refresh_reader_highlights_everywhere()
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
+            self.assertEqual(win.online_lib_tree.topLevelItem(0).text(0), "✓ Starlight Journey")
+
+            # Turning off reader highlight clears prefix and empties on_reader filter
+            win.on_reader_highlight_toggled(False)
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 0)
+
+            idx_all = win.online_lib_status_filter.findData("all")
+            win.online_lib_status_filter.setCurrentIndex(idx_all)
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 3)
+            for i in range(3):
+                self.assertFalse(win.online_lib_tree.topLevelItem(i).text(0).startswith("✓ "))
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
+
+    def test_online_send_to_reader_button_and_worker_flow(self) -> None:
+        win = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            src = LibrarySourceConfig(
+                source_id="litres_send_test",
+                provider_type=PROVIDER_LITRES,
+                name="Synthetic LitRes",
+                url="https://api.example.test",
+                auth_type=AUTH_WEB_SESSION,
+            )
+            win.app_settings["online_libraries"] = [src.to_dict()]
+
+            fb2_path = os.path.join(self.base_dir, "reader_send_sample.fb2")
+            with open(fb2_path, "w", encoding="utf-8") as f:
+                f.write(
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+                    "<description><title-info>"
+                    "<author><first-name>Ivan</first-name><last-name>Ivanov</last-name></author>"
+                    "<book-title>Reader Ready Book</book-title>"
+                    "<lang>ru</lang>"
+                    "</title-info></description>"
+                    "<body><section><p>Hello reader</p></section></body>"
+                    "</FictionBook>"
+                )
+
+            idx = OnlineLibraryCatalogIndex(win._online_catalog_db_path())
+            idx.upsert_books(
+                "litres_send_test",
+                [
+                    RemoteBook(
+                        source_id="litres_send_test",
+                        remote_id="s1",
+                        title="Reader Ready Book",
+                        authors=["Ivanov Ivan"],
+                        media_type=MEDIA_TYPE_TEXT,
+                        available_formats=["fb2"],
+                        local_path=fb2_path,
+                        local_format="fb2",
+                    ),
+                    RemoteBook(
+                        source_id="litres_send_test",
+                        remote_id="s2",
+                        title="Cloud Only Book",
+                        authors=["Petrov Petr"],
+                        media_type=MEDIA_TYPE_TEXT,
+                        available_formats=["fb2"],
+                    ),
+                ],
+            )
+
+            win._refresh_online_library_view_on_show()
+            win._select_library_source("litres_send_test")
+
+            # Initially disabled
+            self.assertFalse(win.online_lib_send_reader_btn.isEnabled())
+
+            # Check only the downloaded book -> button enabled with count 1
+            for i in range(win.online_lib_tree.topLevelItemCount()):
+                it = win.online_lib_tree.topLevelItem(i)
+                if "Reader Ready Book" in it.text(0):
+                    it.setCheckState(0, Qt.CheckState.Checked)
+                    break
+
+            self.assertTrue(win.online_lib_send_reader_btn.isEnabled())
+            self.assertEqual(win.online_lib_send_reader_btn.text(), tr("library.btn_send_to_reader", count=1))
+
+            # Trigger Send to Reader and wait for FileImportWorker to finish
+            win._send_online_books_to_reader()
+            deadline = time.monotonic() + 10.0
+            while not win.sent_to_reader_items and time.monotonic() < deadline:
+                self._app.processEvents()
+                time.sleep(0.02)
+
+            self.assertEqual(len(win.sent_to_reader_items), 1)
+            self.assertEqual(win.sent_to_reader_items[0]["meta"]["title"], "Reader Ready Book")
+            self.assertEqual(os.path.abspath(win.sent_to_reader_items[0]["path"]), os.path.abspath(fb2_path))
         finally:
             win._close_online_catalog_index()
             win.deleteLater()

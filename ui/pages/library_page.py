@@ -184,6 +184,7 @@ def _build_online_library_view(win):
         ("online_lib.filter_downloaded", "downloaded"),
         ("online_lib.filter_cloud", "cloud"),
         ("online_lib.filter_drm", "drm"),
+        ("online_lib.filter_on_reader", "on_reader"),
     ):
         win.online_lib_status_filter.addItem(tr(label_key), val)
     win.online_lib_status_filter.currentIndexChanged.connect(lambda _idx: win._refresh_online_books_view())
@@ -260,6 +261,15 @@ def _build_online_library_view(win):
     win.online_lib_add_conv_btn.setEnabled(False)
     win.online_lib_add_conv_btn.clicked.connect(win._add_online_books_to_converter)
     bot_row.addWidget(win.online_lib_add_conv_btn)
+
+    win.online_lib_send_reader_btn = QPushButton(tr("library.btn_send_to_reader_empty"))
+    win.online_lib_send_reader_btn.setObjectName("SecondaryButton")
+    win.online_lib_send_reader_btn.setProperty("variant", "secondary")
+    win.online_lib_send_reader_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_send_reader_btn.setToolTip(tr("library.btn_send_to_reader_tip"))
+    win.online_lib_send_reader_btn.setEnabled(False)
+    win.online_lib_send_reader_btn.clicked.connect(win._send_online_books_to_reader)
+    bot_row.addWidget(win.online_lib_send_reader_btn)
 
     online_lay.addLayout(bot_row)
     return online_page
