@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 
 from core.config import (
     _load_secret_secure,
@@ -27,24 +28,44 @@ def make_credential_account(source_id: str, kind: str = "secret") -> str:
 
 
 class OnlineLibraryCredentials:
-    """Обёртка над системным защищённым хранилищем секретов FBC GUI для сетевых библиотек."""
+    """Обёртка над системным защищённым хранилищем секретов FBC GUI с резервным кэшем в памяти сессии."""
 
     def __init__(self, saver_fn=None, loader_fn=None, availability_fn=None) -> None:
         self._save_fn = saver_fn or _save_secret_secure
         self._load_fn = loader_fn or _load_secret_secure
         self._avail_fn = availability_fn or is_secure_password_storage_available
+        self._lock = threading.Lock()
+        self._session_cache: dict[str, str] = {}
 
     def is_available(self) -> bool:
         return bool(self._avail_fn())
 
     def save_secret(self, source_id: str, secret: str, kind: str = "secret") -> bool:
         account = make_credential_account(source_id, kind=kind)
-        return bool(self._save_fn(account, str(secret or "")))
+        val = str(secret or "")
+        with self._lock:
+            if val:
+                self._session_cache[account] = val
+            else:
+                self._session_cache.pop(account, None)
+        persisted = bool(self._save_fn(account, val))
+        if val and not persisted:
+            logger.warning(
+                "Секрет (%s) не удалось сохранить в системный Keychain/keyring — оставлен в памяти текущей сессии",
+                account,
+            )
+        return persisted
 
     def load_secret(self, source_id: str, kind: str = "secret") -> str:
         account = make_credential_account(source_id, kind=kind)
         val = self._load_fn(account)
-        return str(val) if val else ""
+        if val:
+            s_val = str(val)
+            with self._lock:
+                self._session_cache[account] = s_val
+            return s_val
+        with self._lock:
+            return self._session_cache.get(account, "")
 
     def delete_secret(self, source_id: str, kind: str = "secret") -> bool:
         return self.save_secret(source_id, "", kind=kind)
@@ -70,6 +91,6 @@ class OnlineLibraryCredentials:
             return {}
 
     def clear_source_credentials(self, source_id: str) -> None:
-        """Удаляет все сохранённые секреты и сессии источника из системного хранилища."""
+        """Удаляет все сохранённые секреты и сессии источника из системного хранилища и памяти."""
         for kind in _CREDENTIAL_KINDS:
             self.delete_secret(source_id, kind=kind)

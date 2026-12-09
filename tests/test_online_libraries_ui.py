@@ -648,6 +648,42 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win._close_online_catalog_index()
             win.deleteLater()
 
+    def test_litres_rail_icon_and_session_fallback_warning(self) -> None:
+        from core.online_libraries import create_provider
+        from ui.svg_icons import SVG_ICONS
+
+        self.assertIn("litres", SVG_ICONS)
+        failing_creds = OnlineLibraryCredentials(
+            saver_fn=lambda _acc, _val: False,
+            loader_fn=lambda _acc: None,
+            availability_fn=lambda: False,
+        )
+        win = _DummyLibraryWindow(self.base_dir, failing_creds)
+        try:
+            src = LibrarySourceConfig(
+                source_id="litres_icon_test",
+                provider_type=PROVIDER_LITRES,
+                name="LitRes",
+                url="https://www.litres.ru",
+                auth_type=AUTH_WEB_SESSION,
+            )
+            win.app_settings["online_libraries"] = [src.to_dict()]
+            win._refresh_online_library_view_on_show()
+
+            btn = win._online_rail_buttons["litres_icon_test"]
+            self.assertEqual(btn.icon_name, "litres")
+
+            # Applying SID when keychain fails warns user, yet session works in memory
+            persisted = win._apply_source_secret(src, "SID=session_mem_fallback_123")
+            self.assertFalse(persisted)
+            self.assertTrue(any(kind == "warning" for kind, _txt in win.toasts))
+
+            prov = create_provider(src, credentials=win._online_credentials)
+            self.assertTrue(prov.has_saved_session())
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

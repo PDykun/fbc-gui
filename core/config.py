@@ -601,7 +601,8 @@ def _save_secret_secure(account, secret):
             return True
         except Exception as e:
             logger.warning("Ошибка сохранения секрета (%s) в keyring: %s", account, e)
-            return False
+            if sys.platform != "darwin":
+                return False
     if sys.platform == "darwin":
         try:
             if secret:
@@ -644,9 +645,14 @@ def _load_secret_secure(account):
         return None
     if HAS_KEYRING:
         try:
-            return keyring.get_password(KEYRING_SERVICE, account) or ""
+            val = keyring.get_password(KEYRING_SERVICE, account)
+            if val:
+                return val
+            if sys.platform != "darwin":
+                return ""
         except Exception:
-            return None
+            if sys.platform != "darwin":
+                return None
     if sys.platform == "darwin":
         try:
             res = subprocess.run(
@@ -657,6 +663,7 @@ def _load_secret_secure(account):
             )
             if res.returncode == 0:
                 return res.stdout.rstrip("\r\n")
+            return ""
         except subprocess.TimeoutExpired:
             logger.warning("Таймаут чтения секрета (%s) из Keychain macOS", account)
         except Exception as e:

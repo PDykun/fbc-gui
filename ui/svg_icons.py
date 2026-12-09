@@ -99,6 +99,14 @@ SVG_ICONS: dict[str, str] = {
     "cloud": (
         '<path d="M17.5 19H9a5 5 0 0 1-.5-9.97A6 6 0 0 1 20 11a4 4 0 0 1-2.5 8z"/>'
     ),
+    "litres": (
+        '<line x1="3.5" y1="6.5" x2="20.5" y2="6.5"/>'
+        '<circle cx="9" cy="6.5" r="2.2" fill="currentColor" stroke="none"/>'
+        '<line x1="3.5" y1="12" x2="20.5" y2="12"/>'
+        '<circle cx="15.5" cy="12" r="2.2" fill="currentColor" stroke="none"/>'
+        '<line x1="3.5" y1="17.5" x2="20.5" y2="17.5"/>'
+        '<circle cx="10.5" cy="17.5" r="2.2" fill="currentColor" stroke="none"/>'
+    ),
     "download": (
         '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
         '<polyline points="7 10 12 15 17 10"/>'

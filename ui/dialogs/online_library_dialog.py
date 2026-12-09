@@ -80,7 +80,8 @@ class _EphemeralCredentials(OnlineLibraryCredentials):
         if (account, "raw") in self._mem:
             return self._mem[(account, "raw")]
         if self._fallback is not None:
-            return self._fallback._loader(account)
+            val = self._fallback._load_fn(account)
+            return str(val) if val else ""
         return ""
 
     def load_secret(self, source_id: str, kind: str = "secret") -> str:
@@ -556,8 +557,11 @@ class OnlineLibrarySourceDialog(QDialog):
             if isinstance(provider, LitresLibraryProvider):
                 if src.auth_type == AUTH_WEB_SESSION and secret:
                     provider.import_cookie_header(secret)
-                elif src.auth_type == AUTH_PASSWORD and secret:
-                    provider.login_with_password(src.username, secret)
+                elif src.auth_type == AUTH_PASSWORD:
+                    if secret:
+                        provider.login_with_password(src.username, secret)
+                    elif not provider.has_saved_session() and creds.has_credentials(src.source_id, kind="secret"):
+                        provider.login_with_password(src.username)
             return provider.check_session()
 
         worker = BackgroundTaskWorker(_run, parent=self)

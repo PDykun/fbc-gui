@@ -192,6 +192,45 @@ class TestLitresSessionAndAuth(unittest.TestCase):
                 prov.login_with_password(password="pass_demo")
         self.assertIn("капчу", str(ctx.exception).lower())
 
+    def test_password_login_401_extracts_error_and_sends_web_headers(self):
+        prov, _creds, _store = self._make_provider(auth_type=AUTH_PASSWORD, username="reader@lr.test")
+        seen_headers: dict[str, str] = {}
+
+        def _fake_401(req, **_kw):
+            seen_headers.update({k.lower(): v for k, v in req.header_items()})
+            raise urllib.error.HTTPError(
+                req.full_url,
+                401,
+                "Unauthorized",
+                {},
+                io.BytesIO(b'{"error": {"error_message": "Invalid credentials or bot check"}}'),
+            )
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_401):
+            with self.assertRaises(AuthRequiredError) as ctx:
+                prov.login_with_password(password="pass_demo")
+
+        msg = str(ctx.exception)
+        self.assertIn("401", msg)
+        self.assertIn("Invalid credentials or bot check", msg)
+        self.assertIn("SID", msg)
+        self.assertEqual(seen_headers.get("origin"), "https://www.litres.ru")
+        self.assertEqual(seen_headers.get("referer"), "https://www.litres.ru/")
+        self.assertEqual(seen_headers.get("client-host"), "www.litres.ru")
+
+    def test_save_web_session_compacts_non_auth_cookies(self):
+        prov, creds, _store = self._make_provider()
+        raw = "Cookie: _ga=GA1.2.123; _ym_uid=999; SID=compact_sid_1; __ddg1_=ddg_ok; promo=xyz"
+        prov.import_cookie_header(raw)
+        saved = creds.load_session_json("litres_main")
+        self.assertEqual(saved.get("sid"), "compact_sid_1")
+        cookies = saved.get("cookies") or {}
+        self.assertEqual(cookies.get("SID"), "compact_sid_1")
+        self.assertEqual(cookies.get("__ddg1_"), "ddg_ok")
+        self.assertNotIn("_ga", cookies)
+        self.assertNotIn("_ym_uid", cookies)
+        self.assertNotIn("promo", cookies)
+
 
 class TestLitresCatalogAndDownload(unittest.TestCase):
     def _make_authed_provider(self):

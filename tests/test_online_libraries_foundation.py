@@ -149,6 +149,23 @@ class TestOnlineLibrariesProviderAndCredentials(unittest.TestCase):
         creds.clear_source_credentials("litres_1")
         self.assertEqual(store, {})
 
+    def test_credentials_session_memory_fallback_when_keyring_fails(self):
+        creds = OnlineLibraryCredentials(
+            saver_fn=lambda _acc, _val: False,
+            loader_fn=lambda _acc: None,
+            availability_fn=lambda: False,
+        )
+        self.assertFalse(creds.save_secret("litres_mem", "tok_mem"))
+        self.assertTrue(creds.has_credentials("litres_mem"))
+        self.assertEqual(creds.load_secret("litres_mem"), "tok_mem")
+
+        self.assertFalse(creds.save_session_json("litres_mem", {"sid": "sid_mem_1"}))
+        self.assertEqual(creds.load_session_json("litres_mem"), {"sid": "sid_mem_1"})
+
+        creds.clear_source_credentials("litres_mem")
+        self.assertFalse(creds.has_credentials("litres_mem"))
+        self.assertEqual(creds.load_session_json("litres_mem"), {})
+
     def test_provider_registry_and_format_selection(self):
         register_provider(_DummyProvider)
         with self.assertRaises(ProviderNotFoundError):

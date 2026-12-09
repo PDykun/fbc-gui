@@ -293,7 +293,7 @@ class OnlineLibraryControllerMixin:
         collapsed = self._is_library_rail_collapsed()
         sources = self._get_online_library_sources()
         for src in sources:
-            icon_name = "cloud" if src.provider_type == PROVIDER_LITRES else "globe"
+            icon_name = "litres" if src.provider_type == PROVIDER_LITRES else "globe"
             btn = SvgTextButton(icon_name, src.name, icon_size=15, icon_only=collapsed)
             btn.setObjectName("SourceRailBtn")
             btn.setProperty("source_id", src.source_id)
@@ -361,19 +361,23 @@ class OnlineLibraryControllerMixin:
         if hasattr(self, "show_toast"):
             self.show_toast(text, kind=kind)
 
-    def _apply_source_secret(self, source: LibrarySourceConfig, secret: str | None) -> None:
+    def _apply_source_secret(self, source: LibrarySourceConfig, secret: str | None) -> bool:
         self._ensure_online_library_state()
         if source.auth_type == AUTH_NONE:
             self._online_credentials.clear_source_credentials(source.source_id)
-            return
+            return True
         if secret is None or not secret:
-            return
+            return True
+        persisted = True
         if source.provider_type == PROVIDER_LITRES and source.auth_type == AUTH_WEB_SESSION:
             provider = create_provider(source, credentials=self._online_credentials)
             if isinstance(provider, LitresLibraryProvider):
-                provider.import_cookie_header(secret)
+                persisted = bool(provider.import_cookie_header(secret))
         else:
-            self._online_credentials.save_secret(source.source_id, secret, kind="secret")
+            persisted = bool(self._online_credentials.save_secret(source.source_id, secret, kind="secret"))
+        if not persisted:
+            self._notify_online_toast(tr("online_lib.warn_keyring_session_only"), kind="warning")
+        return persisted
 
     def _add_online_library_source(self) -> None:
         self._ensure_online_library_state()

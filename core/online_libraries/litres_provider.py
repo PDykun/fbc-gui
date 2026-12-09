@@ -371,13 +371,21 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         sid: str = "",
         user_name: str = "",
     ) -> bool:
-        """Сохраняет сессию Литрес (SID и cookie) в системное хранилище keyring."""
+        """Сохраняет сессию Литрес (SID и компактный набор auth-cookie) в системное хранилище keyring."""
         filtered = _filter_litres_cookies(cookies)
         clean_sid = _clean_header_token(sid) or extract_litres_sid(filtered)
         if not clean_sid and not filtered:
             raise AuthRequiredError("Сессия Литрес не содержит идентификатора SID или cookie")
-        if clean_sid and not extract_litres_sid(filtered):
-            filtered["SID"] = clean_sid
+        if clean_sid:
+            # Отбрасываем аналитические/рекламные cookie из DevTools, чтобы не раздувать Keychain/WinCred
+            compact: dict[str, str] = {"SID": clean_sid}
+            for k, v in filtered.items():
+                low = k.lower()
+                if low in ("sid", "litres_sid", "session_id") or low.startswith("__ddg"):
+                    compact[k] = v
+                if len(compact) >= 8:
+                    break
+            filtered = compact
         payload = {
             "sid": clean_sid,
             "cookies": filtered,
@@ -405,13 +413,22 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         accept: str = "application/json",
         content_type: str = "",
         include_auth: bool = True,
+        extra_headers: dict[str, str] | None = None,
     ) -> dict[str, str]:
         hdrs = {
             "User-Agent": LITRES_USER_AGENT,
             "Accept": accept,
+            "Origin": "https://www.litres.ru",
+            "Referer": "https://www.litres.ru/",
         }
         if content_type:
             hdrs["Content-Type"] = content_type
+        if extra_headers:
+            for k, v in extra_headers.items():
+                clean_k = _clean_header_token(k)
+                clean_v = _clean_header_token(v)
+                if clean_k and clean_v:
+                    hdrs[clean_k] = clean_v
         if include_auth and self._is_trusted_url(url):
             sid, cookies, _user = self._load_session_state()
             if sid:
@@ -420,6 +437,31 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 hdrs["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
         return hdrs
 
+    @staticmethod
+    def _extract_litres_error_detail(raw_body: str) -> str:
+        """Извлекает читаемое сообщение об ошибке из JSON-ответа API Литрес."""
+        if not raw_body:
+            return ""
+        try:
+            parsed = json.loads(raw_body)
+        except Exception:
+            return ""
+        if not isinstance(parsed, dict):
+            return ""
+        err = parsed.get("error")
+        if isinstance(err, dict):
+            for key in ("error_message", "title", "message", "detail"):
+                val = str(err.get(key) or "").strip()
+                if val:
+                    return val[:200]
+        elif isinstance(err, str) and err.strip():
+            return err.strip()[:200]
+        for key in ("message", "detail", "title"):
+            val = str(parsed.get(key) or "").strip()
+            if val:
+                return val[:200]
+        return ""
+
     def _api_request_json(
         self,
         url: str,
@@ -427,6 +469,8 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         method: str = "GET",
         body_dict: dict[str, Any] | None = None,
         include_auth: bool = True,
+        extra_headers: dict[str, str] | None = None,
+        auth_login_flow: bool = False,
     ) -> tuple[dict[str, Any], Any]:
         if not self._is_trusted_url(url):
             raise OnlineLibraryError(f"Недоверенный URL Литрес: {url!r}")
@@ -439,7 +483,12 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         req = urllib.request.Request(
             url,
             data=data_bytes,
-            headers=self._build_headers(url, content_type=ctype, include_auth=include_auth),
+            headers=self._build_headers(
+                url,
+                content_type=ctype,
+                include_auth=include_auth,
+                extra_headers=extra_headers,
+            ),
             method=method,
         )
         ctx = _build_ssl_context()
@@ -455,17 +504,28 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 resp_headers = resp.headers
                 raw = resp.read(MAX_LITRES_API_BYTES + 1)
         except urllib.error.HTTPError as exc:
-            err_body = ""
+            err_raw = ""
             try:
-                err_body = exc.read(8192).decode("utf-8", errors="ignore").lower()
+                err_raw = exc.read(8192).decode("utf-8", errors="ignore")
             except Exception:
-                err_body = ""
+                err_raw = ""
+            err_body = err_raw.lower()
+            err_detail = self._extract_litres_error_detail(err_raw)
             if exc.code in (401, 403):
                 if any(m in err_body for m in _CAPTCHA_OR_2FA_MARKERS):
                     raise AuthRequiredError(
                         "Литрес запросил капчу или двухфакторную проверку; выполните вход через браузерную сессию"
                     ) from exc
-                raise AuthRequiredError(f"Литрес требует повторной авторизации (HTTP {exc.code})") from exc
+                if auth_login_flow:
+                    detail_suffix = f": {err_detail}" if err_detail else ""
+                    raise AuthRequiredError(
+                        f"Вход по логину и паролю отклонён Литрес (HTTP {exc.code}{detail_suffix}). "
+                        "Литрес защищает прямой вход по паролю антибот-проверкой — используйте режим «Сессия браузера (SID / Cookie)»."
+                    ) from exc
+                detail_suffix = f" ({err_detail})" if err_detail else ""
+                raise AuthRequiredError(
+                    f"Литрес требует повторной авторизации (HTTP {exc.code}){detail_suffix}"
+                ) from exc
             if exc.code == 429:
                 raise OnlineLibraryError("Литрес временно ограничил частоту запросов (HTTP 429)") from exc
             raise OnlineLibraryError(f"Ошибка HTTP {exc.code} при обращении к API Литрес") from exc
@@ -503,6 +563,8 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             method="POST",
             body_dict={"login": login, "password": secret},
             include_auth=False,
+            extra_headers={"Client-Host": "www.litres.ru"},
+            auth_login_flow=True,
         )
 
         # Проверяем на ответ с требованием капчи / 2FA в теле JSON
