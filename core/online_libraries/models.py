@@ -19,8 +19,7 @@ AUTH_NONE = "none"
 AUTH_BASIC = "basic"
 AUTH_BEARER = "bearer"
 AUTH_WEB_SESSION = "web_session"
-AUTH_PASSWORD = "password"
-VALID_AUTH_TYPES = (AUTH_NONE, AUTH_BASIC, AUTH_BEARER, AUTH_WEB_SESSION, AUTH_PASSWORD)
+VALID_AUTH_TYPES = (AUTH_NONE, AUTH_BASIC, AUTH_BEARER, AUTH_WEB_SESSION)
 
 STORAGE_MODE_APP = "app"
 STORAGE_MODE_CUSTOM = "custom"
@@ -101,8 +100,10 @@ class LibrarySourceConfig:
         self.url = str(self.url or "").strip()
         if not self.url and self.provider_type == PROVIDER_LITRES:
             self.url = DEFAULT_LITRES_URL
-        if self.auth_type not in VALID_AUTH_TYPES:
-            self.auth_type = AUTH_WEB_SESSION if self.provider_type == PROVIDER_LITRES else AUTH_NONE
+        if self.provider_type == PROVIDER_LITRES:
+            self.auth_type = AUTH_WEB_SESSION
+        elif self.auth_type not in VALID_AUTH_TYPES:
+            self.auth_type = AUTH_NONE
         self.username = str(self.username or "").strip()
         if self.storage_mode not in VALID_STORAGE_MODES:
             self.storage_mode = STORAGE_MODE_APP

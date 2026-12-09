@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import urllib.parse
 import uuid
 
 from PyQt6.QtCore import Qt
@@ -26,7 +27,6 @@ from core.online_libraries import (
     AUTH_BASIC,
     AUTH_BEARER,
     AUTH_NONE,
-    AUTH_PASSWORD,
     AUTH_WEB_SESSION,
     DEFAULT_FORMAT_PRIORITY,
     DEFAULT_LITRES_URL,
@@ -50,7 +50,11 @@ from core.online_libraries import (
 )
 from core.workers import BackgroundTaskWorker, stop_qthread_safely
 from ui.dialogs.common import apply_themed_dialog_style
-from ui.dialogs.litres_login_dialog import LitresLoginDialog, is_embedded_browser_supported
+from ui.dialogs.litres_login_dialog import (
+    LITRES_LOGIN_START_URL,
+    LitresLoginDialog,
+    is_embedded_browser_supported,
+)
 from ui.svg_icons import SvgTextButton
 
 
@@ -332,11 +336,11 @@ class OnlineLibrarySourceDialog(QDialog):
         self.auth_combo.clear()
         if provider_type == PROVIDER_LITRES:
             self.auth_combo.addItem(tr("online_lib.auth_web_session"), AUTH_WEB_SESSION)
-            self.auth_combo.addItem(tr("online_lib.auth_password"), AUTH_PASSWORD)
         else:
             self.auth_combo.addItem(tr("online_lib.auth_none"), AUTH_NONE)
             self.auth_combo.addItem(tr("online_lib.auth_basic"), AUTH_BASIC)
             self.auth_combo.addItem(tr("online_lib.auth_bearer"), AUTH_BEARER)
+        self.auth_combo.setEnabled(self.auth_combo.count() > 1)
         self.auth_combo.blockSignals(False)
 
         is_opds = provider_type == PROVIDER_OPDS
@@ -367,7 +371,7 @@ class OnlineLibrarySourceDialog(QDialog):
     def _on_auth_changed(self) -> None:
         ptype = self._current_provider_type()
         auth_type = str(self.auth_combo.currentData() or AUTH_NONE)
-        show_user = auth_type in (AUTH_PASSWORD, AUTH_BASIC)
+        show_user = auth_type == AUTH_BASIC
         show_secret = auth_type != AUTH_NONE
         show_browser_login = ptype == PROVIDER_LITRES and auth_type == AUTH_WEB_SESSION
 
@@ -383,13 +387,6 @@ class OnlineLibrarySourceDialog(QDialog):
                 tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_sid_cookie")
             )
             self.auth_hint_lbl.setText(tr("online_lib.hint_litres_session"))
-            self.auth_hint_lbl.setVisible(True)
-        elif auth_type == AUTH_PASSWORD:
-            self.secret_lbl.setText(tr("online_lib.lbl_password"))
-            self.secret_edit.setPlaceholderText(
-                tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_password")
-            )
-            self.auth_hint_lbl.setText(tr("online_lib.hint_litres_password"))
             self.auth_hint_lbl.setVisible(True)
         elif auth_type == AUTH_BEARER:
             self.secret_lbl.setText(tr("online_lib.lbl_token"))
@@ -431,8 +428,13 @@ class OnlineLibrarySourceDialog(QDialog):
         if not is_embedded_browser_supported():
             self._set_status(tr("online_lib.tip_litres_browser_unavailable"), "err")
             return
-        url = self.url_edit.text().strip() or DEFAULT_LITRES_URL
-        dlg = LitresLoginDialog(self, url=url)
+        raw_url = self.url_edit.text().strip()
+        parsed = urllib.parse.urlsplit(raw_url) if raw_url else None
+        if parsed and parsed.scheme == "https" and parsed.path not in ("", "/"):
+            start_url = raw_url
+        else:
+            start_url = LITRES_LOGIN_START_URL
+        dlg = LitresLoginDialog(self, start_url=start_url)
         try:
             if dlg.exec() == dlg.DialogCode.Accepted and dlg.result_session_payload:
                 self._captured_web_session = dict(dlg.result_session_payload)
@@ -503,7 +505,7 @@ class OnlineLibrarySourceDialog(QDialog):
             return None, None
 
         auth_type = str(self.auth_combo.currentData() or AUTH_NONE)
-        username = self.user_edit.text().strip() if auth_type in (AUTH_PASSWORD, AUTH_BASIC) else ""
+        username = self.user_edit.text().strip() if auth_type == AUTH_BASIC else ""
         raw_secret = self.secret_edit.text().strip()
 
         if auth_type == AUTH_WEB_SESSION and raw_secret:
@@ -512,11 +514,6 @@ class OnlineLibrarySourceDialog(QDialog):
                 self._set_status(tr("online_lib.err_invalid_sid"), "err")
                 self.secret_edit.setFocus()
                 return None, None
-
-        if auth_type == AUTH_PASSWORD and not username:
-            self._set_status(tr("online_lib.err_empty_username"), "err")
-            self.user_edit.setFocus()
-            return None, None
 
         storage_mode = str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP)
         custom_dir = self.storage_dir_edit.text().strip()
@@ -619,11 +616,6 @@ class OnlineLibrarySourceDialog(QDialog):
                         )
                     elif secret:
                         provider.import_cookie_header(secret)
-                elif src.auth_type == AUTH_PASSWORD:
-                    if secret:
-                        provider.login_with_password(src.username, secret)
-                    elif not provider.has_saved_session() and creds.has_credentials(src.source_id, kind="secret"):
-                        provider.login_with_password(src.username)
             return provider.check_session()
 
         worker = BackgroundTaskWorker(_run, parent=self)

@@ -27,7 +27,6 @@ from core.online_libraries.base import (
 )
 from core.online_libraries.credentials import OnlineLibraryCredentials
 from core.online_libraries.models import (
-    AUTH_PASSWORD,
     DEFAULT_LITRES_URL,
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_COMIC,
@@ -115,7 +114,6 @@ _MIME_TO_FORMAT = {
 _AUDIO_FORMATS = frozenset({"mp3", "m4b", "m4a", "ogg", "opus", "flac", "aac", "audiobook"})
 _COMIC_FORMATS = frozenset({"cbz", "cbr", "cb7", "cbt", "divina"})
 _DRM_TYPE_MARKERS = ("drm", "adept", "lcp", "online_only", "read_online", "stream_only")
-_CAPTCHA_OR_2FA_MARKERS = ("captcha", "two_factor", "2fa", "otp", "confirmation_required", "sms_code")
 _SAFE_CAPTURED_API_HEADERS = frozenset({"app-id", "client-host", "wishlist-id", "accept-language"})
 _LITRES_CATALOG_CANDIDATE_PATHS = (
     "/foundation/api/users/me/arts?is_purchased=true",
@@ -384,27 +382,6 @@ def _detect_download_format_from_headers(
     return requested_fmt
 
 
-def _extract_sid_from_set_cookie(headers) -> str:
-    if headers is None:
-        return ""
-    raw_list: list[str] = []
-    if hasattr(headers, "get_all"):
-        raw_list = list(headers.get_all("Set-Cookie") or ())
-    elif isinstance(headers, dict):
-        val = headers.get("Set-Cookie") or headers.get("set-cookie")
-        if isinstance(val, str):
-            raw_list = [val]
-        elif isinstance(val, list):
-            raw_list = [str(x) for x in val]
-    for item in raw_list:
-        first_pair = str(item or "").split(";", 1)[0].strip()
-        parsed = parse_cookie_header(first_pair)
-        sid = extract_litres_sid(parsed)
-        if sid:
-            return sid
-    return ""
-
-
 @register_provider
 class LitresLibraryProvider(OnlineLibraryProvider):
     """Провайдер Литрес для синхронизации и скачивания купленных DRM-free текстовых книг."""
@@ -448,6 +425,28 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             return ""
         resolved = urllib.parse.urljoin(base_url.rstrip("/") + "/", raw)
         return resolved if self._is_trusted_url(resolved) else ""
+
+    def _resolve_next_page_url(self, next_page: str, active_base: str) -> str:
+        """Резолвит pagination.next_page, восстанавливая префикс /foundation при необходимости."""
+        resolved = self._resolve_trusted_url(next_page, self.api_base_url)
+        if not resolved:
+            return ""
+        active_path = urllib.parse.urlsplit(active_base).path or ""
+        if "/foundation/api/" in active_path:
+            parsed = urllib.parse.urlsplit(resolved)
+            if (parsed.path or "").startswith("/api/"):
+                fixed = urllib.parse.urlunsplit(
+                    (
+                        parsed.scheme,
+                        parsed.netloc,
+                        "/foundation" + parsed.path,
+                        parsed.query,
+                        parsed.fragment,
+                    )
+                )
+                if self._is_trusted_url(fixed):
+                    return fixed
+        return resolved
 
     def _load_session_state(self) -> tuple[str, dict[str, str], str]:
         data = self.credentials.load_session_json(self.source.source_id)
@@ -600,7 +599,6 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         body_dict: dict[str, Any] | None = None,
         include_auth: bool = True,
         extra_headers: dict[str, str] | None = None,
-        auth_login_flow: bool = False,
     ) -> tuple[dict[str, Any], Any]:
         if not self._is_trusted_url(url):
             raise OnlineLibraryError(f"Недоверенный URL Литрес: {url!r}")
@@ -639,19 +637,8 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 err_raw = exc.read(8192).decode("utf-8", errors="ignore")
             except Exception:
                 err_raw = ""
-            err_body = err_raw.lower()
             err_detail = self._extract_litres_error_detail(err_raw)
             if exc.code in (401, 403):
-                if any(m in err_body for m in _CAPTCHA_OR_2FA_MARKERS):
-                    raise AuthRequiredError(
-                        "Литрес запросил капчу или двухфакторную проверку; выполните вход через браузерную сессию"
-                    ) from exc
-                if auth_login_flow:
-                    detail_suffix = f": {err_detail}" if err_detail else ""
-                    raise AuthRequiredError(
-                        f"Вход по логину и паролю отклонён Литрес (HTTP {exc.code}{detail_suffix}). "
-                        "Литрес защищает прямой вход по паролю антибот-проверкой — используйте режим «Сессия браузера (SID / Cookie)»."
-                    ) from exc
                 detail_suffix = f" ({err_detail})" if err_detail else ""
                 raise AuthRequiredError(
                     f"Литрес требует повторной авторизации (HTTP {exc.code}){detail_suffix}"
@@ -678,66 +665,9 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             raise OnlineLibraryError("API Литрес вернул неожиданный формат ответа")
         return parsed, resp_headers
 
-    def login_with_password(
-        self,
-        username: str | None = None,
-        password: str | None = None,
-    ) -> tuple[bool, str]:
-        """Опциональный вход по логину и паролю с сохранением полученной сессии SID в keyring."""
-        login = str(username if username is not None else self.source.username or "").strip()
-        secret = (
-            str(password)
-            if password is not None
-            else self.credentials.load_secret(self.source.source_id, kind="secret")
-        )
-        if not login or not secret:
-            raise AuthRequiredError("Укажите логин и пароль учётной записи Литрес")
-
-        url = f"{self.api_base_url}/foundation/api/auth/login"
-        data, resp_headers = self._api_request_json(
-            url,
-            method="POST",
-            body_dict={"login": login, "password": secret},
-            include_auth=False,
-            extra_headers={"Client-Host": "www.litres.ru"},
-            auth_login_flow=True,
-        )
-
-        # Проверяем на ответ с требованием капчи / 2FA в теле JSON
-        err_blob = json.dumps(data.get("error") or {}, ensure_ascii=False).lower()
-        if any(m in err_blob for m in _CAPTCHA_OR_2FA_MARKERS):
-            raise AuthRequiredError(
-                "Литрес запросил капчу или двухфакторную проверку; выполните вход через браузерную сессию"
-            )
-
-        payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
-        inner = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-        sid = _clean_header_token(
-            str(
-                inner.get("sid")
-                or payload.get("sid")
-                or data.get("sid")
-                or _extract_sid_from_set_cookie(resp_headers)
-                or ""
-            )
-        )
-        if not sid:
-            raise AuthRequiredError("Литрес не вернул идентификатор сессии (SID); используйте вход через браузер")
-
-        user_name = str(
-            inner.get("login")
-            or inner.get("email")
-            or inner.get("display_name")
-            or login
-        ).strip()
-        self.save_web_session({"SID": sid}, sid=sid, user_name=user_name)
-        return True, user_name
-
     def check_session(self) -> tuple[bool, str]:
         """Проверяет валидность сохранённой сессии Литрес через /foundation/api/users/me."""
         if not self.has_saved_session():
-            if self.source.auth_type == AUTH_PASSWORD:
-                return False, "Сессия Литрес не активна — выполните вход"
             return False, "Требуется вход в учётную запись Литрес"
 
         url = f"{self.api_base_url}/foundation/api/users/me"
@@ -1055,7 +985,7 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 break
 
             if next_page:
-                resolved_next = self._resolve_trusted_url(next_page, self.api_base_url)
+                resolved_next = self._resolve_next_page_url(next_page, active_base)
                 if not resolved_next or resolved_next in visited_urls:
                     break
                 current_url = resolved_next

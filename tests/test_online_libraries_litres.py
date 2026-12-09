@@ -12,7 +12,6 @@ import zipfile
 from unittest.mock import patch
 
 from core.online_libraries import (
-    AUTH_PASSWORD,
     AUTH_WEB_SESSION,
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_COMIC,
@@ -199,60 +198,6 @@ class TestLitresSessionAndAuth(unittest.TestCase):
         prov.logout()
         self.assertFalse(prov.has_saved_session())
         self.assertEqual(store, {})
-
-    def test_password_login_success_and_captcha_handling(self):
-        prov, _creds, _store = self._make_provider(auth_type=AUTH_PASSWORD, username="reader@lr.test")
-
-        def _fake_login(_req, **_kw):
-            payload = {"payload": {"data": {"sid": "pw_sid_777", "display_name": "Читатель"}}}
-            return _FakeResponse(json.dumps(payload).encode("utf-8"))
-
-        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_login):
-            ok, user = prov.login_with_password(password="pass_demo")
-        self.assertTrue(ok)
-        self.assertEqual(user, "Читатель")
-        self.assertTrue(prov.has_saved_session())
-
-        # Симулируем 403 с captcha
-        def _fake_captcha(req, **_kw):
-            raise urllib.error.HTTPError(
-                req.full_url,
-                403,
-                "Forbidden",
-                {},
-                io.BytesIO(b'{"error": {"code": "captcha_required"}}'),
-            )
-
-        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_captcha):
-            with self.assertRaises(AuthRequiredError) as ctx:
-                prov.login_with_password(password="pass_demo")
-        self.assertIn("капчу", str(ctx.exception).lower())
-
-    def test_password_login_401_extracts_error_and_sends_web_headers(self):
-        prov, _creds, _store = self._make_provider(auth_type=AUTH_PASSWORD, username="reader@lr.test")
-        seen_headers: dict[str, str] = {}
-
-        def _fake_401(req, **_kw):
-            seen_headers.update({k.lower(): v for k, v in req.header_items()})
-            raise urllib.error.HTTPError(
-                req.full_url,
-                401,
-                "Unauthorized",
-                {},
-                io.BytesIO(b'{"error": {"error_message": "Invalid credentials or bot check"}}'),
-            )
-
-        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_401):
-            with self.assertRaises(AuthRequiredError) as ctx:
-                prov.login_with_password(password="pass_demo")
-
-        msg = str(ctx.exception)
-        self.assertIn("401", msg)
-        self.assertIn("Invalid credentials or bot check", msg)
-        self.assertIn("SID", msg)
-        self.assertEqual(seen_headers.get("origin"), "https://www.litres.ru")
-        self.assertEqual(seen_headers.get("referer"), "https://www.litres.ru/")
-        self.assertEqual(seen_headers.get("client-host"), "www.litres.ru")
 
     def test_save_web_session_compacts_non_auth_cookies(self):
         prov, creds, _store = self._make_provider()
@@ -542,6 +487,57 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             with self.assertRaises(OnlineLibraryError) as ctx:
                 prov.sync_catalog()
         self.assertIn("404", str(ctx.exception))
+
+    def test_sync_catalog_next_page_restores_foundation_prefix(self):
+        prov = self._make_authed_provider()
+        seen_urls: list[str] = []
+        page1 = {
+            "payload": {
+                "data": [
+                    {
+                        "id": 7001,
+                        "title": "Первая страница",
+                        "art_type": 0,
+                        "persons": [{"full_name": "Автор Один", "role": "author"}],
+                        "files": [{"id": 31, "encoding_type": "fb2", "is_drm": False}],
+                    }
+                ],
+                "pagination": {
+                    "next_page": "/api/users/me/arts?is_purchased=true&limit=2&offset=0&after=cursor123",
+                    "total_count": 2,
+                },
+            }
+        }
+        page2 = {
+            "payload": {
+                "data": [
+                    {
+                        "id": 7002,
+                        "title": "Вторая страница",
+                        "art_type": 0,
+                        "persons": [{"full_name": "Автор Два", "role": "author"}],
+                        "files": [{"id": 32, "encoding_type": "epub", "is_drm": False}],
+                    }
+                ],
+                "pagination": {"next_page": None, "total_count": 2},
+            }
+        }
+
+        def _fake_open(req, **_kw):
+            seen_urls.append(req.full_url)
+            if "after=cursor123" in req.full_url:
+                self.assertIn("/foundation/api/users/me/arts", req.full_url)
+                return _FakeResponse(json.dumps(page2).encode("utf-8"))
+            return _FakeResponse(json.dumps(page1).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+            books, summary = prov.sync_catalog()
+
+        self.assertEqual(len(books), 2)
+        self.assertEqual(summary.total_remote, 2)
+        self.assertEqual(len(seen_urls), 2)
+        self.assertIn("/foundation/api/users/me/arts?", seen_urls[1])
+        self.assertIn("after=cursor123", seen_urls[1])
 
 
 if __name__ == "__main__":

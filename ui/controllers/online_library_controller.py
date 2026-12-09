@@ -14,7 +14,6 @@ from core.i18n import tr
 from core.logger import get_logger
 from core.online_libraries import (
     AUTH_NONE,
-    AUTH_PASSWORD,
     AUTH_WEB_SESSION,
     DEFAULT_PATH_TEMPLATE,
     MEDIA_TYPE_AUDIO,
@@ -80,13 +79,6 @@ class OnlineLibrarySyncWorker(QThread):
     def run(self) -> None:
         try:
             provider = create_provider(self.source, credentials=self.credentials)
-            if (
-                isinstance(provider, LitresLibraryProvider)
-                and not provider.has_saved_session()
-                and self.source.auth_type == AUTH_PASSWORD
-            ):
-                provider.login_with_password()
-
             books, sync_result = provider.sync_catalog(
                 progress_callback=lambda cur, tot, msg: self.progress.emit(int(cur), int(tot), str(msg or "")),
                 cancel_event=self._cancel_event,
@@ -132,13 +124,6 @@ class OnlineLibraryDownloadWorker(QThread):
     def run(self) -> None:
         try:
             provider = create_provider(self.source, credentials=self.credentials)
-            if (
-                isinstance(provider, LitresLibraryProvider)
-                and not provider.has_saved_session()
-                and self.source.auth_type == AUTH_PASSWORD
-            ):
-                provider.login_with_password()
-
             index = OnlineLibraryCatalogIndex(self.db_path)
             manager = OnlineLibraryDownloadManager(
                 provider=provider,

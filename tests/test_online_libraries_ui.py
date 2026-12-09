@@ -17,7 +17,6 @@ from core.mtp.models import normalize_book_match_key
 from core.online_libraries import (
     AUTH_BASIC,
     AUTH_NONE,
-    AUTH_PASSWORD,
     AUTH_WEB_SESSION,
     DEFAULT_PATH_TEMPLATE,
     FILENAME_MODE_TEMPLATE,
@@ -686,6 +685,12 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win.deleteLater()
 
     def test_litres_browser_login_button_visibility_and_web_session_apply(self) -> None:
+        from unittest.mock import patch
+
+        # Legacy LitRes config with auth_type="password" normalizes safely to web_session
+        migrated = LibrarySourceConfig.from_dict({"provider_type": "litres", "auth_type": "password"})
+        self.assertEqual(migrated.auth_type, AUTH_WEB_SESSION)
+
         dlg = OnlineLibrarySourceDialog(
             None,
             source=None,
@@ -695,11 +700,47 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         )
         try:
             self.assertTrue(dlg.btn_litres_browser_login.isVisibleTo(dlg))
+            self.assertEqual(dlg.auth_combo.count(), 1)
+            self.assertEqual(dlg.auth_combo.currentData(), AUTH_WEB_SESSION)
+            self.assertEqual(dlg.auth_combo.findData("password"), -1)
 
-            idx_pw = dlg.auth_combo.findData(AUTH_PASSWORD)
-            self.assertGreaterEqual(idx_pw, 0)
-            dlg.auth_combo.setCurrentIndex(idx_pw)
-            self.assertFalse(dlg.btn_litres_browser_login.isVisibleTo(dlg))
+            # Clicking browser login passes start_url= cleanly (no TypeError) and applies result
+            captured_kwargs: dict = {}
+
+            class _FakeLoginDlg:
+                class DialogCode:
+                    Accepted = 1
+
+                def __init__(self, parent=None, *, start_url: str = ""):
+                    captured_kwargs["parent"] = parent
+                    captured_kwargs["start_url"] = start_url
+                    self.result_sid = "webview_sid_42"
+                    self.result_user_name = "reader_demo"
+                    self.result_session_payload = {
+                        "sid": "webview_sid_42",
+                        "cookies": {"SID": "webview_sid_42"},
+                        "user_name": "reader_demo",
+                        "extra_headers": {"app-id": "115"},
+                        "catalog_endpoint": "",
+                    }
+
+                def exec(self) -> int:
+                    return self.DialogCode.Accepted
+
+                def deleteLater(self) -> None:
+                    pass
+
+            with (
+                patch("ui.dialogs.online_library_dialog.is_embedded_browser_supported", return_value=True),
+                patch("ui.dialogs.online_library_dialog.LitresLoginDialog", _FakeLoginDlg),
+            ):
+                dlg._on_litres_browser_login()
+
+            self.assertIn("start_url", captured_kwargs)
+            self.assertTrue(captured_kwargs["start_url"].startswith("https://"))
+            self.assertEqual(dlg.secret_edit.text(), "webview_sid_42")
+            self.assertIsNotNone(dlg._captured_web_session)
+            self.assertEqual(dlg._captured_web_session.get("sid"), "webview_sid_42")
 
             idx_opds = dlg.provider_combo.findData(PROVIDER_OPDS)
             dlg.provider_combo.setCurrentIndex(idx_opds)
