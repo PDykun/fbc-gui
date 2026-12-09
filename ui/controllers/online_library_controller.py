@@ -361,20 +361,44 @@ class OnlineLibraryControllerMixin:
         if hasattr(self, "show_toast"):
             self.show_toast(text, kind=kind)
 
-    def _apply_source_secret(self, source: LibrarySourceConfig, secret: str | None) -> bool:
+    def _apply_source_secret(
+        self,
+        source: LibrarySourceConfig,
+        secret: str | None,
+        *,
+        web_session: dict | None = None,
+    ) -> bool:
         self._ensure_online_library_state()
         if source.auth_type == AUTH_NONE:
             self._online_credentials.clear_source_credentials(source.source_id)
             return True
-        if secret is None or not secret:
+        has_ws = isinstance(web_session, dict) and bool(str(web_session.get("sid") or "").strip())
+        if not has_ws and (secret is None or not secret):
             return True
         persisted = True
         if source.provider_type == PROVIDER_LITRES and source.auth_type == AUTH_WEB_SESSION:
             provider = create_provider(source, credentials=self._online_credentials)
             if isinstance(provider, LitresLibraryProvider):
-                persisted = bool(provider.import_cookie_header(secret))
+                if has_ws and isinstance(web_session, dict):
+                    persisted = bool(
+                        provider.save_web_session(
+                            web_session.get("cookies")
+                            if isinstance(web_session.get("cookies"), dict)
+                            else None,
+                            sid=str(web_session.get("sid") or ""),
+                            user_name=str(web_session.get("user_name") or ""),
+                            extra_headers=(
+                                web_session.get("extra_headers")
+                                if isinstance(web_session.get("extra_headers"), dict)
+                                else None
+                            ),
+                            catalog_endpoint=str(web_session.get("catalog_endpoint") or ""),
+                        )
+                    )
+                elif secret:
+                    persisted = bool(provider.import_cookie_header(secret))
         else:
-            persisted = bool(self._online_credentials.save_secret(source.source_id, secret, kind="secret"))
+            persisted = bool(self._online_credentials.save_secret(source.source_id, secret or "", kind="secret"))
         if not persisted:
             self._notify_online_toast(tr("online_lib.warn_keyring_session_only"), kind="warning")
         return persisted
@@ -399,7 +423,11 @@ class OnlineLibraryControllerMixin:
         try:
             if dlg.exec() == dlg.DialogCode.Accepted and dlg.result_source is not None:
                 new_src = dlg.result_source
-                self._apply_source_secret(new_src, dlg.result_secret)
+                self._apply_source_secret(
+                    new_src,
+                    dlg.result_secret,
+                    web_session=getattr(dlg, "result_web_session", None),
+                )
                 sources.append(new_src)
                 self._save_online_library_sources(sources)
                 self._rebuild_library_source_rail()
@@ -431,7 +459,11 @@ class OnlineLibraryControllerMixin:
         try:
             if dlg.exec() == dlg.DialogCode.Accepted and dlg.result_source is not None:
                 updated = dlg.result_source
-                self._apply_source_secret(updated, dlg.result_secret)
+                self._apply_source_secret(
+                    updated,
+                    dlg.result_secret,
+                    web_session=getattr(dlg, "result_web_session", None),
+                )
                 new_list = [updated if s.source_id == updated.source_id else s for s in sources]
                 self._save_online_library_sources(new_list)
                 self._rebuild_library_source_rail()

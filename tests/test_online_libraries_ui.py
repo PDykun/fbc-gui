@@ -17,6 +17,7 @@ from core.mtp.models import normalize_book_match_key
 from core.online_libraries import (
     AUTH_BASIC,
     AUTH_NONE,
+    AUTH_PASSWORD,
     AUTH_WEB_SESSION,
     DEFAULT_PATH_TEMPLATE,
     FILENAME_MODE_TEMPLATE,
@@ -680,6 +681,53 @@ class TestOnlineLibrariesUI(unittest.TestCase):
 
             prov = create_provider(src, credentials=win._online_credentials)
             self.assertTrue(prov.has_saved_session())
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
+
+    def test_litres_browser_login_button_visibility_and_web_session_apply(self) -> None:
+        dlg = OnlineLibrarySourceDialog(
+            None,
+            source=None,
+            existing_ids=set(),
+            default_path_template=DEFAULT_PATH_TEMPLATE,
+            credentials=self.creds,
+        )
+        try:
+            self.assertTrue(dlg.btn_litres_browser_login.isVisibleTo(dlg))
+
+            idx_pw = dlg.auth_combo.findData(AUTH_PASSWORD)
+            self.assertGreaterEqual(idx_pw, 0)
+            dlg.auth_combo.setCurrentIndex(idx_pw)
+            self.assertFalse(dlg.btn_litres_browser_login.isVisibleTo(dlg))
+
+            idx_opds = dlg.provider_combo.findData(PROVIDER_OPDS)
+            dlg.provider_combo.setCurrentIndex(idx_opds)
+            self.assertFalse(dlg.btn_litres_browser_login.isVisibleTo(dlg))
+        finally:
+            dlg.deleteLater()
+
+        win = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            src = LibrarySourceConfig(
+                source_id="litres_webview_test",
+                provider_type=PROVIDER_LITRES,
+                name="LitRes",
+                url="https://www.example.test",
+                auth_type=AUTH_WEB_SESSION,
+            )
+            ok = win._apply_source_secret(
+                src,
+                "ws_demo_99",
+                web_session={
+                    "sid": "ws_demo_99",
+                    "extra_headers": {"app-id": "115"},
+                },
+            )
+            self.assertTrue(ok)
+            saved = self.creds.load_session_json("litres_webview_test")
+            self.assertEqual(saved.get("sid"), "ws_demo_99")
+            self.assertEqual(saved.get("extra_headers"), {"app-id": "115"})
         finally:
             win._close_online_catalog_index()
             win.deleteLater()

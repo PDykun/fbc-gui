@@ -27,7 +27,9 @@ from core.online_libraries import (
     OnlineLibraryDownloadManager,
     OnlineLibraryError,
     RemoteBook,
+    extract_discovered_litres_api,
     extract_litres_sid,
+    is_litres_cookie_domain,
     parse_cookie_header,
 )
 
@@ -105,6 +107,40 @@ class TestLitresCookieHelpers(unittest.TestCase):
         self.assertEqual(extract_litres_sid(parsed), "tok_999")
         self.assertEqual(extract_litres_sid({"litres_sid": "alt_42"}), "alt_42")
         self.assertEqual(parse_cookie_header("SID=good\r\nX-Injected: 1"), {})
+
+    def test_is_litres_cookie_domain(self):
+        self.assertTrue(is_litres_cookie_domain("litres.ru"))
+        self.assertTrue(is_litres_cookie_domain(".litres.ru"))
+        self.assertTrue(is_litres_cookie_domain("www.litres.ru"))
+        self.assertTrue(is_litres_cookie_domain("api.litres.ru"))
+        self.assertFalse(is_litres_cookie_domain("other-litres.ru"))
+        self.assertFalse(is_litres_cookie_domain("litres.ru.example.test"))
+        self.assertFalse(is_litres_cookie_domain("example.test"))
+        self.assertFalse(is_litres_cookie_domain(""))
+
+    def test_extract_discovered_litres_api_filters_hosts_and_headers(self):
+        from core.online_libraries.litres_provider import DEFAULT_LITRES_API_URL
+
+        observed = [
+            {
+                "url": "https://other.test/foundation/api/my-books",
+                "headers": {"app-id": "999"},
+            },
+            {
+                "url": f"{DEFAULT_LITRES_API_URL}/foundation/api/users/me",
+                "headers": {"app-id": "115", "x-custom": "drop"},
+            },
+            {
+                "url": f"{DEFAULT_LITRES_API_URL}/foundation/api/my-books?limit=24&offset=0&art_types=text_book",
+                "headers": {"client-host": "www.litres.ru"},
+            },
+        ]
+        catalog_ep, headers = extract_discovered_litres_api(observed)
+        self.assertEqual(
+            catalog_ep,
+            f"{DEFAULT_LITRES_API_URL}/foundation/api/my-books?art_types=text_book",
+        )
+        self.assertEqual(headers, {"app-id": "115", "client-host": "www.litres.ru"})
 
 
 class TestLitresSessionAndAuth(unittest.TestCase):
@@ -428,6 +464,84 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             )
             with self.assertRaises(OnlineLibraryError):
                 prov.download_book(untrusted_book, dst)
+
+    def test_sync_catalog_uses_discovered_endpoint_and_extra_headers(self):
+        prov = self._make_authed_provider()
+        prov.save_web_session(
+            sid="valid_sid",
+            extra_headers={"app-id": "115", "x-other": "ignored"},
+            catalog_endpoint="https://api.lr.test/foundation/api/custom/my-arts?art_types=text_book",
+        )
+        seen_urls: list[str] = []
+        seen_headers: dict[str, str] = {}
+
+        def _fake_open(req, **_kw):
+            seen_urls.append(req.full_url)
+            seen_headers.update({k.lower(): v for k, v in req.header_items()})
+            payload = {
+                "payload": {
+                    "data": [
+                        {
+                            "id": 5001,
+                            "title": "Найденная книга",
+                            "art_type": 0,
+                            "persons": [{"full_name": "Автор Тест", "role": "author"}],
+                            "files": [{"id": 10, "encoding_type": "fb2", "is_drm": False}],
+                        }
+                    ],
+                    "pagination": {"next_offset": None, "total_count": 1},
+                }
+            }
+            return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+            books, summary = prov.sync_catalog()
+
+        self.assertEqual(len(books), 1)
+        self.assertEqual(summary.total_remote, 1)
+        self.assertTrue(seen_urls[0].startswith("https://api.lr.test/foundation/api/custom/my-arts?"))
+        self.assertIn("art_types=text_book", seen_urls[0])
+        self.assertEqual(seen_headers.get("app-id"), "115")
+        self.assertNotIn("x-other", seen_headers)
+
+    def test_sync_catalog_404_fallback_and_diagnostic_error(self):
+        prov = self._make_authed_provider()
+        tried_urls: list[str] = []
+
+        def _fake_fallback(req, **_kw):
+            tried_urls.append(req.full_url)
+            if "/users/me/arts" in req.full_url:
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b"{}"))
+            payload = {
+                "payload": {
+                    "data": [
+                        {
+                            "id": 6001,
+                            "title": "Книга из fallback",
+                            "art_type": 0,
+                            "persons": [{"full_name": "Автор Два", "role": "author"}],
+                            "files": [{"id": 20, "encoding_type": "epub", "is_drm": False}],
+                        }
+                    ],
+                    "pagination": {"next_offset": None, "total_count": 1},
+                }
+            }
+            return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_fallback):
+            books, _summary = prov.sync_catalog()
+
+        self.assertEqual(len(books), 1)
+        self.assertEqual(books[0].title, "Книга из fallback")
+        self.assertGreaterEqual(len(tried_urls), 2)
+
+        def _always_404(req, **_kw):
+            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b"{}"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_always_404):
+            with self.assertRaises(OnlineLibraryError) as ctx:
+                prov.sync_catalog()
+        self.assertIn("404", str(ctx.exception))
 
 
 if __name__ == "__main__":

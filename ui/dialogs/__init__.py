@@ -20,6 +20,7 @@ from ui.dialogs.cover_studio import (
 )
 from ui.dialogs.inspector import BatchCleanerDialog, BookInspectorDialog
 from ui.dialogs.lan_server_dialog import LanServerDialog
+from ui.dialogs.litres_login_dialog import LitresLoginDialog, is_embedded_browser_supported
 from ui.dialogs.metadata_lookup import MetadataLookupDialog
 from ui.dialogs.ollama_pull_dialog import OllamaPullDialog
 from ui.dialogs.online_library_dialog import OnlineLibrarySourceDialog
@@ -53,6 +54,8 @@ __all__ = [
     "BookInspectorDialog",
     "CleanerRulesDialog",
     "LanServerDialog",
+    "LitresLoginDialog",
+    "is_embedded_browser_supported",
     "OnlineLibrarySourceDialog",
     "OrganizeBooksDialog",
     "MetadataLookupDialog",

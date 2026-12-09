@@ -116,6 +116,107 @@ _AUDIO_FORMATS = frozenset({"mp3", "m4b", "m4a", "ogg", "opus", "flac", "aac", "
 _COMIC_FORMATS = frozenset({"cbz", "cbr", "cb7", "cbt", "divina"})
 _DRM_TYPE_MARKERS = ("drm", "adept", "lcp", "online_only", "read_online", "stream_only")
 _CAPTCHA_OR_2FA_MARKERS = ("captcha", "two_factor", "2fa", "otp", "confirmation_required", "sms_code")
+_SAFE_CAPTURED_API_HEADERS = frozenset({"app-id", "client-host", "wishlist-id", "accept-language"})
+_LITRES_CATALOG_CANDIDATE_PATHS = (
+    "/foundation/api/users/me/arts?is_purchased=true",
+    "/foundation/api/my-books",
+    "/foundation/api/arts/my",
+    "/foundation/api/users/me/my-books",
+)
+_LITRES_CATALOG_EXCLUDED_SEGMENTS = (
+    "/reviews",
+    "/search",
+    "/cart",
+    "/notifications",
+    "/recommendations",
+    "/banners",
+    "/auth/",
+    "/wishlist",
+    "/facets",
+    "/filters",
+    "/counters",
+    "/counts",
+    "/status",
+)
+
+
+class _LitresNotFoundError(OnlineLibraryError):
+    """Внутреннее исключение HTTP 404 для перебора резервных эндпоинтов каталога Литрес."""
+
+
+def is_litres_cookie_domain(domain: str) -> bool:
+    """Проверяет, относится ли домен cookie строго к litres.ru или его поддоменам."""
+    clean = str(domain or "").strip().lstrip(".").lower()
+    return clean == "litres.ru" or clean.endswith(".litres.ru")
+
+
+def _sanitize_captured_headers(headers: dict[str, Any] | None) -> dict[str, str]:
+    if not isinstance(headers, dict):
+        return {}
+    out: dict[str, str] = {}
+    for k, v in headers.items():
+        clean_k = _clean_header_token(str(k or ""))
+        clean_v = _clean_header_token(str(v or ""))
+        if not clean_k or not clean_v:
+            continue
+        if clean_k.lower() in _SAFE_CAPTURED_API_HEADERS and len(clean_v) <= 256:
+            out[clean_k] = clean_v
+    return out
+
+
+def _strip_pagination_params(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    q_pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+        if k.lower() not in ("offset", "limit", "page", "o", "cursor")
+    ]
+    new_query = urllib.parse.urlencode(q_pairs)
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, new_query, ""))
+
+
+def _append_pagination_params(base_url: str, limit: int, offset: int) -> str:
+    parsed = urllib.parse.urlsplit(base_url)
+    q_pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+        if k.lower() not in ("limit", "offset")
+    ]
+    q_pairs.append(("limit", str(limit)))
+    q_pairs.append(("offset", str(offset)))
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(q_pairs), ""))
+
+
+def extract_discovered_litres_api(
+    captured_requests: Sequence[dict[str, Any]] | None,
+) -> tuple[str, dict[str, str]]:
+    """Извлекает из перехваченных WebView-запросов к api.litres.ru URL каталога и безопасные заголовки."""
+    headers_out: dict[str, str] = {}
+    catalog_url = ""
+    for item in captured_requests or ():
+        if not isinstance(item, dict):
+            continue
+        raw_url = str(item.get("url") or "").strip()
+        if not raw_url:
+            continue
+        parsed = urllib.parse.urlsplit(raw_url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not is_litres_cookie_domain(host):
+            continue
+        headers_out.update(_sanitize_captured_headers(item.get("headers")))
+        method = str(item.get("method") or "GET").strip().upper()
+        if method != "GET" or catalog_url:
+            continue
+        path_low = (parsed.path or "").lower()
+        if "/foundation/api/" not in path_low:
+            continue
+        if path_low.rstrip("/") in ("/foundation/api/users/me", "/foundation/api/users"):
+            continue
+        if any(seg in path_low for seg in _LITRES_CATALOG_EXCLUDED_SEGMENTS):
+            continue
+        if any(tok in path_low for tok in ("my-books", "my_books", "my-arts", "my_arts", "arts", "library", "shelf", "purchased")):
+            catalog_url = _strip_pagination_params(raw_url)
+    return catalog_url, headers_out
 
 
 def _clean_header_token(val: str) -> str:
@@ -359,6 +460,16 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         user_name = str(data.get("user_name") or "").strip() if isinstance(data, dict) else ""
         return sid, cookies, user_name
 
+    def _load_session_extras(self) -> tuple[dict[str, str], str]:
+        data = self.credentials.load_session_json(self.source.source_id)
+        if not isinstance(data, dict):
+            return {}, ""
+        extra_hdrs = _sanitize_captured_headers(data.get("extra_headers"))
+        cat_url = str(data.get("catalog_endpoint") or "").strip()
+        if cat_url and not self._is_trusted_url(cat_url):
+            cat_url = ""
+        return extra_hdrs, cat_url
+
     def has_saved_session(self) -> bool:
         """Возвращает True, если в системном хранилище сохранена сессия Литрес (SID / cookies)."""
         sid, cookies, _user = self._load_session_state()
@@ -370,8 +481,10 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         *,
         sid: str = "",
         user_name: str = "",
+        extra_headers: dict[str, str] | None = None,
+        catalog_endpoint: str = "",
     ) -> bool:
-        """Сохраняет сессию Литрес (SID и компактный набор auth-cookie) в системное хранилище keyring."""
+        """Сохраняет сессию Литрес (SID, auth-cookie и метаданные API) в системное хранилище keyring."""
         filtered = _filter_litres_cookies(cookies)
         clean_sid = _clean_header_token(sid) or extract_litres_sid(filtered)
         if not clean_sid and not filtered:
@@ -386,12 +499,26 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 if len(compact) >= 8:
                     break
             filtered = compact
-        payload = {
+
+        prev_hdrs, prev_cat = self._load_session_extras()
+        merged_hdrs = dict(prev_hdrs)
+        if extra_headers:
+            merged_hdrs.update(_sanitize_captured_headers(extra_headers))
+        clean_cat = str(catalog_endpoint or "").strip()
+        if clean_cat and not self._is_trusted_url(clean_cat):
+            clean_cat = ""
+        final_cat = clean_cat or prev_cat
+
+        payload: dict[str, Any] = {
             "sid": clean_sid,
             "cookies": filtered,
             "user_name": str(user_name or "").strip(),
             "updated_at": time.time(),
         }
+        if merged_hdrs:
+            payload["extra_headers"] = merged_hdrs
+        if final_cat:
+            payload["catalog_endpoint"] = final_cat
         return self.credentials.save_session_json(self.source.source_id, payload)
 
     def import_cookie_header(self, raw_cookie_or_sid: str, *, user_name: str = "") -> bool:
@@ -430,6 +557,9 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 if clean_k and clean_v:
                     hdrs[clean_k] = clean_v
         if include_auth and self._is_trusted_url(url):
+            saved_hdrs, _cat = self._load_session_extras()
+            for k, v in saved_hdrs.items():
+                hdrs.setdefault(k, v)
             sid, cookies, _user = self._load_session_state()
             if sid:
                 hdrs["session-id"] = sid
@@ -528,6 +658,12 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 ) from exc
             if exc.code == 429:
                 raise OnlineLibraryError("Литрес временно ограничил частоту запросов (HTTP 429)") from exc
+            if exc.code == 404:
+                path_hint = urllib.parse.urlsplit(url).path or url
+                logger.warning("LitRes API HTTP 404: %s", url)
+                raise _LitresNotFoundError(
+                    f"Ошибка HTTP 404 при обращении к API Литрес ({path_hint})"
+                ) from exc
             raise OnlineLibraryError(f"Ошибка HTTP {exc.code} при обращении к API Литрес") from exc
         except (ValueError, urllib.error.URLError, OSError) as exc:
             raise OnlineLibraryError(f"Ошибка подключения к Литрес: {exc}") from exc
@@ -859,11 +995,18 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         skipped_media = 0
         drm_only = 0
 
+        _saved_hdrs, discovered_cat = self._load_session_extras()
+        candidate_bases: list[str] = []
+        if discovered_cat:
+            candidate_bases.append(discovered_cat)
+        for rel_path in _LITRES_CATALOG_CANDIDATE_PATHS:
+            full_base = f"{self.api_base_url}{rel_path}"
+            if full_base not in candidate_bases:
+                candidate_bases.append(full_base)
+
+        active_base = candidate_bases[0]
         offset = 0
-        current_url = (
-            f"{self.api_base_url}/foundation/api/users/me/arts"
-            f"?is_purchased=true&limit={self.page_size}&offset={offset}"
-        )
+        current_url = _append_pagination_params(active_base, self.page_size, offset)
         page_num = 0
         while current_url and page_num < self.max_pages:
             if cancel_event is not None and cancel_event.is_set():
@@ -874,7 +1017,25 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             visited_urls.add(current_url)
             page_num += 1
 
-            data, _hdrs = self._api_request_json(current_url, method="GET", include_auth=True)
+            if page_num == 1:
+                data = None
+                last_404: _LitresNotFoundError | None = None
+                for cand_idx, cand_base in enumerate(candidate_bases):
+                    cand_url = _append_pagination_params(cand_base, self.page_size, 0)
+                    if cand_idx > 0:
+                        visited_urls.add(cand_url)
+                    try:
+                        data, _hdrs = self._api_request_json(cand_url, method="GET", include_auth=True)
+                        active_base = cand_base
+                        break
+                    except _LitresNotFoundError as exc:
+                        last_404 = exc
+                        continue
+                if data is None:
+                    raise last_404 or OnlineLibraryError("Ошибка HTTP 404 при обращении к API Литрес")
+            else:
+                data, _hdrs = self._api_request_json(current_url, method="GET", include_auth=True)
+
             items, next_page, next_offset, total_hint = self._extract_arts_page(data)
             for art in items:
                 book = self._parse_art_item(art)
@@ -900,16 +1061,10 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 current_url = resolved_next
             elif next_offset is not None and next_offset > offset:
                 offset = next_offset
-                current_url = (
-                    f"{self.api_base_url}/foundation/api/users/me/arts"
-                    f"?is_purchased=true&limit={self.page_size}&offset={offset}"
-                )
+                current_url = _append_pagination_params(active_base, self.page_size, offset)
             elif len(items) >= self.page_size and (total_hint == 0 or len(books) < total_hint):
                 offset += len(items)
-                current_url = (
-                    f"{self.api_base_url}/foundation/api/users/me/arts"
-                    f"?is_purchased=true&limit={self.page_size}&offset={offset}"
-                )
+                current_url = _append_pagination_params(active_base, self.page_size, offset)
             else:
                 break
 

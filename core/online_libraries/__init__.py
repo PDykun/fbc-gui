@@ -26,7 +26,9 @@ from core.online_libraries.litres_provider import (
     DEFAULT_LITRES_ALLOWED_HOSTS,
     DEFAULT_LITRES_API_URL,
     LitresLibraryProvider,
+    extract_discovered_litres_api,
     extract_litres_sid,
+    is_litres_cookie_domain,
     parse_cookie_header,
 )
 from core.online_libraries.models import (
@@ -121,8 +123,10 @@ __all__ = [
     "VALID_STORAGE_MODES",
     "build_book_target_path",
     "create_provider",
+    "extract_discovered_litres_api",
     "extract_litres_sid",
     "get_provider_class",
+    "is_litres_cookie_domain",
     "list_registered_providers",
     "make_credential_account",
     "normalize_ebook_ext",

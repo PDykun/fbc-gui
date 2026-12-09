@@ -50,6 +50,8 @@ from core.online_libraries import (
 )
 from core.workers import BackgroundTaskWorker, stop_qthread_safely
 from ui.dialogs.common import apply_themed_dialog_style
+from ui.dialogs.litres_login_dialog import LitresLoginDialog, is_embedded_browser_supported
+from ui.svg_icons import SvgTextButton
 
 
 class _EphemeralCredentials(OnlineLibraryCredentials):
@@ -131,9 +133,11 @@ class OnlineLibrarySourceDialog(QDialog):
         )
         self._credentials = credentials or OnlineLibraryCredentials()
         self._test_worker: BackgroundTaskWorker | None = None
+        self._captured_web_session: dict | None = None
 
         self.result_source: LibrarySourceConfig | None = None
         self.result_secret: str | None = None
+        self.result_web_session: dict | None = None
 
         self.setWindowTitle(
             tr("online_lib.dlg_edit_title") if self._editing else tr("online_lib.dlg_add_title")
@@ -186,7 +190,18 @@ class OnlineLibrarySourceDialog(QDialog):
         self.secret_lbl = QLabel(tr("online_lib.lbl_secret"))
         self.secret_edit = QLineEdit()
         self.secret_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.secret_edit.textEdited.connect(self._on_secret_manually_edited)
         conn_form.addRow(self.secret_lbl, self.secret_edit)
+
+        self.btn_litres_browser_login = SvgTextButton(
+            "litres", tr("online_lib.btn_litres_browser_login"), icon_size=15
+        )
+        self.btn_litres_browser_login.setProperty("variant", "secondary")
+        self.btn_litres_browser_login.clicked.connect(self._on_litres_browser_login)
+        if not is_embedded_browser_supported():
+            self.btn_litres_browser_login.setEnabled(False)
+            self.btn_litres_browser_login.setToolTip(tr("online_lib.tip_litres_browser_unavailable"))
+        conn_form.addRow("", self.btn_litres_browser_login)
 
         self.auth_hint_lbl = QLabel("")
         self.auth_hint_lbl.setObjectName("RowDesc")
@@ -350,14 +365,17 @@ class OnlineLibrarySourceDialog(QDialog):
         self._on_auth_changed()
 
     def _on_auth_changed(self) -> None:
+        ptype = self._current_provider_type()
         auth_type = str(self.auth_combo.currentData() or AUTH_NONE)
         show_user = auth_type in (AUTH_PASSWORD, AUTH_BASIC)
         show_secret = auth_type != AUTH_NONE
+        show_browser_login = ptype == PROVIDER_LITRES and auth_type == AUTH_WEB_SESSION
 
         self.user_lbl.setVisible(show_user)
         self.user_edit.setVisible(show_user)
         self.secret_lbl.setVisible(show_secret)
         self.secret_edit.setVisible(show_secret)
+        self.btn_litres_browser_login.setVisible(show_browser_login)
 
         if auth_type == AUTH_WEB_SESSION:
             self.secret_lbl.setText(tr("online_lib.lbl_sid_cookie"))
@@ -405,6 +423,26 @@ class OnlineLibrarySourceDialog(QDialog):
         self.template_preview_lbl.setVisible(is_template)
         if is_template:
             self._update_template_preview()
+
+    def _on_secret_manually_edited(self, _text: str) -> None:
+        self._captured_web_session = None
+
+    def _on_litres_browser_login(self) -> None:
+        if not is_embedded_browser_supported():
+            self._set_status(tr("online_lib.tip_litres_browser_unavailable"), "err")
+            return
+        url = self.url_edit.text().strip() or DEFAULT_LITRES_URL
+        dlg = LitresLoginDialog(self, url=url)
+        try:
+            if dlg.exec() == dlg.DialogCode.Accepted and dlg.result_session_payload:
+                self._captured_web_session = dict(dlg.result_session_payload)
+                self.secret_edit.setText(dlg.result_sid)
+                self._set_status(
+                    tr("online_lib.litres_login_ok", user=dlg.result_user_name or "OK"),
+                    "ok",
+                )
+        finally:
+            dlg.deleteLater()
 
     def _choose_storage_dir(self) -> None:
         start = self.storage_dir_edit.text().strip() or os.path.expanduser("~")
@@ -551,12 +589,36 @@ class OnlineLibrarySourceDialog(QDialog):
             secret,
             fallback=self._credentials if self._editing else None,
         )
+        captured_ws = (
+            dict(self._captured_web_session)
+            if (
+                src.provider_type == PROVIDER_LITRES
+                and src.auth_type == AUTH_WEB_SESSION
+                and isinstance(self._captured_web_session, dict)
+            )
+            else None
+        )
 
         def _run():
             provider = create_provider(src, credentials=creds)
             if isinstance(provider, LitresLibraryProvider):
-                if src.auth_type == AUTH_WEB_SESSION and secret:
-                    provider.import_cookie_header(secret)
+                if src.auth_type == AUTH_WEB_SESSION:
+                    if captured_ws and str(captured_ws.get("sid") or "").strip():
+                        provider.save_web_session(
+                            captured_ws.get("cookies")
+                            if isinstance(captured_ws.get("cookies"), dict)
+                            else None,
+                            sid=str(captured_ws.get("sid") or ""),
+                            user_name=str(captured_ws.get("user_name") or ""),
+                            extra_headers=(
+                                captured_ws.get("extra_headers")
+                                if isinstance(captured_ws.get("extra_headers"), dict)
+                                else None
+                            ),
+                            catalog_endpoint=str(captured_ws.get("catalog_endpoint") or ""),
+                        )
+                    elif secret:
+                        provider.import_cookie_header(secret)
                 elif src.auth_type == AUTH_PASSWORD:
                     if secret:
                         provider.login_with_password(src.username, secret)
@@ -589,6 +651,15 @@ class OnlineLibrarySourceDialog(QDialog):
             return
         self.result_source = src
         self.result_secret = secret
+        self.result_web_session = (
+            dict(self._captured_web_session)
+            if (
+                src.provider_type == PROVIDER_LITRES
+                and src.auth_type == AUTH_WEB_SESSION
+                and isinstance(self._captured_web_session, dict)
+            )
+            else None
+        )
         self.accept()
 
     def closeEvent(self, event) -> None:
