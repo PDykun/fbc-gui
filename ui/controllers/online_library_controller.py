@@ -689,10 +689,11 @@ class OnlineLibraryControllerMixin:
                 kind="info",
             )
         elif summary.failed > 0:
-            self._notify_online_toast(
-                tr("online_lib.toast_dl_partial", downloaded=summary.downloaded, failed=summary.failed),
-                kind="warning",
-            )
+            first_err = next((t.error for t in (summary.tasks or ()) if t.status == "failed" and t.error), "")
+            msg = tr("online_lib.toast_dl_partial", downloaded=summary.downloaded, failed=summary.failed)
+            if first_err:
+                msg = f"{msg} ({first_err})"
+            self._notify_online_toast(msg, kind="warning")
         else:
             self._notify_online_toast(
                 tr("online_lib.toast_dl_done", downloaded=summary.downloaded, skipped=summary.skipped),

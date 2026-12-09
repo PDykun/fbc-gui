@@ -617,6 +617,74 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertTrue(by_id["8002"].is_drm_only)
         self.assertTrue(by_id["8003"].is_drm_only)
 
+    def test_download_manager_lazy_empty_formats_and_grouped_link_fallback(self):
+        prov = self._make_authed_provider()
+        zip_bytes = _make_valid_fb2_zip_bytes()
+        # Книга из /users/me/arts без предзагруженных форматов (available_formats=(), download_urls={})
+        lazy_empty_book = RemoteBook(
+            source_id="litres_main",
+            remote_id="9001",
+            title="Конец вечности",
+            authors=("Айзек Азимов",),
+            available_formats=(),
+            download_urls={},
+            is_drm_only=False,
+        )
+
+        def _fake_open(req, **_kw):
+            url = req.full_url
+            if url.endswith("/arts/9001/files"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b"{}"))
+            if url.endswith("/arts/9001/files/grouped"):
+                payload = {
+                    "payload": {
+                        "data": {
+                            "text": [
+                                {"id": 910, "encoding_type": "fb2.zip", "is_drm": False},
+                                {"id": 911, "encoding_type": "epub", "is_drm": False},
+                            ]
+                        }
+                    }
+                }
+                return _FakeResponse(json.dumps(payload).encode("utf-8"))
+            if url.endswith("/arts/9001/files/910/download"):
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b"{}"))
+            if url.endswith("/arts/files/910/link"):
+                return _FakeResponse(
+                    json.dumps(
+                        {"payload": {"data": {"url": "https://cdn.lr.test/download/910.fb2.zip"}}}
+                    ).encode("utf-8")
+                )
+            if url == "https://cdn.lr.test/download/910.fb2.zip":
+                return _FakeResponse(
+                    zip_bytes,
+                    content_type="application/fb2+zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="end_of_eternity.fb2.zip"'},
+                )
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "online_cache.sqlite")
+            idx = OnlineLibraryCatalogIndex(db_path)
+            idx.upsert_books("litres_main", [lazy_empty_book])
+            mgr = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=os.path.join(tmp, "books"),
+                max_workers=1,
+                min_request_interval=0.0,
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                summary = mgr.download_books([lazy_empty_book])
+
+            self.assertEqual(summary.downloaded, 1)
+            self.assertEqual(summary.failed, 0)
+            saved = idx.get_book("litres_main", "9001")
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved.local_format, "fb2.zip")
+            self.assertTrue(saved.local_path.endswith("Конец вечности.fb2.zip"))
+            self.assertTrue(os.path.isfile(saved.local_path))
+
 
 if __name__ == "__main__":
     unittest.main()

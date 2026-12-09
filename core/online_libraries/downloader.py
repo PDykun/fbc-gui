@@ -212,11 +212,12 @@ class OnlineLibraryDownloadManager:
                 return task
 
             fmt = self.provider.select_best_format(book, preferred_formats=self.preferred_formats)
-            if not fmt:
+            if not fmt and not getattr(self.provider, "supports_lazy_formats", False):
                 task.status = "failed"
                 task.error = "No downloadable format available"
+                logger.warning("Нет доступных форматов для скачивания книги '%s'", book.title)
                 return task
-            task.target_format = fmt
+            task.target_format = fmt or ""
 
             if not self._wait_rate_limit(cancel_event):
                 task.status = "cancelled"
@@ -226,7 +227,7 @@ class OnlineLibraryDownloadManager:
             candidate_path = build_book_target_path(
                 book,
                 self.storage_root,
-                ext_or_format=fmt,
+                ext_or_format=fmt or "bin",
                 path_template=self.path_template,
                 filename_mode=self.filename_mode,
                 filename_tokens=self.filename_tokens,
@@ -252,7 +253,7 @@ class OnlineLibraryDownloadManager:
                 _dl_path, actual_fmt = self.provider.download_book(
                     book,
                     tmp_path,
-                    preferred_formats=(fmt,),
+                    preferred_formats=(fmt,) if fmt else self.preferred_formats,
                     progress_callback=_on_bytes,
                     cancel_event=cancel_event,
                 )
@@ -264,7 +265,7 @@ class OnlineLibraryDownloadManager:
 
                 validate_downloaded_archive(tmp_path, actual_fmt)
 
-                # Пересчитываем целевой путь, если сервер вернул иной формат (например, fb2.zip вместо fb2)
+                # Пересчитываем целевой путь, если формат определён лениво или сервер вернул иной формат (fb2.zip вместо fb2)
                 if actual_fmt and actual_fmt != fmt:
                     candidate_path = build_book_target_path(
                         book,

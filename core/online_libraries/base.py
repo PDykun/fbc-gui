@@ -34,6 +34,7 @@ class OnlineLibraryProvider(ABC):
     """Абстрактный провайдер сетевой библиотеки (Литрес, OPDS и будущие источники)."""
 
     provider_type: str = ""
+    supports_lazy_formats: bool = False
 
     def __init__(
         self,

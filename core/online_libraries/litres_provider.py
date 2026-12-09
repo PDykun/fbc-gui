@@ -427,6 +427,7 @@ class LitresLibraryProvider(OnlineLibraryProvider):
     """Провайдер Литрес для синхронизации и скачивания купленных DRM-free текстовых книг."""
 
     provider_type = PROVIDER_LITRES
+    supports_lazy_formats: bool = True
 
     def __init__(
         self,
@@ -1077,17 +1078,142 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 results.append(book)
         return results
 
-    def _refresh_book_download_urls(self, book: RemoteBook) -> tuple[list[str], dict[str, str], bool]:
-        """Дозагружает актуальный список файлов книги через /foundation/api/arts/<id>/files."""
+    @staticmethod
+    def _extract_file_objects_from_payload(payload: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Извлекает плоский список файлов из ответа /files, /files/grouped или карточки /arts/<id>."""
+        if not isinstance(payload, dict):
+            return [], {}
+        inner = payload.get("data")
+        art_meta: dict[str, Any] = inner if isinstance(inner, dict) else payload
+
+        if isinstance(inner, list):
+            return [x for x in inner if isinstance(x, dict)], {}
+
+        collected: list[dict[str, Any]] = []
+        if isinstance(inner, dict):
+            direct = inner.get("files") if isinstance(inner.get("files"), list) else inner.get("available_files")
+            if isinstance(direct, list):
+                collected.extend(x for x in direct if isinstance(x, dict))
+            else:
+                for val in inner.values():
+                    if isinstance(val, list):
+                        collected.extend(x for x in val if isinstance(x, dict))
+                    elif isinstance(val, dict):
+                        nested = val.get("files") or val.get("items")
+                        if isinstance(nested, list):
+                            collected.extend(x for x in nested if isinstance(x, dict))
+        if not collected and isinstance(payload.get("files"), list):
+            collected.extend(x for x in payload["files"] if isinstance(x, dict))
+        return collected, art_meta
+
+    def _refresh_book_download_urls(
+        self,
+        book: RemoteBook,
+    ) -> tuple[list[str], dict[str, str], bool, dict[str, str]]:
+        """Дозагружает актуальный список файлов книги через /arts/<id>/files (с фолбэками grouped и /arts/<id>)."""
         art_id = urllib.parse.quote(book.remote_id, safe="")
-        url = f"{self.api_base_url}/foundation/api/arts/{art_id}/files"
-        data, _hdrs = self._api_request_json(url, method="GET", include_auth=True)
+        candidate_urls = (
+            f"{self.api_base_url}/foundation/api/arts/{art_id}/files",
+            f"{self.api_base_url}/foundation/api/arts/{art_id}/files/grouped",
+            f"{self.api_base_url}/foundation/api/arts/{art_id}",
+        )
+        data = None
+        last_404: _LitresNotFoundError | None = None
+        for url in candidate_urls:
+            try:
+                data, _hdrs = self._api_request_json(url, method="GET", include_auth=True)
+                break
+            except _LitresNotFoundError as exc:
+                last_404 = exc
+                continue
+        if data is None:
+            raise last_404 or OnlineLibraryError(f"Не удалось получить список файлов книги «{book.title}»")
+
         payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
-        raw_files = payload.get("data")
-        if not isinstance(raw_files, list):
-            raw_files = payload.get("files") or []
-        fmts, urls, _sz, is_drm_only, _fids = self._parse_art_files(book.remote_id, raw_files, {})
-        return fmts, urls, is_drm_only
+        raw_files, art_meta = self._extract_file_objects_from_payload(payload)
+        fmts, urls, _sz, is_drm_only, fids = self._parse_art_files(book.remote_id, raw_files, art_meta)
+        return fmts, urls, is_drm_only, fids
+
+    def _resolve_file_download_link(self, file_id: str) -> str:
+        """Запрашивает временную ссылку скачивания через /foundation/api/arts/files/<file_id>/link."""
+        fid = urllib.parse.quote(str(file_id or "").strip(), safe="")
+        if not fid:
+            return ""
+        url = f"{self.api_base_url}/foundation/api/arts/files/{fid}/link"
+        try:
+            data, _hdrs = self._api_request_json(url, method="GET", include_auth=True)
+        except OnlineLibraryError:
+            return ""
+        payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
+        inner = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        if not isinstance(inner, dict):
+            return ""
+        for key in ("url", "download_url", "link"):
+            raw = str(inner.get(key) or "").strip()
+            if raw:
+                resolved = self._resolve_trusted_url(raw, self.web_base_url)
+                if resolved:
+                    return resolved
+        return ""
+
+    def _stream_download_url(
+        self,
+        download_url: str,
+        dest_path: str,
+        fmt: str,
+        book_title: str,
+        *,
+        progress_callback: Callable[[int, int], None] | None = None,
+        cancel_event=None,
+    ) -> tuple[int, str]:
+        req = urllib.request.Request(
+            download_url,
+            headers=self._build_headers(download_url, accept="*/*", include_auth=True),
+        )
+        ctx = _build_ssl_context()
+        downloaded = 0
+        actual_fmt = fmt
+        with safe_urlopen(
+            req,
+            timeout=self.download_timeout,
+            context=ctx,
+            require_https=True,
+            allowed_hosts=self.allowed_hosts or None,
+            allow_private_ips=False,
+        ) as resp:
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            cdisp = str(resp.headers.get("Content-Disposition") or "")
+            if "text/html" in ctype:
+                raise AuthRequiredError(
+                    "Литрес вернул HTML-страницу вместо файла книги — вероятно, сессия истекла"
+                )
+            actual_fmt = _detect_download_format_from_headers(fmt, ctype, cdisp)
+
+            try:
+                total = max(0, int(resp.headers.get("Content-Length") or 0))
+            except (TypeError, ValueError):
+                total = 0
+            if total > self.max_download_bytes:
+                raise OnlineLibraryError(
+                    f"Файл книги превышает допустимый размер ({self.max_download_bytes} байт)"
+                )
+
+            with open(dest_path, "wb") as out_fh:
+                while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise OnlineLibraryError("Скачивание отменено")
+                    chunk = resp.read(_DOWNLOAD_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > self.max_download_bytes:
+                        raise OnlineLibraryError(
+                            f"Файл книги превышает допустимый размер ({self.max_download_bytes} байт)"
+                        )
+                    out_fh.write(chunk)
+                    if progress_callback is not None:
+                        progress_callback(downloaded, total)
+        return downloaded, actual_fmt
 
     def download_book(
         self,
@@ -1107,14 +1233,23 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             raise AuthRequiredError("Требуется авторизация в Литрес")
 
         download_urls = dict(book.download_urls or {})
+        file_ids: dict[str, str] = {}
+        try:
+            extra_obj = json.loads(book.extra_json or "{}")
+            if isinstance(extra_obj, dict) and isinstance(extra_obj.get("file_ids"), dict):
+                file_ids = {str(k): str(v) for k, v in extra_obj["file_ids"].items() if k and v}
+        except Exception:
+            file_ids = {}
+
         fmt = self.select_best_format(book, preferred_formats=preferred_formats)
         if not fmt or fmt not in download_urls:
-            refreshed_fmts, refreshed_urls, is_drm_only = self._refresh_book_download_urls(book)
+            refreshed_fmts, refreshed_urls, is_drm_only, refreshed_fids = self._refresh_book_download_urls(book)
             if is_drm_only:
                 raise DrmRestrictedError(
                     f"Книга «{book.title}» защищена DRM или доступна только для онлайн-чтения на Литрес"
                 )
             download_urls.update(refreshed_urls)
+            file_ids.update(refreshed_fids)
             if refreshed_fmts:
                 temp_book = RemoteBook(
                     source_id=book.source_id,
@@ -1133,60 +1268,48 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         if not self._is_trusted_url(download_url):
             raise OnlineLibraryError(f"Недоверенная ссылка скачивания Литрес: {download_url!r}")
 
-        req = urllib.request.Request(
-            download_url,
-            headers=self._build_headers(download_url, accept="*/*", include_auth=True),
-        )
-        ctx = _build_ssl_context()
         os.makedirs(os.path.dirname(os.path.abspath(dest_path)) or ".", exist_ok=True)
         downloaded = 0
         actual_fmt = fmt
+        candidate_urls = [download_url]
+        fid = file_ids.get(fmt, "")
+        if fid:
+            web_dl = (
+                f"{self.web_base_url}/download_book/"
+                f"{urllib.parse.quote(book.remote_id, safe='')}/{urllib.parse.quote(fid, safe='')}/"
+            )
+            if self._is_trusted_url(web_dl) and web_dl not in candidate_urls:
+                candidate_urls.append(web_dl)
 
         try:
-            with safe_urlopen(
-                req,
-                timeout=self.download_timeout,
-                context=ctx,
-                require_https=True,
-                allowed_hosts=self.allowed_hosts or None,
-                allow_private_ips=False,
-            ) as resp:
-                ctype = str(resp.headers.get("Content-Type") or "").lower()
-                cdisp = str(resp.headers.get("Content-Disposition") or "")
-                if "text/html" in ctype:
-                    raise AuthRequiredError(
-                        "Литрес вернул HTML-страницу вместо файла книги — вероятно, сессия истекла"
-                    )
-                actual_fmt = _detect_download_format_from_headers(fmt, ctype, cdisp)
-
+            idx_u = 0
+            tried_link_api = False
+            while idx_u < len(candidate_urls):
+                cur_url = candidate_urls[idx_u]
+                idx_u += 1
                 try:
-                    total = max(0, int(resp.headers.get("Content-Length") or 0))
-                except (TypeError, ValueError):
-                    total = 0
-                if total > self.max_download_bytes:
-                    raise OnlineLibraryError(
-                        f"Файл книги превышает допустимый размер ({self.max_download_bytes} байт)"
+                    downloaded, actual_fmt = self._stream_download_url(
+                        cur_url,
+                        dest_path,
+                        fmt,
+                        book.title,
+                        progress_callback=progress_callback,
+                        cancel_event=cancel_event,
                     )
-
-                with open(dest_path, "wb") as out_fh:
-                    while True:
-                        if cancel_event is not None and cancel_event.is_set():
-                            raise OnlineLibraryError("Скачивание отменено")
-                        chunk = resp.read(_DOWNLOAD_CHUNK_SIZE)
-                        if not chunk:
-                            break
-                        downloaded += len(chunk)
-                        if downloaded > self.max_download_bytes:
-                            raise OnlineLibraryError(
-                                f"Файл книги превышает допустимый размер ({self.max_download_bytes} байт)"
-                            )
-                        out_fh.write(chunk)
-                        if progress_callback is not None:
-                            progress_callback(downloaded, total)
-        except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403):
-                raise AuthRequiredError(f"Литрес требует повторной авторизации (HTTP {exc.code})") from exc
-            raise OnlineLibraryError(f"Ошибка HTTP {exc.code} при скачивании «{book.title}»") from exc
+                    break
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404:
+                        logger.warning("LitRes download HTTP 404: %s", cur_url)
+                        if fid and not tried_link_api:
+                            tried_link_api = True
+                            link_url = self._resolve_file_download_link(fid)
+                            if link_url and link_url not in candidate_urls:
+                                candidate_urls.insert(idx_u, link_url)
+                        if idx_u < len(candidate_urls):
+                            continue
+                    if exc.code in (401, 403):
+                        raise AuthRequiredError(f"Литрес требует повторной авторизации (HTTP {exc.code})") from exc
+                    raise OnlineLibraryError(f"Ошибка HTTP {exc.code} при скачивании «{book.title}»") from exc
         except (AuthRequiredError, DrmRestrictedError, OnlineLibraryError):
             raise
         except (ValueError, urllib.error.URLError, OSError) as exc:
