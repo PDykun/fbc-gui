@@ -71,27 +71,76 @@ _LITRES_FORMAT_MAP = {
     "fb2.zip": "fb2.zip",
     "fb2_zip": "fb2.zip",
     "fb2": "fb2",
+    "fb3": "fb3",
+    "fb3.zip": "fb3",
     "epub": "epub",
+    "epub.zip": "epub",
     "ios.epub": "epub",
     "epub3": "epub",
     "pdf": "pdf",
+    "pdf.zip": "pdf",
     "a4.pdf": "pdf",
     "a6.pdf": "pdf",
     "mobi": "mobi",
+    "mobi.zip": "mobi",
     "mobi.prc": "mobi",
     "prc": "mobi",
     "azw3": "azw3",
+    "azw3.zip": "azw3",
     "rtf": "rtf",
     "rtf.zip": "rtf",
     "txt": "txt",
     "txt.zip": "txt",
+    "html": "html",
+    "html.zip": "html",
+    "lrf": "lrf",
     "djvu": "djvu",
+    "djvu.zip": "djvu",
     "cbz": "cbz",
     "cbr": "cbr",
     "mp3": "mp3",
     "m4b": "m4b",
     "ogg": "ogg",
 }
+_FORMAT_TOKEN_RE = re.compile(
+    r"\b(fb2\.zip|fb2_zip|fb2|fb3|epub|pdf|mobi|azw3|rtf|txt|html|djvu|lrf|cbz|cbr|mp3|m4b|ogg)\b"
+)
+_FILE_CONTAINER_KEYS = ("files", "available_files", "items", "file_list", "formats", "groups", "data")
+_FILE_LEAF_HINT_KEYS = frozenset(
+    {
+        "id",
+        "file_id",
+        "encoding_type",
+        "file_type",
+        "extension",
+        "ext",
+        "download_url",
+        "download_link",
+        "url",
+        "link",
+        "href",
+        "file_url",
+        "mime_type",
+        "mime",
+        "filename",
+    }
+)
+_DIAG_SAFE_FILE_KEYS = (
+    "encoding_type",
+    "file_type",
+    "extension",
+    "ext",
+    "type",
+    "format",
+    "mime_type",
+    "mime",
+    "is_drm",
+    "drm",
+    "has_drm",
+    "only_online",
+    "is_available_for_download",
+    "can_download",
+)
 
 _MIME_TO_FORMAT = {
     "application/fb2+zip": "fb2.zip",
@@ -326,6 +375,19 @@ def _filter_litres_cookies(cookies: dict[str, str] | None) -> dict[str, str]:
     return cleaned
 
 
+def _extract_scalar_str(val: Any) -> str:
+    if val is None or isinstance(val, bool):
+        return ""
+    if isinstance(val, (str, int)):
+        return str(val).strip()
+    if isinstance(val, dict):
+        for key in ("code", "extension", "ext", "name", "type", "slug", "title", "value"):
+            sub = val.get(key)
+            if isinstance(sub, (str, int)) and str(sub).strip():
+                return str(sub).strip()
+    return ""
+
+
 def _normalize_litres_format(raw_type: str, mime: str = "", filename: str = "") -> str:
     token = str(raw_type or "").strip().lower().lstrip(".")
     if token in _LITRES_FORMAT_MAP:
@@ -333,6 +395,13 @@ def _normalize_litres_format(raw_type: str, mime: str = "", filename: str = "") 
     for key, norm in _LITRES_FORMAT_MAP.items():
         if token.endswith(f".{key}") or token == key:
             return norm
+    if token:
+        if "fb2" in token and ("zip" in token or "архив" in token):
+            return "fb2.zip"
+        m_tok = _FORMAT_TOKEN_RE.search(token)
+        if m_tok:
+            matched = m_tok.group(1)
+            return _LITRES_FORMAT_MAP.get(matched, matched)
 
     clean_mime = str(mime or "").split(";", 1)[0].strip().lower()
     if clean_mime in _MIME_TO_FORMAT:
@@ -341,7 +410,24 @@ def _normalize_litres_format(raw_type: str, mime: str = "", filename: str = "") 
     low_name = str(filename or "").strip().lower()
     if low_name.endswith(".fb2.zip"):
         return "fb2.zip"
-    for ext in ("fb2", "epub", "pdf", "mobi", "azw3", "rtf", "txt", "djvu", "cbz", "cbr", "mp3", "m4b", "ogg"):
+    for ext in (
+        "fb2",
+        "fb3",
+        "epub",
+        "pdf",
+        "mobi",
+        "azw3",
+        "rtf",
+        "txt",
+        "html",
+        "lrf",
+        "djvu",
+        "cbz",
+        "cbr",
+        "mp3",
+        "m4b",
+        "ogg",
+    ):
         if low_name.endswith(f".{ext}"):
             return ext
     return ""
@@ -779,23 +865,45 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             if _is_file_drm(fobj):
                 has_drm_file = True
                 continue
-            raw_type = str(
-                fobj.get("encoding_type")
-                or fobj.get("type")
-                or fobj.get("format")
-                or ""
-            ).strip()
-            mime = str(fobj.get("mime_type") or fobj.get("mime") or "").strip()
-            fname = str(fobj.get("filename") or fobj.get("name") or "").strip()
-            fmt = _normalize_litres_format(raw_type, mime=mime, filename=fname)
+            mime = _extract_scalar_str(fobj.get("mime_type") or fobj.get("mime"))
+            fname = _extract_scalar_str(fobj.get("filename") or fobj.get("file_name") or fobj.get("name"))
+            fmt = ""
+            for fmt_key in (
+                "encoding_type",
+                "file_type",
+                "extension",
+                "ext",
+                "type",
+                "format",
+                "title",
+                "label",
+                "_format_hint",
+            ):
+                cand = _extract_scalar_str(fobj.get(fmt_key))
+                if not cand:
+                    continue
+                fmt = _normalize_litres_format(cand)
+                if fmt:
+                    break
+            if not fmt:
+                fmt = _normalize_litres_format("", mime=mime, filename=fname)
             if not fmt:
                 continue
 
-            fid = str(fobj.get("id") or fobj.get("file_id") or "").strip()
-            direct_url = str(fobj.get("download_url") or fobj.get("url") or "").strip()
+            fid = _extract_scalar_str(fobj.get("id") or fobj.get("file_id"))
+            direct_url = ""
+            for url_key in ("download_url", "download_link", "url", "link", "href", "file_url"):
+                cand_u = _extract_scalar_str(fobj.get(url_key))
+                if cand_u:
+                    direct_url = cand_u
+                    break
             dl_url = ""
             if direct_url:
-                dl_url = self._resolve_trusted_url(direct_url, self.api_base_url)
+                if direct_url.startswith(("/foundation/", "/api/")):
+                    base_for_rel = self.api_base_url
+                else:
+                    base_for_rel = self.web_base_url
+                dl_url = self._resolve_trusted_url(direct_url, base_for_rel)
             elif fid and art_id:
                 dl_url = f"{self.api_base_url}/foundation/api/arts/{art_id}/files/{fid}/download"
 
@@ -1078,33 +1186,114 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 results.append(book)
         return results
 
-    @staticmethod
-    def _extract_file_objects_from_payload(payload: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    @classmethod
+    def _flatten_file_objects(
+        cls,
+        node: Any,
+        *,
+        depth: int = 0,
+        format_hint: str = "",
+    ) -> list[dict[str, Any]]:
+        if depth > 4:
+            return []
+        if isinstance(node, list):
+            out: list[dict[str, Any]] = []
+            for item in node:
+                out.extend(cls._flatten_file_objects(item, depth=depth + 1, format_hint=format_hint))
+            return out
+        if not isinstance(node, dict):
+            return []
+
+        nested_hits: list[dict[str, Any]] = []
+        has_container_list = False
+        for ckey in _FILE_CONTAINER_KEYS:
+            val = node.get(ckey)
+            if isinstance(val, list):
+                has_container_list = True
+                nested_hits.extend(cls._flatten_file_objects(val, depth=depth + 1, format_hint=format_hint))
+            elif isinstance(val, dict):
+                nested_hits.extend(cls._flatten_file_objects(val, depth=depth + 1, format_hint=format_hint))
+        if has_container_list or nested_hits:
+            return nested_hits
+
+        if any(k in node for k in _FILE_LEAF_HINT_KEYS):
+            if format_hint and "_format_hint" not in node:
+                enriched = dict(node)
+                enriched["_format_hint"] = format_hint
+                return [enriched]
+            return [node]
+
+        out = []
+        for k, v in node.items():
+            if isinstance(v, (list, dict)):
+                key_hint = _normalize_litres_format(str(k))
+                out.extend(
+                    cls._flatten_file_objects(
+                        v,
+                        depth=depth + 1,
+                        format_hint=key_hint or format_hint,
+                    )
+                )
+        return out
+
+    @classmethod
+    def _extract_file_objects_from_payload(
+        cls,
+        payload: Any,
+    ) -> tuple[list[dict[str, Any]] | None, dict[str, Any]]:
         """Извлекает плоский список файлов из ответа /files, /files/grouped или карточки /arts/<id>."""
         if not isinstance(payload, dict):
-            return [], {}
+            return None, {}
         inner = payload.get("data")
         art_meta: dict[str, Any] = inner if isinstance(inner, dict) else payload
 
         if isinstance(inner, list):
-            return [x for x in inner if isinstance(x, dict)], {}
+            if not inner:
+                return [], {}
+            flattened = cls._flatten_file_objects(inner)
+            if flattened:
+                return flattened, {}
+            return [x for x in inner if isinstance(x, dict)] or None, {}
 
-        collected: list[dict[str, Any]] = []
         if isinstance(inner, dict):
-            direct = inner.get("files") if isinstance(inner.get("files"), list) else inner.get("available_files")
-            if isinstance(direct, list):
-                collected.extend(x for x in direct if isinstance(x, dict))
-            else:
-                for val in inner.values():
-                    if isinstance(val, list):
-                        collected.extend(x for x in val if isinstance(x, dict))
-                    elif isinstance(val, dict):
-                        nested = val.get("files") or val.get("items")
-                        if isinstance(nested, list):
-                            collected.extend(x for x in nested if isinstance(x, dict))
-        if not collected and isinstance(payload.get("files"), list):
-            collected.extend(x for x in payload["files"] if isinstance(x, dict))
-        return collected, art_meta
+            for ckey in ("files", "available_files", "items", "file_list", "formats", "groups"):
+                if isinstance(inner.get(ckey), list):
+                    return cls._flatten_file_objects(inner[ckey]), art_meta
+            collected = cls._flatten_file_objects(inner)
+            if collected:
+                return collected, art_meta
+
+        if isinstance(payload.get("files"), list):
+            return cls._flatten_file_objects(payload["files"]), art_meta
+        return None, art_meta
+
+    @staticmethod
+    def _summarize_files_payload_for_log(url: str, payload: Any, raw_files: Any) -> str:
+        path = urllib.parse.urlsplit(url).path or url
+        top_keys = sorted(str(k) for k in payload.keys())[:10] if isinstance(payload, dict) else []
+        inner = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(inner, list):
+            data_desc = f"list(len={len(inner)})"
+        elif isinstance(inner, dict):
+            data_desc = f"dict(keys={sorted(str(k) for k in inner.keys())[:10]})"
+        else:
+            data_desc = type(inner).__name__
+        sample_items: list[dict[str, Any]] = []
+        if isinstance(raw_files, list):
+            for item in raw_files[:2]:
+                if not isinstance(item, dict):
+                    continue
+                preview: dict[str, Any] = {"_keys": sorted(str(k) for k in item.keys())[:12]}
+                for sk in _DIAG_SAFE_FILE_KEYS:
+                    if sk in item and item[sk] is not None:
+                        preview[sk] = str(item[sk])[:40]
+                preview["_has_id"] = bool(item.get("id") or item.get("file_id"))
+                preview["_has_url"] = bool(
+                    any(item.get(uk) for uk in ("download_url", "download_link", "url", "link", "href", "file_url"))
+                )
+                sample_items.append(preview)
+        count_desc = len(raw_files) if isinstance(raw_files, list) else None
+        return f"{path}: payload_keys={top_keys}, data={data_desc}, extracted={count_desc}, sample={sample_items}"
 
     def _refresh_book_download_urls(
         self,
@@ -1117,22 +1306,37 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             f"{self.api_base_url}/foundation/api/arts/{art_id}/files/grouped",
             f"{self.api_base_url}/foundation/api/arts/{art_id}",
         )
-        data = None
+        got_any_response = False
         last_404: _LitresNotFoundError | None = None
+        last_result: tuple[list[str], dict[str, str], bool, dict[str, str]] = ([], {}, False, {})
+        diag_notes: list[str] = []
+
         for url in candidate_urls:
             try:
                 data, _hdrs = self._api_request_json(url, method="GET", include_auth=True)
-                break
             except _LitresNotFoundError as exc:
                 last_404 = exc
                 continue
-        if data is None:
-            raise last_404 or OnlineLibraryError(f"Не удалось получить список файлов книги «{book.title}»")
+            got_any_response = True
+            payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
+            raw_files, art_meta = self._extract_file_objects_from_payload(payload)
+            fmts, urls, _sz, is_drm_only, fids = self._parse_art_files(book.remote_id, raw_files, art_meta)
+            if urls:
+                return fmts, urls, is_drm_only, fids
+            last_result = (fmts, urls, is_drm_only, fids)
+            if is_drm_only:
+                return last_result
+            diag_notes.append(self._summarize_files_payload_for_log(url, payload, raw_files))
 
-        payload = data.get("payload") if isinstance(data.get("payload"), dict) else data
-        raw_files, art_meta = self._extract_file_objects_from_payload(payload)
-        fmts, urls, _sz, is_drm_only, fids = self._parse_art_files(book.remote_id, raw_files, art_meta)
-        return fmts, urls, is_drm_only, fids
+        if not got_any_response:
+            raise last_404 or OnlineLibraryError(f"Не удалось получить список файлов книги «{book.title}»")
+        if diag_notes:
+            logger.warning(
+                "LitRes files parse returned 0 downloadable formats for art_id=%s: %s",
+                book.remote_id,
+                " | ".join(diag_notes),
+            )
+        return last_result
 
     def _resolve_file_download_link(self, file_id: str) -> str:
         """Запрашивает временную ссылку скачивания через /foundation/api/arts/files/<file_id>/link."""

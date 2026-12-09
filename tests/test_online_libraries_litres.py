@@ -685,6 +685,93 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             self.assertTrue(saved.local_path.endswith("Конец вечности.fb2.zip"))
             self.assertTrue(os.path.isfile(saved.local_path))
 
+    def test_download_parses_nested_file_groups_alt_fields_and_web_relative_url(self):
+        prov = self._make_authed_provider()
+        zip_bytes = _make_valid_fb2_zip_bytes()
+        book = RemoteBook(
+            source_id="litres_main",
+            remote_id="9002",
+            title="Огненный Факультет",
+            available_formats=(),
+            download_urls={},
+            is_drm_only=False,
+        )
+        seen_urls: list[str] = []
+
+        def _fake_open(req, **_kw):
+            url = req.full_url
+            seen_urls.append(url)
+            if url.endswith("/arts/9002/files"):
+                payload = {
+                    "payload": {
+                        "data": [
+                            {
+                                "type": "recommended",
+                                "files": [
+                                    {
+                                        "id": 920,
+                                        "type": "text_file",
+                                        "file_type": {"code": "FB2 (zip)"},
+                                        "download_link": "/download_book/9002/920/",
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                }
+                return _FakeResponse(json.dumps(payload).encode("utf-8"))
+            if url == "https://www.lr.test/download_book/9002/920/":
+                return _FakeResponse(zip_bytes, content_type="application/fb2+zip")
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "out.fb2.zip")
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                out_path, actual_fmt = prov.download_book(book, dst)
+            self.assertEqual(out_path, dst)
+            self.assertEqual(actual_fmt, "fb2.zip")
+            self.assertTrue(os.path.isfile(dst))
+            self.assertIn("https://www.lr.test/download_book/9002/920/", seen_urls)
+
+    def test_refresh_falls_back_to_grouped_when_files_returns_200_without_recognized_formats(self):
+        prov = self._make_authed_provider()
+        book = RemoteBook(
+            source_id="litres_main",
+            remote_id="9003",
+            title="Резервная книга",
+            available_formats=(),
+            download_urls={},
+            is_drm_only=False,
+        )
+        seen_urls: list[str] = []
+
+        def _fake_open(req, **_kw):
+            url = req.full_url
+            seen_urls.append(url)
+            if url.endswith("/arts/9003/files"):
+                return _FakeResponse(
+                    json.dumps({"payload": {"data": [{"type": "unknown_block", "title": "promo"}]}}).encode("utf-8")
+                )
+            if url.endswith("/arts/9003/files/grouped"):
+                payload = {
+                    "payload": {
+                        "data": {
+                            "fb2.zip": {"id": 930, "url": "/foundation/api/arts/9003/files/930/download"}
+                        }
+                    }
+                }
+                return _FakeResponse(json.dumps(payload).encode("utf-8"))
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+            fmts, urls, is_drm_only, fids = prov._refresh_book_download_urls(book)
+
+        self.assertFalse(is_drm_only)
+        self.assertEqual(fmts, ["fb2.zip"])
+        self.assertEqual(urls["fb2.zip"], "https://api.lr.test/foundation/api/arts/9003/files/930/download")
+        self.assertEqual(fids["fb2.zip"], "930")
+        self.assertEqual(len(seen_urls), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
