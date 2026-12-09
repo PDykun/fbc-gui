@@ -539,6 +539,84 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertIn("/foundation/api/users/me/arts?", seen_urls[1])
         self.assertIn("after=cursor123", seen_urls[1])
 
+    def test_extract_discovered_litres_api_ignores_in_progress_and_prefers_full_arts(self):
+        from core.online_libraries.litres_provider import DEFAULT_LITRES_API_URL
+
+        observed = [
+            {
+                "url": f"{DEFAULT_LITRES_API_URL}/foundation/api/users/me/arts/in-progress?art_groups=0&limit=10",
+                "headers": {"app-id": "115"},
+            },
+            {
+                "url": f"{DEFAULT_LITRES_API_URL}/foundation/api/users/me/arts?limit=24",
+                "headers": {"client-host": "www.litres.ru"},
+            },
+            {
+                "url": f"{DEFAULT_LITRES_API_URL}/foundation/api/users/me/settings/popup",
+                "headers": {},
+            },
+        ]
+        catalog_ep, headers = extract_discovered_litres_api(observed)
+        self.assertEqual(catalog_ep, f"{DEFAULT_LITRES_API_URL}/foundation/api/users/me/arts")
+        self.assertEqual(headers, {"app-id": "115", "client-host": "www.litres.ru"})
+
+    def test_sync_catalog_ignores_stale_in_progress_endpoint_and_handles_missing_files(self):
+        prov = self._make_authed_provider()
+        # Имитируем ранее сохранённый ошибочный endpoint /in-progress в хранилище сессии
+        prov.credentials.save_session_json(
+            prov.source.source_id,
+            {
+                "sid": "valid_sid",
+                "cookies": {"SID": "valid_sid"},
+                "catalog_endpoint": "https://api.lr.test/foundation/api/users/me/arts/in-progress?art_groups=0",
+            },
+        )
+        seen_urls: list[str] = []
+
+        def _fake_open(req, **_kw):
+            seen_urls.append(req.full_url)
+            payload = {
+                "payload": {
+                    "data": [
+                        {
+                            "id": 8001,
+                            "title": "Книга без массива files",
+                            "art_type": 0,
+                            "persons": [{"full_name": "Айзек Азимов", "role": "author"}],
+                        },
+                        {
+                            "id": 8002,
+                            "title": "Книга с пустым массивом files",
+                            "art_type": 0,
+                            "persons": [{"full_name": "Антон Чехов", "role": "author"}],
+                            "files": [],
+                        },
+                        {
+                            "id": 8003,
+                            "title": "Книга с флагом only_online",
+                            "art_type": 0,
+                            "only_online": True,
+                            "persons": [{"full_name": "Автор Онлайн", "role": "author"}],
+                        },
+                    ],
+                    "pagination": {"next_offset": None, "total_count": 3},
+                }
+            }
+            return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+            books, summary = prov.sync_catalog()
+
+        self.assertEqual(len(seen_urls), 1)
+        self.assertNotIn("/in-progress", seen_urls[0])
+        self.assertTrue(seen_urls[0].startswith("https://api.lr.test/foundation/api/users/me/arts?"))
+        self.assertEqual(summary.total_remote, 3)
+        self.assertEqual(summary.drm_only, 2)
+        by_id = {b.remote_id: b for b in books}
+        self.assertFalse(by_id["8001"].is_drm_only)
+        self.assertTrue(by_id["8002"].is_drm_only)
+        self.assertTrue(by_id["8003"].is_drm_only)
+
 
 if __name__ == "__main__":
     unittest.main()

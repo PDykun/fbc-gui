@@ -116,12 +116,38 @@ _COMIC_FORMATS = frozenset({"cbz", "cbr", "cb7", "cbt", "divina"})
 _DRM_TYPE_MARKERS = ("drm", "adept", "lcp", "online_only", "read_online", "stream_only")
 _SAFE_CAPTURED_API_HEADERS = frozenset({"app-id", "client-host", "wishlist-id", "accept-language"})
 _LITRES_CATALOG_CANDIDATE_PATHS = (
+    "/foundation/api/users/me/arts",
     "/foundation/api/users/me/arts?is_purchased=true",
     "/foundation/api/my-books",
     "/foundation/api/arts/my",
     "/foundation/api/users/me/my-books",
 )
+_LITRES_CATALOG_PREFERRED_PATHS = frozenset(
+    {
+        "/foundation/api/users/me/arts",
+        "/foundation/api/my-books",
+        "/foundation/api/arts/my",
+        "/foundation/api/users/me/my-books",
+    }
+)
 _LITRES_CATALOG_EXCLUDED_SEGMENTS = (
+    "/in-progress",
+    "/in_progress",
+    "/reading",
+    "/postponed",
+    "/deferred",
+    "/finished",
+    "/archived",
+    "/bookmarks",
+    "/quotes",
+    "/progress",
+    "/history",
+    "/recent",
+    "/settings",
+    "/folders",
+    "/collections",
+    "/subscriptions",
+    "/merge-eligible",
     "/reviews",
     "/search",
     "/cart",
@@ -185,12 +211,28 @@ def _append_pagination_params(base_url: str, limit: int, offset: int) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(q_pairs), ""))
 
 
+def _is_valid_litres_catalog_path(path: str) -> bool:
+    """Проверяет, что путь API Литрес относится к полному каталогу книг, а не к подполке/служебному разделу."""
+    path_low = (path or "").strip().lower().rstrip("/")
+    if "/foundation/api/" not in path_low:
+        return False
+    if path_low in ("/foundation/api/users/me", "/foundation/api/users"):
+        return False
+    if any(seg in path_low for seg in _LITRES_CATALOG_EXCLUDED_SEGMENTS):
+        return False
+    return any(
+        tok in path_low
+        for tok in ("my-books", "my_books", "my-arts", "my_arts", "arts", "library", "shelf", "purchased")
+    )
+
+
 def extract_discovered_litres_api(
     captured_requests: Sequence[dict[str, Any]] | None,
 ) -> tuple[str, dict[str, str]]:
     """Извлекает из перехваченных WebView-запросов к api.litres.ru URL каталога и безопасные заголовки."""
     headers_out: dict[str, str] = {}
     catalog_url = ""
+    catalog_priority = 0
     for item in captured_requests or ():
         if not isinstance(item, dict):
             continue
@@ -203,17 +245,15 @@ def extract_discovered_litres_api(
             continue
         headers_out.update(_sanitize_captured_headers(item.get("headers")))
         method = str(item.get("method") or "GET").strip().upper()
-        if method != "GET" or catalog_url:
+        if method != "GET":
             continue
-        path_low = (parsed.path or "").lower()
-        if "/foundation/api/" not in path_low:
+        path_norm = (parsed.path or "").strip().lower().rstrip("/")
+        if not _is_valid_litres_catalog_path(path_norm):
             continue
-        if path_low.rstrip("/") in ("/foundation/api/users/me", "/foundation/api/users"):
-            continue
-        if any(seg in path_low for seg in _LITRES_CATALOG_EXCLUDED_SEGMENTS):
-            continue
-        if any(tok in path_low for tok in ("my-books", "my_books", "my-arts", "my_arts", "arts", "library", "shelf", "purchased")):
+        priority = 2 if path_norm in _LITRES_CATALOG_PREFERRED_PATHS else 1
+        if priority > catalog_priority:
             catalog_url = _strip_pagination_params(raw_url)
+            catalog_priority = priority
     return catalog_url, headers_out
 
 
@@ -459,13 +499,18 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         user_name = str(data.get("user_name") or "").strip() if isinstance(data, dict) else ""
         return sid, cookies, user_name
 
+    def _is_valid_catalog_endpoint(self, url: str) -> bool:
+        if not url or not self._is_trusted_url(url):
+            return False
+        return _is_valid_litres_catalog_path(urllib.parse.urlsplit(url).path)
+
     def _load_session_extras(self) -> tuple[dict[str, str], str]:
         data = self.credentials.load_session_json(self.source.source_id)
         if not isinstance(data, dict):
             return {}, ""
         extra_hdrs = _sanitize_captured_headers(data.get("extra_headers"))
         cat_url = str(data.get("catalog_endpoint") or "").strip()
-        if cat_url and not self._is_trusted_url(cat_url):
+        if cat_url and not self._is_valid_catalog_endpoint(cat_url):
             cat_url = ""
         return extra_hdrs, cat_url
 
@@ -504,7 +549,7 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         if extra_headers:
             merged_hdrs.update(_sanitize_captured_headers(extra_headers))
         clean_cat = str(catalog_endpoint or "").strip()
-        if clean_cat and not self._is_trusted_url(clean_cat):
+        if clean_cat and not self._is_valid_catalog_endpoint(clean_cat):
             clean_cat = ""
         final_cat = clean_cat or prev_cat
 
@@ -725,6 +770,7 @@ class LitresLibraryProvider(OnlineLibraryProvider):
             or art.get("can_download") is False
         )
 
+        has_explicit_empty_files = isinstance(raw_files, list) and not raw_files
         files_list = raw_files if isinstance(raw_files, list) else []
         for fobj in files_list:
             if not isinstance(fobj, dict):
@@ -767,7 +813,9 @@ class LitresLibraryProvider(OnlineLibraryProvider):
                 if sz > 0 and not size_bytes:
                     size_bytes = sz
 
-        is_drm_only = bool((art_drm_flag or has_drm_file or not files_list) and not download_urls)
+        is_drm_only = bool(
+            (art_drm_flag or has_drm_file or has_explicit_empty_files) and not download_urls
+        )
         return available_formats, download_urls, size_bytes, is_drm_only, file_ids
 
     def _parse_art_item(self, art: dict[str, Any]) -> RemoteBook | None:
