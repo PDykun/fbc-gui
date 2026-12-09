@@ -1,0 +1,600 @@
+"""Диалог добавления и редактирования источника сетевой библиотеки (Литрес / OPDS)."""
+
+from __future__ import annotations
+
+import os
+import re
+import uuid
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+)
+
+from core.i18n import tr
+from core.online_libraries import (
+    AUTH_BASIC,
+    AUTH_BEARER,
+    AUTH_NONE,
+    AUTH_PASSWORD,
+    AUTH_WEB_SESSION,
+    DEFAULT_FORMAT_PRIORITY,
+    DEFAULT_LITRES_URL,
+    DEFAULT_PATH_TEMPLATE,
+    FILENAME_MODE_SETTINGS,
+    FILENAME_MODE_TEMPLATE,
+    PROVIDER_LITRES,
+    PROVIDER_OPDS,
+    STORAGE_MODE_APP,
+    STORAGE_MODE_CUSTOM,
+    LibrarySourceConfig,
+    LitresLibraryProvider,
+    OnlineLibraryCredentials,
+    RemoteBook,
+    create_provider,
+    extract_litres_sid,
+    parse_cookie_header,
+    render_book_relative_path,
+    sanitize_source_id,
+    validate_path_template,
+)
+from core.workers import BackgroundTaskWorker, stop_qthread_safely
+from ui.dialogs.common import apply_themed_dialog_style
+
+
+class _EphemeralCredentials(OnlineLibraryCredentials):
+    """Временное хранилище секретов в памяти для кнопки «Проверить соединение»."""
+
+    def __init__(
+        self,
+        source_id: str,
+        secret: str | None,
+        fallback: OnlineLibraryCredentials | None = None,
+    ):
+        self._mem: dict[tuple[str, str], str] = {}
+        self._source_id = sanitize_source_id(source_id)
+        self._fallback = fallback
+        super().__init__(
+            saver_fn=self._save_mem,
+            loader_fn=self._load_mem,
+            availability_fn=lambda: True,
+        )
+        if secret is not None:
+            self._mem[(self._source_id, "secret")] = secret
+
+    def _save_mem(self, account: str, secret: str) -> bool:
+        self._mem[(account, "raw")] = secret
+        return True
+
+    def _load_mem(self, account: str) -> str:
+        if (account, "raw") in self._mem:
+            return self._mem[(account, "raw")]
+        if self._fallback is not None:
+            return self._fallback._loader(account)
+        return ""
+
+    def load_secret(self, source_id: str, kind: str = "secret") -> str:
+        sid = sanitize_source_id(source_id)
+        if (sid, kind) in self._mem:
+            return self._mem[(sid, kind)]
+        if self._fallback is not None:
+            return self._fallback.load_secret(sid, kind=kind)
+        return ""
+
+    def save_secret(self, source_id: str, secret: str, kind: str = "secret") -> bool:
+        sid = sanitize_source_id(source_id)
+        self._mem[(sid, kind)] = str(secret or "")
+        return True
+
+
+def _generate_source_id(provider_type: str, name: str, existing_ids: set[str]) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", str(name or "").strip().lower()).strip("_")[:20]
+    base = sanitize_source_id(f"{provider_type}_{slug}" if slug else provider_type)
+    if base not in existing_ids:
+        return base
+    for idx in range(2, 100):
+        cand = sanitize_source_id(f"{base}_{idx}")
+        if cand not in existing_ids:
+            return cand
+    return sanitize_source_id(f"{provider_type}_{uuid.uuid4().hex[:8]}")
+
+
+class OnlineLibrarySourceDialog(QDialog):
+    """Модальное окно настройки источника сетевой библиотеки (Литрес или OPDS)."""
+
+    def __init__(
+        self,
+        parent=None,
+        *,
+        source: LibrarySourceConfig | None = None,
+        existing_ids: set[str] | None = None,
+        default_path_template: str = DEFAULT_PATH_TEMPLATE,
+        credentials: OnlineLibraryCredentials | None = None,
+    ):
+        super().__init__(parent)
+        self._editing = source is not None
+        self._initial_source = source
+        self._existing_ids = set(existing_ids or set())
+        self._default_path_template = (
+            str(default_path_template or DEFAULT_PATH_TEMPLATE).strip() or DEFAULT_PATH_TEMPLATE
+        )
+        self._credentials = credentials or OnlineLibraryCredentials()
+        self._test_worker: BackgroundTaskWorker | None = None
+
+        self.result_source: LibrarySourceConfig | None = None
+        self.result_secret: str | None = None
+
+        self.setWindowTitle(
+            tr("online_lib.dlg_edit_title") if self._editing else tr("online_lib.dlg_add_title")
+        )
+        self.setMinimumWidth(560)
+        self.setModal(True)
+
+        self._build_ui()
+        self._populate_initial()
+        apply_themed_dialog_style(self)
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        # --- Карточка основных параметров и авторизации ---
+        conn_card = QFrame()
+        conn_card.setObjectName("SectionCard")
+        conn_form = QFormLayout(conn_card)
+        conn_form.setContentsMargins(14, 12, 14, 12)
+        conn_form.setSpacing(10)
+        conn_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.provider_combo = QComboBox()
+        self.provider_combo.addItem(tr("online_lib.provider_litres"), PROVIDER_LITRES)
+        self.provider_combo.addItem(tr("online_lib.provider_opds"), PROVIDER_OPDS)
+        self.provider_combo.setEnabled(not self._editing)
+        self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
+        conn_form.addRow(tr("online_lib.lbl_provider"), self.provider_combo)
+
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText(tr("online_lib.ph_name"))
+        conn_form.addRow(tr("online_lib.lbl_name"), self.name_edit)
+
+        self.url_lbl = QLabel(tr("online_lib.lbl_url"))
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
+        conn_form.addRow(self.url_lbl, self.url_edit)
+
+        self.auth_combo = QComboBox()
+        self.auth_combo.currentIndexChanged.connect(self._on_auth_changed)
+        conn_form.addRow(tr("online_lib.lbl_auth_type"), self.auth_combo)
+
+        self.user_lbl = QLabel(tr("online_lib.lbl_username"))
+        self.user_edit = QLineEdit()
+        self.user_edit.setPlaceholderText(tr("online_lib.ph_username"))
+        conn_form.addRow(self.user_lbl, self.user_edit)
+
+        self.secret_lbl = QLabel(tr("online_lib.lbl_secret"))
+        self.secret_edit = QLineEdit()
+        self.secret_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        conn_form.addRow(self.secret_lbl, self.secret_edit)
+
+        self.auth_hint_lbl = QLabel("")
+        self.auth_hint_lbl.setObjectName("RowDesc")
+        self.auth_hint_lbl.setWordWrap(True)
+        conn_form.addRow("", self.auth_hint_lbl)
+
+        self.allow_private_chk = QCheckBox(tr("online_lib.chk_allow_private"))
+        self.allow_private_chk.setToolTip(tr("online_lib.tip_allow_private"))
+        conn_form.addRow("", self.allow_private_chk)
+
+        root.addWidget(conn_card)
+
+        # --- Карточка хранения и структуры папок ---
+        storage_card = QFrame()
+        storage_card.setObjectName("SectionCard")
+        storage_form = QFormLayout(storage_card)
+        storage_form.setContentsMargins(14, 12, 14, 12)
+        storage_form.setSpacing(10)
+        storage_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.storage_mode_combo = QComboBox()
+        self.storage_mode_combo.addItem(tr("online_lib.storage_app"), STORAGE_MODE_APP)
+        self.storage_mode_combo.addItem(tr("online_lib.storage_custom"), STORAGE_MODE_CUSTOM)
+        self.storage_mode_combo.currentIndexChanged.connect(self._on_storage_mode_changed)
+        storage_form.addRow(tr("online_lib.lbl_storage_mode"), self.storage_mode_combo)
+
+        self.storage_dir_lbl = QLabel(tr("online_lib.lbl_storage_dir"))
+        self.storage_dir_row = QFrame()
+        storage_dir_lay = QHBoxLayout(self.storage_dir_row)
+        storage_dir_lay.setContentsMargins(0, 0, 0, 0)
+        storage_dir_lay.setSpacing(8)
+        self.storage_dir_edit = QLineEdit()
+        self.storage_dir_edit.setPlaceholderText(tr("online_lib.ph_storage_dir"))
+        storage_dir_lay.addWidget(self.storage_dir_edit, 1)
+        self.btn_choose_dir = QPushButton(tr("online_lib.btn_browse"))
+        self.btn_choose_dir.clicked.connect(self._choose_storage_dir)
+        storage_dir_lay.addWidget(self.btn_choose_dir)
+        storage_form.addRow(self.storage_dir_lbl, self.storage_dir_row)
+
+        self.filename_mode_combo = QComboBox()
+        self.filename_mode_combo.addItem(tr("online_lib.fn_mode_template"), FILENAME_MODE_TEMPLATE)
+        self.filename_mode_combo.addItem(tr("online_lib.fn_mode_settings"), FILENAME_MODE_SETTINGS)
+        self.filename_mode_combo.currentIndexChanged.connect(self._on_filename_mode_changed)
+        storage_form.addRow(tr("online_lib.lbl_filename_mode"), self.filename_mode_combo)
+
+        self.template_lbl = QLabel(tr("online_lib.lbl_path_template"))
+        self.template_edit = QLineEdit()
+        self.template_edit.setPlaceholderText(DEFAULT_PATH_TEMPLATE)
+        self.template_edit.textChanged.connect(self._update_template_preview)
+        storage_form.addRow(self.template_lbl, self.template_edit)
+
+        self.template_preview_lbl = QLabel("")
+        self.template_preview_lbl.setObjectName("RowDesc")
+        self.template_preview_lbl.setWordWrap(True)
+        storage_form.addRow("", self.template_preview_lbl)
+
+        root.addWidget(storage_card)
+
+        # --- Строка статуса проверки / валидации ---
+        self.status_lbl = QLabel("")
+        self.status_lbl.setObjectName("RowDesc")
+        self.status_lbl.setWordWrap(True)
+        root.addWidget(self.status_lbl)
+
+        # --- Кнопки действий ---
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+
+        self.btn_test = QPushButton(tr("online_lib.btn_test_conn"))
+        self.btn_test.setProperty("variant", "secondary")
+        self.btn_test.clicked.connect(self._on_test_connection)
+        btn_row.addWidget(self.btn_test)
+
+        btn_row.addStretch(1)
+
+        self.btn_cancel = QPushButton(tr("common.cancel"))
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_row.addWidget(self.btn_cancel)
+
+        self.btn_save = QPushButton(tr("common.save"))
+        self.btn_save.setObjectName("AccentButton")
+        self.btn_save.setProperty("variant", "primary")
+        self.btn_save.clicked.connect(self._on_save)
+        btn_row.addWidget(self.btn_save)
+
+        root.addLayout(btn_row)
+
+    def _populate_initial(self) -> None:
+        src = self._initial_source
+        if src is not None:
+            idx = self.provider_combo.findData(src.provider_type)
+            if idx >= 0:
+                self.provider_combo.setCurrentIndex(idx)
+            self._rebuild_auth_options(src.provider_type)
+            self.name_edit.setText(src.name)
+            self.url_edit.setText(src.url)
+            a_idx = self.auth_combo.findData(src.auth_type)
+            if a_idx >= 0:
+                self.auth_combo.setCurrentIndex(a_idx)
+            self.user_edit.setText(src.username)
+            self.allow_private_chk.setChecked(bool(src.allow_private_ips))
+
+            s_idx = self.storage_mode_combo.findData(src.storage_mode)
+            if s_idx >= 0:
+                self.storage_mode_combo.setCurrentIndex(s_idx)
+            self.storage_dir_edit.setText(src.custom_dir)
+
+            f_idx = self.filename_mode_combo.findData(src.filename_mode)
+            if f_idx >= 0:
+                self.filename_mode_combo.setCurrentIndex(f_idx)
+            self.template_edit.setText(src.path_template or self._default_path_template)
+        else:
+            self._rebuild_auth_options(PROVIDER_LITRES)
+            self.name_edit.setText(tr("online_lib.default_name_litres"))
+            self.url_edit.setText(DEFAULT_LITRES_URL)
+            self.template_edit.setText(self._default_path_template)
+
+        self._on_auth_changed()
+        self._on_storage_mode_changed()
+        self._on_filename_mode_changed()
+        self._update_template_preview()
+
+    def _current_provider_type(self) -> str:
+        return str(self.provider_combo.currentData() or PROVIDER_LITRES)
+
+    def _rebuild_auth_options(self, provider_type: str) -> None:
+        self.auth_combo.blockSignals(True)
+        self.auth_combo.clear()
+        if provider_type == PROVIDER_LITRES:
+            self.auth_combo.addItem(tr("online_lib.auth_web_session"), AUTH_WEB_SESSION)
+            self.auth_combo.addItem(tr("online_lib.auth_password"), AUTH_PASSWORD)
+        else:
+            self.auth_combo.addItem(tr("online_lib.auth_none"), AUTH_NONE)
+            self.auth_combo.addItem(tr("online_lib.auth_basic"), AUTH_BASIC)
+            self.auth_combo.addItem(tr("online_lib.auth_bearer"), AUTH_BEARER)
+        self.auth_combo.blockSignals(False)
+
+        is_opds = provider_type == PROVIDER_OPDS
+        self.allow_private_chk.setVisible(is_opds)
+        if is_opds:
+            self.url_lbl.setText(tr("online_lib.lbl_opds_url"))
+            self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
+        else:
+            self.url_lbl.setText(tr("online_lib.lbl_litres_url"))
+            self.url_edit.setPlaceholderText(DEFAULT_LITRES_URL)
+
+    def _on_provider_changed(self) -> None:
+        ptype = self._current_provider_type()
+        self._rebuild_auth_options(ptype)
+        if not self._editing:
+            cur_name = self.name_edit.text().strip()
+            if ptype == PROVIDER_LITRES:
+                if not cur_name or cur_name == tr("online_lib.default_name_opds"):
+                    self.name_edit.setText(tr("online_lib.default_name_litres"))
+                self.url_edit.setText(DEFAULT_LITRES_URL)
+            else:
+                if not cur_name or cur_name == tr("online_lib.default_name_litres"):
+                    self.name_edit.setText(tr("online_lib.default_name_opds"))
+                if self.url_edit.text().strip() == DEFAULT_LITRES_URL:
+                    self.url_edit.clear()
+        self._on_auth_changed()
+
+    def _on_auth_changed(self) -> None:
+        auth_type = str(self.auth_combo.currentData() or AUTH_NONE)
+        show_user = auth_type in (AUTH_PASSWORD, AUTH_BASIC)
+        show_secret = auth_type != AUTH_NONE
+
+        self.user_lbl.setVisible(show_user)
+        self.user_edit.setVisible(show_user)
+        self.secret_lbl.setVisible(show_secret)
+        self.secret_edit.setVisible(show_secret)
+
+        if auth_type == AUTH_WEB_SESSION:
+            self.secret_lbl.setText(tr("online_lib.lbl_sid_cookie"))
+            self.secret_edit.setPlaceholderText(
+                tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_sid_cookie")
+            )
+            self.auth_hint_lbl.setText(tr("online_lib.hint_litres_session"))
+            self.auth_hint_lbl.setVisible(True)
+        elif auth_type == AUTH_PASSWORD:
+            self.secret_lbl.setText(tr("online_lib.lbl_password"))
+            self.secret_edit.setPlaceholderText(
+                tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_password")
+            )
+            self.auth_hint_lbl.setText(tr("online_lib.hint_litres_password"))
+            self.auth_hint_lbl.setVisible(True)
+        elif auth_type == AUTH_BEARER:
+            self.secret_lbl.setText(tr("online_lib.lbl_token"))
+            self.secret_edit.setPlaceholderText(
+                tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_token")
+            )
+            self.auth_hint_lbl.setText(tr("online_lib.hint_keyring"))
+            self.auth_hint_lbl.setVisible(True)
+        elif auth_type == AUTH_BASIC:
+            self.secret_lbl.setText(tr("online_lib.lbl_password"))
+            self.secret_edit.setPlaceholderText(
+                tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_password")
+            )
+            self.auth_hint_lbl.setText(tr("online_lib.hint_keyring"))
+            self.auth_hint_lbl.setVisible(True)
+        else:
+            self.auth_hint_lbl.setText("")
+            self.auth_hint_lbl.setVisible(False)
+
+    def _on_storage_mode_changed(self) -> None:
+        is_custom = str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP) == STORAGE_MODE_CUSTOM
+        self.storage_dir_lbl.setVisible(is_custom)
+        self.storage_dir_row.setVisible(is_custom)
+
+    def _on_filename_mode_changed(self) -> None:
+        is_template = (
+            str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE) == FILENAME_MODE_TEMPLATE
+        )
+        self.template_lbl.setVisible(is_template)
+        self.template_edit.setVisible(is_template)
+        self.template_preview_lbl.setVisible(is_template)
+        if is_template:
+            self._update_template_preview()
+
+    def _choose_storage_dir(self) -> None:
+        start = self.storage_dir_edit.text().strip() or os.path.expanduser("~")
+        chosen = QFileDialog.getExistingDirectory(self, tr("online_lib.dlg_choose_dir"), start)
+        if chosen:
+            self.storage_dir_edit.setText(chosen)
+
+    def _update_template_preview(self) -> None:
+        tpl = self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE
+        ok, err = validate_path_template(tpl)
+        if not ok:
+            self.template_preview_lbl.setProperty("status", "err")
+            self.template_preview_lbl.setText(tr("online_lib.err_template", error=err))
+        else:
+            sample = RemoteBook(
+                source_id="preview",
+                remote_id="1",
+                title=tr("online_lib.sample_title"),
+                authors=(tr("online_lib.sample_author"),),
+                series=tr("online_lib.sample_series"),
+                series_index="1",
+            )
+            sub_parts, stem, ext = render_book_relative_path(
+                sample,
+                ext_or_format="fb2",
+                path_template=tpl,
+            )
+            rel = "/".join(list(sub_parts) + [f"{stem}{ext}"])
+            self.template_preview_lbl.setProperty("status", "")
+            self.template_preview_lbl.setText(tr("online_lib.preview_path", path=rel))
+        st = self.template_preview_lbl.style()
+        if st is not None:
+            st.unpolish(self.template_preview_lbl)
+            st.polish(self.template_preview_lbl)
+
+    def _set_status(self, text: str, status: str = "") -> None:
+        self.status_lbl.setText(text)
+        self.status_lbl.setProperty("status", status)
+        st = self.status_lbl.style()
+        if st is not None:
+            st.unpolish(self.status_lbl)
+            st.polish(self.status_lbl)
+
+    def _collect_and_validate(self) -> tuple[LibrarySourceConfig | None, str | None]:
+        ptype = self._current_provider_type()
+        name = self.name_edit.text().strip()
+        if not name:
+            self._set_status(tr("online_lib.err_empty_name"), "err")
+            self.name_edit.setFocus()
+            return None, None
+
+        url = self.url_edit.text().strip()
+        if ptype == PROVIDER_LITRES and not url:
+            url = DEFAULT_LITRES_URL
+        if not url:
+            self._set_status(tr("online_lib.err_empty_url"), "err")
+            self.url_edit.setFocus()
+            return None, None
+
+        auth_type = str(self.auth_combo.currentData() or AUTH_NONE)
+        username = self.user_edit.text().strip() if auth_type in (AUTH_PASSWORD, AUTH_BASIC) else ""
+        raw_secret = self.secret_edit.text().strip()
+
+        if auth_type == AUTH_WEB_SESSION and raw_secret:
+            cookies = parse_cookie_header(raw_secret)
+            if not extract_litres_sid(cookies) and not cookies:
+                self._set_status(tr("online_lib.err_invalid_sid"), "err")
+                self.secret_edit.setFocus()
+                return None, None
+
+        if auth_type == AUTH_PASSWORD and not username:
+            self._set_status(tr("online_lib.err_empty_username"), "err")
+            self.user_edit.setFocus()
+            return None, None
+
+        storage_mode = str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP)
+        custom_dir = self.storage_dir_edit.text().strip()
+        if storage_mode == STORAGE_MODE_CUSTOM and not custom_dir:
+            self._set_status(tr("online_lib.err_empty_storage_dir"), "err")
+            self.storage_dir_edit.setFocus()
+            return None, None
+
+        filename_mode = str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE)
+        path_template = self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE
+        if filename_mode == FILENAME_MODE_TEMPLATE:
+            ok_tpl, tpl_err = validate_path_template(path_template)
+            if not ok_tpl:
+                self._set_status(tr("online_lib.err_template", error=tpl_err), "err")
+                self.template_edit.setFocus()
+                return None, None
+
+        if self._editing and self._initial_source is not None:
+            source_id = self._initial_source.source_id
+            last_sync_ts = self._initial_source.last_sync_ts
+            format_priority = self._initial_source.format_priority
+            enabled = self._initial_source.enabled
+        else:
+            source_id = _generate_source_id(ptype, name, self._existing_ids)
+            last_sync_ts = 0.0
+            format_priority = DEFAULT_FORMAT_PRIORITY
+            enabled = True
+
+        src = LibrarySourceConfig(
+            source_id=source_id,
+            provider_type=ptype,
+            name=name,
+            enabled=enabled,
+            url=url,
+            auth_type=auth_type,
+            username=username,
+            storage_mode=storage_mode,
+            custom_dir=custom_dir if storage_mode == STORAGE_MODE_CUSTOM else "",
+            path_template=path_template,
+            filename_mode=filename_mode,
+            format_priority=format_priority,
+            allow_private_ips=bool(self.allow_private_chk.isChecked()) if ptype == PROVIDER_OPDS else False,
+            last_sync_ts=last_sync_ts,
+        )
+
+        if auth_type == AUTH_NONE:
+            secret_to_save: str | None = ""
+        elif raw_secret:
+            secret_to_save = raw_secret
+        elif self._editing:
+            secret_to_save = None
+        else:
+            secret_to_save = ""
+
+        return src, secret_to_save
+
+    def _on_test_connection(self) -> None:
+        if self._test_worker is not None and self._test_worker.isRunning():
+            return
+        src, secret = self._collect_and_validate()
+        if src is None:
+            return
+
+        self.btn_test.setEnabled(False)
+        self.btn_save.setEnabled(False)
+        self._set_status(tr("online_lib.status_testing"), "info")
+
+        creds = _EphemeralCredentials(
+            src.source_id,
+            secret,
+            fallback=self._credentials if self._editing else None,
+        )
+
+        def _run():
+            provider = create_provider(src, credentials=creds)
+            if isinstance(provider, LitresLibraryProvider):
+                if src.auth_type == AUTH_WEB_SESSION and secret:
+                    provider.import_cookie_header(secret)
+                elif src.auth_type == AUTH_PASSWORD and secret:
+                    provider.login_with_password(src.username, secret)
+            return provider.check_session()
+
+        worker = BackgroundTaskWorker(_run, parent=self)
+        self._test_worker = worker
+        worker.finished_task.connect(self._on_test_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_test_finished(self, res, err) -> None:
+        self._test_worker = None
+        self.btn_test.setEnabled(True)
+        self.btn_save.setEnabled(True)
+        if err is not None:
+            self._set_status(tr("online_lib.test_fail", error=str(err)), "err")
+            return
+        ok, msg = res if isinstance(res, tuple) and len(res) == 2 else (bool(res), "")
+        if ok:
+            self._set_status(tr("online_lib.test_ok", details=msg or "OK"), "ok")
+        else:
+            self._set_status(tr("online_lib.test_fail", error=msg or tr("common.error")), "err")
+
+    def _on_save(self) -> None:
+        src, secret = self._collect_and_validate()
+        if src is None:
+            return
+        self.result_source = src
+        self.result_secret = secret
+        self.accept()
+
+    def closeEvent(self, event) -> None:
+        if self._test_worker is not None:
+            stop_qthread_safely(self._test_worker, timeout_ms=1500)
+            self._test_worker = None
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        if self._test_worker is not None:
+            stop_qthread_safely(self._test_worker, timeout_ms=1500)
+            self._test_worker = None
+        super().reject()

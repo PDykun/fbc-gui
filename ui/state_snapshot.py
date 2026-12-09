@@ -28,6 +28,7 @@ class UiStateSnapshot:
     library_expanded_groups: list[str] = field(default_factory=list)
     library_checked_book_ids: set[int] = field(default_factory=set)
     library_scroll: int = 0
+    library_active_source_id: str = "local"
 
 
 def capture_ui_state(win) -> UiStateSnapshot:
@@ -89,6 +90,7 @@ def capture_ui_state(win) -> UiStateSnapshot:
         sb = tree.verticalScrollBar()
         if sb is not None:
             snap.library_scroll = sb.value()
+    snap.library_active_source_id = getattr(win, "_active_library_source_id", "local") or "local"
 
     return snap
 
@@ -189,6 +191,9 @@ def restore_ui_state(win, snap: UiStateSnapshot) -> None:
                 sb = tree.verticalScrollBar()
                 if sb is not None:
                     sb.setValue(snap.library_scroll)
+    win._active_library_source_id = snap.library_active_source_id or "local"
+    if hasattr(win, "_refresh_online_library_view_on_show"):
+        win._refresh_online_library_view_on_show()
 
 
 def restore_converter_scroll(win, snap: UiStateSnapshot) -> None:

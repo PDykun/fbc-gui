@@ -1,4 +1,4 @@
-"""Страница локальной библиотеки INPX в стиле freeLib (навигация, алфавит, дерево книг, описание и обложка)."""
+"""Страница Библиотеки: сворачиваемая панель источников (INPX + Литрес/OPDS) и рабочие экраны."""
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -23,7 +24,11 @@ from PyQt6.QtWidgets import (
 
 from core.i18n import tr
 from ui.dialogs.common import ItemViewCheckboxProxyStyle
+from ui.svg_icons import SvgIconButton, SvgTextButton
 from ui.theme import BadgeButton, FormatComboBox, PillSelector
+
+LIB_SOURCE_VIEW_LOCAL = 0
+LIB_SOURCE_VIEW_ONLINE = 1
 
 
 class StarRatingWidget(QWidget):
@@ -87,8 +92,235 @@ _ALPHA_ROW_RU = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫ
 _ALPHA_ROW_EN = ["*", "#"] + list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
+def _build_online_library_view(win):
+    online_page = QWidget()
+    online_lay = QVBoxLayout(online_page)
+    online_lay.setContentsMargins(0, 0, 0, 0)
+    online_lay.setSpacing(10)
+
+    # 1. Заголовок активного сетевого источника и действия
+    hdr_card = QFrame()
+    hdr_card.setObjectName("SectionCard")
+    hdr_lay = QVBoxLayout(hdr_card)
+    hdr_lay.setContentsMargins(12, 8, 12, 8)
+    hdr_lay.setSpacing(4)
+
+    top_row = QHBoxLayout()
+    top_row.setContentsMargins(0, 0, 0, 0)
+    top_row.setSpacing(8)
+
+    win.online_lib_title_lbl = QLabel("")
+    win.online_lib_title_lbl.setObjectName("RowTitle")
+    top_row.addWidget(win.online_lib_title_lbl, 1)
+
+    win.online_lib_sync_btn = QPushButton(tr("online_lib.btn_sync"))
+    win.online_lib_sync_btn.setObjectName("AccentButton")
+    win.online_lib_sync_btn.setProperty("variant", "primary")
+    win.online_lib_sync_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_sync_btn.clicked.connect(win._sync_active_online_source)
+    top_row.addWidget(win.online_lib_sync_btn)
+
+    win.online_lib_folder_btn = QPushButton(tr("online_lib.btn_open_folder"))
+    win.online_lib_folder_btn.setObjectName("SecondaryButton")
+    win.online_lib_folder_btn.setProperty("variant", "secondary")
+    win.online_lib_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_folder_btn.clicked.connect(win._open_active_online_folder)
+    top_row.addWidget(win.online_lib_folder_btn)
+
+    win.online_lib_edit_btn = QPushButton(tr("online_lib.btn_edit"))
+    win.online_lib_edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_edit_btn.clicked.connect(win._edit_active_online_source)
+    top_row.addWidget(win.online_lib_edit_btn)
+
+    win.online_lib_delete_btn = QPushButton(tr("online_lib.btn_delete"))
+    win.online_lib_delete_btn.setObjectName("DangerBtn")
+    win.online_lib_delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_delete_btn.clicked.connect(win._delete_active_online_source)
+    top_row.addWidget(win.online_lib_delete_btn)
+
+    hdr_lay.addLayout(top_row)
+
+    status_row = QHBoxLayout()
+    status_row.setContentsMargins(0, 0, 0, 0)
+    status_row.setSpacing(8)
+
+    win.online_lib_status_lbl = QLabel(tr("online_lib.status_not_synced"))
+    win.online_lib_status_lbl.setObjectName("RowDesc")
+    win.online_lib_status_lbl.setWordWrap(True)
+    status_row.addWidget(win.online_lib_status_lbl, 1)
+
+    win.online_lib_progress_bar = QProgressBar()
+    win.online_lib_progress_bar.setFixedWidth(180)
+    win.online_lib_progress_bar.setTextVisible(False)
+    win.online_lib_progress_bar.setVisible(False)
+    status_row.addWidget(win.online_lib_progress_bar)
+
+    win.online_lib_cancel_btn = QPushButton(tr("common.cancel"))
+    win.online_lib_cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_cancel_btn.setVisible(False)
+    win.online_lib_cancel_btn.clicked.connect(win._cancel_online_library_task)
+    status_row.addWidget(win.online_lib_cancel_btn)
+
+    hdr_lay.addLayout(status_row)
+    online_lay.addWidget(hdr_card)
+
+    # 2. Поиск, фильтр статуса и счётчик
+    flt_row = QHBoxLayout()
+    flt_row.setContentsMargins(0, 0, 0, 0)
+    flt_row.setSpacing(8)
+
+    win.online_lib_search_edit = QLineEdit()
+    win.online_lib_search_edit.setPlaceholderText(tr("online_lib.ph_search"))
+    win.online_lib_search_edit.setClearButtonEnabled(True)
+    win.online_lib_search_edit.textChanged.connect(lambda _t: win._refresh_online_books_view())
+    if isinstance(win, QObject):
+        win.online_lib_search_edit.installEventFilter(win)
+    flt_row.addWidget(win.online_lib_search_edit, 1)
+
+    win.online_lib_status_filter = FormatComboBox()
+    win.online_lib_status_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    for label_key, val in (
+        ("online_lib.filter_all", "all"),
+        ("online_lib.filter_downloaded", "downloaded"),
+        ("online_lib.filter_cloud", "cloud"),
+        ("online_lib.filter_drm", "drm"),
+    ):
+        win.online_lib_status_filter.addItem(tr(label_key), val)
+    win.online_lib_status_filter.currentIndexChanged.connect(lambda _idx: win._refresh_online_books_view())
+    flt_row.addWidget(win.online_lib_status_filter)
+
+    win.online_lib_count_lbl = QLabel("")
+    win.online_lib_count_lbl.setObjectName("RowDesc")
+    flt_row.addWidget(win.online_lib_count_lbl)
+
+    online_lay.addLayout(flt_row)
+
+    # 3. Таблица/дерево книг сетевой библиотеки
+    win.online_lib_tree = QTreeWidget()
+    win.online_lib_tree_style = ItemViewCheckboxProxyStyle("Fusion")
+    win.online_lib_tree_style.setParent(win.online_lib_tree)
+    win.online_lib_tree.setStyle(win.online_lib_tree_style)
+    win.online_lib_tree.setColumnCount(5)
+    win.online_lib_tree.setHeaderLabels(tr("online_lib.tree_columns"))
+    win.online_lib_tree.setRootIsDecorated(False)
+    win.online_lib_tree.setAlternatingRowColors(False)
+    win.online_lib_tree.setUniformRowHeights(True)
+    win.online_lib_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+    win.online_lib_tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    win.online_lib_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    win.online_lib_tree.customContextMenuRequested.connect(win._show_online_tree_context_menu)
+    win.online_lib_tree.itemChanged.connect(win._on_online_book_item_changed)
+    win.online_lib_tree.itemSelectionChanged.connect(win._update_online_selection_buttons)
+
+    ohdr = win.online_lib_tree.header()
+    ohdr.setStretchLastSection(False)
+    ohdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    ohdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+    ohdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+    ohdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+    ohdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+    win.online_lib_tree.setColumnWidth(1, 180)
+    win.online_lib_tree.setColumnWidth(2, 170)
+    online_lay.addWidget(win.online_lib_tree, 1)
+
+    # 4. Нижняя панель действий (скачивание и отправка в конвертер)
+    bot_row = QHBoxLayout()
+    bot_row.setContentsMargins(0, 0, 0, 0)
+    bot_row.setSpacing(8)
+
+    win.online_lib_clear_checks_btn = QPushButton(tr("library.btn_clear_checks"))
+    win.online_lib_clear_checks_btn.setObjectName("SecondaryButton")
+    win.online_lib_clear_checks_btn.setProperty("variant", "secondary")
+    win.online_lib_clear_checks_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_clear_checks_btn.setVisible(False)
+    win.online_lib_clear_checks_btn.clicked.connect(win._clear_online_checked_books)
+    bot_row.addWidget(win.online_lib_clear_checks_btn)
+
+    bot_row.addStretch(1)
+
+    win.online_lib_download_sel_btn = QPushButton(tr("online_lib.btn_download_sel"))
+    win.online_lib_download_sel_btn.setObjectName("AccentButton")
+    win.online_lib_download_sel_btn.setProperty("variant", "primary")
+    win.online_lib_download_sel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_download_sel_btn.setEnabled(False)
+    win.online_lib_download_sel_btn.clicked.connect(win._download_selected_online_books)
+    bot_row.addWidget(win.online_lib_download_sel_btn)
+
+    win.online_lib_download_all_btn = QPushButton(tr("online_lib.btn_download_all"))
+    win.online_lib_download_all_btn.setObjectName("SecondaryButton")
+    win.online_lib_download_all_btn.setProperty("variant", "secondary")
+    win.online_lib_download_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_download_all_btn.clicked.connect(win._download_all_online_books)
+    bot_row.addWidget(win.online_lib_download_all_btn)
+
+    win.online_lib_add_conv_btn = QPushButton(tr("library.btn_add_to_converter_empty"))
+    win.online_lib_add_conv_btn.setObjectName("SecondaryButton")
+    win.online_lib_add_conv_btn.setProperty("variant", "secondary")
+    win.online_lib_add_conv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_add_conv_btn.setEnabled(False)
+    win.online_lib_add_conv_btn.clicked.connect(win._add_online_books_to_converter)
+    bot_row.addWidget(win.online_lib_add_conv_btn)
+
+    online_lay.addLayout(bot_row)
+    return online_page
+
+
 def build_library_page(win, parent):
-    layout = QVBoxLayout(parent)
+    root_layout = QHBoxLayout(parent)
+    root_layout.setContentsMargins(0, 0, 0, 0)
+    root_layout.setSpacing(10)
+
+    # --- Сворачиваемое левое меню источников (Локальная INPX + сетевые библиотеки) ---
+    win.lib_source_rail = QFrame()
+    win.lib_source_rail.setObjectName("LibrarySourceRail")
+    win.lib_source_rail.setFixedWidth(192)
+    rail_lay = QVBoxLayout(win.lib_source_rail)
+    rail_lay.setContentsMargins(6, 8, 6, 8)
+    rail_lay.setSpacing(6)
+
+    rail_hdr = QHBoxLayout()
+    rail_hdr.setContentsMargins(2, 0, 2, 0)
+    rail_hdr.setSpacing(4)
+
+    win.lib_rail_title_lbl = QLabel(tr("online_lib.rail_header"))
+    win.lib_rail_title_lbl.setObjectName("SectionHeader")
+    rail_hdr.addWidget(win.lib_rail_title_lbl, 1)
+
+    win.lib_rail_toggle_btn = SvgIconButton("sidebar_collapse", icon_size=15)
+    win.lib_rail_toggle_btn.setObjectName("SourceRailToggleBtn")
+    win.lib_rail_toggle_btn.setToolTip(tr("online_lib.tip_collapse_rail"))
+    win.lib_rail_toggle_btn.clicked.connect(win._toggle_library_source_rail)
+    rail_hdr.addWidget(win.lib_rail_toggle_btn)
+    rail_lay.addLayout(rail_hdr)
+
+    win.lib_rail_sources_layout = QVBoxLayout()
+    win.lib_rail_sources_layout.setContentsMargins(0, 0, 0, 0)
+    win.lib_rail_sources_layout.setSpacing(4)
+
+    win.lib_rail_local_btn = SvgTextButton("books", tr("online_lib.source_local"), icon_size=15)
+    win.lib_rail_local_btn.setObjectName("SourceRailBtn")
+    win.lib_rail_local_btn.setProperty("active", "true")
+    win.lib_rail_local_btn.setToolTip(tr("online_lib.source_local"))
+    win.lib_rail_local_btn.clicked.connect(lambda _checked=False: win._select_library_source("local"))
+    win.lib_rail_sources_layout.addWidget(win.lib_rail_local_btn)
+
+    rail_lay.addLayout(win.lib_rail_sources_layout)
+    rail_lay.addStretch(1)
+
+    win.lib_rail_add_btn = SvgTextButton("plus", tr("online_lib.btn_add_source"), icon_size=15)
+    win.lib_rail_add_btn.setObjectName("SourceRailAddBtn")
+    win.lib_rail_add_btn.setToolTip(tr("online_lib.btn_add_source"))
+    win.lib_rail_add_btn.clicked.connect(win._add_online_library_source)
+    rail_lay.addWidget(win.lib_rail_add_btn)
+
+    root_layout.addWidget(win.lib_source_rail)
+
+    # --- Стек содержимого: 0 = Локальная (INPX), 1 = Сетевая библиотека ---
+    win.lib_source_stack = QStackedWidget()
+    root_layout.addWidget(win.lib_source_stack, 1)
+
+    local_page = QWidget()
+    layout = QVBoxLayout(local_page)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(10)
 
@@ -506,3 +738,7 @@ def build_library_page(win, parent):
     win.lib_main_splitter.setSizes([310, 820])
 
     layout.addWidget(win.lib_main_splitter, 1)
+
+    win.lib_source_stack.addWidget(local_page)
+    win.lib_source_stack.addWidget(_build_online_library_view(win))
+    win.lib_source_stack.setCurrentIndex(LIB_SOURCE_VIEW_LOCAL)

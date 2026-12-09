@@ -34,6 +34,7 @@ from core.user_state import (
     make_book_key,
 )
 from core.workers import BackgroundTaskWorker, FileImportWorker, InpxIndexWorker
+from ui.controllers.online_library_controller import OnlineLibraryControllerMixin
 from ui.dialogs import (
     ImportProgressDialog,
     ask_themed_text,
@@ -98,8 +99,8 @@ def _format_genres_display(raw_genres):
     return ", ".join(get_genre_label(c, tr) for c in parts)
 
 
-class LibraryController:
-    """Контроллер экрана «Библиотека»: INPX-индекс, навигация freeLib, дерево книг и передача в конвертер."""
+class LibraryController(OnlineLibraryControllerMixin):
+    """Контроллер экрана «Библиотека»: INPX-индекс, навигация freeLib, дерево книг и сетевые библиотеки."""
 
     def is_library_enabled(self):
         return str(self.app_settings.get("library_enabled", "false")).lower() == "true"
@@ -178,6 +179,7 @@ class LibraryController:
             self.refresh_settings_visibility()
 
     def on_library_page_opened(self):
+        self._refresh_online_library_view_on_show()
         self._refresh_library_shelves_filter()
         inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
         if hasattr(self, "lib_inpx_path_edit"):

@@ -1207,3 +1207,81 @@ QPushButton#CssCodeToggleBtn:hover {
     background-color: transparent;
     color: {{text_primary}};
 }
+
+/* Левая сворачиваемая панель источников вкладки «Библиотека» */
+QFrame#LibrarySourceRail {
+    background-color: {{surface_alt}};
+    border: 1px solid {{border_subtle}};
+    border-radius: 10px;
+}
+
+QPushButton#SourceRailBtn {
+    background-color: transparent;
+    color: {{text_secondary}};
+    border: 1px solid transparent;
+    border-radius: 8px;
+    min-height: 32px;
+    max-height: 32px;
+    padding: 0px 10px 0px 32px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+QPushButton#SourceRailBtn:hover {
+    background-color: {{hover_overlay}};
+    color: {{text_primary}};
+}
+
+QPushButton#SourceRailBtn[active="true"] {
+    background-color: rgba({{accent_rgb}}, 0.15);
+    border: 1px solid rgba({{accent_rgb}}, 0.30);
+    color: {{accent_sidebar_text}};
+    font-weight: 500;
+}
+
+QPushButton#SourceRailBtn[collapsed="true"] {
+    padding: 0px;
+    text-align: center;
+}
+
+QPushButton#SourceRailAddBtn {
+    background-color: {{surface_control}};
+    color: {{text_primary}};
+    border: 1px dashed {{border_control}};
+    border-radius: 8px;
+    min-height: 32px;
+    max-height: 32px;
+    padding: 0px 10px 0px 32px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#SourceRailAddBtn:hover {
+    background-color: {{surface_control_hover}};
+    border-color: {{accent}};
+    color: {{text_strong}};
+}
+
+QPushButton#SourceRailAddBtn[collapsed="true"] {
+    padding: 0px;
+    text-align: center;
+}
+
+QPushButton#SourceRailToggleBtn {
+    background-color: transparent;
+    color: {{text_secondary}};
+    border: 1px solid transparent;
+    border-radius: 7px;
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0px;
+}
+
+QPushButton#SourceRailToggleBtn:hover {
+    background-color: {{hover_overlay}};
+    color: {{text_primary}};
+}

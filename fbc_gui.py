@@ -81,7 +81,7 @@ from ui.pages import (
 from ui.pages.about_page import build_about_page
 from ui.pages.converter_page import build_converter_page
 from ui.pages.css_page import build_visual_css_page
-from ui.pages.library_page import build_library_page
+from ui.pages.library_page import LIB_SOURCE_VIEW_ONLINE, build_library_page
 from ui.pages.reader_page import build_reader_page
 from ui.pages.settings import build_settings_page
 from ui.state_snapshot import capture_ui_state, restore_converter_scroll, restore_ui_state
@@ -422,6 +422,15 @@ class MainWindow(
             self.reader_search_edit.selectAll()
             return
         if cur_idx == PAGE_LIBRARY_INDEX:
+            src_stack = getattr(self, "lib_source_stack", None)
+            if (
+                src_stack is not None
+                and src_stack.currentIndex() == LIB_SOURCE_VIEW_ONLINE
+                and hasattr(self, "online_lib_search_edit")
+            ):
+                self.online_lib_search_edit.setFocus()
+                self.online_lib_search_edit.selectAll()
+                return
             stack = getattr(self, "lib_left_stack", None)
             if stack is not None and stack.currentIndex() == 1 and hasattr(self, "lib_adv_title_edit"):
                 self.lib_adv_title_edit.setFocus()
@@ -535,6 +544,8 @@ class MainWindow(
             "_import_worker",
             "_inpx_index_worker",
             "_lib_preview_worker",
+            "_online_lib_sync_worker",
+            "_online_lib_dl_worker",
             "_fbc_worker",
             "_update_worker",
             "_update_dl_worker",
@@ -561,6 +572,8 @@ class MainWindow(
             "_convert_worker",
             "_import_worker",
             "_inpx_index_worker",
+            "_online_lib_sync_worker",
+            "_online_lib_dl_worker",
             "_test_email_worker",
             "_device_sync_worker",
             "_reader_scan_worker",
@@ -675,6 +688,8 @@ class MainWindow(
             self.flush_library_card_note_save()
         if hasattr(self, "_close_library_index"):
             self._close_library_index()
+        if hasattr(self, "_close_online_catalog_index"):
+            self._close_online_catalog_index()
         if hasattr(self, "_close_user_state_store"):
             self._close_user_state_store()
         self._detach_preview_native_view()
@@ -1178,6 +1193,7 @@ class MainWindow(
                 getattr(self, "settings_search_edit", None),
                 getattr(self, "reader_search_edit", None),
                 getattr(self, "lib_left_filter_edit", None),
+                getattr(self, "online_lib_search_edit", None),
             ):
                 obj.clear()
                 return True

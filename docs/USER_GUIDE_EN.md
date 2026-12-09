@@ -356,6 +356,12 @@ In **Settings → Library → Local Library**:
   - **Export to CSV** — UTF-8 CSV (`Title, Author, Series, SeriesNum, Status, Rating, DateRead, Shelves, Note`) compatible with spreadsheets, Goodreads, and LiveLib.
 - **Manage Shelves...:** create, rename, pick custom colors, and delete shelves.
 
+### Online Libraries (LitRes & OPDS)
+The left edge of the **Library** tab features a **collapsible icon-rail sources panel** (`Local (INPX)`, configured online sources, and **+ Add Source**):
+- **LitRes (`litres.ru`):** access your purchased DRM-free text books using a browser session (`SID` / cookie stored securely in OS Keychain / `keyring`) or password login; DRM-only titles are flagged and skipped, while audiobooks and comics are filtered out in v1.
+- **OPDS 1.2 / 2.0:** connect public or self-hosted LAN/NAS catalogs (e.g. Calibre-Web, Kavita with opt-in local IP access) using `None / Basic / Bearer` authentication.
+- **Storage Layout & Downloads:** downloaded books are stored under `online_libraries/<source_id>/` (or a per-source custom folder) using the default `{author}/{series}/{serno} - {title}` template (falling back to `{author}/{title}`, or matching your Settings filename tokens). Supports cancellable background catalog sync to `online_libraries_cache.sqlite`, search and status filtering (**All / In Cloud / Downloaded / DRM**), downloading selected or all available books, and sending downloaded books directly to the Converter queue.
+
 ## 9. Auto-Updates, Themes & Keyboard Shortcuts
 
 - **Auto-Updates:** checks GitHub Releases automatically (or via **Help → Check for Updates...** / **About**), downloads the exact build for your OS & CPU architecture, and verifies **SHA-256** before installation.

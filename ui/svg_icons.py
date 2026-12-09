@@ -96,6 +96,39 @@ SVG_ICONS: dict[str, str] = {
         '<path d="M12 3a14 14 0 0 1 0 18"/>'
         '<path d="M12 3a14 14 0 0 0 0 18"/>'
     ),
+    "cloud": (
+        '<path d="M17.5 19H9a5 5 0 0 1-.5-9.97A6 6 0 0 1 20 11a4 4 0 0 1-2.5 8z"/>'
+    ),
+    "download": (
+        '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
+        '<polyline points="7 10 12 15 17 10"/>'
+        '<line x1="12" y1="15" x2="12" y2="3"/>'
+    ),
+    "plus": (
+        '<line x1="12" y1="5" x2="12" y2="19"/>'
+        '<line x1="5" y1="12" x2="19" y2="12"/>'
+    ),
+    "sidebar_collapse": (
+        '<rect x="3" y="4" width="18" height="16" rx="2"/>'
+        '<line x1="9" y1="4" x2="9" y2="20"/>'
+        '<polyline points="15 9 12 12 15 15"/>'
+    ),
+    "sidebar_expand": (
+        '<rect x="3" y="4" width="18" height="16" rx="2"/>'
+        '<line x1="9" y1="4" x2="9" y2="20"/>'
+        '<polyline points="13 9 16 12 13 15"/>'
+    ),
+    "trash": (
+        '<polyline points="3 6 5 6 21 6"/>'
+        '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'
+        '<path d="M10 11v6"/>'
+        '<path d="M14 11v6"/>'
+        '<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'
+    ),
+    "edit": (
+        '<path d="M12 20h9"/>'
+        '<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>'
+    ),
 }
 
 # Обратная совместимость: сопоставление устаревших эмодзи/глифов с именами SVG-иконок
@@ -280,6 +313,76 @@ class SvgIconLabel(QLabel):
             return
 
         x = int(round((self.width() - self._icon_size) / 2.0))
+        y = int(round((self.height() - self._icon_size) / 2.0))
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawPixmap(x, y, pix)
+        painter.end()
+
+
+class SvgTextButton(QPushButton):
+    """Кнопка с монохромной SVG-иконкой и опциональной подписью (поддерживает свёрнутый режим пиктограммы)."""
+
+    def __init__(
+        self,
+        icon_name: str,
+        text: str = "",
+        *,
+        icon_size: int = 16,
+        icon_only: bool = False,
+        parent=None,
+    ):
+        super().__init__("" if icon_only else text, parent)
+        self._icon_name = resolve_svg_icon_name(icon_name)
+        self._icon_size = max(8, int(icon_size or 16))
+        self._full_text = str(text or "")
+        self._icon_only = bool(icon_only)
+        self.setProperty("collapsed", "true" if self._icon_only else "false")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    @property
+    def icon_name(self) -> str:
+        return self._icon_name
+
+    def set_icon_name(self, icon_name: str) -> None:
+        resolved = resolve_svg_icon_name(icon_name)
+        if resolved != self._icon_name:
+            self._icon_name = resolved
+            self.update()
+
+    def set_label_text(self, text: str) -> None:
+        self._full_text = str(text or "")
+        if not self._icon_only:
+            self.setText(self._full_text)
+        self.update()
+
+    def set_icon_only(self, icon_only: bool) -> None:
+        self._icon_only = bool(icon_only)
+        self.setText("" if self._icon_only else self._full_text)
+        self.setProperty("collapsed", "true" if self._icon_only else "false")
+        st = self.style()
+        if st is not None:
+            st.unpolish(self)
+            st.polish(self)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        col = QColor(opt.palette.color(QPalette.ColorRole.ButtonText))
+        if not self.isEnabled():
+            col.setAlpha(int(col.alpha() * 0.55))
+
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        pix = render_svg_pixmap(self._icon_name, col, size=self._icon_size, dpr=dpr)
+        if pix.isNull():
+            return
+
+        if self._icon_only or not self.text():
+            x = int(round((self.width() - self._icon_size) / 2.0))
+        else:
+            x = 10
         y = int(round((self.height() - self._icon_size) / 2.0))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)

@@ -22,6 +22,7 @@ from ui.dialogs.inspector import BatchCleanerDialog, BookInspectorDialog
 from ui.dialogs.lan_server_dialog import LanServerDialog
 from ui.dialogs.metadata_lookup import MetadataLookupDialog
 from ui.dialogs.ollama_pull_dialog import OllamaPullDialog
+from ui.dialogs.online_library_dialog import OnlineLibrarySourceDialog
 from ui.dialogs.organizer import OrganizeBooksDialog
 from ui.dialogs.progress import (
     ConversionProgressDialog,
@@ -52,6 +53,7 @@ __all__ = [
     "BookInspectorDialog",
     "CleanerRulesDialog",
     "LanServerDialog",
+    "OnlineLibrarySourceDialog",
     "OrganizeBooksDialog",
     "MetadataLookupDialog",
     "BatchEditDialog",
