@@ -22,6 +22,13 @@ from core.online_libraries.downloader import (
     OnlineLibraryDownloadManager,
     validate_downloaded_archive,
 )
+from core.online_libraries.litres_provider import (
+    DEFAULT_LITRES_ALLOWED_HOSTS,
+    DEFAULT_LITRES_API_URL,
+    LitresLibraryProvider,
+    extract_litres_sid,
+    parse_cookie_header,
+)
 from core.online_libraries.models import (
     AUTH_BASIC,
     AUTH_BEARER,
@@ -76,6 +83,8 @@ __all__ = [
     "AUTH_WEB_SESSION",
     "AuthRequiredError",
     "DEFAULT_FORMAT_PRIORITY",
+    "DEFAULT_LITRES_ALLOWED_HOSTS",
+    "DEFAULT_LITRES_API_URL",
     "DEFAULT_LITRES_URL",
     "DEFAULT_MAX_DOWNLOAD_WORKERS",
     "DEFAULT_MIN_REQUEST_INTERVAL_SEC",
@@ -87,6 +96,7 @@ __all__ = [
     "FILENAME_MODE_SETTINGS",
     "FILENAME_MODE_TEMPLATE",
     "LibrarySourceConfig",
+    "LitresLibraryProvider",
     "MEDIA_TYPE_AUDIO",
     "MEDIA_TYPE_COMIC",
     "MEDIA_TYPE_TEXT",
@@ -111,10 +121,12 @@ __all__ = [
     "VALID_STORAGE_MODES",
     "build_book_target_path",
     "create_provider",
+    "extract_litres_sid",
     "get_provider_class",
     "list_registered_providers",
     "make_credential_account",
     "normalize_ebook_ext",
+    "parse_cookie_header",
     "parse_series_index_int",
     "register_provider",
     "render_book_relative_path",

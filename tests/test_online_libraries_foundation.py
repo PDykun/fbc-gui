@@ -155,6 +155,8 @@ class TestOnlineLibrariesProviderAndCredentials(unittest.TestCase):
             get_provider_class("unregistered_provider")
         src = LibrarySourceConfig(source_id="opds_1", provider_type=PROVIDER_OPDS, name="Test")
         self.assertIsNotNone(create_provider(src))
+        litres_src = LibrarySourceConfig(source_id="litres_1", provider_type=PROVIDER_LITRES, name="LitRes")
+        self.assertIsNotNone(create_provider(litres_src))
 
         prov = _DummyProvider(src)
         book_ok = RemoteBook(

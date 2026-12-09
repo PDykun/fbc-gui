@@ -1,0 +1,395 @@
+"""Тесты провайдера сетевой библиотеки Литрес (Этап 3: сессии, каталог, DRM-защита, скачивание)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import tempfile
+import unittest
+import urllib.error
+import zipfile
+from unittest.mock import patch
+
+from core.online_libraries import (
+    AUTH_PASSWORD,
+    AUTH_WEB_SESSION,
+    MEDIA_TYPE_AUDIO,
+    MEDIA_TYPE_COMIC,
+    MEDIA_TYPE_TEXT,
+    PROVIDER_LITRES,
+    AuthRequiredError,
+    DrmRestrictedError,
+    LibrarySourceConfig,
+    LitresLibraryProvider,
+    OnlineLibraryCatalogIndex,
+    OnlineLibraryCredentials,
+    OnlineLibraryDownloadManager,
+    OnlineLibraryError,
+    RemoteBook,
+    extract_litres_sid,
+    parse_cookie_header,
+)
+
+
+class _FakeHeaders(dict):
+    def __init__(self, initial: dict | None = None, set_cookies: list[str] | None = None):
+        super().__init__(initial or {})
+        self._set_cookies = list(set_cookies or ())
+
+    def get(self, key, default=None):
+        low = str(key).lower()
+        for k, v in self.items():
+            if str(k).lower() == low:
+                return v
+        return default
+
+    def get_all(self, key, failobj=None):
+        if str(key).lower() == "set-cookie":
+            return list(self._set_cookies)
+        return failobj
+
+
+class _FakeResponse:
+    def __init__(
+        self,
+        body: bytes,
+        content_type: str = "application/json",
+        extra_headers: dict | None = None,
+        set_cookies: list[str] | None = None,
+    ):
+        self._stream = io.BytesIO(body)
+        hdrs = {"Content-Type": content_type, "Content-Length": str(len(body))}
+        if extra_headers:
+            hdrs.update(extra_headers)
+        self.headers = _FakeHeaders(hdrs, set_cookies=set_cookies)
+
+    def read(self, n: int = -1) -> bytes:
+        return self._stream.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _make_memory_credentials() -> tuple[OnlineLibraryCredentials, dict[str, str]]:
+    store: dict[str, str] = {}
+
+    def _save(acc, val):
+        if val:
+            store[acc] = val
+        else:
+            store.pop(acc, None)
+        return True
+
+    def _load(acc):
+        return store.get(acc, "")
+
+    return OnlineLibraryCredentials(saver_fn=_save, loader_fn=_load, availability_fn=lambda: True), store
+
+
+def _make_valid_fb2_zip_bytes() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("book.fb2", b'<?xml version="1.0" encoding="utf-8"?><FictionBook/>')
+    return buf.getvalue()
+
+
+class TestLitresCookieHelpers(unittest.TestCase):
+    def test_parse_cookie_header_and_sid_extraction(self):
+        self.assertEqual(parse_cookie_header("abc123sid"), {"SID": "abc123sid"})
+        parsed = parse_cookie_header("Cookie: theme=dark; SID=tok_999; bad\r\n=1; lang=ru")
+        self.assertEqual(parsed, {"theme": "dark", "SID": "tok_999", "lang": "ru"})
+        self.assertEqual(extract_litres_sid(parsed), "tok_999")
+        self.assertEqual(extract_litres_sid({"litres_sid": "alt_42"}), "alt_42")
+        self.assertEqual(parse_cookie_header("SID=good\r\nX-Injected: 1"), {})
+
+
+class TestLitresSessionAndAuth(unittest.TestCase):
+    def _make_provider(self, auth_type: str = AUTH_WEB_SESSION, username: str = ""):
+        creds, store = _make_memory_credentials()
+        src = LibrarySourceConfig(
+            source_id="litres_main",
+            provider_type=PROVIDER_LITRES,
+            name="Литрес",
+            url="https://www.lr.test",
+            auth_type=auth_type,
+            username=username,
+        )
+        prov = LitresLibraryProvider(
+            src,
+            credentials=creds,
+            api_base_url="https://api.lr.test",
+            web_base_url="https://www.lr.test",
+            allowed_hosts=("lr.test",),
+            page_size=2,
+        )
+        return prov, creds, store
+
+    def test_web_session_check_and_logout(self):
+        prov, _creds, store = self._make_provider()
+        self.assertFalse(prov.has_saved_session())
+        ok, _msg = prov.check_session()
+        self.assertFalse(ok)
+
+        prov.import_cookie_header("SID=sess_001; theme=dark")
+        self.assertTrue(prov.has_saved_session())
+
+        seen_headers: dict[str, str] = {}
+
+        def _fake_open(req, **_kw):
+            seen_headers.update({k.lower(): v for k, v in req.header_items()})
+            payload = {"payload": {"data": {"id": 77, "login": "reader_one", "is_guest": False}}}
+            return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+            ok, label = prov.check_session()
+        self.assertTrue(ok)
+        self.assertEqual(label, "reader_one")
+        self.assertEqual(seen_headers.get("session-id"), "sess_001")
+        self.assertIn("SID=sess_001", seen_headers.get("cookie", ""))
+
+        # Гостевой ответ трактуется как истёкшая сессия
+        def _fake_guest(_req, **_kw):
+            payload = {"payload": {"data": {"is_guest": True}}}
+            return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_guest):
+            ok_guest, _ = prov.check_session()
+        self.assertFalse(ok_guest)
+
+        prov.logout()
+        self.assertFalse(prov.has_saved_session())
+        self.assertEqual(store, {})
+
+    def test_password_login_success_and_captcha_handling(self):
+        prov, _creds, _store = self._make_provider(auth_type=AUTH_PASSWORD, username="reader@lr.test")
+
+        def _fake_login(_req, **_kw):
+            payload = {"payload": {"data": {"sid": "pw_sid_777", "display_name": "Читатель"}}}
+            return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_login):
+            ok, user = prov.login_with_password(password="pass_demo")
+        self.assertTrue(ok)
+        self.assertEqual(user, "Читатель")
+        self.assertTrue(prov.has_saved_session())
+
+        # Симулируем 403 с captcha
+        def _fake_captcha(req, **_kw):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                403,
+                "Forbidden",
+                {},
+                io.BytesIO(b'{"error": {"code": "captcha_required"}}'),
+            )
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_captcha):
+            with self.assertRaises(AuthRequiredError) as ctx:
+                prov.login_with_password(password="pass_demo")
+        self.assertIn("капчу", str(ctx.exception).lower())
+
+
+class TestLitresCatalogAndDownload(unittest.TestCase):
+    def _make_authed_provider(self):
+        creds, _store = _make_memory_credentials()
+        src = LibrarySourceConfig(
+            source_id="litres_main",
+            provider_type=PROVIDER_LITRES,
+            name="Литрес",
+            url="https://www.lr.test",
+            auth_type=AUTH_WEB_SESSION,
+        )
+        prov = LitresLibraryProvider(
+            src,
+            credentials=creds,
+            api_base_url="https://api.lr.test",
+            web_base_url="https://www.lr.test",
+            allowed_hosts=("lr.test",),
+            page_size=2,
+        )
+        prov.save_web_session({"SID": "valid_sid"})
+        return prov
+
+    def test_sync_catalog_pagination_media_types_and_drm(self):
+        prov = self._make_authed_provider()
+        page1 = {
+            "payload": {
+                "data": [
+                    {
+                        "id": 1001,
+                        "title": "Звёздный путь",
+                        "art_type": 0,
+                        "language_code": "ru",
+                        "year": 2022,
+                        "annotation": "<p>Описание книги.</p>",
+                        "cover_url": "/pub/c/cover/1001.jpg",
+                        "persons": [{"full_name": "Иван Петров", "role": "author"}],
+                        "series": [{"name": "Хроники", "art_order": 2}],
+                        "genres": [{"name": "Научная фантастика"}],
+                        "files": [
+                            {"id": 501, "encoding_type": "fb2.zip", "size": 1024, "is_drm": False},
+                            {"id": 502, "encoding_type": "epub", "size": 2048, "is_drm": False},
+                        ],
+                    },
+                    {
+                        "id": 1002,
+                        "title": "Онлайн-эксклюзив",
+                        "art_type": 0,
+                        "persons": [{"full_name": "Мария Соколова", "role": "author"}],
+                        "files": [
+                            {"id": 601, "encoding_type": "epub", "is_drm": True},
+                        ],
+                    },
+                ],
+                "pagination": {"next_offset": 2, "total_count": 4},
+            }
+        }
+        page2 = {
+            "payload": {
+                "data": [
+                    {
+                        "id": 1003,
+                        "title": "Аудиокнига",
+                        "art_type": 1,
+                        "persons": [{"full_name": "Диктор Тест", "role": "author"}],
+                        "files": [{"id": 701, "encoding_type": "mp3", "is_drm": False}],
+                    },
+                    {
+                        "id": 1004,
+                        "title": "Графический роман",
+                        "art_type": 4,
+                        "persons": [{"full_name": "Художник Тест", "role": "author"}],
+                        "files": [{"id": 801, "encoding_type": "cbz", "is_drm": False}],
+                    },
+                ],
+                "pagination": {"next_offset": None, "total_count": 4},
+            }
+        }
+
+        def _fake_open(req, **_kw):
+            if "offset=0" in req.full_url:
+                return _FakeResponse(json.dumps(page1).encode("utf-8"))
+            if "offset=2" in req.full_url:
+                return _FakeResponse(json.dumps(page2).encode("utf-8"))
+            raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+            books, summary = prov.sync_catalog()
+
+        self.assertEqual(len(books), 4)
+        self.assertEqual(summary.total_remote, 4)
+        self.assertEqual(summary.drm_only, 1)
+        self.assertEqual(summary.skipped_media, 2)
+
+        by_id = {b.remote_id: b for b in books}
+        b1 = by_id["1001"]
+        self.assertEqual(b1.media_type, MEDIA_TYPE_TEXT)
+        self.assertEqual(b1.authors, ("Иван Петров",))
+        self.assertEqual(b1.series, "Хроники")
+        self.assertEqual(b1.series_index, "2")
+        self.assertEqual(b1.cover_url, "https://www.lr.test/pub/c/cover/1001.jpg")
+        self.assertFalse(b1.is_drm_only)
+        self.assertIn("fb2.zip", b1.download_urls)
+
+        self.assertTrue(by_id["1002"].is_drm_only)
+        self.assertEqual(by_id["1003"].media_type, MEDIA_TYPE_AUDIO)
+        self.assertEqual(by_id["1004"].media_type, MEDIA_TYPE_COMIC)
+
+    def test_download_book_lazy_refresh_drm_html_and_manager_integration(self):
+        prov = self._make_authed_provider()
+        zip_bytes = _make_valid_fb2_zip_bytes()
+
+        drm_book = RemoteBook(
+            source_id="litres_main",
+            remote_id="2001",
+            title="Защищённая книга",
+            is_drm_only=True,
+        )
+        with self.assertRaises(DrmRestrictedError):
+            prov.download_book(drm_book, "/tmp/unused.fb2")
+
+        # Книга без предзагруженных download_urls -> ленивый запрос /arts/<id>/files
+        lazy_book = RemoteBook(
+            source_id="litres_main",
+            remote_id="2002",
+            title="Северный ветер",
+            authors=("Иван Петров",),
+            series="Полюс",
+            series_index="1",
+            available_formats=("fb2",),
+            download_urls={},
+        )
+
+        def _fake_open(req, **_kw):
+            if req.full_url.endswith("/arts/2002/files"):
+                return _FakeResponse(
+                    json.dumps(
+                        {"payload": {"data": [{"id": 900, "encoding_type": "fb2", "is_drm": False}]}}
+                    ).encode("utf-8")
+                )
+            if req.full_url.endswith("/arts/2002/files/900/download"):
+                return _FakeResponse(
+                    zip_bytes,
+                    content_type="application/zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book_2002.fb2.zip"'},
+                )
+            raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "online_cache.sqlite")
+            idx = OnlineLibraryCatalogIndex(db_path)
+            idx.upsert_books("litres_main", [lazy_book, drm_book])
+            mgr = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=os.path.join(tmp, "books"),
+                max_workers=1,
+                min_request_interval=0.0,
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                summary = mgr.download_books([lazy_book, drm_book])
+
+            self.assertEqual(summary.downloaded, 1)
+            self.assertEqual(summary.skipped, 1)
+            self.assertEqual(summary.failed, 0)
+            saved = idx.get_book("litres_main", "2002")
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved.local_format, "fb2.zip")
+            self.assertTrue(saved.local_path.endswith(os.path.join("Иван Петров", "Полюс", "01 - Северный ветер.fb2.zip")))
+            self.assertTrue(os.path.isfile(saved.local_path))
+
+    def test_download_rejects_html_login_redirect_and_untrusted_host(self):
+        prov = self._make_authed_provider()
+        book_html = RemoteBook(
+            source_id="litres_main",
+            remote_id="3001",
+            title="Книга",
+            available_formats=("fb2",),
+            download_urls={"fb2": "https://api.lr.test/foundation/api/arts/3001/files/1/download"},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "out.fb2")
+            with patch(
+                "core.online_libraries.litres_provider.safe_urlopen",
+                return_value=_FakeResponse(b"<html><body>Login</body></html>", content_type="text/html; charset=utf-8"),
+            ):
+                with self.assertRaises(AuthRequiredError):
+                    prov.download_book(book_html, dst)
+
+            untrusted_book = RemoteBook(
+                source_id="litres_main",
+                remote_id="3002",
+                title="Чужой хост",
+                available_formats=("fb2",),
+                download_urls={"fb2": "https://evil.test/book.fb2"},
+            )
+            with self.assertRaises(OnlineLibraryError):
+                prov.download_book(untrusted_book, dst)
+
+
+if __name__ == "__main__":
+    unittest.main()
