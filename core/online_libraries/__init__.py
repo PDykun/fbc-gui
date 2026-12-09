@@ -15,6 +15,13 @@ from core.online_libraries.credentials import (
     OnlineLibraryCredentials,
     make_credential_account,
 )
+from core.online_libraries.downloader import (
+    DEFAULT_MAX_DOWNLOAD_WORKERS,
+    DEFAULT_MIN_REQUEST_INTERVAL_SEC,
+    DownloadSummary,
+    OnlineLibraryDownloadManager,
+    validate_downloaded_archive,
+)
 from core.online_libraries.models import (
     AUTH_BASIC,
     AUTH_BEARER,
@@ -47,6 +54,7 @@ from core.online_libraries.models import (
     sanitize_source_id,
     strip_secret_fields,
 )
+from core.online_libraries.opds_provider import OpdsLibraryProvider
 from core.online_libraries.storage import (
     ALLOWED_PATH_PLACEHOLDERS,
     ONLINE_CATALOG_SCHEMA_VERSION,
@@ -69,8 +77,11 @@ __all__ = [
     "AuthRequiredError",
     "DEFAULT_FORMAT_PRIORITY",
     "DEFAULT_LITRES_URL",
+    "DEFAULT_MAX_DOWNLOAD_WORKERS",
+    "DEFAULT_MIN_REQUEST_INTERVAL_SEC",
     "DEFAULT_PATH_TEMPLATE",
     "DEFAULT_STORAGE_SUBDIR",
+    "DownloadSummary",
     "DrmRestrictedError",
     "DownloadTask",
     "FILENAME_MODE_SETTINGS",
@@ -82,8 +93,10 @@ __all__ = [
     "ONLINE_CATALOG_SCHEMA_VERSION",
     "OnlineLibraryCatalogIndex",
     "OnlineLibraryCredentials",
+    "OnlineLibraryDownloadManager",
     "OnlineLibraryError",
     "OnlineLibraryProvider",
+    "OpdsLibraryProvider",
     "PROVIDER_LITRES",
     "PROVIDER_OPDS",
     "ProviderNotFoundError",
@@ -109,5 +122,6 @@ __all__ = [
     "resolve_source_storage_dir",
     "sanitize_source_id",
     "strip_secret_fields",
+    "validate_downloaded_archive",
     "validate_path_template",
 ]

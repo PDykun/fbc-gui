@@ -35,6 +35,7 @@ from core.online_libraries import (
     SyncResult,
     build_book_target_path,
     create_provider,
+    get_provider_class,
     make_credential_account,
     register_provider,
     render_book_relative_path,
@@ -150,9 +151,10 @@ class TestOnlineLibrariesProviderAndCredentials(unittest.TestCase):
 
     def test_provider_registry_and_format_selection(self):
         register_provider(_DummyProvider)
-        src = LibrarySourceConfig(source_id="opds_1", provider_type=PROVIDER_OPDS, name="Test")
         with self.assertRaises(ProviderNotFoundError):
-            create_provider(src)
+            get_provider_class("unregistered_provider")
+        src = LibrarySourceConfig(source_id="opds_1", provider_type=PROVIDER_OPDS, name="Test")
+        self.assertIsNotNone(create_provider(src))
 
         prov = _DummyProvider(src)
         book_ok = RemoteBook(
