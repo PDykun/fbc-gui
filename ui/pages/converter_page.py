@@ -23,6 +23,7 @@ from ui.theme import (
     SvgIconButton,
     SvgIconLabel,
 )
+from ui.widgets import CheckableHeaderView
 
 CONVERTER_COLUMN_KEYS = ("file", "last", "first", "mid", "series", "num", "title", "target", "status")
 
@@ -174,7 +175,11 @@ def _build_queue_table(win):
     win.table_row_delegate = RoundedRowDelegate(win.table)
     win.table.setItemDelegate(win.table_row_delegate)
 
-    header = win.table.horizontalHeader()
+    header = CheckableHeaderView(win.table)
+    header.set_checkbox_tooltip(tr("converter.chk_select_all_tip"))
+    header.check_all_toggled.connect(win.on_select_all_books_toggled)
+    win.table.setHorizontalHeader(header)
+    win.table_header = header
     header.setMinimumSectionSize(50)
     header.setStretchLastSection(False)
     header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -182,7 +187,7 @@ def _build_queue_table(win):
     header.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
     header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     header.customContextMenuRequested.connect(win.on_table_header_context_menu)
-    for col, width in [(0, 160), (1, 110), (2, 100), (3, 105), (4, 140), (6, 220), (7, 240)]:
+    for col, width in [(0, 185), (1, 110), (2, 100), (3, 105), (4, 140), (6, 220), (7, 240)]:
         win.table.setColumnWidth(col, width)
 
     raw_hidden = win.app_settings.get("converter_hidden_columns", [])
@@ -193,6 +198,7 @@ def _build_queue_table(win):
         win.table.setColumnHidden(col_idx, col_key in hidden_set)
 
     win.table.setSortingEnabled(True)
+    header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
     win.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     win.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
     win.table.setEditTriggers(

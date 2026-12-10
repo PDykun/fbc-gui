@@ -429,7 +429,7 @@ class SettingsController:
     def update_convert_button_text(self):
         if not hasattr(self, "btn_convert"):
             return
-        visible_count, selected_count = (
+        _visible_count, selected_count = (
             self._get_visible_and_selected_counts()
             if hasattr(self, "_get_visible_and_selected_counts")
             else (0, 0)
@@ -437,7 +437,7 @@ class SettingsController:
         email_ready = self.is_email_auto_send_ready()
         self.btn_convert.setText(tr("converter.btn_convert_send") if email_ready else tr("converter.btn_convert"))
         if hasattr(self.btn_convert, "set_badge_count"):
-            self.btn_convert.set_badge_count(selected_count if 0 < selected_count < visible_count else 0)
+            self.btn_convert.set_badge_count(selected_count if selected_count > 0 else 0)
         if hasattr(self, "is_lan_server_running") and self.is_lan_server_running():
             self.sync_lan_server_queue_snapshot()
 

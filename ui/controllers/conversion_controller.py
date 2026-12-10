@@ -29,10 +29,13 @@ class ConversionController:
         self._run_conversion(items, debug=debug)
 
     def convert_selected(self, debug=False):
-        selected_rows = sorted({
-            idx.row() for idx in self.table.selectionModel().selectedRows()
-            if not self.table.isRowHidden(idx.row())
-        })
+        if hasattr(self, "_get_active_visible_rows"):
+            selected_rows = self._get_active_visible_rows()
+        else:
+            selected_rows = sorted({
+                idx.row() for idx in self.table.selectionModel().selectedRows()
+                if not self.table.isRowHidden(idx.row())
+            })
         items = []
         for r in selected_rows:
             it0 = self.table.item(r, 0)

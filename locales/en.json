@@ -162,6 +162,7 @@
     "tooltip_cleaned": "Content cleaned (removed blocks: {count})",
     "chk_skip_existing": "Skip existing",
     "chk_skip_existing_tip": "Skip conversion when the output file already exists, is up-to-date, and the book was not edited",
+    "chk_select_all_tip": "Select or deselect all visible books",
     "btn_remove_duplicates": "Remove Duplicates",
     "ctx_show_all_columns": "Show All Columns",
     "undo_remove_duplicates": "Remove duplicates ({count})",

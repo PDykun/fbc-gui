@@ -15,6 +15,7 @@ class UiStateSnapshot:
     converter_search: str = ""
     converter_status_filter: str = "all"
     converter_selected_id: str | None = None
+    converter_checked_ids: set[str] = field(default_factory=set)
     converter_scroll: int = 0
     settings_category: str = "general"
     settings_search: str = ""
@@ -50,6 +51,14 @@ def capture_ui_state(win) -> UiStateSnapshot:
             it = win.table.item(sel_rows[0].row(), 0)
             if it is not None:
                 snap.converter_selected_id = it.data(Qt.ItemDataRole.UserRole)
+        checked_ids: set[str] = set()
+        for r in range(win.table.rowCount()):
+            it0 = win.table.item(r, 0)
+            if it0 is not None and it0.checkState() == Qt.CheckState.Checked:
+                iid = it0.data(Qt.ItemDataRole.UserRole)
+                if iid is not None:
+                    checked_ids.add(str(iid))
+        snap.converter_checked_ids = checked_ids
         sb = win.table.verticalScrollBar()
         if sb is not None:
             snap.converter_scroll = sb.value()

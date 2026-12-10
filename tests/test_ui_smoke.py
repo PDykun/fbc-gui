@@ -1361,7 +1361,7 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 self.assertNotIn("(", win.btn_convert.text())
                 win.table.selectAll()
                 self._app.processEvents()
-                self.assertEqual(win.btn_convert.badge_count, 0)
+                self.assertEqual(win.btn_convert.badge_count, 2)
                 self.assertEqual(win.btn_sel_edit.badge_count, 2)
                 self.assertEqual(win.btn_sel_inspect.badge_count, 2)
                 self.assertEqual(win.btn_sel_omnibus.badge_count, 2)
@@ -1841,6 +1841,149 @@ class TestUiDialogsSmoke(unittest.TestCase):
             sa.close()
             sa.deleteLater()
             self._app.processEvents()
+
+
+    def test_converter_checkboxes_select_all_and_convert_badge(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QKeyEvent
+
+        import fbc_gui
+        from core.i18n import LOCALE
+        from ui.widgets import CheckableHeaderView
+
+        prev_lang = LOCALE.lang_code
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                win.show()
+                self._app.processEvents()
+
+                self.assertIsInstance(win.table.horizontalHeader(), CheckableHeaderView)
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.Unchecked)
+
+                win.files_data = {
+                    "1": {
+                        "path": "/tmp/c1.fb2",
+                        "display_name": "c1.fb2",
+                        "source_key": "/tmp/c1.fb2",
+                        "meta": {"last": "Кош", "first": "Алекс", "mid": "", "series": "Ремесло", "num": "1", "title": "Огненный Факультет"},
+                    },
+                    "2": {
+                        "path": "/tmp/c2.fb2",
+                        "display_name": "c2.fb2",
+                        "source_key": "/tmp/c2.fb2",
+                        "meta": {"last": "Кош", "first": "Алекс", "mid": "", "series": "Ремесло", "num": "2", "title": "Огненный Патруль"},
+                    },
+                    "3": {
+                        "path": "/tmp/c3.fb2",
+                        "display_name": "c3.fb2",
+                        "source_key": "/tmp/c3.fb2",
+                        "meta": {"last": "Толстой", "first": "Лев", "mid": "", "series": "", "num": "", "title": "Война и мир"},
+                    },
+                }
+                win._repopulate_table_from_files_data("1")
+                self._app.processEvents()
+
+                # 1. Выделение строк: 1 из 3, все 3 из 3, снятие выделения
+                self.assertEqual(win.btn_convert.badge_count, 1)
+                win.table.selectAll()
+                self._app.processEvents()
+                self.assertEqual(win.btn_convert.badge_count, 3)
+                win.table.clearSelection()
+                self._app.processEvents()
+                self.assertEqual(win.btn_convert.badge_count, 0)
+                self.assertTrue(win.selection_action_bar.isHidden())
+
+                # 2. Чекбоксы строк: частичный выбор -> PartiallyChecked, обновление бейджа, панели и convert_selected
+                win.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+                self._app.processEvents()
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.PartiallyChecked)
+                self.assertEqual(win.btn_convert.badge_count, 1)
+                self.assertFalse(win.selection_action_bar.isHidden())
+                self.assertEqual(win.btn_sel_edit.badge_count, 0)
+
+                win.table.item(1, 0).setCheckState(Qt.CheckState.Checked)
+                self._app.processEvents()
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.PartiallyChecked)
+                self.assertEqual(win.btn_convert.badge_count, 2)
+                self.assertEqual(win.btn_sel_edit.badge_count, 2)
+                self.assertFalse(win.btn_sel_omnibus.isHidden())
+                self.assertEqual(win.btn_sel_omnibus.badge_count, 2)
+
+                with patch.object(win, "_run_conversion") as mock_run:
+                    win.convert_selected()
+                    mock_run.assert_called_once()
+                    self.assertEqual([it["item_id"] for it in mock_run.call_args.args[0]], ["1", "2"])
+
+                # 3. Заголовок «Выбрать все»: отмечает все видимые, повторный клик снимает чекбоксы и выделение
+                win.on_select_all_books_toggled(True)
+                self._app.processEvents()
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.Checked)
+                self.assertEqual(win.btn_convert.badge_count, 3)
+                for r in range(3):
+                    self.assertEqual(win.table.item(r, 0).checkState(), Qt.CheckState.Checked)
+
+                win.on_select_all_books_toggled(False)
+                self._app.processEvents()
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.Unchecked)
+                self.assertEqual(win.btn_convert.badge_count, 0)
+                self.assertEqual(win.table.selectionModel().selectedRows(), [])
+                self.assertTrue(win.selection_action_bar.isHidden())
+
+                # 4. Фильтрация + «Выбрать все»: отмечаются только видимые строки
+                win.search_edit.setText("Кош")
+                win.apply_table_filter()
+                self._app.processEvents()
+                win.on_select_all_books_toggled(True)
+                self._app.processEvents()
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.Checked)
+                self.assertEqual(win.btn_convert.badge_count, 2)
+                self.assertEqual(win.table.item(2, 0).checkState(), Qt.CheckState.Unchecked)
+
+                win.search_edit.clear()
+                win.apply_table_filter()
+                self._app.processEvents()
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.PartiallyChecked)
+                self.assertEqual(win.btn_convert.badge_count, 2)
+
+                # 5. Клавиша Space переключает чекбокс выделенной строки
+                win.table.clearSelection()
+                win.table.selectRow(2)
+                space_ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
+                self.assertTrue(win.eventFilter(win.table, space_ev))
+                self._app.processEvents()
+                self.assertEqual(win.table.item(2, 0).checkState(), Qt.CheckState.Checked)
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.Checked)
+                self.assertEqual(win.btn_convert.badge_count, 3)
+
+                # 6. Смена языка сохраняет отмеченные чекбоксы через UiStateSnapshot
+                win.table.item(1, 0).setCheckState(Qt.CheckState.Unchecked)
+                self._app.processEvents()
+                target_lang = "en" if LOCALE.lang_code != "en" else "ru"
+                win.apply_language(target_lang, save=False)
+                self._app.processEvents()
+                checked_ids = {
+                    win.table.item(r, 0).data(Qt.ItemDataRole.UserRole)
+                    for r in range(win.table.rowCount())
+                    if win.table.item(r, 0).checkState() == Qt.CheckState.Checked
+                }
+                self.assertEqual(checked_ids, {"1", "3"})
+                self.assertEqual(win.table_header.check_state(), Qt.CheckState.PartiallyChecked)
+                self.assertEqual(win.btn_convert.badge_count, 2)
+            finally:
+                LOCALE.set_language(prev_lang)
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
 
 
 if __name__ == "__main__":

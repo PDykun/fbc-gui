@@ -1,6 +1,6 @@
 import os
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QUrl, pyqtProperty
+from PyQt6.QtCore import QRectF, Qt, QUrl, pyqtProperty
 from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
@@ -402,59 +402,22 @@ class ItemViewCheckboxProxyStyle(QProxyStyle):
 
     def drawPrimitive(self, element, option, painter, widget=None):
         if element == QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck:
-            r = QRectF(option.rect)
-            side = min(r.width(), r.height(), 16.0)
-            box = QRectF(
-                r.center().x() - side / 2.0,
-                r.center().y() - side / 2.0,
-                side,
-                side,
-            ).adjusted(0.75, 0.75, -0.75, -0.75)
+            from ui.widgets import draw_vector_checkbox
 
-            app_pal = QGuiApplication.palette()
-            base_col = app_pal.base().color()
-            accent = app_pal.highlight().color()
-            mark_col = app_pal.highlightedText().color()
             is_hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-            is_checked = bool(option.state & QStyle.StateFlag.State_On)
-            is_partial = bool(option.state & QStyle.StateFlag.State_NoChange)
-
-            painter.save()
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-            if is_checked or is_partial:
-                painter.setPen(QPen(accent, 1.5))
-                painter.setBrush(accent)
-                painter.drawRoundedRect(box, 3.5, 3.5)
-                pen_mark = QPen(
-                    mark_col,
-                    2.0,
-                    Qt.PenStyle.SolidLine,
-                    Qt.PenCapStyle.RoundCap,
-                    Qt.PenJoinStyle.RoundJoin,
-                )
-                painter.setPen(pen_mark)
-                if is_checked:
-                    p1 = QPointF(box.left() + box.width() * 0.22, box.top() + box.height() * 0.52)
-                    p2 = QPointF(box.left() + box.width() * 0.43, box.top() + box.height() * 0.73)
-                    p3 = QPointF(box.left() + box.width() * 0.78, box.top() + box.height() * 0.29)
-                    painter.drawLine(p1, p2)
-                    painter.drawLine(p2, p3)
-                else:
-                    y = box.center().y()
-                    painter.drawLine(
-                        QPointF(box.left() + box.width() * 0.24, y),
-                        QPointF(box.right() - box.width() * 0.24, y),
-                    )
+            if bool(option.state & QStyle.StateFlag.State_On):
+                state = Qt.CheckState.Checked
+            elif bool(option.state & QStyle.StateFlag.State_NoChange):
+                state = Qt.CheckState.PartiallyChecked
             else:
-                border_col = QColor(option.palette.windowText().color())
-                border_col.setAlpha(120)
-                border = accent if is_hover else border_col
-                painter.setPen(QPen(border, 1.5))
-                painter.setBrush(base_col)
-                painter.drawRoundedRect(box, 3.5, 3.5)
-
-            painter.restore()
+                state = Qt.CheckState.Unchecked
+            draw_vector_checkbox(
+                painter,
+                QRectF(option.rect),
+                state,
+                palette=option.palette,
+                hovered=is_hover,
+            )
             return
         super().drawPrimitive(element, option, painter, widget)
 

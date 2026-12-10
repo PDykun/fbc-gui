@@ -851,7 +851,10 @@ class MainWindow(
             self.create_widgets()
             self._update_undo_redo_ui()
             restore_ui_state(self, snap)
-            self._repopulate_table_from_files_data(snap.converter_selected_id)
+            self._repopulate_table_from_files_data(
+                snap.converter_selected_id,
+                checked_ids=snap.converter_checked_ids,
+            )
             restore_converter_scroll(self, snap)
             self.load_and_parse_css_to_gui()
             self.apply_theme(self.app_settings.get("theme", "Modern"), save=False)
@@ -1203,9 +1206,22 @@ class MainWindow(
         if obj is getattr(self, "table", None) and event.type() == QEvent.Type.KeyPress:
             if self.table.state() != QAbstractItemView.State.EditingState:
                 if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-                    selected_rows = sorted({idx.row() for idx in self.table.selectionModel().selectedRows()})
-                    if selected_rows:
-                        self.remove_book_rows(selected_rows)
+                    active_rows = (
+                        self._get_active_visible_rows()
+                        if hasattr(self, "_get_active_visible_rows")
+                        else sorted({idx.row() for idx in self.table.selectionModel().selectedRows()})
+                    )
+                    if active_rows:
+                        self.remove_book_rows(active_rows)
+                        return True
+                if event.key() == Qt.Key.Key_Space:
+                    sel_rows = (
+                        self._get_selected_visible_rows()
+                        if hasattr(self, "_get_selected_visible_rows")
+                        else sorted({idx.row() for idx in self.table.selectionModel().selectedRows()})
+                    )
+                    if sel_rows and hasattr(self, "toggle_check_state_for_rows"):
+                        self.toggle_check_state_for_rows(sel_rows)
                         return True
                 if event.modifiers() & Qt.KeyboardModifier.AltModifier:
                     if event.key() == Qt.Key.Key_Up:

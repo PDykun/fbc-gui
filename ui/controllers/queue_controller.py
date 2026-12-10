@@ -63,7 +63,7 @@ class QueueController(QueueAiControllerMixin):
     """Контроллер таблицы книг, импорта, фильтрации, Undo/Redo, обложек и метаданных."""
 
     @staticmethod
-    def _make_file_cell_item(item_id, data):
+    def _make_file_cell_item(item_id, data, *, checked=False):
         display_name = data.get("display_name") or os.path.basename(data.get("path", ""))
         fmt_badge = data.get("source_format")
         if not fmt_badge and data.get("path"):
@@ -73,12 +73,14 @@ class QueueController(QueueAiControllerMixin):
         it_file.setData(Qt.ItemDataRole.UserRole, item_id)
         if fmt_badge:
             it_file.setData(BOOK_FORMAT_BADGE_ROLE, fmt_badge)
-        it_file.setFlags(it_file.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        it_file.setFlags((it_file.flags() & ~Qt.ItemFlag.ItemIsEditable) | Qt.ItemFlag.ItemIsUserCheckable)
+        it_file.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
         return it_file
 
-    def _repopulate_table_from_files_data(self, selected_id=None):
+    def _repopulate_table_from_files_data(self, selected_id=None, checked_ids=None):
         if not hasattr(self, "table"):
             return
+        checked_set = {str(iid) for iid in (checked_ids or ())} if checked_ids else set()
         self._updating_table_items = True
         was_sorting = self.table.isSortingEnabled()
         self.table.setSortingEnabled(False)
@@ -90,7 +92,7 @@ class QueueController(QueueAiControllerMixin):
                 row = self.table.rowCount()
                 self.table.insertRow(row)
                 meta = data["meta"]
-                it_file = self._make_file_cell_item(item_id, data)
+                it_file = self._make_file_cell_item(item_id, data, checked=(str(item_id) in checked_set))
                 self.table.setItem(row, 0, it_file)
                 self.table.setItem(row, 1, QTableWidgetItem(meta["last"]))
                 self.table.setItem(row, 2, QTableWidgetItem(meta["first"]))
@@ -393,8 +395,9 @@ class QueueController(QueueAiControllerMixin):
             self.table_empty_overlay.setVisible(total == 0)
         if hasattr(self, "lbl_filter_count"):
             self.lbl_filter_count.setText(tr("converter.filter_count", shown=shown, total=total))
+        self._sync_select_all_header_state()
         self._update_convert_selected_button()
-        self._update_selection_action_bar(self._get_selected_visible_rows())
+        self._update_selection_action_bar(self._get_active_visible_rows())
 
     def _update_undo_redo_ui(self, *_args):
         stack = getattr(self, "undo_stack", None)
@@ -569,6 +572,11 @@ class QueueController(QueueAiControllerMixin):
     def _apply_table_order(self, ordered_ids, selected_ids=None):
         if not hasattr(self, "table"):
             return
+        checked_ids = set()
+        for r in range(self.table.rowCount()):
+            it0 = self.table.item(r, 0)
+            if it0 is not None and it0.checkState() == Qt.CheckState.Checked:
+                checked_ids.add(it0.data(Qt.ItemDataRole.UserRole))
         selected_set = set(selected_ids or [])
         existing_order = [iid for iid in ordered_ids if iid in self.files_data]
         remaining = [iid for iid in self.files_data.keys() if iid not in existing_order]
@@ -588,6 +596,10 @@ class QueueController(QueueAiControllerMixin):
                 row = self.table.rowCount()
                 self.table.insertRow(row)
                 self._populate_table_row(row, iid, self.files_data[iid])
+                if iid in checked_ids:
+                    it0 = self.table.item(row, 0)
+                    if it0 is not None:
+                        it0.setCheckState(Qt.CheckState.Checked)
                 if iid in selected_set:
                     selected_rows.append(row)
             self.table.clearSelection()
@@ -649,19 +661,103 @@ class QueueController(QueueAiControllerMixin):
                 )
             )
 
+    def _get_checked_visible_rows(self):
+        if not hasattr(self, "table"):
+            return []
+        rows = []
+        for r in range(self.table.rowCount()):
+            if self.table.isRowHidden(r):
+                continue
+            it0 = self.table.item(r, 0)
+            if it0 is not None and it0.checkState() == Qt.CheckState.Checked:
+                rows.append(r)
+        return rows
+
+    def _get_active_visible_rows(self):
+        checked = self._get_checked_visible_rows()
+        if checked:
+            return checked
+        return self._get_selected_visible_rows()
+
+    def _sync_select_all_header_state(self):
+        if not hasattr(self, "table"):
+            return
+        header = self.table.horizontalHeader()
+        if not hasattr(header, "set_check_state"):
+            return
+        visible_rows = [r for r in range(self.table.rowCount()) if not self.table.isRowHidden(r)]
+        if not visible_rows:
+            header.set_check_state(Qt.CheckState.Unchecked)
+            return
+        checked_cnt = 0
+        for r in visible_rows:
+            it0 = self.table.item(r, 0)
+            if it0 is not None and it0.checkState() == Qt.CheckState.Checked:
+                checked_cnt += 1
+        if checked_cnt <= 0:
+            header.set_check_state(Qt.CheckState.Unchecked)
+        elif checked_cnt >= len(visible_rows):
+            header.set_check_state(Qt.CheckState.Checked)
+        else:
+            header.set_check_state(Qt.CheckState.PartiallyChecked)
+
+    def on_select_all_books_toggled(self, checked: bool):
+        if not hasattr(self, "table"):
+            return
+        target_state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        self._updating_table_items = True
+        try:
+            for r in range(self.table.rowCount()):
+                if self.table.isRowHidden(r):
+                    continue
+                it0 = self.table.item(r, 0)
+                if it0 is not None:
+                    it0.setCheckState(target_state)
+        finally:
+            self._updating_table_items = False
+        if not checked:
+            self.table.clearSelection()
+        self._sync_select_all_header_state()
+        active_rows = self._get_active_visible_rows()
+        self._update_convert_selected_button(len(active_rows))
+        self._update_selection_action_bar(active_rows)
+        self._update_cover_preview_for_rows(self._get_selected_visible_rows() or active_rows)
+
+    def toggle_check_state_for_rows(self, rows):
+        if not hasattr(self, "table") or not rows:
+            return
+        valid_rows = [r for r in sorted(set(rows)) if 0 <= r < self.table.rowCount() and not self.table.isRowHidden(r)]
+        if not valid_rows:
+            return
+        any_unchecked = any(
+            (it0 := self.table.item(r, 0)) is not None and it0.checkState() != Qt.CheckState.Checked
+            for r in valid_rows
+        )
+        target_state = Qt.CheckState.Checked if any_unchecked else Qt.CheckState.Unchecked
+        self._updating_table_items = True
+        try:
+            for r in valid_rows:
+                it0 = self.table.item(r, 0)
+                if it0 is not None:
+                    it0.setCheckState(target_state)
+        finally:
+            self._updating_table_items = False
+        self._sync_select_all_header_state()
+        active_rows = self._get_active_visible_rows()
+        self._update_convert_selected_button(len(active_rows))
+        self._update_selection_action_bar(active_rows)
+        self._update_cover_preview_for_rows(self._get_selected_visible_rows() or active_rows)
+
     def _get_visible_and_selected_counts(self):
         if not hasattr(self, "table"):
             return 0, 0
         visible_count = sum(1 for r in range(self.table.rowCount()) if not self.table.isRowHidden(r))
-        selected_count = sum(
-            1 for idx in self.table.selectionModel().selectedRows()
-            if not self.table.isRowHidden(idx.row())
-        )
+        selected_count = len(self._get_active_visible_rows())
         return visible_count, selected_count
 
     def on_convert_button_clicked(self):
-        visible_count, selected_count = self._get_visible_and_selected_counts()
-        if 0 < selected_count < visible_count:
+        _visible_count, selected_count = self._get_visible_and_selected_counts()
+        if selected_count > 0:
             self.convert_selected()
         else:
             self.convert_all()
@@ -711,7 +807,7 @@ class QueueController(QueueAiControllerMixin):
                 self.btn_sel_omnibus.set_badge_count(cnt if cnt >= 2 else 0)
 
     def _on_sel_edit_clicked(self):
-        rows = self._get_selected_visible_rows()
+        rows = self._get_active_visible_rows()
         if not rows:
             return
         if len(rows) == 1:
@@ -722,7 +818,7 @@ class QueueController(QueueAiControllerMixin):
             self.batch_edit_rows(rows)
 
     def _on_sel_inspect_clicked(self):
-        rows = self._get_selected_visible_rows()
+        rows = self._get_active_visible_rows()
         if not rows:
             return
         if len(rows) == 1:
@@ -754,7 +850,7 @@ class QueueController(QueueAiControllerMixin):
             act_audio.setToolTip("")
 
     def _on_sel_ai_menu(self):
-        rows = self._get_selected_visible_rows()
+        rows = self._get_active_visible_rows()
         if len(rows) != 1:
             return
         it0 = self.table.item(rows[0], 0)
@@ -774,12 +870,12 @@ class QueueController(QueueAiControllerMixin):
             self.open_audiobook_dialog_row(rows[0], item_id)
 
     def _on_sel_omnibus_clicked(self):
-        rows = self._get_selected_visible_rows()
+        rows = self._get_active_visible_rows()
         if len(rows) >= 2:
             self.merge_omnibus_rows(rows)
 
     def _on_sel_more_menu(self):
-        rows = self._get_selected_visible_rows()
+        rows = self._get_active_visible_rows()
         if not rows:
             return
         cnt = len(rows)
@@ -839,14 +935,11 @@ class QueueController(QueueAiControllerMixin):
             self.convert_selected(debug=True)
 
     def _on_sel_remove_clicked(self):
-        rows = self._get_selected_visible_rows()
+        rows = self._get_active_visible_rows()
         if rows:
             self.remove_book_rows(rows)
 
-    def on_table_selection_changed(self):
-        rows = [idx for idx in self.table.selectionModel().selectedRows() if not self.table.isRowHidden(idx.row())]
-        self._update_convert_selected_button(len(rows))
-        self._update_selection_action_bar(sorted({idx.row() for idx in rows}))
+    def _update_cover_preview_for_rows(self, rows):
         if not rows:
             self.btn_replace_cover.setEnabled(False)
             self.btn_reset_cover.setEnabled(False)
@@ -856,7 +949,10 @@ class QueueController(QueueAiControllerMixin):
                 self.btn_cover_studio.setEnabled(False)
             self.render_cover_preview(None)
             return
-        item_id = self.table.item(rows[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+        it0 = self.table.item(rows[0], 0)
+        if not it0:
+            return
+        item_id = it0.data(Qt.ItemDataRole.UserRole)
         data = self.files_data.get(item_id)
         if data:
             self.btn_replace_cover.setEnabled(True)
@@ -866,6 +962,13 @@ class QueueController(QueueAiControllerMixin):
             if hasattr(self, "btn_cover_studio"):
                 self.btn_cover_studio.setEnabled(True)
             self.render_cover_preview(data.get('cover_bytes'), data.get('cover_modified', False))
+
+    def on_table_selection_changed(self):
+        selected_rows = self._get_selected_visible_rows()
+        active_rows = self._get_active_visible_rows()
+        self._update_convert_selected_button(len(active_rows))
+        self._update_selection_action_bar(active_rows)
+        self._update_cover_preview_for_rows(selected_rows or active_rows)
 
     def replace_selected_cover(self):
         rows = self.table.selectionModel().selectedRows()
@@ -932,7 +1035,14 @@ class QueueController(QueueAiControllerMixin):
         if getattr(self, "_updating_table_items", False) or item is None:
             return
         row, col = item.row(), item.column()
-        if col in (0, 7, 8):
+        if col == 0:
+            self._sync_select_all_header_state()
+            active_rows = self._get_active_visible_rows()
+            self._update_convert_selected_button(len(active_rows))
+            self._update_selection_action_bar(active_rows)
+            self._update_cover_preview_for_rows(self._get_selected_visible_rows() or active_rows)
+            return
+        if col in (7, 8):
             return
         it0 = self.table.item(row, 0)
         if not it0:
@@ -1042,7 +1152,7 @@ class QueueController(QueueAiControllerMixin):
         if not index.isValid():
             return
         row = index.row()
-        selected_rows = sorted({idx.row() for idx in self.table.selectionModel().selectedRows()})
+        selected_rows = self._get_active_visible_rows()
         if row not in selected_rows:
             self.table.selectRow(row)
             selected_rows = [row]
