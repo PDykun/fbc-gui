@@ -12,6 +12,18 @@ from contextlib import contextmanager
 from core.fb2_processor import extract_cover_from_fb2, load_book_xml, parse_metadata
 from core.fs_utils import atomic_replace
 from core.logger import get_logger
+from core.sqlite_utils import (
+    build_fts_match_expr as _build_fts_match_expr,
+)
+from core.sqlite_utils import (
+    escape_like_pattern as _escape_like_pattern,
+)
+from core.sqlite_utils import (
+    has_fts5_support as _has_fts5_support,
+)
+from core.sqlite_utils import (
+    has_like_wildcards as _has_like_wildcards,
+)
 from core.zip_security import (
     ZipReadBudget,
     iter_zip_entry_lines_streaming,
@@ -45,7 +57,6 @@ DEFAULT_INP_FIELDS = (
     "KEYWORDS",
 )
 
-_FTS_TOKEN_RE = re.compile(r"[\w]+", re.UNICODE)
 _LANG_CODE_RE = re.compile(r"^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$")
 
 
@@ -336,36 +347,6 @@ def load_book_preview_details(inpx_path, book_row):
         logger.debug("Не удалось извлечь аннотацию/обложку для %s: %s", src.get("display_name"), e)
     return result
 
-
-def _has_fts5_support(conn):
-    try:
-        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS _fts5_probe USING fts5(x)")
-        conn.execute("DROP TABLE IF EXISTS _fts5_probe")
-        return True
-    except sqlite3.Error:
-        return False
-
-
-def _escape_like_pattern(text):
-    """Экранирует спецсимволы SQLite LIKE (\\, %, _) для буквального поиска подстроки."""
-    return str(text or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def _has_like_wildcards(text):
-    """Возвращает True, если строка содержит %, _ или \\ (для точного LIKE-поиска без FTS5)."""
-    s = str(text or "")
-    return ("%" in s) or ("_" in s) or ("\\" in s)
-
-
-def _build_fts_match_expr(query, field="all"):
-    tokens = [t for t in _FTS_TOKEN_RE.findall(str(query or "").strip()) if t]
-    if not tokens:
-        return ""
-    col_prefix = ""
-    if field in ("author", "title", "series", "genres"):
-        col_prefix = f"{field}:"
-    parts = [f'{col_prefix}"{tok}"*' for tok in tokens]
-    return " AND ".join(parts)
 
 
 def _prefix_range_clause(col_name, prefix_low, where_list, params_list):

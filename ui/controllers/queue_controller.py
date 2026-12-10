@@ -5,7 +5,6 @@ from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QTableWidgetItem
 
 from core.config import DEFAULT_OUTPUT_FORMAT
-from core.cover_studio import CoverSpec
 from core.fb2_genres import normalize_genre_list
 from core.fb2_processor import (
     COVER_PREVIEW_SIZE,
@@ -44,18 +43,14 @@ from core.undo_commands import (
     snapshot_book_state,
 )
 from core.workers import BackgroundTaskWorker, FileImportWorker, ProgressTaskWorker
+from ui.controllers.queue_ai_mixin import QueueAiControllerMixin
 from ui.dialogs import (
-    AudiobookDialog,
     BatchCleanerDialog,
     BatchEditDialog,
     BookEditDialog,
     BookInspectorDialog,
-    CoverStudioDialog,
     ImportProgressDialog,
-    MetadataLookupDialog,
     OrganizeBooksDialog,
-    XRayDialog,
-    apply_cover_studio_to_books,
     show_themed_message,
 )
 from ui.pages import PAGE_CONVERTER_INDEX
@@ -64,7 +59,7 @@ from ui.widgets import BOOK_FORMAT_BADGE_ROLE
 logger = get_logger("app")
 
 
-class QueueController:
+class QueueController(QueueAiControllerMixin):
     """Контроллер таблицы книг, импорта, фильтрации, Undo/Redo, обложек и метаданных."""
 
     @staticmethod
@@ -1932,104 +1927,16 @@ class QueueController:
             action = res.get("action")
             stats = res.get("stats") or {}
             typo_stats = stats.get("typography") if isinstance(stats.get("typography"), dict) else None
-            old_kb = f"{stats.get('old_size', 0) / 1024:.1f} KB"
-            new_kb = f"{stats.get('new_size', 0) / 1024:.1f} KB"
             only_structure = bool(toc_modified and not selected_match_ids and not typo_stats)
             only_typo = bool(typo_stats and not selected_match_ids and not toc_modified)
             if action == "apply_queue":
-                live_data["_clean_rev"] = res.get("rev", rev_counter)
-                prev_sum = live_data.get("clean_summary") or {}
-                merged_sum = {
-                    "total_removed": int(prev_sum.get("total_removed", 0) or 0) + int(stats.get("total_removed", 0) or 0),
-                    "removed_orphan_binaries": int(prev_sum.get("removed_orphan_binaries", 0) or 0)
-                    + int(stats.get("removed_orphan_binaries", 0) or 0),
-                }
-                before = snapshot_book_state(live_data)
-                after = {
-                    **before,
-                    "cleaned_xml_path": res["overlay_path"],
-                    "content_modified": True,
-                    "clean_summary": merged_sum,
-                }
-                self.undo_stack.push(
-                    UpdateBooksCommand(
-                        self,
-                        [{"item_id": item_id, "before": before, "after": after}],
-                        tr("converter.undo_clean_content"),
-                    )
-                )
-                if only_typo:
-                    msg_txt = tr(
-                        "inspector.msg_typo_queue_ok",
-                        ocr=typo_stats.get("ocr_merged", 0),
-                        dialogues=typo_stats.get("dialogues_normalized", 0),
-                        punct=typo_stats.get("punctuation_fixed", 0),
-                        yo=typo_stats.get("yoficated_words", 0),
-                        old_size=old_kb,
-                        new_size=new_kb,
-                    )
-                elif only_structure:
-                    msg_txt = tr("inspector.msg_structure_queue_ok", old_size=old_kb, new_size=new_kb)
-                else:
-                    msg_txt = tr(
-                        "inspector.msg_clean_queue_ok",
-                        removed=stats.get("total_removed", 0),
-                        orphans=stats.get("removed_orphan_binaries", 0),
-                        old_size=old_kb,
-                        new_size=new_kb,
-                    )
-                self._notify_success(
-                    tr("common.success"),
-                    msg_txt,
-                    action_text=tr("common.toast_undo"),
-                    action_callback=self.undo_last_action,
+                self._apply_inspector_clean_queue_result(
+                    item_id, live_data, res, rev_counter, only_typo=only_typo, only_structure=only_structure
                 )
             elif action == "save_source":
-                updated = self._apply_bg_book_updates(item_id, res.get("updates"))
-                if updated is not None:
-                    updated["converted_outputs"] = []
-                cur_row = self._find_table_row_by_item_id(item_id)
-                if updated is not None and cur_row is not None and not updated.get("status"):
-                    self._updating_table_items = True
-                    try:
-                        self.table.setItem(
-                            cur_row,
-                            8,
-                            self._make_status_item(
-                                "",
-                                "",
-                                updated.get("warnings"),
-                                updated.get("is_duplicate", False),
-                                content_modified=bool(updated.get("content_modified", False)),
-                                clean_summary=updated.get("clean_summary"),
-                            ),
-                        )
-                    finally:
-                        self._updating_table_items = False
-                self.apply_table_filter()
-                self.on_table_selection_changed()
-                self._sync_lan_server_if_running()
-                if only_typo:
-                    msg_txt = tr(
-                        "inspector.msg_typo_source_ok",
-                        ocr=typo_stats.get("ocr_merged", 0),
-                        dialogues=typo_stats.get("dialogues_normalized", 0),
-                        punct=typo_stats.get("punctuation_fixed", 0),
-                        yo=typo_stats.get("yoficated_words", 0),
-                        old_size=old_kb,
-                        new_size=new_kb,
-                    )
-                elif only_structure:
-                    msg_txt = tr("inspector.msg_structure_source_ok", old_size=old_kb, new_size=new_kb)
-                else:
-                    msg_txt = tr(
-                        "inspector.msg_clean_source_ok",
-                        removed=stats.get("total_removed", 0),
-                        orphans=stats.get("removed_orphan_binaries", 0),
-                        old_size=old_kb,
-                        new_size=new_kb,
-                    )
-                self._notify_success(tr("common.success"), msg_txt)
+                self._apply_inspector_clean_source_result(
+                    item_id, res, only_typo=only_typo, only_structure=only_structure
+                )
             elif action == "export_fb2":
                 self._notify_success(
                     tr("common.success"),
@@ -2037,6 +1944,95 @@ class QueueController:
                 )
 
         self._run_queue_bg_task(_work, _done)
+
+    @staticmethod
+    def _format_inspector_clean_message(target, stats, *, only_typo=False, only_structure=False):
+        typo_stats = stats.get("typography") if isinstance(stats.get("typography"), dict) else {}
+        old_kb = f"{stats.get('old_size', 0) / 1024:.1f} KB"
+        new_kb = f"{stats.get('new_size', 0) / 1024:.1f} KB"
+        if only_typo:
+            return tr(
+                f"inspector.msg_typo_{target}_ok",
+                ocr=typo_stats.get("ocr_merged", 0),
+                dialogues=typo_stats.get("dialogues_normalized", 0),
+                punct=typo_stats.get("punctuation_fixed", 0),
+                yo=typo_stats.get("yoficated_words", 0),
+                old_size=old_kb,
+                new_size=new_kb,
+            )
+        if only_structure:
+            return tr(f"inspector.msg_structure_{target}_ok", old_size=old_kb, new_size=new_kb)
+        return tr(
+            f"inspector.msg_clean_{target}_ok",
+            removed=stats.get("total_removed", 0),
+            orphans=stats.get("removed_orphan_binaries", 0),
+            old_size=old_kb,
+            new_size=new_kb,
+        )
+
+    def _apply_inspector_clean_queue_result(self, item_id, live_data, res, rev_counter, *, only_typo, only_structure):
+        stats = res.get("stats") or {}
+        live_data["_clean_rev"] = res.get("rev", rev_counter)
+        prev_sum = live_data.get("clean_summary") or {}
+        merged_sum = {
+            "total_removed": int(prev_sum.get("total_removed", 0) or 0) + int(stats.get("total_removed", 0) or 0),
+            "removed_orphan_binaries": int(prev_sum.get("removed_orphan_binaries", 0) or 0)
+            + int(stats.get("removed_orphan_binaries", 0) or 0),
+        }
+        before = snapshot_book_state(live_data)
+        after = {
+            **before,
+            "cleaned_xml_path": res["overlay_path"],
+            "content_modified": True,
+            "clean_summary": merged_sum,
+        }
+        self.undo_stack.push(
+            UpdateBooksCommand(
+                self,
+                [{"item_id": item_id, "before": before, "after": after}],
+                tr("converter.undo_clean_content"),
+            )
+        )
+        msg_txt = self._format_inspector_clean_message(
+            "queue", stats, only_typo=only_typo, only_structure=only_structure
+        )
+        self._notify_success(
+            tr("common.success"),
+            msg_txt,
+            action_text=tr("common.toast_undo"),
+            action_callback=self.undo_last_action,
+        )
+
+    def _apply_inspector_clean_source_result(self, item_id, res, *, only_typo, only_structure):
+        stats = res.get("stats") or {}
+        updated = self._apply_bg_book_updates(item_id, res.get("updates"))
+        if updated is not None:
+            updated["converted_outputs"] = []
+        cur_row = self._find_table_row_by_item_id(item_id)
+        if updated is not None and cur_row is not None and not updated.get("status"):
+            self._updating_table_items = True
+            try:
+                self.table.setItem(
+                    cur_row,
+                    8,
+                    self._make_status_item(
+                        "",
+                        "",
+                        updated.get("warnings"),
+                        updated.get("is_duplicate", False),
+                        content_modified=bool(updated.get("content_modified", False)),
+                        clean_summary=updated.get("clean_summary"),
+                    ),
+                )
+            finally:
+                self._updating_table_items = False
+        self.apply_table_filter()
+        self.on_table_selection_changed()
+        self._sync_lan_server_if_running()
+        msg_txt = self._format_inspector_clean_message(
+            "source", stats, only_typo=only_typo, only_structure=only_structure
+        )
+        self._notify_success(tr("common.success"), msg_txt)
 
     def clean_books_rows(self, rows, mode="review"):
         """Очистка 1 или N выбранных книг в режимах 'review' (окно с вкладками), 'all' или 'high'."""
@@ -2294,237 +2290,7 @@ class QueueController:
             action_callback=self.undo_last_action if queue_changes else None,
         )
 
-    def lookup_selected_book_metadata(self):
-        if not hasattr(self, "table"):
-            return
-        rows = [idx for idx in self.table.selectionModel().selectedRows() if not self.table.isRowHidden(idx.row())]
-        if not rows:
-            return
-        row = rows[0].row()
-        it0 = self.table.item(row, 0)
-        if not it0:
-            return
-        item_id = it0.data(Qt.ItemDataRole.UserRole)
-        self.lookup_book_metadata_row(row, item_id)
 
-    def open_cover_studio_for_selected(self):
-        if not hasattr(self, "table"):
-            return
-        rows = sorted({
-            idx.row()
-            for idx in self.table.selectionModel().selectedRows()
-            if not self.table.isRowHidden(idx.row())
-        })
-        if rows:
-            self.open_cover_studio_rows(rows)
-
-    def open_cover_studio_rows(self, rows):
-        if not rows or not hasattr(self, "table"):
-            return
-        item_ids = []
-        for r in sorted(rows):
-            it0 = self.table.item(r, 0)
-            if it0:
-                iid = it0.data(Qt.ItemDataRole.UserRole)
-                if iid in self.files_data:
-                    item_ids.append(iid)
-        if not item_ids:
-            return
-
-        first_data = self.files_data[item_ids[0]]
-        initial_spec = CoverSpec.from_dict(self.app_settings.get("cover_studio_spec"))
-        base_dir = getattr(self, "base_dir", None)
-        dlg = CoverStudioDialog(
-            self,
-            book_data=first_data,
-            books_count=len(item_ids),
-            initial_spec=initial_spec,
-            fonts_dir=self.fonts_dir,
-            app_settings=self.app_settings,
-            base_dir=base_dir,
-        )
-        try:
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-            spec = dlg.get_spec()
-            only_missing = dlg.get_apply_mode() == "missing_only"
-        finally:
-            dlg.deleteLater()
-
-        self.app_settings["cover_studio_spec"] = spec.to_dict()
-        if hasattr(self, "save_app_settings"):
-            self.save_app_settings()
-
-        from core.cover_ai import resolve_ai_cache_path
-
-        ai_cache_path = resolve_ai_cache_path(base_dir) if base_dir else None
-        apply_cover_studio_to_books(
-            self,
-            item_ids,
-            spec,
-            only_missing=only_missing,
-            fonts_dir=self.fonts_dir,
-            ai_cache_path=ai_cache_path,
-            background=True,
-            on_finished=lambda _cnt, _canc: self.on_table_selection_changed(),
-        )
-
-    def open_xray_dialog_row(self, row, item_id):
-        """Открывает диалог генерации X-Ray (глоссарий без спойлеров) и Word Wise для выбранной книги."""
-        data = self.files_data.get(item_id)
-        if not data:
-            return
-        try:
-            xml_bytes = get_book_xml(data)
-        except Exception as e:
-            logger.error("Ошибка чтения FB2 для X-Ray (%s): %s", data.get("display_name") or data.get("path"), e)
-            show_themed_message(self, tr("common.error"), str(e), "error")
-            return
-        if not xml_bytes:
-            show_themed_message(self, tr("common.error"), tr("xray.status_error", e="empty FB2"), "error")
-            return
-
-        book_label = (
-            (data.get("meta") or {}).get("title")
-            or data.get("display_name")
-            or os.path.basename(data.get("path", ""))
-        )
-        dlg = XRayDialog(
-            self,
-            book_label,
-            xml_bytes,
-            app_settings=self.app_settings,
-            base_dir=getattr(self, "base_dir", None),
-        )
-        try:
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-            glossary, wordwise = dlg.get_results()
-        finally:
-            dlg.deleteLater()
-
-        has_xray = glossary is not None and bool(glossary.entities)
-        has_ww = wordwise is not None and bool(wordwise.hints)
-        if not has_xray and not has_ww:
-            return
-
-        from core.ai.xray import inject_xray_and_wordwise_into_fb2
-
-        ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
-        try:
-            updated_xml = inject_xray_and_wordwise_into_fb2(
-                xml_bytes,
-                glossary=glossary if has_xray else None,
-                wordwise=wordwise if has_ww else None,
-                lang=ui_lang,
-            )
-            live_data = self.files_data.get(item_id)
-            if live_data is None:
-                return
-            rev_counter = int(live_data.get("_clean_rev", 0) or 0) + 1
-            ovl_path = write_session_cleaned_fb2(updated_xml, item_id=item_id, revision=rev_counter)
-            live_data["_clean_rev"] = rev_counter
-            before = snapshot_book_state(live_data)
-            after = {
-                **before,
-                "cleaned_xml_path": ovl_path,
-                "content_modified": True,
-            }
-            self.undo_stack.push(
-                UpdateBooksCommand(
-                    self,
-                    [{"item_id": item_id, "before": before, "after": after}],
-                    tr("converter.undo_xray_inject"),
-                )
-            )
-            self._notify_success(
-                tr("common.success"),
-                tr(
-                    "xray.msg_applied_queue",
-                    xray=len(glossary.entities) if has_xray else 0,
-                    ww=len(wordwise.hints) if has_ww else 0,
-                ),
-                action_text=tr("common.toast_undo"),
-                action_callback=self.undo_last_action,
-            )
-        except Exception as e:
-            logger.error("Ошибка встраивания X-Ray/Word Wise в FB2: %s", e)
-            show_themed_message(self, tr("common.error"), tr("xray.status_error", e=e), "error")
-
-    def open_audiobook_dialog_row(self, row, item_id):
-        """Открывает диалог озвучки книги в аудиокнигу .m4b с главами и обложкой."""
-        data = self.files_data.get(item_id)
-        if not data:
-            return
-        try:
-            xml_bytes = get_book_xml(data)
-        except Exception as e:
-            logger.error("Ошибка чтения FB2 для TTS (%s): %s", data.get("display_name") or data.get("path"), e)
-            show_themed_message(self, tr("common.error"), str(e), "error")
-            return
-        if not xml_bytes:
-            show_themed_message(self, tr("common.error"), tr("audiobook.status_error", e="empty FB2"), "error")
-            return
-
-        meta = data.get("meta") or {}
-        book_label = meta.get("title") or data.get("display_name") or os.path.basename(data.get("path", ""))
-        safe_stem = "".join(ch for ch in str(book_label) if ch not in '<>:"/\\|?*').strip() or "audiobook"
-        src_path = data.get("path") or ""
-        out_dir = (
-            self.app_settings.get("custom_output_dir")
-            if self.app_settings.get("save_mode") == "custom"
-            else (os.path.dirname(os.path.abspath(src_path)) if src_path else os.path.expanduser("~"))
-        )
-        default_m4b = os.path.join(out_dir or os.path.expanduser("~"), f"{safe_stem}.m4b")
-        dlg = AudiobookDialog(
-            self,
-            book_label,
-            xml_bytes,
-            default_output_path=default_m4b,
-            cover_bytes=data.get("cover_bytes"),
-            app_settings=self.app_settings,
-            fonts_dir=getattr(self, "fonts_dir", None),
-            base_dir=getattr(self, "base_dir", None),
-        )
-        try:
-            dlg.exec()
-        finally:
-            dlg.deleteLater()
-
-    def lookup_book_metadata_row(self, row, item_id):
-        data = self.files_data.get(item_id)
-        if not data:
-            return
-        dlg = MetadataLookupDialog(self, data.get("meta", {}), app_settings=self.app_settings)
-        try:
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-            updates = dlg.get_selected_meta_updates()
-            cov = dlg.get_selected_cover()
-        finally:
-            dlg.deleteLater()
-        if not updates and cov is None:
-            return
-        before = snapshot_book_state(data)
-        after_meta = copy_meta_dict(before["meta"])
-        after_meta.update(updates)
-        if "annotation" in updates:
-            after_meta["annotation_has_rich_xml"] = False
-        after = {
-            "meta": after_meta,
-            "cover_bytes": cov[0] if cov is not None else before.get("cover_bytes"),
-            "cover_mime": cov[1] if cov is not None else before.get("cover_mime"),
-            "cover_modified": True if cov is not None else bool(before.get("cover_modified", False)),
-        }
-        if before != after:
-            self.undo_stack.push(
-                UpdateBooksCommand(
-                    self,
-                    [{"item_id": item_id, "before": before, "after": after}],
-                    tr("converter.undo_lookup_metadata"),
-                )
-            )
-        self.on_table_selection_changed()
 
     def edit_book_row(self, row, item_id):
         data = self.files_data.get(item_id)

@@ -10,7 +10,6 @@ Pure-Python module (zero PyQt6 imports). Keeps FBC GUI lightweight:
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import shutil
 import threading
@@ -22,8 +21,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.ai.http import AiCancelledError
-from core.fs_utils import ensure_within_dir
+from core.fs_utils import atomic_replace, ensure_within_dir
 from core.logger import get_logger
+from core.updater import _build_ssl_context, safe_urlopen
+from core.version import __version__ as _APP_VERSION
 
 logger = get_logger("ai_tts_installer")
 
@@ -47,6 +48,13 @@ __all__ = [
 ]
 
 PIPER_HF_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+_PIPER_ALLOWED_HOSTS = (
+    "huggingface.co",
+    "hf.co",
+    "cdn-lfs.huggingface.co",
+    "cdn-lfs-us-1.huggingface.co",
+    "cdn-lfs.hf.co",
+)
 _SAFE_VOICE_ID_RE = re.compile(r"^[a-zA-Z0-9_\-.]{2,80}$")
 _DOWNLOAD_CHUNK_BYTES = 64 * 1024
 _MAX_PIPER_FILE_BYTES = 512 * 1024 * 1024
@@ -615,11 +623,19 @@ def _download_https_file(
 
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "FBC-GUI/2.18"},
+        headers={"User-Agent": f"FBC-GUI/{_APP_VERSION}"},
         method="GET",
     )
+    ctx = _build_ssl_context()
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+        with safe_urlopen(
+            req,
+            timeout=timeout_sec,
+            context=ctx,
+            require_https=True,
+            allowed_hosts=_PIPER_ALLOWED_HOSTS,
+            allow_private_ips=False,
+        ) as resp:
             raw_len = resp.headers.get("Content-Length")
             total = int(raw_len) if raw_len and raw_len.isdigit() else 0
             if total > _MAX_PIPER_FILE_BYTES:
@@ -648,7 +664,7 @@ def _download_https_file(
                     f"SHA-256 mismatch for {dest_path.name}: expected {want_hash[:12]}..., got {got_hash[:12]}..."
                 )
 
-        os.replace(tmp_path, dest_path)
+        atomic_replace(tmp_path, dest_path)
         return downloaded
     except AiCancelledError:
         if tmp_path.exists():
@@ -657,7 +673,7 @@ def _download_https_file(
             except OSError:
                 pass
         raise
-    except (urllib.error.URLError, OSError, TtsInstallerError) as e:
+    except (ValueError, urllib.error.URLError, OSError, TtsInstallerError) as e:
         if tmp_path.exists():
             try:
                 tmp_path.unlink()

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -16,7 +15,7 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
-from core.fs_utils import ensure_within_dir
+from core.fs_utils import atomic_replace, ensure_within_dir
 from core.logger import get_logger
 
 logger = get_logger("ai_tts_voices")
@@ -77,8 +76,8 @@ def _measure_wav_ms(wav_path: Path) -> int:
             rate = wf.getframerate()
             if rate > 0:
                 return max(1, int(round((frames / rate) * 1000)))
-    except Exception:
-        pass
+    except (wave.Error, OSError) as e:
+        logger.debug("WAV duration read failed for %s: %s", wav_path, e)
     return 0
 
 
@@ -212,7 +211,7 @@ def save_voice_profile(
                 if res.returncode != 0 or not tmp_wav.is_file():
                     err = (res.stderr or b"").decode("utf-8", errors="replace").strip()
                     raise VoiceProfileError(f"ffmpeg failed to convert reference audio: {err}")
-                os.replace(tmp_wav, dest_wav)
+                atomic_replace(tmp_wav, dest_wav)
             finally:
                 if tmp_wav.exists():
                     try:
@@ -230,7 +229,7 @@ def save_voice_profile(
     }
     tmp_meta = root / f".{slug}.tmp.json"
     tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp_meta, dest_meta)
+    atomic_replace(tmp_meta, dest_meta)
 
     return VoiceProfile(
         slug=slug,
@@ -273,7 +272,7 @@ def update_voice_profile_meta(
     }
     tmp_meta = root / f".{safe_slug}.tmp.json"
     tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp_meta, meta_fp)
+    atomic_replace(tmp_meta, meta_fp)
     return VoiceProfile(
         slug=safe_slug,
         name=new_name,

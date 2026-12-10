@@ -758,8 +758,8 @@ class WatchJobWorker(QThread):
                             )
                             if predicted_name:
                                 self._on_output_path(self.rule["id"], os.path.join(dest_dir, predicted_name))
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.debug("Watch Folder predicted target name failed: %s", exc)
                     try:
                         wf_jpeg_q = int(merged_settings.get("jpeg_quality_level", "95"))
                     except (TypeError, ValueError):

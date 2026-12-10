@@ -33,10 +33,11 @@ from core.ai.client import (
     fetch_ollama_models,
     resolve_ai_secret,
 )
-from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes
+from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes, allow_local_endpoints
 from core.ai.tts_voices import VoiceProfile, encode_profile_wav_base64, load_voice_profile
 from core.ai.xray import ChapterChunk, extract_fb2_chapters
 from core.fb2_processor import extract_cover_from_fb2, parse_metadata
+from core.fs_utils import atomic_replace
 from core.logger import get_logger
 
 logger = get_logger("ai_tts")
@@ -464,7 +465,7 @@ def parse_chapter_selection(spec: str, total_chapters: int) -> list[int]:
 
 
 def _allow_local(app_settings: Mapping[str, Any] | None) -> bool:
-    return str((app_settings or {}).get("ai_allow_local_endpoints", "true")).strip().lower() == "true"
+    return allow_local_endpoints(app_settings)
 
 
 def _is_loopback_url(url: str) -> bool:
@@ -742,8 +743,8 @@ def test_tts_connection(app_settings: Mapping[str, Any] | None = None) -> tuple[
 
             if importlib.util.find_spec("edge_tts") is not None:
                 return bool(ffmpeg_bin), f"edge-tts Python module OK · {ffmpeg_note}"
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug("edge_tts spec check failed: %s", e)
         return False, f"edge-tts not installed (pip install edge-tts) · {ffmpeg_note}"
 
     # system TTS
@@ -1134,8 +1135,8 @@ def measure_audio_duration_ms(audio_path: Path, *, ffprobe_bin: str = "") -> int
                 rate = wf.getframerate()
                 if rate > 0:
                     return max(1, int(round((frames / rate) * 1000)))
-        except Exception:
-            pass
+        except (wave.Error, OSError) as e:
+            logger.debug("WAV duration read failed for %s: %s", audio_path, e)
     probe = ffprobe_bin or find_ffprobe_binary()
     if probe:
         try:
@@ -1264,6 +1265,290 @@ def _postprocess_chunk_audio(
     return out_path
 
 
+def _resolve_audiobook_cover(
+    xml_bytes: bytes,
+    meta: Mapping[str, Any],
+    cfg: Mapping[str, Any],
+    *,
+    cover_bytes: bytes | None,
+    use_cover_studio_if_missing: bool,
+    fonts_dir: str | None,
+) -> tuple[bytes | None, bool]:
+    """Resolve audiobook cover from explicit bytes, FB2 binary, or Cover Studio fallback."""
+    eff_cover = cover_bytes
+    used_cover_studio = False
+    if not eff_cover:
+        extracted_cov, _mime = extract_cover_from_fb2(xml_bytes)
+        eff_cover = extracted_cov
+    if not eff_cover and use_cover_studio_if_missing:
+        try:
+            from core.cover_studio import CoverMetadata, CoverSpec, render_cover_bytes
+
+            spec = CoverSpec.from_dict(cfg.get("cover_studio_spec"))
+            cov_meta = CoverMetadata.from_book_data(meta)
+            eff_cover = render_cover_bytes(cov_meta, spec, fonts_dir=fonts_dir)
+            used_cover_studio = bool(eff_cover)
+        except Exception as e:
+            logger.debug("Cover Studio fallback for audiobook failed: %s", e)
+    return eff_cover, used_cover_studio
+
+
+def _prepare_audiobook_scripts_and_cache(
+    xml_bytes: bytes,
+    selected: list[ChapterChunk],
+    *,
+    eff_engine: str,
+    eff_mode: str,
+    eff_speed: float,
+    eff_norm_ru: bool,
+    eff_ruaccent: bool,
+    eff_resume: bool,
+    eff_profile: VoiceProfile | None,
+    voice: str,
+    model: str,
+    instruct: str,
+    exaggeration: float | None,
+    cfg_weight: float | None,
+    role_voices: Mapping[str, str] | None,
+    role_profiles: Mapping[str, str] | None,
+    directed_scripts: Mapping[int, list[Any]] | None,
+    resume_dir: str | Path | None,
+    cfg: Mapping[str, Any],
+) -> tuple[dict[int, list[Any]], Path | None]:
+    """Persist/load directed chapter scripts and compute deterministic resume cache directory."""
+    from core.ai.tts_director import (
+        DirectedSegment,
+        get_book_scripts_dir,
+        load_directed_script,
+        save_directed_script,
+    )
+
+    edited_scripts_map: dict[int, list[Any]] = {}
+    for k, v in (directed_scripts or {}).items():
+        if v:
+            edited_scripts_map[int(k)] = [s for s in v if isinstance(s, DirectedSegment) and s.text.strip()]
+
+    scripts_dir = get_book_scripts_dir(resume_dir, xml_bytes) if (eff_mode == "professional" and resume_dir) else None
+    if scripts_dir is not None:
+        for ch_idx, segs in edited_scripts_map.items():
+            if segs:
+                try:
+                    save_directed_script(scripts_dir / f"chapter_{ch_idx:04d}_script.json", segs)
+                except Exception as e:
+                    logger.debug("Failed to persist TTS script for chapter %d: %s", ch_idx, e)
+        if eff_resume and scripts_dir.is_dir():
+            for ch in selected:
+                if ch.index not in edited_scripts_map:
+                    loaded = load_directed_script(scripts_dir / f"chapter_{ch.index:04d}_script.json")
+                    if loaded:
+                        edited_scripts_map[ch.index] = loaded
+
+    scripts_digest = ""
+    if edited_scripts_map:
+        scripts_digest = hashlib.sha256(
+            json.dumps(
+                {str(k): [s.to_dict() for s in v] for k, v in sorted(edited_scripts_map.items())},
+                ensure_ascii=False,
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()[:16]
+
+    cache_job_dir: Path | None = None
+    if eff_resume and resume_dir:
+        fp_payload = json.dumps(
+            {
+                "book": hashlib.sha256(xml_bytes).hexdigest()[:24],
+                "engine": eff_engine,
+                "mode": eff_mode,
+                "voice": (voice or str(cfg.get("ai_tts_voice") or "")).strip(),
+                "model": (model or str(cfg.get("ai_tts_model") or "")).strip(),
+                "speed": round(eff_speed, 2),
+                "profile": eff_profile.slug if eff_profile else "",
+                "instruct": (instruct or str(cfg.get("ai_tts_instruct") or "")).strip(),
+                "exag": exaggeration if exaggeration is not None else str(cfg.get("ai_tts_exaggeration", "0.5")),
+                "cfg_w": cfg_weight if cfg_weight is not None else str(cfg.get("ai_tts_cfg_weight", "0.5")),
+                "norm_ru": eff_norm_ru,
+                "ruaccent": eff_ruaccent,
+                "role_voices": dict(role_voices or {}),
+                "role_profiles": dict(role_profiles or {}),
+                "scripts_digest": scripts_digest,
+            },
+            sort_keys=True,
+        )
+        job_key = hashlib.sha256(fp_payload.encode("utf-8")).hexdigest()[:16]
+        cache_job_dir = Path(resume_dir) / job_key
+        cache_job_dir.mkdir(parents=True, exist_ok=True)
+
+    return edited_scripts_map, cache_job_dir
+
+
+def _merge_chapter_wav(
+    chunk_entries: list[tuple[Path, int]],
+    ch_wav: Path,
+    *,
+    tmp_dir: Path,
+    idx: int,
+    ffmpeg_bin: str,
+    eff_engine: str,
+    eff_mode: str,
+    eff_speed: float,
+    get_silence_wav: Callable[[int], Path | None],
+    cancel_event: threading.Event | None,
+) -> Path:
+    """Concatenate synthesized chapter chunks with inter-chunk pauses into a normalized WAV."""
+    atempo_filter = (
+        _build_atempo_filter(eff_speed)
+        if (eff_engine == "ollama_tts" and eff_mode != "professional")
+        else ""
+    )
+    if (
+        len(chunk_entries) == 1
+        and chunk_entries[0][0].suffix.lower() == ".wav"
+        and eff_engine != "ollama_tts"
+        and not atempo_filter
+    ):
+        return chunk_entries[0][0]
+
+    ch_concat = tmp_dir / f"chapter_{idx:04d}_concat.txt"
+    concat_lines: list[str] = []
+    for p_i, (p, pause_ms) in enumerate(chunk_entries):
+        concat_lines.append(f"file '{_escape_concat_path(p)}'\n")
+        if p_i < len(chunk_entries) - 1:
+            p_wav = get_silence_wav(pause_ms)
+            if p_wav is not None:
+                concat_lines.append(f"file '{_escape_concat_path(p_wav)}'\n")
+    ch_concat.write_text("".join(concat_lines), encoding="utf-8")
+    merge_cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(ch_concat),
+    ]
+    af_parts: list[str] = []
+    if atempo_filter:
+        af_parts.append(atempo_filter)
+    if eff_mode == "professional":
+        af_parts.append("afade=t=in:st=0:d=0.015")
+    if af_parts:
+        merge_cmd.extend(["-af", ",".join(af_parts)])
+    merge_cmd.extend([
+        "-ar",
+        "24000",
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        str(ch_wav),
+    ])
+    res = _run_subprocess_cancellable(merge_cmd, cancel_event=cancel_event)
+    if res.returncode != 0 or not ch_wav.is_file():
+        err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
+        raise TtsError(f"ffmpeg chapter merge failed: {err_txt}")
+    return ch_wav
+
+
+def _mux_audiobook_m4b(
+    chapter_wavs: list[tuple[ChapterChunk, Path, int]],
+    meta: Mapping[str, Any],
+    dest: Path,
+    *,
+    tmp_dir: Path,
+    ffmpeg_bin: str,
+    eff_bitrate: str,
+    eff_loudnorm: bool,
+    eff_cover: bytes | None,
+    cancel_event: threading.Event | None,
+) -> tuple[list[AudiobookChapter], int]:
+    """Mux chapter WAVs, FFMETADATA1 chapter markers, and optional cover art into ``dest``."""
+    book_concat = tmp_dir / "book_concat.txt"
+    book_concat.write_text(
+        "".join(f"file '{_escape_concat_path(w)}'\n" for _, w, _ in chapter_wavs),
+        encoding="utf-8",
+    )
+
+    cursor_ms = 0
+    ab_chapters: list[AudiobookChapter] = []
+    ff_ch_tuples: list[tuple[str, int, int]] = []
+    for ch, _wav, dur_ms in chapter_wavs:
+        start_ms = cursor_ms
+        end_ms = cursor_ms + max(1, dur_ms)
+        cursor_ms = end_ms
+        ab_chapters.append(AudiobookChapter(index=ch.index, title=ch.title, start_ms=start_ms, end_ms=end_ms))
+        ff_ch_tuples.append((ch.title, start_ms, end_ms))
+
+    meta_path = tmp_dir / "ffmetadata.txt"
+    meta_path.write_text(build_ffmetadata(meta, ff_ch_tuples), encoding="utf-8")
+
+    cover_path: Path | None = None
+    if eff_cover:
+        cover_path = tmp_dir / "cover.jpg"
+        cover_path.write_bytes(eff_cover)
+
+    fd, tmp_out_name = tempfile.mkstemp(prefix=".fbc_m4b_", suffix=".m4b", dir=str(dest.parent))
+    os.close(fd)
+    tmp_out = Path(tmp_out_name)
+
+    def _build_mux_cmd(with_loudnorm: bool) -> list[str]:
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(book_concat),
+            "-i",
+            str(meta_path),
+        ]
+        if cover_path is not None:
+            cmd.extend(["-i", str(cover_path)])
+        cmd.extend(["-map", "0:a"])
+        if cover_path is not None:
+            cmd.extend(["-map", "2:v", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
+        if with_loudnorm:
+            cmd.extend(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"])
+        cmd.extend([
+            "-map_metadata",
+            "1",
+            "-map_chapters",
+            "1",
+            "-c:a",
+            "aac",
+            "-b:a",
+            eff_bitrate,
+            "-movflags",
+            "+faststart",
+            "-f",
+            "ipod",
+            str(tmp_out),
+        ])
+        return cmd
+
+    try:
+        res = _run_subprocess_cancellable(_build_mux_cmd(eff_loudnorm), cancel_event=cancel_event, timeout=600.0)
+        if (res.returncode != 0 or not tmp_out.is_file()) and eff_loudnorm:
+            logger.warning("ffmpeg loudnorm failed (exit %s); retrying without loudnorm", res.returncode)
+            res = _run_subprocess_cancellable(_build_mux_cmd(False), cancel_event=cancel_event, timeout=600.0)
+        if res.returncode != 0 or not tmp_out.is_file():
+            err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
+            raise TtsError(f"ffmpeg M4B muxing failed (exit {res.returncode}): {err_txt}")
+        atomic_replace(tmp_out, dest)
+    except Exception:
+        try:
+            if tmp_out.exists():
+                tmp_out.unlink()
+        except OSError:
+            pass
+        raise
+
+    return ab_chapters, cursor_ms
+
+
 def export_book_to_m4b(
     xml_bytes: bytes,
     output_path: str | Path,
@@ -1347,21 +1632,14 @@ def export_book_to_m4b(
     if not selected:
         raise TtsError("No chapters selected for narration")
 
-    eff_cover = cover_bytes
-    used_cover_studio = False
-    if not eff_cover:
-        extracted_cov, _mime = extract_cover_from_fb2(xml_bytes)
-        eff_cover = extracted_cov
-    if not eff_cover and use_cover_studio_if_missing:
-        try:
-            from core.cover_studio import CoverMetadata, CoverSpec, render_cover_bytes
-
-            spec = CoverSpec.from_dict(cfg.get("cover_studio_spec"))
-            cov_meta = CoverMetadata.from_book_data(meta)
-            eff_cover = render_cover_bytes(cov_meta, spec, fonts_dir=fonts_dir)
-            used_cover_studio = bool(eff_cover)
-        except Exception as e:
-            logger.debug("Cover Studio fallback for audiobook failed: %s", e)
+    eff_cover, used_cover_studio = _resolve_audiobook_cover(
+        xml_bytes,
+        meta,
+        cfg,
+        cover_bytes=cover_bytes,
+        use_cover_studio_if_missing=use_cover_studio_if_missing,
+        fonts_dir=fonts_dir,
+    )
 
     dest = Path(output_path)
     if dest.suffix.lower() != ".m4b":
@@ -1372,69 +1650,32 @@ def export_book_to_m4b(
         DirectedSegment,
         extract_fb2_chapter_blocks,
         extract_text_blocks_from_chapter,
-        get_book_scripts_dir,
         load_cached_xray_characters,
-        load_directed_script,
         prepare_directed_chapter_segments,
         recompute_segment_prosody,
-        save_directed_script,
     )
 
-    edited_scripts_map: dict[int, list[DirectedSegment]] = {}
-    for k, v in (directed_scripts or {}).items():
-        if v:
-            edited_scripts_map[int(k)] = [s for s in v if isinstance(s, DirectedSegment) and s.text.strip()]
-
-    scripts_dir = get_book_scripts_dir(resume_dir, xml_bytes) if (eff_mode == "professional" and resume_dir) else None
-    if scripts_dir is not None:
-        for ch_idx, segs in edited_scripts_map.items():
-            if segs:
-                try:
-                    save_directed_script(scripts_dir / f"chapter_{ch_idx:04d}_script.json", segs)
-                except Exception as e:
-                    logger.debug("Failed to persist TTS script for chapter %d: %s", ch_idx, e)
-        if eff_resume and scripts_dir.is_dir():
-            for ch in selected:
-                if ch.index not in edited_scripts_map:
-                    loaded = load_directed_script(scripts_dir / f"chapter_{ch.index:04d}_script.json")
-                    if loaded:
-                        edited_scripts_map[ch.index] = loaded
-
-    scripts_digest = ""
-    if edited_scripts_map:
-        scripts_digest = hashlib.sha256(
-            json.dumps(
-                {str(k): [s.to_dict() for s in v] for k, v in sorted(edited_scripts_map.items())},
-                ensure_ascii=False,
-                sort_keys=True,
-            ).encode("utf-8")
-        ).hexdigest()[:16]
-
-    cache_job_dir: Path | None = None
-    if eff_resume and resume_dir:
-        fp_payload = json.dumps(
-            {
-                "book": hashlib.sha256(xml_bytes).hexdigest()[:24],
-                "engine": eff_engine,
-                "mode": eff_mode,
-                "voice": (voice or str(cfg.get("ai_tts_voice") or "")).strip(),
-                "model": (model or str(cfg.get("ai_tts_model") or "")).strip(),
-                "speed": round(eff_speed, 2),
-                "profile": eff_profile.slug if eff_profile else "",
-                "instruct": (instruct or str(cfg.get("ai_tts_instruct") or "")).strip(),
-                "exag": exaggeration if exaggeration is not None else str(cfg.get("ai_tts_exaggeration", "0.5")),
-                "cfg_w": cfg_weight if cfg_weight is not None else str(cfg.get("ai_tts_cfg_weight", "0.5")),
-                "norm_ru": eff_norm_ru,
-                "ruaccent": eff_ruaccent,
-                "role_voices": dict(role_voices or {}),
-                "role_profiles": dict(role_profiles or {}),
-                "scripts_digest": scripts_digest,
-            },
-            sort_keys=True,
-        )
-        job_key = hashlib.sha256(fp_payload.encode("utf-8")).hexdigest()[:16]
-        cache_job_dir = Path(resume_dir) / job_key
-        cache_job_dir.mkdir(parents=True, exist_ok=True)
+    edited_scripts_map, cache_job_dir = _prepare_audiobook_scripts_and_cache(
+        xml_bytes,
+        selected,
+        eff_engine=eff_engine,
+        eff_mode=eff_mode,
+        eff_speed=eff_speed,
+        eff_norm_ru=eff_norm_ru,
+        eff_ruaccent=eff_ruaccent,
+        eff_resume=eff_resume,
+        eff_profile=eff_profile,
+        voice=voice,
+        model=model,
+        instruct=instruct,
+        exaggeration=exaggeration,
+        cfg_weight=cfg_weight,
+        role_voices=role_voices,
+        role_profiles=role_profiles,
+        directed_scripts=directed_scripts,
+        resume_dir=resume_dir,
+        cfg=cfg,
+    )
 
     is_ru = (book_lang or "ru").lower().startswith("ru")
     total_ch = len(selected)
@@ -1661,70 +1902,23 @@ def export_book_to_m4b(
                 done_synth_chars += len(seg.text)
                 _emit_detail("synthesizing", idx, ch.title, c_idx, len(segments))
 
-            ch_wav = tmp_dir / f"chapter_{idx:04d}.wav"
-            # In professional mode, per-chunk post-processing already applies ollama_tts atempo & micro-fades.
-            atempo_filter = (
-                _build_atempo_filter(eff_speed)
-                if (eff_engine == "ollama_tts" and eff_mode != "professional")
-                else ""
+            ch_wav = _merge_chapter_wav(
+                chunk_entries,
+                tmp_dir / f"chapter_{idx:04d}.wav",
+                tmp_dir=tmp_dir,
+                idx=idx,
+                ffmpeg_bin=ffmpeg_bin,
+                eff_engine=eff_engine,
+                eff_mode=eff_mode,
+                eff_speed=eff_speed,
+                get_silence_wav=_get_silence_wav,
+                cancel_event=cancel_event,
             )
-            # Ollama streaming WAV uses max-size header fields; always normalize via ffmpeg
-            # (and apply atempo when speech speed != 1.0).
-            if (
-                len(chunk_entries) == 1
-                and chunk_entries[0][0].suffix.lower() == ".wav"
-                and eff_engine != "ollama_tts"
-                and not atempo_filter
-            ):
-                ch_wav = chunk_entries[0][0]
-            else:
-                ch_concat = tmp_dir / f"chapter_{idx:04d}_concat.txt"
-                concat_lines: list[str] = []
-                for p_i, (p, pause_ms) in enumerate(chunk_entries):
-                    concat_lines.append(f"file '{_escape_concat_path(p)}'\n")
-                    if p_i < len(chunk_entries) - 1:
-                        p_wav = _get_silence_wav(pause_ms)
-                        if p_wav is not None:
-                            concat_lines.append(f"file '{_escape_concat_path(p_wav)}'\n")
-                ch_concat.write_text("".join(concat_lines), encoding="utf-8")
-                merge_cmd = [
-                    ffmpeg_bin,
-                    "-y",
-                    "-f",
-                    "concat",
-                    "-safe",
-                    "0",
-                    "-i",
-                    str(ch_concat),
-                ]
-                af_parts: list[str] = []
-                if atempo_filter:
-                    af_parts.append(atempo_filter)
-                if eff_mode == "professional":
-                    af_parts.append("afade=t=in:st=0:d=0.015")
-                if af_parts:
-                    merge_cmd.extend(["-af", ",".join(af_parts)])
-                merge_cmd.extend([
-                    "-ar",
-                    "24000",
-                    "-ac",
-                    "1",
-                    "-c:a",
-                    "pcm_s16le",
-                    str(ch_wav),
-                ])
-                res = _run_subprocess_cancellable(
-                    merge_cmd,
-                    cancel_event=cancel_event,
-                )
-                if res.returncode != 0 or not ch_wav.is_file():
-                    err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
-                    raise TtsError(f"ffmpeg chapter merge failed: {err_txt}")
 
             if cached_ch_wav is not None:
                 tmp_cache = cached_ch_wav.with_suffix(".tmp.wav")
                 shutil.copy2(ch_wav, tmp_cache)
-                os.replace(tmp_cache, cached_ch_wav)
+                atomic_replace(tmp_cache, cached_ch_wav)
                 ch_wav = cached_ch_wav
 
             dur_ms = measure_audio_duration_ms(ch_wav, ffprobe_bin=ffprobe_bin)
@@ -1733,88 +1927,18 @@ def export_book_to_m4b(
         if not chapter_wavs:
             raise TtsError("No audio segments were produced")
 
-        book_concat = tmp_dir / "book_concat.txt"
-        book_concat.write_text(
-            "".join(f"file '{_escape_concat_path(w)}'\n" for _, w, _ in chapter_wavs),
-            encoding="utf-8",
-        )
-
-        cursor_ms = 0
-        ab_chapters: list[AudiobookChapter] = []
-        ff_ch_tuples: list[tuple[str, int, int]] = []
-        for ch, _wav, dur_ms in chapter_wavs:
-            start_ms = cursor_ms
-            end_ms = cursor_ms + max(1, dur_ms)
-            cursor_ms = end_ms
-            ab_chapters.append(AudiobookChapter(index=ch.index, title=ch.title, start_ms=start_ms, end_ms=end_ms))
-            ff_ch_tuples.append((ch.title, start_ms, end_ms))
-
-        meta_path = tmp_dir / "ffmetadata.txt"
-        meta_path.write_text(build_ffmetadata(meta, ff_ch_tuples), encoding="utf-8")
-
-        cover_path: Path | None = None
-        if eff_cover:
-            cover_path = tmp_dir / "cover.jpg"
-            cover_path.write_bytes(eff_cover)
-
-        fd, tmp_out_name = tempfile.mkstemp(prefix=".fbc_m4b_", suffix=".m4b", dir=str(dest.parent))
-        os.close(fd)
-        tmp_out = Path(tmp_out_name)
-
-        def _build_mux_cmd(with_loudnorm: bool) -> list[str]:
-            cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(book_concat),
-                "-i",
-                str(meta_path),
-            ]
-            if cover_path is not None:
-                cmd.extend(["-i", str(cover_path)])
-            cmd.extend(["-map", "0:a"])
-            if cover_path is not None:
-                cmd.extend(["-map", "2:v", "-c:v", "copy", "-disposition:v:0", "attached_pic"])
-            if with_loudnorm:
-                cmd.extend(["-af", "loudnorm=I=-16:TP=-1.5:LRA=11"])
-            cmd.extend([
-                "-map_metadata",
-                "1",
-                "-map_chapters",
-                "1",
-                "-c:a",
-                "aac",
-                "-b:a",
-                eff_bitrate,
-                "-movflags",
-                "+faststart",
-                "-f",
-                "ipod",
-                str(tmp_out),
-            ])
-            return cmd
-
         _emit_detail("muxing", total_ch, selected[-1].title, 0, 0)
-        try:
-            res = _run_subprocess_cancellable(_build_mux_cmd(eff_loudnorm), cancel_event=cancel_event, timeout=600.0)
-            if (res.returncode != 0 or not tmp_out.is_file()) and eff_loudnorm:
-                logger.warning("ffmpeg loudnorm failed (exit %s); retrying without loudnorm", res.returncode)
-                res = _run_subprocess_cancellable(_build_mux_cmd(False), cancel_event=cancel_event, timeout=600.0)
-            if res.returncode != 0 or not tmp_out.is_file():
-                err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
-                raise TtsError(f"ffmpeg M4B muxing failed (exit {res.returncode}): {err_txt}")
-            os.replace(tmp_out, dest)
-        except Exception:
-            try:
-                if tmp_out.exists():
-                    tmp_out.unlink()
-            except OSError:
-                pass
-            raise
+        ab_chapters, cursor_ms = _mux_audiobook_m4b(
+            chapter_wavs,
+            meta,
+            dest,
+            tmp_dir=tmp_dir,
+            ffmpeg_bin=ffmpeg_bin,
+            eff_bitrate=eff_bitrate,
+            eff_loudnorm=eff_loudnorm,
+            eff_cover=eff_cover,
+            cancel_event=cancel_event,
+        )
 
     if cache_job_dir is not None and cache_job_dir.exists():
         shutil.rmtree(cache_job_dir, ignore_errors=True)

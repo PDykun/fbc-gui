@@ -30,6 +30,18 @@ from core.online_libraries.models import (
     parse_series_index_int,
     sanitize_source_id,
 )
+from core.sqlite_utils import (
+    build_fts_match_expr as _build_fts_match_expr,
+)
+from core.sqlite_utils import (
+    escape_like_pattern as _escape_like_pattern,
+)
+from core.sqlite_utils import (
+    has_fts5_support,
+)
+from core.sqlite_utils import (
+    has_like_wildcards as _has_like_wildcards,
+)
 
 logger = get_logger("online_libraries.storage")
 
@@ -52,7 +64,6 @@ ALLOWED_PATH_PLACEHOLDERS = frozenset(
 )
 
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
-_FTS_TOKEN_RE = re.compile(r"[\w]+", re.UNICODE)
 _DANGLING_SEP_RE = re.compile(r"(?:^[\s\-–—._,;:]+|[\s\-–—._,;:]+$)")
 _DOUBLE_DASH_RE = re.compile(r"\s*[-–—]\s*[-–—]+\s*")
 _MULTI_SPACE_RE = re.compile(r"\s{2,}")
@@ -253,29 +264,8 @@ def resolve_non_colliding_path(
         idx += 1
 
 
-def _escape_like_pattern(text: str) -> str:
-    return str(text or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def _has_like_wildcards(text: str) -> bool:
-    s = str(text or "")
-    return ("%" in s) or ("_" in s) or ("\\" in s)
-
-
-def _build_fts_match_expr(query: str) -> str:
-    tokens = [t for t in _FTS_TOKEN_RE.findall(str(query or "").strip()) if t]
-    if not tokens:
-        return ""
-    return " AND ".join(f'"{tok}"*' for tok in tokens)
-
-
 def _has_fts5_support(conn: sqlite3.Connection) -> bool:
-    try:
-        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS _online_fts5_probe USING fts5(x)")
-        conn.execute("DROP TABLE IF EXISTS _online_fts5_probe")
-        return True
-    except sqlite3.Error:
-        return False
+    return has_fts5_support(conn, probe_table="_online_fts5_probe")
 
 
 def _row_to_remote_book(row: sqlite3.Row) -> RemoteBook:

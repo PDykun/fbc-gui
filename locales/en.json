@@ -2044,7 +2044,6 @@
     "err_template": "Template error: {error}",
     "err_empty_name": "Please enter a source name.",
     "err_empty_url": "Please enter a valid OPDS catalog URL.",
-    "err_empty_username": "Please enter a username for the selected authentication mode.",
     "err_empty_storage_dir": "Please choose a storage folder.",
     "err_invalid_sid": "Could not extract a valid SID from the provided Cookie string.",
     "btn_test_conn": "Test Connection",

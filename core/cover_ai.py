@@ -27,7 +27,7 @@ from core.ai.client import (
     chat_completion,
     resolve_ai_secret,
 )
-from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes, ai_http_json
+from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes, ai_http_json, allow_local_endpoints
 from core.logger import get_logger
 
 logger = get_logger("cover_ai")
@@ -553,7 +553,7 @@ def generate_cover_background(
     if not base_url:
         raise CoverAiError(f"Unsupported image provider or empty URL: {provider}")
 
-    allow_local = str(app_settings.get("ai_allow_local_endpoints", "true")).strip().lower() != "false"
+    allow_local = allow_local_endpoints(app_settings)
 
     model = str(app_settings.get("ai_image_model", "") or "").strip()
     try:

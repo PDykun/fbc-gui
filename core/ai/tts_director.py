@@ -34,6 +34,7 @@ from core.ai.capabilities import get_llm_status
 from core.ai.client import LOCAL_LLM_PROVIDERS, chat_completion
 from core.ai.http import AiCancelledError
 from core.fb2.xml_io import _local_tag, _parse_fb2_root
+from core.fs_utils import atomic_replace
 from core.logger import get_logger
 
 logger = get_logger("ai_tts_director")
@@ -263,7 +264,7 @@ def save_directed_script(path: str | Path, segments: Sequence[DirectedSegment]) 
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp_name, dest)
+        atomic_replace(tmp_name, dest)
     except Exception:
         try:
             if os.path.exists(tmp_name):

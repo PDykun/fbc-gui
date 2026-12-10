@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
+from typing import Any
 
 from core.logger import get_logger
 from core.updater import (
@@ -19,6 +21,18 @@ logger = get_logger("ai_http")
 
 DEFAULT_AI_MAX_RESPONSE_BYTES = 16 * 1024 * 1024  # 16 МБ
 _CHUNK_BYTES = 65536
+
+
+def allow_local_endpoints(app_settings: Mapping[str, Any] | None) -> bool:
+    """Единый парсер настройки ai_allow_local_endpoints (по умолчанию True)."""
+    if not isinstance(app_settings, Mapping):
+        return True
+    raw = app_settings.get("ai_allow_local_endpoints", True)
+    if raw is None:
+        return True
+    if isinstance(raw, bool):
+        return raw
+    return str(raw).strip().lower() not in ("false", "0", "no", "off")
 
 
 class AiCancelledError(Exception):
@@ -110,8 +124,8 @@ def ai_http_bytes(
         err_body = ""
         try:
             err_body = e.read(4096).decode("utf-8", errors="replace").strip()
-        except Exception:
-            pass
+        except OSError as read_err:
+            logger.debug("Failed to read HTTP error body: %s", read_err)
         detail = f"HTTP {e.code}: {err_body[:240]}" if err_body else f"HTTP {e.code}: {e.reason}"
         raise AiHttpError(detail, status_code=e.code, body=err_body) from e
     except ValueError as e:
@@ -247,8 +261,8 @@ def ai_http_ndjson_stream(
         err_body = ""
         try:
             err_body = e.read(4096).decode("utf-8", errors="replace").strip()
-        except Exception:
-            pass
+        except OSError as read_err:
+            logger.debug("Failed to read NDJSON HTTP error body: %s", read_err)
         detail = f"HTTP {e.code}: {err_body[:240]}" if err_body else f"HTTP {e.code}: {e.reason}"
         raise AiHttpError(detail, status_code=e.code, body=err_body) from e
     except ValueError as e:

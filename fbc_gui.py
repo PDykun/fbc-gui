@@ -213,7 +213,7 @@ def _read_startup_debug_flag(settings_path):
             data = json.load(f)
         if isinstance(data, dict):
             return str(data.get("debug_logging", "false")).strip().lower() == "true"
-    except Exception:
+    except (OSError, ValueError, TypeError):
         pass
     return False
 
@@ -550,7 +550,10 @@ class MainWindow(
             "_update_worker",
             "_update_dl_worker",
             "_test_email_worker",
+            "_sync_test_worker",
             "_ai_test_worker",
+            "_ai_voices_worker",
+            "_ai_ollama_models_worker",
             "_device_sync_worker",
             "_reader_scan_worker",
             "_reader_op_worker",

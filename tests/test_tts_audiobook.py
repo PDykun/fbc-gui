@@ -494,7 +494,10 @@ class TestTtsAudiobook(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-        def _fake_urlopen(req, timeout=60.0):
+        seen_kwargs: list[dict] = []
+
+        def _fake_safe_urlopen(req, **kwargs):
+            seen_kwargs.append(kwargs)
             url = req.full_url if hasattr(req, "full_url") else str(req)
             if url.endswith(".onnx.json"):
                 return _FakeResp(fake_cfg)
@@ -504,7 +507,7 @@ class TestTtsAudiobook(unittest.TestCase):
             voices_dir = Path(tmp) / "piper"
             progress_hits: list[tuple[int, int]] = []
 
-            with patch("core.ai.tts_installer.urllib.request.urlopen", side_effect=_fake_urlopen):
+            with patch("core.ai.tts_installer.safe_urlopen", side_effect=_fake_safe_urlopen):
                 installed = download_piper_voice(
                     "ru_RU-dmitri-medium",
                     voices_dir,
@@ -516,10 +519,16 @@ class TestTtsAudiobook(unittest.TestCase):
             self.assertEqual(installed.size_bytes, len(fake_onnx))
             self.assertGreaterEqual(len(progress_hits), 1)
             self.assertEqual(len(list_installed_piper_voices(voices_dir)), 1)
+            self.assertEqual(len(seen_kwargs), 2)
+            for kw in seen_kwargs:
+                self.assertTrue(kw.get("require_https"))
+                self.assertFalse(kw.get("allow_private_ips"))
+                self.assertIsNotNone(kw.get("context"))
+                self.assertIn("huggingface.co", kw.get("allowed_hosts") or ())
 
             # SHA-256 mismatch must raise TtsInstallerError
             with (
-                patch("core.ai.tts_installer.urllib.request.urlopen", side_effect=_fake_urlopen),
+                patch("core.ai.tts_installer.safe_urlopen", side_effect=_fake_safe_urlopen),
                 self.assertRaises(TtsInstallerError),
             ):
                 download_piper_voice("ru_RU-irina-medium", voices_dir, expected_sha256="0" * 64)

@@ -6,7 +6,7 @@ import urllib.parse
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from core.ai.http import AiHttpError, ai_http_json, ai_http_ndjson_stream
+from core.ai.http import AiHttpError, ai_http_json, ai_http_ndjson_stream, allow_local_endpoints
 from core.logger import get_logger
 
 logger = get_logger("ai_client")
@@ -59,8 +59,7 @@ def resolve_ai_secret(app_settings: dict[str, Any] | None, field_name: str, env_
 
 
 def _allow_local_for_provider(provider: str, local_providers: frozenset[str], app_settings: dict[str, Any]) -> bool:
-    flag = str(app_settings.get("ai_allow_local_endpoints", "true")).strip().lower() != "false"
-    return flag and (provider in local_providers)
+    return allow_local_endpoints(app_settings) and (provider in local_providers)
 
 
 def _get_timeout(app_settings: dict[str, Any], default: float = 60.0) -> float:

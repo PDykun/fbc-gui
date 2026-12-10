@@ -36,6 +36,7 @@ from core.fb2.xml_io import (
     _qtag,
     serialize_fb2_root,
 )
+from core.fs_utils import atomic_replace
 from core.logger import get_logger
 
 logger = get_logger("ai_xray")
@@ -1718,7 +1719,7 @@ def export_kindle_xray_sqlite(
             conn.commit()
         finally:
             conn.close()
-        os.replace(tmp_path, dest)
+        atomic_replace(tmp_path, dest)
         return dest
     except Exception:
         try:

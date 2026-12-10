@@ -833,8 +833,8 @@ class LitresLibraryProvider(OnlineLibraryProvider):
         if display != prev_name and (sid or cookies):
             try:
                 self.save_web_session(cookies, sid=sid, user_name=display)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to update cached LitRes user_name: %s", exc)
         return True, display
 
     def _parse_art_files(

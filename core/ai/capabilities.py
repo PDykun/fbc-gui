@@ -22,6 +22,7 @@ from core.ai.client import (
     LOCAL_LLM_PROVIDERS,
     resolve_ai_secret,
 )
+from core.ai.http import allow_local_endpoints
 from core.ai.tts import DEFAULT_TTS_URLS, OPENAI_COMPAT_TTS_ENGINES
 
 __all__ = [
@@ -95,7 +96,7 @@ def _check_service_switch(
 
 
 def _allow_local(app_settings: Mapping[str, Any]) -> bool:
-    return str(app_settings.get("ai_allow_local_endpoints", "true")).strip().lower() != "false"
+    return allow_local_endpoints(app_settings)
 
 
 def get_llm_status(app_settings: Mapping[str, Any] | None, *, lang: str = "ru") -> AiCapabilityStatus:

@@ -514,10 +514,9 @@ class LibraryController(OnlineLibraryControllerMixin):
             on_done(res, err)
 
         def _cleanup(w=worker):
-            try:
-                self._lib_query_workers.discard(w)
-            except Exception:
-                pass
+            workers_set = getattr(self, "_lib_query_workers", None)
+            if workers_set is not None:
+                workers_set.discard(w)
             try:
                 w.deleteLater()
             except RuntimeError:
@@ -825,7 +824,8 @@ class LibraryController(OnlineLibraryControllerMixin):
             status_colors = self._get_tracker_status_colors()
             try:
                 store = self._get_user_state_store()
-            except Exception:
+            except Exception as e:
+                logger.debug("Не удалось открыть user_state_store для подсветки: %s", e)
                 store = None
 
             status_glyphs = {
@@ -1341,10 +1341,9 @@ class LibraryController(OnlineLibraryControllerMixin):
             lambda res, err, rid=req_id, bk=book: self._apply_book_preview_result(rid, bk, res if err is None else {"found": False})
         )
         def _cleanup_worker(w=worker):
-            try:
-                self._lib_preview_workers.discard(w)
-            except Exception:
-                pass
+            workers_set = getattr(self, "_lib_preview_workers", None)
+            if workers_set is not None:
+                workers_set.discard(w)
             if getattr(self, "_lib_preview_worker", None) is w:
                 self._lib_preview_worker = None
             try:
