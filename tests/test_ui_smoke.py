@@ -361,32 +361,30 @@ class TestUiDialogsSmoke(unittest.TestCase):
         from ui.widgets import build_preview_qfont, load_font_preview_info
 
         fonts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
-        light_info = load_font_preview_info(os.path.join(fonts_dir, "GeorgiaPro-Light.ttf"))
-        bold_it_info = load_font_preview_info(os.path.join(fonts_dir, "GeorgiaPro-BoldItalic.ttf"))
-        astra_info = load_font_preview_info(os.path.join(fonts_dir, "PT-Astra-Serif_Regular.ttf"))
+        regular_info = load_font_preview_info(os.path.join(fonts_dir, "PT-Astra-Serif_Regular.ttf"))
+        bold_it_info = load_font_preview_info(os.path.join(fonts_dir, "PT-Astra-Serif_Bold-Italic.ttf"))
         pomorsky_info = load_font_preview_info(os.path.join(fonts_dir, "PomorskyUnicode.otf"))
 
-        self.assertIsNotNone(light_info)
+        self.assertIsNotNone(regular_info)
         self.assertIsNotNone(bold_it_info)
-        self.assertIsNotNone(astra_info)
         self.assertIsNotNone(pomorsky_info)
 
         # Разные файлы одного семейства должны отличаться начертанием
-        self.assertEqual(light_info["family"], bold_it_info["family"])
-        self.assertNotEqual(light_info["style_name"], bold_it_info["style_name"])
-        self.assertFalse(light_info["italic"])
+        self.assertEqual(regular_info["family"], bold_it_info["family"])
+        self.assertNotEqual(regular_info["style_name"], bold_it_info["style_name"])
+        self.assertFalse(regular_info["italic"])
         self.assertTrue(bold_it_info["italic"])
-        self.assertLess(light_info["weight"], bold_it_info["weight"])
+        self.assertLess(regular_info["weight"], bold_it_info["weight"])
 
-        q_light = build_preview_qfont(light_info, 13)
+        q_regular = build_preview_qfont(regular_info, 13)
         q_bold_it = build_preview_qfont(bold_it_info, 13)
-        self.assertIsNotNone(q_light)
+        self.assertIsNotNone(q_regular)
         self.assertIsNotNone(q_bold_it)
         self.assertTrue(q_bold_it.italic())
-        self.assertFalse(q_light.italic())
+        self.assertFalse(q_regular.italic())
 
         # Кириллический образец для обычных и старославянских шрифтов
-        self.assertEqual(astra_info["sample"], "Аа")
+        self.assertEqual(regular_info["sample"], "Аа")
         self.assertTrue(bool(pomorsky_info["sample"]))
 
         # Несуществующий и пустой пути безопасно возвращают None
