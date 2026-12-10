@@ -34,9 +34,11 @@ _KEYCHAIN_ACCOUNT_RE = re.compile(r"^[a-z0-9_]+$")
 
 from core.fb2_processor import (
     DEFAULT_FILENAME_TOKENS,
+    DEFAULT_LIBRARY_METADATA_POLICY,
     DEFAULT_OUTPUT_FORMAT,
     DEFAULT_TITLE_TOKENS,
     LEGACY_DEFAULT_FILENAME_TOKENS,
+    LIBRARY_METADATA_POLICIES,
     build_fbc_output_name_template,
 )
 from core.fs_utils import atomic_replace as atomic_replace
@@ -358,6 +360,7 @@ def get_default_app_settings():
         "library_enabled": "false",
         "library_inpx_path": "",
         "library_output_dir": get_default_library_output_dir(),
+        "library_metadata_policy": DEFAULT_LIBRARY_METADATA_POLICY,
         "user_state_db_path": "",
         "online_libraries": [],
         "online_libraries_dir": "",
@@ -845,6 +848,13 @@ def load_app_settings(settings_path, app_settings):
             changed = True
         if str(app_settings.get("online_libraries_sidebar_collapsed", "false")).strip().lower() not in ("true", "false"):
             app_settings["online_libraries_sidebar_collapsed"] = "false"
+            changed = True
+        raw_lib_meta_policy = str(app_settings.get("library_metadata_policy", DEFAULT_LIBRARY_METADATA_POLICY)).strip().lower()
+        if raw_lib_meta_policy not in LIBRARY_METADATA_POLICIES:
+            app_settings["library_metadata_policy"] = DEFAULT_LIBRARY_METADATA_POLICY
+            changed = True
+        elif raw_lib_meta_policy != app_settings.get("library_metadata_policy"):
+            app_settings["library_metadata_policy"] = raw_lib_meta_policy
             changed = True
         raw_hidden_cols = app_settings.get("converter_hidden_columns")
         if not isinstance(raw_hidden_cols, list):

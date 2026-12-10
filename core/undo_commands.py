@@ -8,6 +8,7 @@ def snapshot_book_state(data):
     summary = data.get("clean_summary")
     return {
         "meta": copy_meta_dict(data.get("meta") or {}),
+        "meta_source": str(data.get("meta_source") or "file"),
         "cover_bytes": data.get("cover_bytes"),
         "cover_mime": data.get("cover_mime"),
         "cover_modified": bool(data.get("cover_modified", False)),
@@ -37,6 +38,7 @@ class UpdateBooksCommand(QUndoCommand):
         summary = snap.get("clean_summary")
         return {
             "meta": copy_meta_dict(snap["meta"]),
+            "meta_source": str(snap.get("meta_source") or "file"),
             "cover_bytes": snap.get("cover_bytes"),
             "cover_mime": snap.get("cover_mime"),
             "cover_modified": bool(snap.get("cover_modified", False)),

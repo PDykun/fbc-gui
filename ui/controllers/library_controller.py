@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.fb2_genres import get_genre_label
+from core.fb2_processor import DEFAULT_LIBRARY_METADATA_POLICY, normalize_library_metadata_policy
 from core.i18n import tr
 from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_sources
 from core.logger import get_logger
@@ -177,6 +178,10 @@ class LibraryController(OnlineLibraryControllerMixin):
         self._update_library_nav_visibility()
         if hasattr(self, "refresh_settings_visibility"):
             self.refresh_settings_visibility()
+
+    def on_library_metadata_policy_changed(self, val):
+        self.app_settings["library_metadata_policy"] = normalize_library_metadata_policy(val)
+        self.save_app_settings()
 
     def on_library_page_opened(self):
         self._refresh_online_library_view_on_show()
@@ -1585,7 +1590,15 @@ class LibraryController(OnlineLibraryControllerMixin):
             return
 
         self._import_progress_dlg = ImportProgressDialog(self)
-        worker = FileImportWorker([], set(), parent=self, explicit_entries=resolved)
+        worker = FileImportWorker(
+            [],
+            set(),
+            parent=self,
+            explicit_entries=resolved,
+            library_metadata_policy=getattr(self, "app_settings", {}).get(
+                "library_metadata_policy", DEFAULT_LIBRARY_METADATA_POLICY
+            ),
+        )
         self._import_worker = worker
         worker.progress.connect(self._import_progress_dlg.update_progress)
         self._import_progress_dlg.cancel_requested.connect(self._cancel_import_worker)

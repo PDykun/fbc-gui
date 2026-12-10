@@ -9,6 +9,7 @@ from core.cover_studio import CoverSpec
 from core.fb2_genres import normalize_genre_list
 from core.fb2_processor import (
     COVER_PREVIEW_SIZE,
+    DEFAULT_LIBRARY_METADATA_POLICY,
     apply_batch_spam_cleanup,
     apply_fb2_typography,
     apply_spam_cleanup,
@@ -23,6 +24,8 @@ from core.fb2_processor import (
     inspect_fb2,
     load_cleaner_rules,
     merge_fb2_books_to_omnibus,
+    merge_library_metadata,
+    parse_metadata,
     refresh_book_warnings,
     repair_book_in_source,
     save_book_changes_to_source,
@@ -464,6 +467,8 @@ class QueueController:
                     continue
                 new_meta = copy_meta_dict(snap["meta"])
                 data["meta"] = new_meta
+                if "meta_source" in snap:
+                    data["meta_source"] = str(snap.get("meta_source") or "file")
                 data["cover_bytes"] = snap.get("cover_bytes")
                 data["cover_mime"] = snap.get("cover_mime")
                 data["cover_modified"] = bool(snap.get("cover_modified", False))
@@ -791,6 +796,22 @@ class QueueController:
             act_clean_all = clean_menu.addAction(tr("converter.ctx_clean_all"))
             act_clean_high = clean_menu.addAction(tr("converter.ctx_clean_high"))
             menu.addSeparator()
+        act_reload_file_meta = None
+        if self._rows_can_reload_meta_from_file(rows):
+            act_reload_file_meta = menu.addAction(
+                tr("converter.ctx_reload_meta_from_file")
+                if cnt == 1
+                else tr("converter.ctx_reload_meta_from_file_multi", count=cnt)
+            )
+        act_apply_lib_meta = None
+        if self._rows_can_apply_library_meta(rows):
+            act_apply_lib_meta = menu.addAction(
+                tr("converter.ctx_apply_library_meta")
+                if cnt == 1
+                else tr("converter.ctx_apply_library_meta_multi", count=cnt)
+            )
+        if act_reload_file_meta is not None or act_apply_lib_meta is not None:
+            menu.addSeparator()
         act_save_src = menu.addAction(
             tr("converter.ctx_save_source") if cnt == 1 else tr("converter.ctx_save_source_multi", count=cnt)
         )
@@ -809,6 +830,10 @@ class QueueController:
             self.clean_books_rows(rows, mode="all")
         elif chosen == act_clean_high:
             self.clean_books_rows(rows, mode="high")
+        elif act_reload_file_meta is not None and chosen == act_reload_file_meta:
+            self.reload_metadata_from_file_rows(rows)
+        elif act_apply_lib_meta is not None and chosen == act_apply_lib_meta:
+            self.apply_library_metadata_rows(rows)
         elif chosen == act_save_src:
             self.save_rows_to_source(rows)
         elif chosen == act_organize:
@@ -1043,6 +1068,16 @@ class QueueController:
             menu.addSeparator()
             act_edit = menu.addAction(tr("converter.ctx_edit"))
             act_lookup = menu.addAction(tr("converter.ctx_lookup_metadata"))
+            act_reload_file_meta = (
+                menu.addAction(tr("converter.ctx_reload_meta_from_file"))
+                if self._rows_can_reload_meta_from_file([row])
+                else None
+            )
+            act_apply_lib_meta = (
+                menu.addAction(tr("converter.ctx_apply_library_meta"))
+                if self._rows_can_apply_library_meta([row])
+                else None
+            )
             act_cover_studio = menu.addAction(tr("converter.ctx_cover_studio"))
             act_xray = menu.addAction(tr("converter.ctx_xray_wordwise"))
             act_audiobook = menu.addAction(tr("converter.ctx_export_audiobook"))
@@ -1071,6 +1106,10 @@ class QueueController:
                 self.edit_book_row(row, item_id)
             elif chosen == act_lookup:
                 self.lookup_book_metadata_row(row, item_id)
+            elif act_reload_file_meta is not None and chosen == act_reload_file_meta:
+                self.reload_metadata_from_file_rows([row])
+            elif act_apply_lib_meta is not None and chosen == act_apply_lib_meta:
+                self.apply_library_metadata_rows([row])
             elif chosen == act_cover_studio:
                 self.open_cover_studio_rows([row])
             elif chosen == act_xray:
@@ -1099,6 +1138,16 @@ class QueueController:
             act_clean_high = clean_menu.addAction(tr("converter.ctx_clean_high"))
             menu.addSeparator()
             act_batch = menu.addAction(tr("converter.ctx_batch_edit", count=cnt))
+            act_reload_file_meta = (
+                menu.addAction(tr("converter.ctx_reload_meta_from_file_multi", count=cnt))
+                if self._rows_can_reload_meta_from_file(selected_rows)
+                else None
+            )
+            act_apply_lib_meta = (
+                menu.addAction(tr("converter.ctx_apply_library_meta_multi", count=cnt))
+                if self._rows_can_apply_library_meta(selected_rows)
+                else None
+            )
             act_cover_studio = menu.addAction(tr("converter.ctx_cover_studio_multi", count=cnt))
             act_save_src = menu.addAction(tr("converter.ctx_save_source_multi", count=cnt))
             act_organize = menu.addAction(tr("converter.ctx_organize_fb2"))
@@ -1121,6 +1170,10 @@ class QueueController:
                 self.clean_books_rows(selected_rows, mode="high")
             elif chosen == act_batch:
                 self.batch_edit_rows(selected_rows)
+            elif act_reload_file_meta is not None and chosen == act_reload_file_meta:
+                self.reload_metadata_from_file_rows(selected_rows)
+            elif act_apply_lib_meta is not None and chosen == act_apply_lib_meta:
+                self.apply_library_metadata_rows(selected_rows)
             elif chosen == act_cover_studio:
                 self.open_cover_studio_rows(selected_rows)
             elif chosen == act_save_src:
@@ -1137,6 +1190,115 @@ class QueueController:
                 self.move_selected_rows(1)
             elif chosen == act_delete:
                 self.remove_book_rows(selected_rows)
+
+    def _rows_can_reload_meta_from_file(self, rows):
+        if not rows or not hasattr(self, "table"):
+            return False
+        for r in rows:
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            data = self.files_data.get(it0.data(Qt.ItemDataRole.UserRole))
+            if not data:
+                continue
+            orig = data.get("orig_meta")
+            if isinstance(orig, dict) and (data.get("meta") != orig or data.get("meta_source") == "library"):
+                return True
+        return False
+
+    def _rows_can_apply_library_meta(self, rows):
+        if not rows or not hasattr(self, "table"):
+            return False
+        for r in rows:
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            data = self.files_data.get(it0.data(Qt.ItemDataRole.UserRole))
+            if not data:
+                continue
+            lib_meta = data.get("library_meta")
+            if not isinstance(lib_meta, dict) or not lib_meta:
+                continue
+            base_file_meta = data.get("orig_meta") or data.get("meta") or {}
+            merged = merge_library_metadata(base_file_meta, lib_meta, policy="library_priority")
+            if data.get("meta") != merged:
+                return True
+        return False
+
+    def reload_metadata_from_file_rows(self, rows):
+        """Восстанавливает метаданные выбранных книг из исходного файла (orig_meta / XML)."""
+        if not rows or not hasattr(self, "table"):
+            return
+        changes = []
+        for r in sorted(set(rows)):
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if not data:
+                continue
+            file_meta = data.get("orig_meta")
+            if not isinstance(file_meta, dict) or not file_meta:
+                try:
+                    xml_bytes = get_book_xml(data)
+                    file_meta = parse_metadata(xml_bytes) if xml_bytes else None
+                except Exception as e:
+                    logger.warning("Не удалось прочитать метаданные из файла (%s): %s", data.get("display_name"), e)
+                    file_meta = None
+            if not isinstance(file_meta, dict) or not file_meta:
+                continue
+            before = snapshot_book_state(data)
+            after = {
+                **before,
+                "meta": copy_meta_dict(file_meta),
+                "meta_source": "file",
+            }
+            if before != after:
+                changes.append({"item_id": item_id, "before": before, "after": after})
+        if changes:
+            self.undo_stack.push(
+                UpdateBooksCommand(
+                    self,
+                    changes,
+                    tr("converter.undo_reload_meta_from_file", count=len(changes)),
+                )
+            )
+
+    def apply_library_metadata_rows(self, rows):
+        """Применяет метаданные из каталога библиотеки (library_priority) к выбранным книгам."""
+        if not rows or not hasattr(self, "table"):
+            return
+        changes = []
+        for r in sorted(set(rows)):
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if not data:
+                continue
+            lib_meta = data.get("library_meta")
+            if not isinstance(lib_meta, dict) or not lib_meta:
+                continue
+            base_file_meta = data.get("orig_meta") or data.get("meta") or {}
+            merged = merge_library_metadata(base_file_meta, lib_meta, policy="library_priority")
+            before = snapshot_book_state(data)
+            after = {
+                **before,
+                "meta": merged,
+                "meta_source": "library" if merged != base_file_meta else "file",
+            }
+            if before != after:
+                changes.append({"item_id": item_id, "before": before, "after": after})
+        if changes:
+            self.undo_stack.push(
+                UpdateBooksCommand(
+                    self,
+                    changes,
+                    tr("converter.undo_apply_library_meta", count=len(changes)),
+                )
+            )
 
     @staticmethod
     def _snapshot_book_for_bg_task(data):
@@ -2594,7 +2756,15 @@ class QueueController:
         }
         self._import_had_rows = (self.table.rowCount() > 0)
         self._import_progress_dlg = ImportProgressDialog(self)
-        worker = FileImportWorker([], existing_keys, parent=self, explicit_entries=items)
+        worker = FileImportWorker(
+            [],
+            existing_keys,
+            parent=self,
+            explicit_entries=items,
+            library_metadata_policy=self.app_settings.get(
+                "library_metadata_policy", DEFAULT_LIBRARY_METADATA_POLICY
+            ),
+        )
         self._import_worker = worker
         worker.progress.connect(self._import_progress_dlg.update_progress)
         self._import_progress_dlg.cancel_requested.connect(self._cancel_import_worker)

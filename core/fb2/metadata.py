@@ -46,6 +46,17 @@ _ATTR_NAME_RE = re.compile(r'\bname\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
 _ATTR_NUMBER_RE = re.compile(r'\bnumber\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
 
 
+LIBRARY_METADATA_POLICIES = ("library_priority", "fill_missing", "file_priority")
+DEFAULT_LIBRARY_METADATA_POLICY = "library_priority"
+
+
+def normalize_library_metadata_policy(policy):
+    val = str(policy or "").strip().lower()
+    if val in LIBRARY_METADATA_POLICIES:
+        return val
+    return DEFAULT_LIBRARY_METADATA_POLICY
+
+
 def _empty_meta():
     return {
         "first": "",
@@ -65,6 +76,160 @@ def _empty_meta():
         "publisher": "",
         "isbn": "",
     }
+
+
+def _normalize_name_tokens(text):
+    return [tok.strip(".,;:") for tok in str(text or "").split() if tok.strip(".,;:")]
+
+
+def parse_library_author_name(author_raw, *, author_order="last_first", file_meta=None):
+    """Разбирает строку/список авторов из каталога библиотеки на (last, first, mid).
+
+    Если набор токенов совпадает с автором из file_meta, сохраняет разбиение из файла
+    (защищает составные фамилии вида «де Сент-Экзюпери Антуан»).
+    """
+    primary = ""
+    if isinstance(author_raw, (list, tuple)):
+        for item in author_raw:
+            s = str(item or "").strip()
+            if s:
+                primary = s
+                break
+    else:
+        raw_str = str(author_raw or "").strip()
+        if raw_str:
+            primary = raw_str.split(",", 1)[0].strip()
+
+    tokens = _normalize_name_tokens(primary)
+    if not tokens:
+        return "", "", ""
+
+    if isinstance(file_meta, dict):
+        f_last = str(file_meta.get("last") or "").strip()
+        f_first = str(file_meta.get("first") or "").strip()
+        f_mid = str(file_meta.get("mid") or "").strip()
+        f_tokens = _normalize_name_tokens(f"{f_last} {f_first} {f_mid}")
+        if f_tokens and sorted(t.lower() for t in tokens) == sorted(t.lower() for t in f_tokens):
+            return f_last, f_first, f_mid
+
+    if len(tokens) == 1:
+        return tokens[0], "", ""
+
+    order = str(author_order or "last_first").strip().lower()
+    if order == "first_last":
+        if len(tokens) == 2:
+            return tokens[1], tokens[0], ""
+        return tokens[-1], tokens[0], " ".join(tokens[1:-1])
+
+    if len(tokens) == 2:
+        return tokens[0], tokens[1], ""
+    return tokens[0], tokens[1], " ".join(tokens[2:])
+
+
+def merge_library_metadata(file_meta, library_meta, policy=DEFAULT_LIBRARY_METADATA_POLICY, *, author_order=None):
+    """Объединяет метаданные файла книги с метаданными из каталога библиотеки по выбранной политике.
+
+    Политики:
+    - 'library_priority': непустые поля библиотеки имеют приоритет, пустые и отсутствующие в каталоге
+      поля (аннотация, переводчик, издательство, ISBN) сохраняются из файла;
+    - 'fill_missing': из библиотеки заполняются только пустые поля файла;
+    - 'file_priority': используются метаданные файла без изменений.
+    """
+    base = _empty_meta()
+    if isinstance(file_meta, dict):
+        base.update(copy_meta_dict(file_meta))
+
+    eff_policy = normalize_library_metadata_policy(policy)
+    if eff_policy == "file_priority" or not isinstance(library_meta, dict) or not library_meta:
+        return base
+
+    order = author_order or library_meta.get("author_order") or "last_first"
+    lib_title = str(library_meta.get("title") or "").strip()
+    lib_series = str(library_meta.get("series") or "").strip()
+    raw_num = library_meta.get("num")
+    if raw_num is None:
+        raw_num = library_meta.get("serno")
+    lib_num = str(raw_num or "").strip() if lib_series else ""
+    lib_lang = str(library_meta.get("lang") or "").strip().lower()
+    lib_anno = str(library_meta.get("annotation") or "").strip()
+
+    raw_genres = library_meta.get("genres")
+    if isinstance(raw_genres, str):
+        genre_parts = [g.strip() for g in re.split(r"[,:;]", raw_genres) if g.strip()]
+    elif isinstance(raw_genres, (list, tuple, set)):
+        genre_parts = [str(g or "").strip() for g in raw_genres if str(g or "").strip()]
+    else:
+        genre_parts = []
+    lib_genres = normalize_genre_list(genre_parts)
+
+    explicit_last = str(library_meta.get("last") or "").strip()
+    explicit_first = str(library_meta.get("first") or "").strip()
+    explicit_mid = str(library_meta.get("mid") or "").strip()
+    if explicit_last or explicit_first or explicit_mid:
+        lib_last, lib_first, lib_mid = explicit_last, explicit_first, explicit_mid
+    else:
+        lib_last, lib_first, lib_mid = parse_library_author_name(
+            library_meta.get("author") or library_meta.get("authors"),
+            author_order=order,
+            file_meta=base,
+        )
+
+    if eff_policy == "library_priority":
+        if lib_title:
+            base["title"] = lib_title
+        if lib_last or lib_first or lib_mid:
+            base["last"] = lib_last
+            base["first"] = lib_first
+            base["mid"] = lib_mid
+        if lib_series:
+            same_series = str(base.get("series") or "").strip().lower() == lib_series.lower()
+            base["series"] = lib_series
+            if lib_num:
+                base["num"] = lib_num
+            elif not same_series:
+                base["num"] = ""
+        if lib_genres:
+            base["genres"] = list(lib_genres)
+        if lib_lang:
+            base["lang"] = lib_lang
+        if not str(base.get("annotation") or "").strip() and lib_anno:
+            base["annotation"] = lib_anno
+            base["annotation_has_rich_xml"] = False
+        return base
+
+    # eff_policy == "fill_missing"
+    if not str(base.get("title") or "").strip() and lib_title:
+        base["title"] = lib_title
+
+    cur_last = str(base.get("last") or "").strip()
+    cur_first = str(base.get("first") or "").strip()
+    cur_mid = str(base.get("mid") or "").strip()
+    if not (cur_last or cur_first) and (lib_last or lib_first or lib_mid):
+        base["last"] = lib_last
+        base["first"] = lib_first
+        base["mid"] = lib_mid
+    elif cur_last and lib_last and cur_last.lower() == lib_last.lower():
+        if not cur_first and lib_first:
+            base["first"] = lib_first
+        if not cur_mid and lib_mid:
+            base["mid"] = lib_mid
+
+    cur_series = str(base.get("series") or "").strip()
+    cur_num = str(base.get("num") or "").strip()
+    if not cur_series and lib_series:
+        base["series"] = lib_series
+        base["num"] = lib_num
+    elif cur_series and not cur_num and lib_num and cur_series.lower() == lib_series.lower():
+        base["num"] = lib_num
+
+    if not base.get("genres") and lib_genres:
+        base["genres"] = list(lib_genres)
+    if not str(base.get("lang") or "").strip() and lib_lang:
+        base["lang"] = lib_lang
+    if not str(base.get("annotation") or "").strip() and lib_anno:
+        base["annotation"] = lib_anno
+        base["annotation_has_rich_xml"] = False
+    return base
 
 
 def _extract_annotation_text_and_rich_flag(anno_el):

@@ -102,6 +102,11 @@ class _DummyLibraryWindow(OnlineLibraryControllerMixin, ReaderController, QMainW
     def enqueue_import_paths(self, paths: list[str]) -> None:
         self.enqueued_paths.extend(paths)
 
+    def enqueue_library_entries(self, entries: list[dict]) -> None:
+        self.enqueued_entries = getattr(self, "enqueued_entries", [])
+        self.enqueued_entries.extend(entries)
+        self.enqueued_paths.extend(e["path"] for e in entries if e.get("path"))
+
     def _has_blocking_workers(self) -> bool:
         return False
 

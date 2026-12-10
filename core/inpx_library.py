@@ -189,10 +189,30 @@ def _find_zip_entry_name(zip_path, file_stem, ext, zip_cache=None):
     return None
 
 
+def build_inpx_library_meta(book_row):
+    """Формирует нормализованный словарь метаданных каталога из строки INPX."""
+    if not isinstance(book_row, dict):
+        return {}
+    genres_raw = str(book_row.get("genres") or "").strip()
+    genres = [g.strip().lower() for g in genres_raw.split(",") if g.strip()] if genres_raw else []
+    series = str(book_row.get("series") or "").strip()
+    serno = str(book_row.get("serno") or "").strip() if series else ""
+    return {
+        "author": str(book_row.get("author") or "").strip(),
+        "title": str(book_row.get("title") or "").strip(),
+        "series": series,
+        "num": serno,
+        "genres": genres,
+        "lang": str(book_row.get("lang") or "").strip().lower(),
+        "author_order": "last_first",
+    }
+
+
 def resolve_book_source(inpx_path, book_row, zip_cache=None):
     """
     Находит физический путь к книге из записи INPX:
-    возвращает dict {'path', 'archive_entry', 'display_name'} или None, если файл/архив не найден.
+    возвращает dict {'path', 'archive_entry', 'display_name', 'from_library', 'library_meta'} или None,
+    если файл/архив не найден.
     """
     if not inpx_path or not isinstance(book_row, dict):
         return None
@@ -207,6 +227,8 @@ def resolve_book_source(inpx_path, book_row, zip_cache=None):
     inp_name = str(book_row.get("inp_name") or "").strip()
     if not file_stem:
         return None
+
+    library_meta = build_inpx_library_meta(book_row)
 
     # 1. Кандидаты ZIP-архивов
     zip_names = []
@@ -239,6 +261,7 @@ def resolve_book_source(inpx_path, book_row, zip_cache=None):
                         "archive_entry": entry,
                         "display_name": f"{os.path.basename(cand)} / {entry_name}",
                         "from_library": True,
+                        "library_meta": library_meta,
                     }
 
     # 2. Распакованные файлы на диске
@@ -259,6 +282,7 @@ def resolve_book_source(inpx_path, book_row, zip_cache=None):
                 "archive_entry": None,
                 "display_name": os.path.basename(cand),
                 "from_library": True,
+                "library_meta": library_meta,
             }
 
     return None

@@ -666,8 +666,8 @@ def should_skip_existing_conversion(data, dest_dir, target_filename, *, translit
         return False
     if data.get("cover_modified") or data.get("content_modified") or data.get("cleaned_xml_path"):
         return False
-    orig_meta = data.get("orig_meta")
-    if isinstance(orig_meta, dict) and data.get("meta") != orig_meta:
+    baseline_meta = data.get("baseline_meta") if isinstance(data.get("baseline_meta"), dict) else data.get("orig_meta")
+    if isinstance(baseline_meta, dict) and data.get("meta") != baseline_meta:
         return False
     src_path = data.get("path")
     if not src_path or not os.path.isfile(src_path):

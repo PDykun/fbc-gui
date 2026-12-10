@@ -171,6 +171,7 @@ class LanServerController:
             "image_color_profile": str(self.app_settings.get("image_color_profile", "none") or "none"),
             "jpeg_quality": jpeg_q,
             "image_color_profile_custom": self.app_settings.get("image_color_profile_custom"),
+            "library_metadata_policy": str(self.app_settings.get("library_metadata_policy", "library_priority") or "library_priority"),
         }
 
     def _start_lan_server_instance(self) -> tuple[LanDeliveryServer, int, int]:

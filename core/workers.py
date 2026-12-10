@@ -26,6 +26,7 @@ from core.email_sender import (
     send_test_email as dispatch_test_email,
 )
 from core.fb2_processor import (
+    DEFAULT_LIBRARY_METADATA_POLICY,
     ConversionCancelledError,
     collect_book_paths,
     convert_book_file,
@@ -34,6 +35,8 @@ from core.fb2_processor import (
     extract_cover_from_fb2,
     iter_fb2_from_file,
     load_book_xml,
+    merge_library_metadata,
+    normalize_library_metadata_policy,
     parse_metadata,
     quick_check_fb2,
     should_skip_existing_conversion,
@@ -104,18 +107,46 @@ class FileImportWorker(QThread):
     progress = pyqtSignal(int, int, str)
     finished_import = pyqtSignal(list, bool, list)
 
-    def __init__(self, filepaths, existing_keys=None, parent=None, explicit_entries=None):
+    def __init__(
+        self,
+        filepaths,
+        existing_keys=None,
+        parent=None,
+        explicit_entries=None,
+        library_metadata_policy=DEFAULT_LIBRARY_METADATA_POLICY,
+    ):
         super().__init__(parent)
         self.filepaths = list(filepaths or [])
         self.explicit_entries = list(explicit_entries or [])
         self.existing_keys = set(existing_keys or ())
+        self.library_metadata_policy = normalize_library_metadata_policy(library_metadata_policy)
         self.skipped_files = []
 
-    def _build_book_entry(self, path, archive_entry, source_key, display_name, xml_bytes, from_library=False):
+    def _build_book_entry(
+        self,
+        path,
+        archive_entry,
+        source_key,
+        display_name,
+        xml_bytes,
+        from_library=False,
+        library_meta=None,
+    ):
         from core.fb2.xml_io import _parse_fb2_root_with_validity
 
         root, xml_valid_strict = _parse_fb2_root_with_validity(xml_bytes)
-        meta = parse_metadata(xml_bytes, root=root)
+        file_meta = parse_metadata(xml_bytes, root=root)
+        lib_meta_copy = copy.deepcopy(library_meta) if isinstance(library_meta, dict) and library_meta else None
+        if lib_meta_copy:
+            meta = merge_library_metadata(
+                file_meta,
+                lib_meta_copy,
+                policy=self.library_metadata_policy,
+            )
+            meta_source = "library" if meta != file_meta else "file"
+        else:
+            meta = copy_meta_dict(file_meta)
+            meta_source = "file"
         cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes, root=root)
         warnings = quick_check_fb2(
             xml_bytes,
@@ -131,7 +162,10 @@ class FileImportWorker(QThread):
             'source_format': detect_source_format(path, archive_entry),
             'from_library': bool(from_library),
             'meta': meta,
-            'orig_meta': copy_meta_dict(meta),
+            'orig_meta': copy_meta_dict(file_meta),
+            'baseline_meta': copy_meta_dict(meta),
+            'library_meta': lib_meta_copy,
+            'meta_source': meta_source,
             'orig_cover_bytes': cover_bytes,
             'orig_cover_mime': cover_mime,
             'cover_bytes': cover_bytes,
@@ -192,6 +226,7 @@ class FileImportWorker(QThread):
                             display_name,
                             xml_bytes,
                             from_library=bool(item.get('from_library', False)),
+                            library_meta=item.get('library_meta'),
                         )
                     )
             finally:

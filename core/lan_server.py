@@ -27,14 +27,19 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from core.fb2_processor import (
+    DEFAULT_LIBRARY_METADATA_POLICY,
     ConversionCancelledError,
     convert_book_file,
+    copy_meta_dict,
     extract_cover_from_fb2,
     load_book_xml,
+    merge_library_metadata,
+    normalize_library_metadata_policy,
+    parse_metadata,
 )
 from core.fs_utils import format_bytes_human
 from core.i18n import tr
-from core.inpx_library import resolve_book_source
+from core.inpx_library import build_inpx_library_meta, resolve_book_source
 from core.logger import get_logger
 from core.opds_feed import (
     MIME_ACQ,
@@ -701,33 +706,26 @@ class LanDeliveryServer:
         if not fbc_cmd or not os.path.isfile(fbc_cmd):
             raise RuntimeError("Бинарник fb2cng не найден.")
 
-        author_raw = str(book_row.get("author") or "").split(",")[0].strip()
-        a_parts = author_raw.split()
-        last_name = a_parts[0] if a_parts else ""
-        first_name = a_parts[1] if len(a_parts) > 1 else ""
-        mid_name = " ".join(a_parts[2:]) if len(a_parts) > 2 else ""
-        meta = {
-            "title": str(book_row.get("title") or book_row.get("file") or ""),
-            "first": first_name,
-            "mid": mid_name,
-            "last": last_name,
-            "series": str(book_row.get("series") or ""),
-            "num": str(book_row.get("serno") or ""),
-            "lang": str(book_row.get("lang") or "ru"),
-        }
+        meta_policy = normalize_library_metadata_policy(
+            ctx.get("library_metadata_policy", DEFAULT_LIBRARY_METADATA_POLICY)
+        )
+        xml_bytes = load_book_xml(src["path"], src["archive_entry"])
+        file_meta = parse_metadata(xml_bytes) if xml_bytes else {}
+        library_meta = src.get("library_meta") or build_inpx_library_meta(book_row)
+        merged_meta = merge_library_metadata(file_meta, library_meta, policy=meta_policy)
         book_snapshot = {
             "path": src["path"],
             "archive_entry": src["archive_entry"],
-            "display_name": meta["title"],
+            "display_name": str(merged_meta.get("title") or book_row.get("title") or book_row.get("file") or ""),
             "source_format": str(book_row.get("ext") or "fb2").lower(),
-            "meta": meta,
-            "orig_meta": dict(meta),
+            "meta": merged_meta,
+            "orig_meta": copy_meta_dict(file_meta) if file_meta else None,
             "cover_bytes": None,
             "cover_mime": None,
             "cover_modified": False,
         }
         bid = int(book_row.get("id") or 0)
-        cache_key = f"inpx:{bid}:{fmt}:{int(bool(no_cover))}:{image_color_profile}"
+        cache_key = f"inpx:{bid}:{fmt}:{meta_policy}:{int(bool(no_cover))}:{image_color_profile}"
 
         def _do_convert(dest_dir: str, cancel_event: threading.Event) -> str:
             created = convert_book_file(

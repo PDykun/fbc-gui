@@ -166,7 +166,7 @@ The Settings tab is organized into an **8-category sidebar** with an **instant c
 - **Images & Covers:** raster format, SVG rasterization, transparency removal, image optimization & JPEG quality, illustration scale factor, baseline JPEG, and cover generation/omission.
 - **Delivery:** direct and network device delivery (`MTP`, `USB`, `Folder + Kobo DB`, `reMarkable`, `WebDAV`, `SFTP`, `KOReader Wi-Fi`), built-in Wi-Fi / LAN + OPDS server, and email delivery (`SMTP`).
 - **Auto-Convert & Lookup:** watch folders, system tray / Menu Bar icon, and online metadata & cover lookup.
-- **Library:** Library tab toggle, Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.
+- **Library:** Library tab toggle, metadata policy on export from Library (Library priority / Fill missing / File only), Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.
 - **AI & Plugins:** optional intelligent layer — configure local servers (**Ollama** with a configurable `Auto / 2048 / 4096 / 8192` context window for X-Ray, Word Wise, and Cover Studio prompts, **LM Studio**, **ComfyUI / Flux**, **Automatic1111 / Forge**), cloud APIs (**OpenAI**, **OpenRouter**, **Google Gemini**), and 9 **TTS → `.m4b`** audiobook engines (**Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox**, **XTTS v2**, **Kokoro**, **Piper ONNX**, **Silero**, **Edge-TTS**, OS System TTS), built-in **Voices & Servers Manager...** (1-click Piper voice downloader + Docker/MLX wizard), **Reference Voices Manager** for voice cloning, Russian text normalization / `RUAccent`, connection tests, and `ai_cache.sqlite` cache. For step-by-step setup instructions, see **[AI_GUIDE_EN.md](AI_GUIDE_EN.md)**.
 
 For **Linux / Docker / NAS** headless servers, **`fbc_cli.py`** (`requirements-headless.txt`, zero `PyQt6` dependency) provides `convert`, `watch`, `serve` (LAN/OPDS), `ai-check`, `xray`, and `tts` subcommands.
@@ -350,6 +350,7 @@ All personal reading data is stored in an independent SQLite database **`user_st
 
 ### Syncing `user_state.db`, Backups & Shelf Management
 In **Settings → Library → Local Library**:
+- **Metadata on export from Library:** choose the default policy when sending books from local or online libraries to the Converter, an e-reader, or via OPDS — **Library priority** (uses catalog author, title, series, number, genres, and language while keeping rich file-only fields such as annotation, translator, publisher, and ISBN), **Fill missing only**, or **File only**. In the Converter queue, you can switch any library book's metadata source at any time via the context menu (**Load Metadata from File** / **Apply Library Metadata**, with full Undo/Redo).
 - **Reading tracker database (`user_state.db`):** choose a custom file path inside iCloud Drive, Nextcloud, or Synology Drive to sync your reading tracker across macOS and Windows (your existing DB is safely copied when moving to a new path; click **Default** to restore the standard location).
 - **Backup & export:**
   - **Export Backup (JSON) / Import Backup (JSON)** — full backup of statuses, ratings, notes, and shelves with **Merge** (resolves conflicts by `updated_at`) and **Overwrite** modes;
@@ -358,7 +359,7 @@ In **Settings → Library → Local Library**:
 
 ### Online Libraries (LitRes & OPDS)
 The left edge of the **Library** tab features a **collapsible icon-rail sources panel** (`Local (INPX)`, configured online sources, and **+ Add Source**):
-- **LitRes (`litres.ru`):** access your purchased DRM-free text books using a browser session (`SID` / cookie stored securely in OS Keychain / `keyring`) or password login; DRM-only titles are flagged and skipped, while audiobooks and comics are filtered out in v1.
+- **LitRes (`litres.ru`):** access your purchased DRM-free text books via the built-in browser sign-in (**Sign in via Browser (LitRes)...**) or a browser session (`SID` / cookie stored securely in OS Keychain / `keyring`); DRM-only titles are flagged and skipped, while audiobooks and comics are filtered out in v1.
 - **OPDS 1.2 / 2.0:** connect public or self-hosted LAN/NAS catalogs (e.g. Calibre-Web, Kavita with opt-in local IP access) using `None / Basic / Bearer` authentication.
 - **Storage Layout & Downloads:** downloaded books are stored under `online_libraries/<source_id>/` (or a per-source custom folder) using the default `{author}/{series}/{serno} - {title}` template (falling back to `{author}/{title}`, or matching your Settings filename tokens). Supports cancellable background catalog sync to `online_libraries_cache.sqlite`, search and status filtering (**All / In Cloud / Downloaded / DRM / ✓ On reader**), live `✓ ` highlighting for books already present on the connected e-reader, downloading selected or all available books, queuing downloaded books to the Converter, and direct **Send to Reader** delivery.
 

@@ -970,14 +970,39 @@ class OnlineLibraryControllerMixin:
                 else tr("library.btn_send_to_reader_empty")
             )
 
+    @staticmethod
+    def _build_online_import_entry(book: RemoteBook) -> dict:
+        series = str(book.series or "").strip()
+        serno = str(book.series_index or "").strip() if series else ""
+        return {
+            "path": book.local_path,
+            "archive_entry": None,
+            "display_name": os.path.basename(book.local_path),
+            "from_library": True,
+            "library_meta": {
+                "title": str(book.title or "").strip(),
+                "authors": list(book.authors or ()),
+                "series": series,
+                "num": serno,
+                "genres": list(book.genres or ()),
+                "lang": str(book.lang or "").strip().lower(),
+                "annotation": str(book.annotation or "").strip(),
+                "author_order": "first_last",
+            },
+        }
+
     def _add_online_books_to_converter(self) -> None:
         books = self._get_selected_online_books()
-        paths = [b.local_path for b in books if b.is_downloaded and os.path.isfile(b.local_path)]
-        if not paths:
+        entries = [
+            self._build_online_import_entry(b)
+            for b in books
+            if b.is_downloaded and os.path.isfile(b.local_path)
+        ]
+        if not entries:
             self._notify_online_toast(tr("online_lib.msg_no_downloaded_selected"), kind="info")
             return
-        self.enqueue_import_paths(paths)
-        self._notify_online_toast(tr("library.msg_added_to_converter", count=len(paths)), kind="success")
+        self.enqueue_library_entries(entries)
+        self._notify_online_toast(tr("library.msg_added_to_converter", count=len(entries)), kind="success")
 
     def _send_online_books_to_reader(self) -> None:
         self._ensure_online_library_state()
@@ -988,13 +1013,18 @@ class OnlineLibraryControllerMixin:
             show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
             return
         books = self._get_selected_online_books()
-        paths = [b.local_path for b in books if b.is_downloaded and os.path.isfile(b.local_path)]
-        if not paths:
+        entries = [
+            self._build_online_import_entry(b)
+            for b in books
+            if b.is_downloaded and os.path.isfile(b.local_path)
+        ]
+        if not entries:
             self._notify_online_toast(tr("online_lib.msg_no_downloaded_selected"), kind="info")
             return
 
         self._import_progress_dlg = ImportProgressDialog(self)
-        worker = FileImportWorker(paths, set(), parent=self)
+        policy = self.app_settings.get("library_metadata_policy", "library_priority")
+        worker = FileImportWorker([], set(), parent=self, explicit_entries=entries, library_metadata_policy=policy)
         self._import_worker = worker
         worker.progress.connect(self._import_progress_dlg.update_progress)
         if hasattr(self, "_cancel_import_worker"):

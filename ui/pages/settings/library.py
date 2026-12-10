@@ -54,6 +54,23 @@ def _build_library_toggle_section(win, s_layout):
         cond=lib_cond,
     )
 
+    win.library_metadata_policy_selector = PillSelector(
+        [
+            (tr("library.meta_policy_library"), "library_priority"),
+            (tr("library.meta_policy_fill_missing"), "fill_missing"),
+            (tr("library.meta_policy_file"), "file_priority"),
+        ],
+        default=str(win.app_settings.get("library_metadata_policy", "library_priority")),
+        callback=win.on_library_metadata_policy_changed,
+    )
+    _register_row(
+        win, card_lib, "library", l_lib,
+        tr("library.lbl_metadata_policy"),
+        tr("library.desc_metadata_policy"),
+        win.library_metadata_policy_selector,
+        cond=lib_cond,
+    )
+
     ustate_widget = QWidget()
     ustate_layout = QHBoxLayout(ustate_widget)
     ustate_layout.setContentsMargins(0, 0, 0, 0)
