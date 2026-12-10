@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -400,7 +401,7 @@ class TestLanServerOpdsMetadataMerge(unittest.TestCase):
 
             srv = LanDeliveryServer(
                 convert_context_provider=lambda: {
-                    "fbc_cmd": "/bin/echo",
+                    "fbc_cmd": sys.executable,
                     "fbc_config": "",
                     "base_dir": tmp,
                     "output_format": "epub",

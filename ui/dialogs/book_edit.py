@@ -45,6 +45,35 @@ from ui.dialogs.cover_studio import CoverStudioDialog
 from ui.dialogs.metadata_lookup import MetadataLookupDialog
 
 
+class _WrappingValueLabel(QLabel):
+    """QLabel с переносом строк, синхронизирующий minHeight с heightForWidth для QFormLayout."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setObjectName("RowDesc")
+        self.setWordWrap(True)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+    def _sync_min_height(self, width=None):
+        w = self.width() if width is None else width
+        if w <= 0:
+            return
+        hfw = self.heightForWidth(w)
+        if hfw > 0 and self.minimumHeight() != hfw:
+            self.setMinimumHeight(hfw)
+            self.updateGeometry()
+
+    def setText(self, text):
+        super().setText(text)
+        self._sync_min_height()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_min_height(event.size().width())
+
+
 class BookEditDialog(QDialog):
     """Тематическое окно редактирования всех метаданных и обложки выбранной книги."""
 
@@ -141,12 +170,7 @@ class BookEditDialog(QDialog):
         form.setVerticalSpacing(10)
 
         src_text = data.get("display_name") or os.path.basename(data.get("path", ""))
-        self.lbl_src_val = QLabel(src_text)
-        self.lbl_src_val.setObjectName("RowDesc")
-        self.lbl_src_val.setWordWrap(True)
-        self.lbl_src_val.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.lbl_src_val.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.lbl_src_val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_src_val = _WrappingValueLabel(src_text)
         self.lbl_src_val.setToolTip(src_text)
         form.addRow(QLabel(tr("converter.edit_dlg_file")), self.lbl_src_val)
 
@@ -167,12 +191,7 @@ class BookEditDialog(QDialog):
         form.addRow(QLabel(tr("converter.edit_dlg_num")), self.ed_num)
         form.addRow(QLabel(tr("converter.edit_dlg_title_field")), self.ed_title)
 
-        self.lbl_target_val = QLabel()
-        self.lbl_target_val.setObjectName("RowDesc")
-        self.lbl_target_val.setWordWrap(True)
-        self.lbl_target_val.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.lbl_target_val.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.lbl_target_val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_target_val = _WrappingValueLabel()
         form.addRow(QLabel(tr("converter.edit_dlg_target")), self.lbl_target_val)
 
         for ed in (self.ed_last, self.ed_first, self.ed_mid, self.ed_series, self.ed_num, self.ed_title):

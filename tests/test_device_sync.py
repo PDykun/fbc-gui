@@ -366,15 +366,21 @@ class TestDeviceSync(unittest.TestCase):
             with open(book, "wb") as fh:
                 fh.write(b"KFX")
 
-            # 1. Сверхдлинный путь без возможности \\?\ -> понятная ошибка до shutil.copy2
-            ultra_dst = os.path.join(td, *(["x" * 45] * 6))
-            os.makedirs(ultra_dst)
+            # 1. Сверхдлинный путь без буквы диска/UNC (невозможно применить \\?\) -> ошибка до shutil.copy2
+            ultra_dst = "/non_win_root/" + "/".join(["x" * 45] * 6)
             with (
                 patch("core.fs_utils.sys.platform", "win32"),
+                patch("core.device_sync.os.path.isdir", return_value=True),
+                patch(
+                    "core.device_sync.check_directory_access",
+                    return_value={"exists": True, "readable": True, "protected": False, "error": ""},
+                ),
+                patch("core.device_sync.os.path.isfile", side_effect=lambda p: p == book),
+                patch("core.device_sync.os.path.abspath", side_effect=lambda p: p),
                 patch("core.device_sync.shutil.copy2") as mock_copy,
             ):
                 with self.assertRaises(OSError) as ctx:
-                    sync_folder_to_mounted_device(src, ultra_dst, dry_run=False)
+                    sync_folder_to_mounted_device(src, ultra_dst, dry_run=False, explicit_files=[book])
                 self.assertIn("MAX_PATH", str(ctx.exception))
                 mock_copy.assert_not_called()
 

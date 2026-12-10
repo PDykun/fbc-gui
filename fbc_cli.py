@@ -534,6 +534,22 @@ def cmd_ai_check(args: argparse.Namespace) -> int:
     return 0 if all_ok else 1
 
 
+def _safe_print(*args, file=None, **kwargs) -> None:
+    """Печатает в stdout/stderr без падения с UnicodeEncodeError на не-UTF-8 консолях Windows."""
+    stream = sys.stdout if file is None else file
+    try:
+        print(*args, file=stream, **kwargs)
+    except UnicodeEncodeError:
+        enc = getattr(stream, "encoding", None) or "utf-8"
+        sep = kwargs.get("sep", " ")
+        end = kwargs.get("end", "\n")
+        text = sep.join(str(a) for a in args) + end
+        safe_text = text.encode(enc, errors="replace").decode(enc, errors="replace")
+        stream.write(safe_text)
+        if kwargs.get("flush"):
+            stream.flush()
+
+
 def cmd_tts(args: argparse.Namespace) -> int:
     from core.ai.cache import DEFAULT_AI_CACHE_FILENAME
     from core.ai.tts import export_book_to_m4b, parse_chapter_selection
@@ -547,10 +563,10 @@ def cmd_tts(args: argparse.Namespace) -> int:
                 xml_bytes = chunk_xml
                 break
     except Exception as e:
-        print(f"Error: failed to load book '{args.book}': {e}", file=sys.stderr)
+        _safe_print(f"Error: failed to load book '{args.book}': {e}", file=sys.stderr)
         return 1
     if not xml_bytes:
-        print(f"Error: failed to load book: {args.book}", file=sys.stderr)
+        _safe_print(f"Error: failed to load book: {args.book}", file=sys.stderr)
         return 1
 
     chapter_indices = None
@@ -577,14 +593,14 @@ def cmd_tts(args: argparse.Namespace) -> int:
             fonts_dir=rt["fonts_dir"],
             mode="professional" if getattr(args, "pro", False) else "",
             cache_path=os.path.join(rt["base_dir"], DEFAULT_AI_CACHE_FILENAME),
-            progress_callback=lambda cur, tot, title: print(f"[{cur}/{tot}] {title}"),
+            progress_callback=lambda cur, tot, title: _safe_print(f"[{cur}/{tot}] {title}"),
             cancel_event=cancel_event,
         )
     except Exception as e:
-        print(f"Error: TTS export failed: {e}", file=sys.stderr)
+        _safe_print(f"Error: TTS export failed: {e}", file=sys.stderr)
         return 1
 
-    print(
+    _safe_print(
         f"Audiobook saved: {res.output_path} "
         f"(chapters={len(res.chapters)}, duration_ms={res.total_duration_ms}, cover={res.has_cover})"
     )

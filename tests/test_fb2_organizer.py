@@ -130,30 +130,30 @@ class TestFb2OrganizerWindowsMaxPath(unittest.TestCase):
         self.assertEqual(len(copied), 1)
         self.assertTrue(copied[0][1].startswith("\\\\?\\C:\\"))
 
-        # Если применить \\?\ невозможно, ошибка возвращается до shutil.copy2
-        with tempfile.TemporaryDirectory() as td:
-            src_posix = os.path.join(td, "src.fb2")
-            with open(src_posix, "wb") as fh:
-                fh.write(b"<FictionBook/>")
-            huge_posix_dir = os.path.join(td, *(["d" * 45] * 6))
-            dst_posix = os.path.join(huge_posix_dir, "book.fb2")
-            plan_err = [
-                {
-                    "src_path": src_posix,
-                    "dst_path": dst_posix,
-                    "dest_root": td,
-                    "display_name": "src.fb2",
-                }
-            ]
-            with (
-                patch("core.fs_utils.sys.platform", "win32"),
-                patch("core.fb2.organizer.shutil.copy2") as mock_copy,
-            ):
-                count_err, errors_err, _ = execute_organize_fb2_plan(plan_err, copy_mode=True)
-            self.assertEqual(count_err, 0)
-            self.assertEqual(len(errors_err), 1)
-            self.assertIn("MAX_PATH", errors_err[0][1])
-            mock_copy.assert_not_called()
+        # Если применить \\?\ невозможно (путь без буквы диска/UNC), ошибка возвращается до shutil.copy2
+        non_win_root = "/non_win_root"
+        src_posix = "/non_win_root/src.fb2"
+        huge_posix_dir = non_win_root + "/" + "/".join(["d" * 45] * 6)
+        dst_posix = huge_posix_dir + "/book.fb2"
+        plan_err = [
+            {
+                "src_path": src_posix,
+                "dst_path": dst_posix,
+                "dest_root": non_win_root,
+                "display_name": "src.fb2",
+            }
+        ]
+        with (
+            patch("core.fs_utils.sys.platform", "win32"),
+            patch("core.fb2.organizer.os.path.abspath", side_effect=lambda p: p),
+            patch("core.fb2.organizer.os.path.commonpath", return_value=non_win_root),
+            patch("core.fb2.organizer.shutil.copy2") as mock_copy,
+        ):
+            count_err, errors_err, _ = execute_organize_fb2_plan(plan_err, copy_mode=True)
+        self.assertEqual(count_err, 0)
+        self.assertEqual(len(errors_err), 1)
+        self.assertIn("MAX_PATH", errors_err[0][1])
+        mock_copy.assert_not_called()
 
 
 if __name__ == "__main__":
