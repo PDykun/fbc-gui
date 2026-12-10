@@ -1,6 +1,12 @@
 <div align="center">
 
-# 📚 FBC GUI
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/readme-header-dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/readme-header-light.webp">
+  <img alt="FBC GUI — AI-Powered E-Book & Audiobook Studio" src="https://pashka.eu/fbc_gui/assets/images/readme-header-dark.webp" width="900">
+</picture>
+
+<br>
 
 **Cross-platform e-book studio: multi-format converter (`FB2`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), Book Cleaner & Typography/TOC Editor, local INPX library + reading tracker, Wi-Fi/QR & OPDS 1.2 server, native MTP/Kobo/reMarkable/WebDAV/KOReader hub, optional AI X-Ray/Cover Studio & local TTS → `.m4b` audiobooks powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
 
