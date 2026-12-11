@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 340)
+# FBC GUI v2.19 (build 341)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -23,6 +23,7 @@
 - **Оптимизация компонентов интерфейса** — упорядочена внутренняя структура элементов управления: делегатов таблиц, переключателей тем, выбора палитры ридера, превью шрифтов, конструктора шаблонов и всплывающих уведомлений без изменения привычного интерфейса.
 - **Оптимизация движка озвучки и экспорта аудиокниг** — упорядочена внутренняя структура нормализации русского текста, работы с локальными и сетевыми движками синтеза речи, обработки звука и сборки глав аудиокниг с обложкой без изменения привычного рабочего процесса.
 - **Оптимизация генерации X-Ray и Word Wise** — упорядочена внутренняя структура разбора глав книги, построения глоссария персонажей и терминов, подбора словарных подсказок, встраивания разделов в книгу и экспорта базы X-Ray для Kindle без изменения привычного рабочего процесса.
+- **Оптимизация встроенного Wi-Fi / LAN и OPDS-сервера** — упорядочена внутренняя структура веб-полки, кэширования обложек и конвертации на лету, а также обработки каталогов OPDS и полок чтения без изменения привычного рабочего процесса.
 
 ---
 
@@ -49,3 +50,4 @@
 - **UI Components Streamlining** — streamlined the internal structure of shared UI controls including table delegates, theme switches, reader color pickers, font previews, the filename template builder, and toast notifications while keeping the familiar workflow unchanged.
 - **Audiobook & Speech Synthesis Engine Streamlining** — streamlined the internal structure of Russian text normalization, local and network TTS backends, audio post-processing, and chaptered audiobook assembly with cover art while keeping the familiar workflow unchanged.
 - **X-Ray & Word Wise Engine Streamlining** — streamlined the internal structure of book chapter extraction, character and term glossary building, rare-word hints generation, in-book glossary injection, and Kindle X-Ray database export while keeping the familiar workflow unchanged.
+- **Built-in Wi-Fi / LAN & OPDS Server Streamlining** — streamlined the internal structure of the web bookshelf, cover and on-the-fly conversion caching, and OPDS catalog and reading-shelf endpoints while keeping the familiar workflow unchanged.
