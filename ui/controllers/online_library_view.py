@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QMenu, QTreeWidgetItem
 from core.i18n import tr
 from core.online_libraries import (
     MEDIA_TYPE_TEXT,
+    PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     RemoteBook,
 )
@@ -93,11 +94,19 @@ class OnlineLibraryViewMixin:
         collapsed = self._is_library_rail_collapsed()
         sources = self._get_online_library_sources()
         for src in sources:
-            icon_name = "litres" if src.provider_type == PROVIDER_LITRES else "globe"
+            if src.provider_type == PROVIDER_LITRES:
+                icon_name = "litres"
+                ptype_label = "LitRes"
+            elif src.provider_type == PROVIDER_AUTHOR_TODAY:
+                icon_name = "author_today"
+                ptype_label = "Author.Today"
+            else:
+                icon_name = "globe"
+                ptype_label = src.provider_type.upper()
             btn = SvgTextButton(icon_name, src.name, icon_size=15, icon_only=collapsed)
             btn.setObjectName("SourceRailBtn")
             btn.setProperty("source_id", src.source_id)
-            btn.setToolTip(f"{src.name} ({src.provider_type.upper()})")
+            btn.setToolTip(f"{src.name} ({ptype_label})")
             sid = src.source_id
             btn.clicked.connect(lambda _checked=False, s=sid: self._select_library_source(s))
             lay.addWidget(btn)
@@ -192,7 +201,13 @@ class OnlineLibraryViewMixin:
 
         title_lbl = getattr(self, "online_lib_title_lbl", None)
         if title_lbl is not None:
-            title_lbl.setText(f"{src.name}  ({src.provider_type.upper()})")
+            if src.provider_type == PROVIDER_AUTHOR_TODAY:
+                ptype_label = "Author.Today"
+            elif src.provider_type == PROVIDER_LITRES:
+                ptype_label = "LitRes"
+            else:
+                ptype_label = src.provider_type.upper()
+            title_lbl.setText(f"{src.name}  ({ptype_label})")
 
         index = self._get_online_catalog_index()
         counts = index.get_counts(src.source_id, media_types=(MEDIA_TYPE_TEXT,))

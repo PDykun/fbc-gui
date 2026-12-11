@@ -7,8 +7,9 @@ import re
 from dataclasses import dataclass, field
 
 PROVIDER_LITRES = "litres"
+PROVIDER_AUTHOR_TODAY = "author_today"
 PROVIDER_OPDS = "opds"
-VALID_PROVIDER_TYPES = (PROVIDER_LITRES, PROVIDER_OPDS)
+VALID_PROVIDER_TYPES = (PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS)
 
 MEDIA_TYPE_TEXT = "text"
 MEDIA_TYPE_AUDIO = "audio"
@@ -33,6 +34,7 @@ DEFAULT_FORMAT_PRIORITY = ("fb2", "fb2.zip", "epub", "pdf", "mobi", "rtf", "txt"
 DEFAULT_PATH_TEMPLATE = "{author}/{series}/{serno} - {title}"
 DEFAULT_STORAGE_SUBDIR = "online_libraries"
 DEFAULT_LITRES_URL = "https://www.litres.ru"
+DEFAULT_AUTHOR_TODAY_URL = "https://author.today"
 
 _SECRET_FIELD_NAMES = frozenset(
     {"password", "token", "access_token", "refresh_token", "cookie", "cookies", "session", "secret", "api_key"}
@@ -86,6 +88,7 @@ class LibrarySourceConfig:
     format_priority: tuple[str, ...] = DEFAULT_FORMAT_PRIORITY
     allow_private_ips: bool = False
     skip_drm_only: bool = True
+    auto_clean_fb2: bool = True
     include_media_types: tuple[str, ...] = (MEDIA_TYPE_TEXT,)
     last_sync_ts: float = 0.0
 
@@ -93,15 +96,26 @@ class LibrarySourceConfig:
         self.source_id = sanitize_source_id(self.source_id, fallback=self.provider_type or "source")
         if self.provider_type not in VALID_PROVIDER_TYPES:
             raise ValueError(f"Unsupported provider_type: {self.provider_type!r}")
-        self.name = str(self.name or "").strip() or (
-            "Литрес" if self.provider_type == PROVIDER_LITRES else self.source_id
-        )
+        if not str(self.name or "").strip():
+            if self.provider_type == PROVIDER_LITRES:
+                self.name = "Литрес"
+            elif self.provider_type == PROVIDER_AUTHOR_TODAY:
+                self.name = "Author.Today"
+            else:
+                self.name = self.source_id
+        else:
+            self.name = str(self.name).strip()
         self.enabled = bool(self.enabled)
         self.url = str(self.url or "").strip()
-        if not self.url and self.provider_type == PROVIDER_LITRES:
-            self.url = DEFAULT_LITRES_URL
+        if not self.url:
+            if self.provider_type == PROVIDER_LITRES:
+                self.url = DEFAULT_LITRES_URL
+            elif self.provider_type == PROVIDER_AUTHOR_TODAY:
+                self.url = DEFAULT_AUTHOR_TODAY_URL
         if self.provider_type == PROVIDER_LITRES:
             self.auth_type = AUTH_WEB_SESSION
+        elif self.provider_type == PROVIDER_AUTHOR_TODAY:
+            self.auth_type = AUTH_BEARER
         elif self.auth_type not in VALID_AUTH_TYPES:
             self.auth_type = AUTH_NONE
         self.username = str(self.username or "").strip()
@@ -124,6 +138,7 @@ class LibrarySourceConfig:
 
         self.allow_private_ips = bool(self.allow_private_ips) if self.provider_type == PROVIDER_OPDS else False
         self.skip_drm_only = bool(self.skip_drm_only)
+        self.auto_clean_fb2 = bool(self.auto_clean_fb2)
 
         mtypes = tuple(
             dict.fromkeys(
@@ -154,6 +169,7 @@ class LibrarySourceConfig:
             "format_priority": list(self.format_priority),
             "allow_private_ips": self.allow_private_ips,
             "skip_drm_only": self.skip_drm_only,
+            "auto_clean_fb2": self.auto_clean_fb2,
             "include_media_types": list(self.include_media_types),
             "last_sync_ts": self.last_sync_ts,
         }
@@ -170,13 +186,18 @@ class LibrarySourceConfig:
         fmts = tuple(raw_fmts) if isinstance(raw_fmts, (list, tuple)) else DEFAULT_FORMAT_PRIORITY
         raw_mtypes = clean.get("include_media_types")
         mtypes = tuple(raw_mtypes) if isinstance(raw_mtypes, (list, tuple)) else (MEDIA_TYPE_TEXT,)
+        default_auth = (
+            AUTH_WEB_SESSION
+            if provider_type == PROVIDER_LITRES
+            else (AUTH_BEARER if provider_type == PROVIDER_AUTHOR_TODAY else AUTH_NONE)
+        )
         return cls(
             source_id=str(clean.get("source_id") or provider_type),
             provider_type=provider_type,
             name=str(clean.get("name") or ""),
             enabled=bool(clean.get("enabled", True)),
             url=str(clean.get("url") or ""),
-            auth_type=str(clean.get("auth_type") or (AUTH_WEB_SESSION if provider_type == PROVIDER_LITRES else AUTH_NONE)),
+            auth_type=str(clean.get("auth_type") or default_auth),
             username=str(clean.get("username") or ""),
             storage_mode=str(clean.get("storage_mode") or STORAGE_MODE_APP),
             custom_dir=str(clean.get("custom_dir") or ""),
@@ -185,6 +206,7 @@ class LibrarySourceConfig:
             format_priority=fmts,
             allow_private_ips=bool(clean.get("allow_private_ips", False)),
             skip_drm_only=bool(clean.get("skip_drm_only", True)),
+            auto_clean_fb2=bool(clean.get("auto_clean_fb2", True)),
             include_media_types=mtypes,
             last_sync_ts=float(clean.get("last_sync_ts") or 0.0),
         )

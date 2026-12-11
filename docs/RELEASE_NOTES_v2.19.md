@@ -1,6 +1,9 @@
-# FBC GUI v2.19 (build 355)
+# FBC GUI v2.19 (build 356)
 
 ## 🇷🇺 Что нового (Русский)
+
+### Новые возможности
+- **Сетевая библиотека Author.Today (официальный API)** — во вкладке «Библиотека» появилась поддержка личной библиотеки Author.Today со входом по логину и паролю (включая двухфакторную аутентификацию по коду из письма) и хранением токена в системном защищённом хранилище ключей. Поддерживаются синхронизация каталога, отображение серий и статуса в процессе написания, легальное скачивание книг с разрешённой автором загрузкой (книги «только для чтения онлайн» помечаются с указанием причины) и опциональная автоматическая очистка скачанных FB2 встроенным Чистильщиком.
 
 ### Улучшения и оптимизация
 - **Автовыбор способа доставки по профилю и пресету устройства** — при выборе профиля или пресета способ доставки автоматически переключается на подходящий для ридера (reMarkable, USB-том для Kobo и PocketBook, MTP для Kindle и ONYX BOOX, папка для PDF).
@@ -11,6 +14,9 @@
 ---
 
 ## 🇬🇧 What's New (English)
+
+### New Features
+- **Author.Today Online Library (Official API)** — added Author.Today as a native online library source in the Library tab with email/password sign-in (including email 2FA verification) and secure OS keychain token storage. Supports catalog synchronization, series and work-in-progress tracking, legal downloads for books where the author permits official file downloads (online-only titles are clearly flagged with the author's restriction reason), and optional automatic cleanup of downloaded FB2 files via the built-in Cleaner.
 
 ### Improvements & Optimization
 - **Automatic Delivery Mode per Device Profile & Preset** — selecting a device profile or preset now automatically switches the delivery method to match the reader (reMarkable, USB volume for Kobo and PocketBook, MTP for Kindle and ONYX BOOX, and folder for PDF).

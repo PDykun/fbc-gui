@@ -28,11 +28,13 @@ from core.online_libraries import (
     AUTH_BEARER,
     AUTH_NONE,
     AUTH_WEB_SESSION,
+    DEFAULT_AUTHOR_TODAY_URL,
     DEFAULT_FORMAT_PRIORITY,
     DEFAULT_LITRES_URL,
     DEFAULT_PATH_TEMPLATE,
     FILENAME_MODE_SETTINGS,
     FILENAME_MODE_TEMPLATE,
+    PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     PROVIDER_OPDS,
     STORAGE_MODE_APP,
@@ -49,6 +51,7 @@ from core.online_libraries import (
     validate_path_template,
 )
 from core.workers import BackgroundTaskWorker, stop_qthread_safely
+from ui.dialogs.author_today_login_dialog import AuthorTodayLoginDialog
 from ui.dialogs.common import apply_themed_dialog_style
 from ui.dialogs.litres_login_dialog import (
     LITRES_LOGIN_START_URL,
@@ -168,6 +171,7 @@ class OnlineLibrarySourceDialog(QDialog):
 
         self.provider_combo = QComboBox()
         self.provider_combo.addItem(tr("online_lib.provider_litres"), PROVIDER_LITRES)
+        self.provider_combo.addItem(tr("online_lib.provider_author_today"), PROVIDER_AUTHOR_TODAY)
         self.provider_combo.addItem(tr("online_lib.provider_opds"), PROVIDER_OPDS)
         self.provider_combo.setEnabled(not self._editing)
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
@@ -207,6 +211,13 @@ class OnlineLibrarySourceDialog(QDialog):
             self.btn_litres_browser_login.setToolTip(tr("online_lib.tip_litres_browser_unavailable"))
         conn_form.addRow("", self.btn_litres_browser_login)
 
+        self.btn_author_today_login = SvgTextButton(
+            "author_today", tr("online_lib.btn_at_login"), icon_size=15
+        )
+        self.btn_author_today_login.setProperty("variant", "secondary")
+        self.btn_author_today_login.clicked.connect(self._on_author_today_login)
+        conn_form.addRow("", self.btn_author_today_login)
+
         self.auth_hint_lbl = QLabel("")
         self.auth_hint_lbl.setObjectName("RowDesc")
         self.auth_hint_lbl.setWordWrap(True)
@@ -215,6 +226,11 @@ class OnlineLibrarySourceDialog(QDialog):
         self.allow_private_chk = QCheckBox(tr("online_lib.chk_allow_private"))
         self.allow_private_chk.setToolTip(tr("online_lib.tip_allow_private"))
         conn_form.addRow("", self.allow_private_chk)
+
+        self.auto_clean_fb2_chk = QCheckBox(tr("online_lib.chk_auto_clean_fb2"))
+        self.auto_clean_fb2_chk.setToolTip(tr("online_lib.tip_auto_clean_fb2"))
+        self.auto_clean_fb2_chk.setChecked(True)
+        conn_form.addRow("", self.auto_clean_fb2_chk)
 
         root.addWidget(conn_card)
 
@@ -307,6 +323,7 @@ class OnlineLibrarySourceDialog(QDialog):
                 self.auth_combo.setCurrentIndex(a_idx)
             self.user_edit.setText(src.username)
             self.allow_private_chk.setChecked(bool(src.allow_private_ips))
+            self.auto_clean_fb2_chk.setChecked(bool(src.auto_clean_fb2))
 
             s_idx = self.storage_mode_combo.findData(src.storage_mode)
             if s_idx >= 0:
@@ -336,6 +353,8 @@ class OnlineLibrarySourceDialog(QDialog):
         self.auth_combo.clear()
         if provider_type == PROVIDER_LITRES:
             self.auth_combo.addItem(tr("online_lib.auth_web_session"), AUTH_WEB_SESSION)
+        elif provider_type == PROVIDER_AUTHOR_TODAY:
+            self.auth_combo.addItem(tr("online_lib.auth_bearer"), AUTH_BEARER)
         else:
             self.auth_combo.addItem(tr("online_lib.auth_none"), AUTH_NONE)
             self.auth_combo.addItem(tr("online_lib.auth_basic"), AUTH_BASIC)
@@ -344,10 +363,15 @@ class OnlineLibrarySourceDialog(QDialog):
         self.auth_combo.blockSignals(False)
 
         is_opds = provider_type == PROVIDER_OPDS
+        is_at = provider_type == PROVIDER_AUTHOR_TODAY
         self.allow_private_chk.setVisible(is_opds)
+        self.auto_clean_fb2_chk.setVisible(is_at)
         if is_opds:
             self.url_lbl.setText(tr("online_lib.lbl_opds_url"))
             self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
+        elif is_at:
+            self.url_lbl.setText(tr("online_lib.lbl_at_url"))
+            self.url_edit.setPlaceholderText(DEFAULT_AUTHOR_TODAY_URL)
         else:
             self.url_lbl.setText(tr("online_lib.lbl_litres_url"))
             self.url_edit.setPlaceholderText(DEFAULT_LITRES_URL)
@@ -357,14 +381,24 @@ class OnlineLibrarySourceDialog(QDialog):
         self._rebuild_auth_options(ptype)
         if not self._editing:
             cur_name = self.name_edit.text().strip()
+            default_names = {
+                "",
+                tr("online_lib.default_name_litres"),
+                tr("online_lib.default_name_at"),
+                tr("online_lib.default_name_opds"),
+            }
             if ptype == PROVIDER_LITRES:
-                if not cur_name or cur_name == tr("online_lib.default_name_opds"):
+                if cur_name in default_names:
                     self.name_edit.setText(tr("online_lib.default_name_litres"))
                 self.url_edit.setText(DEFAULT_LITRES_URL)
+            elif ptype == PROVIDER_AUTHOR_TODAY:
+                if cur_name in default_names:
+                    self.name_edit.setText(tr("online_lib.default_name_at"))
+                self.url_edit.setText(DEFAULT_AUTHOR_TODAY_URL)
             else:
-                if not cur_name or cur_name == tr("online_lib.default_name_litres"):
+                if cur_name in default_names:
                     self.name_edit.setText(tr("online_lib.default_name_opds"))
-                if self.url_edit.text().strip() == DEFAULT_LITRES_URL:
+                if self.url_edit.text().strip() in (DEFAULT_LITRES_URL, DEFAULT_AUTHOR_TODAY_URL):
                     self.url_edit.clear()
         self._on_auth_changed()
 
@@ -374,12 +408,14 @@ class OnlineLibrarySourceDialog(QDialog):
         show_user = auth_type == AUTH_BASIC
         show_secret = auth_type != AUTH_NONE
         show_browser_login = ptype == PROVIDER_LITRES and auth_type == AUTH_WEB_SESSION
+        show_at_login = ptype == PROVIDER_AUTHOR_TODAY and auth_type == AUTH_BEARER
 
         self.user_lbl.setVisible(show_user)
         self.user_edit.setVisible(show_user)
         self.secret_lbl.setVisible(show_secret)
         self.secret_edit.setVisible(show_secret)
         self.btn_litres_browser_login.setVisible(show_browser_login)
+        self.btn_author_today_login.setVisible(show_at_login)
 
         if auth_type == AUTH_WEB_SESSION:
             self.secret_lbl.setText(tr("online_lib.lbl_sid_cookie"))
@@ -393,7 +429,9 @@ class OnlineLibrarySourceDialog(QDialog):
             self.secret_edit.setPlaceholderText(
                 tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_token")
             )
-            self.auth_hint_lbl.setText(tr("online_lib.hint_keyring"))
+            self.auth_hint_lbl.setText(
+                tr("online_lib.hint_at_session") if ptype == PROVIDER_AUTHOR_TODAY else tr("online_lib.hint_keyring")
+            )
             self.auth_hint_lbl.setVisible(True)
         elif auth_type == AUTH_BASIC:
             self.secret_lbl.setText(tr("online_lib.lbl_password"))
@@ -443,6 +481,16 @@ class OnlineLibrarySourceDialog(QDialog):
                     tr("online_lib.litres_login_ok", user=dlg.result_user_name or "OK"),
                     "ok",
                 )
+        finally:
+            dlg.deleteLater()
+
+    def _on_author_today_login(self) -> None:
+        base_url = self.url_edit.text().strip() or DEFAULT_AUTHOR_TODAY_URL
+        dlg = AuthorTodayLoginDialog(self, base_url=base_url)
+        try:
+            if dlg.exec() == dlg.DialogCode.Accepted and dlg.result_token:
+                self.secret_edit.setText(dlg.result_token)
+                self._set_status(tr("online_lib.at_login_ok"), "ok")
         finally:
             dlg.deleteLater()
 
@@ -499,6 +547,8 @@ class OnlineLibrarySourceDialog(QDialog):
         url = self.url_edit.text().strip()
         if ptype == PROVIDER_LITRES and not url:
             url = DEFAULT_LITRES_URL
+        elif ptype == PROVIDER_AUTHOR_TODAY and not url:
+            url = DEFAULT_AUTHOR_TODAY_URL
         if not url:
             self._set_status(tr("online_lib.err_empty_url"), "err")
             self.url_edit.setFocus()
@@ -556,6 +606,7 @@ class OnlineLibrarySourceDialog(QDialog):
             filename_mode=filename_mode,
             format_priority=format_priority,
             allow_private_ips=bool(self.allow_private_chk.isChecked()) if ptype == PROVIDER_OPDS else False,
+            auto_clean_fb2=(bool(self.auto_clean_fb2_chk.isChecked()) if ptype == PROVIDER_AUTHOR_TODAY else True),
             last_sync_ts=last_sync_ts,
         )
 

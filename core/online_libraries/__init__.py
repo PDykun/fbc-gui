@@ -1,5 +1,13 @@
-"""Ядро подсистемы сетевых библиотек FBC GUI (Литрес, OPDS и будущие источники)."""
+"""Ядро подсистемы сетевых библиотек FBC GUI (Литрес, Author.Today, OPDS и будущие источники)."""
 
+from core.online_libraries.author_today_provider import (
+    DEFAULT_AUTHOR_TODAY_ALLOWED_HOSTS,
+    DEFAULT_AUTHOR_TODAY_API_URL,
+    AuthorTodayLibraryProvider,
+    CleanerReport,
+    clean_downloaded_fb2,
+    parse_author_today_work_item,
+)
 from core.online_libraries.base import (
     AuthRequiredError,
     DrmRestrictedError,
@@ -36,6 +44,7 @@ from core.online_libraries.models import (
     AUTH_BEARER,
     AUTH_NONE,
     AUTH_WEB_SESSION,
+    DEFAULT_AUTHOR_TODAY_URL,
     DEFAULT_FORMAT_PRIORITY,
     DEFAULT_LITRES_URL,
     DEFAULT_PATH_TEMPLATE,
@@ -45,6 +54,7 @@ from core.online_libraries.models import (
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
+    PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     PROVIDER_OPDS,
     STORAGE_MODE_APP,
@@ -82,6 +92,11 @@ __all__ = [
     "AUTH_NONE",
     "AUTH_WEB_SESSION",
     "AuthRequiredError",
+    "AuthorTodayLibraryProvider",
+    "CleanerReport",
+    "DEFAULT_AUTHOR_TODAY_ALLOWED_HOSTS",
+    "DEFAULT_AUTHOR_TODAY_API_URL",
+    "DEFAULT_AUTHOR_TODAY_URL",
     "DEFAULT_FORMAT_PRIORITY",
     "DEFAULT_LITRES_ALLOWED_HOSTS",
     "DEFAULT_LITRES_API_URL",
@@ -107,6 +122,7 @@ __all__ = [
     "OnlineLibraryError",
     "OnlineLibraryProvider",
     "OpdsLibraryProvider",
+    "PROVIDER_AUTHOR_TODAY",
     "PROVIDER_LITRES",
     "PROVIDER_OPDS",
     "ProviderNotFoundError",
@@ -120,6 +136,7 @@ __all__ = [
     "VALID_PROVIDER_TYPES",
     "VALID_STORAGE_MODES",
     "build_book_target_path",
+    "clean_downloaded_fb2",
     "create_provider",
     "extract_discovered_litres_api",
     "extract_litres_sid",
@@ -128,6 +145,7 @@ __all__ = [
     "list_registered_providers",
     "make_credential_account",
     "normalize_ebook_ext",
+    "parse_author_today_work_item",
     "parse_cookie_header",
     "parse_series_index_int",
     "register_provider",

@@ -357,9 +357,10 @@ In **Settings → Library → Local Library**:
   - **Export to CSV** — UTF-8 CSV (`Title, Author, Series, SeriesNum, Status, Rating, DateRead, Shelves, Note`) compatible with spreadsheets, Goodreads, and LiveLib.
 - **Manage Shelves...:** create, rename, pick custom colors, and delete shelves.
 
-### Online Libraries (LitRes & OPDS)
+### Online Libraries (LitRes, Author.Today & OPDS)
 The left edge of the **Library** tab features a **collapsible icon-rail sources panel** (`Local (INPX)`, configured online sources, and **+ Add Source**):
 - **LitRes (`litres.ru`):** access your purchased DRM-free text books via the built-in browser sign-in (**Sign in via Browser (LitRes)...**) or a browser session (`SID` / cookie stored securely in OS Keychain / `keyring`); DRM-only titles are flagged and skipped, while audiobooks and comics are filtered out in v1.
+- **Author.Today (`author.today`):** connect your personal library via the official REST API with email/password sign-in (supports email 2FA verification; Bearer token stored securely in OS Keychain / `keyring`). Downloads only books where the author explicitly enables official file downloads (online-only titles are flagged with the exact restriction reason) and optionally auto-cleans downloaded `.fb2` / `.fb2.zip` files with the built-in **Cleaner**.
 - **OPDS 1.2 / 2.0:** connect public or self-hosted LAN/NAS catalogs (e.g. Calibre-Web, Kavita with opt-in local IP access) using `None / Basic / Bearer` authentication.
 - **Storage Layout & Downloads:** downloaded books are stored under `online_libraries/<source_id>/` (or a per-source custom folder) using the default `{author}/{series}/{serno} - {title}` template (falling back to `{author}/{title}`, or matching your Settings filename tokens). Supports cancellable background catalog sync to `online_libraries_cache.sqlite`, search and status filtering (**All / In Cloud / Downloaded / DRM / ✓ On reader**), live `✓ ` highlighting for books already present on the connected e-reader, downloading selected or all available books, queuing downloaded books to the Converter, and direct **Send to Reader** delivery.
 

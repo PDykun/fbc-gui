@@ -1,6 +1,7 @@
 """Диалоговые окна FBC GUI, разбитые по функциональным модулям."""
 
 from ui.dialogs.audiobook_dialog import AudiobookDialog
+from ui.dialogs.author_today_login_dialog import AuthorTodayLoginDialog
 from ui.dialogs.book_edit import (
     BatchEditDialog,
     BookEditDialog,
@@ -54,6 +55,7 @@ __all__ = [
     "BookInspectorDialog",
     "CleanerRulesDialog",
     "LanServerDialog",
+    "AuthorTodayLoginDialog",
     "LitresLoginDialog",
     "is_embedded_browser_supported",
     "OnlineLibrarySourceDialog",

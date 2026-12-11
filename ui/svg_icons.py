@@ -107,6 +107,11 @@ SVG_ICONS: dict[str, str] = {
         '<line x1="3.5" y1="17.5" x2="20.5" y2="17.5"/>'
         '<circle cx="10.5" cy="17.5" r="2.2" fill="currentColor" stroke="none"/>'
     ),
+    "author_today": (
+        '<path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/>'
+        '<line x1="16" y1="8" x2="2" y2="22"/>'
+        '<line x1="17.5" y1="15" x2="9" y2="15"/>'
+    ),
     "download": (
         '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
         '<polyline points="7 10 12 15 17 10"/>'
