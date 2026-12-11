@@ -16,6 +16,11 @@ from core.version import __version__
 # Модули core/, которые по дизайну являются Qt-обёртками (воркеры/трей/undo/монитор)
 _QT_ONLY_CORE_MODULES = {
     "workers.py",
+    "workers/__init__.py",
+    "workers/import_workers.py",
+    "workers/conversion_worker.py",
+    "workers/device_sync_worker.py",
+    "workers/ipc_manager.py",
     "undo_commands.py",
     "notifier.py",
     "reader_monitor.py",
@@ -31,7 +36,8 @@ class TestCoreHeadlessDecoupling(unittest.TestCase):
             for fn in sorted(fnames):
                 if not fn.endswith(".py"):
                     continue
-                if os.path.relpath(os.path.join(cur_dir, fn), core_dir) in _QT_ONLY_CORE_MODULES:
+                rel = os.path.relpath(os.path.join(cur_dir, fn), core_dir).replace(os.sep, "/")
+                if rel in _QT_ONLY_CORE_MODULES:
                     continue
                 files_to_check.append(os.path.join(cur_dir, fn))
 
