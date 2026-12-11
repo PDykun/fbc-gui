@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 337)
+# FBC GUI v2.19 (build 338)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -20,6 +20,7 @@
 - **Оптимизация инспектора книги и пакетного чистильщика** — упорядочена внутренняя работа вкладок диагностики, редактора оглавления, чистильщика спама, типографики и пакетной очистки без изменения привычного интерфейса.
 - **Оптимизация студии обложек** — упорядочена внутренняя работа редактора обложек, фонового предпросмотра, ИИ-генерации фонов и пакетного применения обложек к очереди книг без изменения привычного интерфейса.
 - **Оптимизация главного окна и запуска приложения** — упорядочена внутренняя работа инициализации, переключения тем и языков, сохранения геометрии окна, горячих клавиш и корректного завершения фоновых задач без изменения привычного интерфейса.
+- **Оптимизация компонентов интерфейса** — упорядочена внутренняя структура элементов управления: делегатов таблиц, переключателей тем, выбора палитры ридера, превью шрифтов, конструктора шаблонов и всплывающих уведомлений без изменения привычного интерфейса.
 
 ---
 
@@ -43,3 +44,4 @@
 - **Book Inspector & Batch Cleaner Streamlining** — streamlined the internal structure of book diagnostics, TOC editing, spam cleaning, typography correction, and batch cleaning while keeping the familiar workflow unchanged.
 - **Cover Studio Streamlining** — streamlined the internal structure of the cover designer, background preview rendering, AI background generation, and batch cover application while keeping the familiar workflow unchanged.
 - **Main Window & Startup Streamlining** — streamlined application startup, theme and language switching, window layout persistence, keyboard shortcuts, and graceful background task shutdown while keeping the familiar workflow unchanged.
+- **UI Components Streamlining** — streamlined the internal structure of shared UI controls including table delegates, theme switches, reader color pickers, font previews, the filename template builder, and toast notifications while keeping the familiar workflow unchanged.
