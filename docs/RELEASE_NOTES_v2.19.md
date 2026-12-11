@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 345)
+# FBC GUI v2.19 (build 346)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -28,6 +28,7 @@
 - **Оптимизация импорта и сохранения книг EPUB** — упорядочена внутренняя структура безопасного разбора архивов, проверки защиты от копирования, чтения оглавления, конвертации в FB2 и записи обновлённых метаданных с обложкой обратно в исходный EPUB без изменения привычного рабочего процесса.
 - **Оптимизация фонового мониторинга папок автоконвертации** — упорядочена внутренняя структура проверки правил и состояния обработанных файлов, фонового сканирования папок, пакетной конвертации с изолированными пресетами и доставки готовых книг без изменения привычного рабочего процесса.
 - **Оптимизация провайдера Литрес** — упорядочена внутренняя структура работы с веб-сессией и куками, разбора каталога и списков файлов книг, проверки защиты от копирования и скачивания книг из Литрес без изменения привычного рабочего процесса.
+- **Оптимизация движка генерации обложек** — упорядочена внутренняя структура палитр и настроек обложек, типографики и шаблонов оформления, подбора шрифтов и моделирования экранов E Ink без изменения привычного рабочего процесса.
 
 ---
 
@@ -59,3 +60,4 @@
 - **EPUB Import & Metadata Write-Back Streamlining** — streamlined the internal structure of safe archive and XML parsing, DRM checks, table-of-contents reading, EPUB-to-FB2 conversion, and saving updated metadata and covers back into source EPUB files while keeping the familiar workflow unchanged.
 - **Watch Folder Automation Streamlining** — streamlined the internal structure of rule normalization, processed-file state tracking, background folder scanning, isolated preset conversion batches, and automated book delivery while keeping the familiar workflow unchanged.
 - **LitRes Provider Streamlining** — streamlined the internal structure of web-session and cookie handling, catalog and book file list parsing, DRM detection, and book downloads from LitRes while keeping the familiar workflow unchanged.
+- **Cover Generator Engine Streamlining** — streamlined the internal structure of cover palettes and specifications, typography and template renderers, font discovery, and E Ink display simulation while keeping the familiar workflow unchanged.
