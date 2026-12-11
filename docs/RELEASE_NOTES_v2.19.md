@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 328)
+# FBC GUI v2.19 (build 332)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -11,6 +11,10 @@
 - **Фоновые резервные копии и стабильность индексации библиотеки** — экспорт и импорт резервных копий чтения, экспорт списка в CSV и перенос файла состояния чтения теперь выполняются в фоне без блокировки интерфейса, а перед переиндексацией каталога корректно завершаются все активные фоновые операции.
 - **Ускорение дерева книг и унификация контекстного меню библиотеки** — оптимизировано отображение дерева авторов и серий, подсветки статусов и прогресса, а контекстное меню для одной и нескольких книг и полки приведены к единому формату без лишних обращений к базе.
 - **Повышение надёжности и согласованности вкладки «Библиотека»** — завершена внутренняя оптимизация работы каталога: отображение дерева книг, карточки, фильтров, полок и фоновых операций приведено к единой схеме для более стабильной и предсказуемой работы.
+- **Оптимизация обработки настроек, профилей и доставки** — подготовлена общая основа для более надёжного применения профилей устройств, параметров ИИ и планирования отправки книг на ридер.
+- **Унификация фоновых проверок в настройках ИИ и озвучки** — проверка соединений, загрузка списка голосов и моделей, а также управление кэшем ИИ приведены к единому безопасному фоновому механизму.
+- **Оптимизация настроек доставки и синхронизации ридеров** — упорядочена работа отправки по почте, проверки сетевых подключений, сопряжения облачных устройств, автоопределения ридеров и подготовки книг к синхронизации.
+- **Повышение надёжности и согласованности раздела «Настройки»** — завершена внутренняя оптимизация управления параметрами конвертации, профилями устройств, доставкой книг и настройками ИИ без изменения привычного интерфейса.
 
 ---
 
@@ -25,3 +29,7 @@
 - **Background Reading Backups & Indexing Stability** — exporting and importing reading backups, exporting reading lists to CSV, and relocating the reading-state database now run in the background without freezing the UI, and all active background tasks cleanly drain before catalog reindexing.
 - **Faster Library Tree & Unified Context Menus** — streamlined book tree rendering, status and series progress highlights, and unified context menus for single, multi-book, and series selections with fewer database lookups.
 - **Improved Library Tab Reliability & Consistency** — completed internal library catalog streamlining, unifying book tree rendering, details cards, filters, shelves, and background tasks for smoother, more predictable behavior.
+- **Settings, Device Profiles & Delivery Streamlining** — laid the groundwork for more reliable device profile switching, AI configuration handling, and reader delivery planning.
+- **Unified Background Checks for AI & Audiobook Settings** — connection tests, voice and model list loading, and AI cache management now follow a single safer background flow.
+- **Streamlined Delivery & Reader Sync Settings** — improved consistency of email delivery, network connection checks, cloud reader pairing, USB reader auto-detection, and book sync preparation.
+- **Improved Settings Reliability & Consistency** — completed internal streamlining of conversion preferences, device profiles, book delivery, and AI settings while keeping the familiar workflow unchanged.
