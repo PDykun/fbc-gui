@@ -2,7 +2,7 @@
 
 __app_name__ = "FBC GUI"
 __version__ = "2.19"
-__build__ = 353
+__build__ = 354
 __author__ = "Paul Dykoun"
 __email__ = "me@pashka.eu"
 __url__ = "www.pashka.eu/fbc_gui"
