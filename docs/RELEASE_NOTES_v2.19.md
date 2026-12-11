@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 343)
+# FBC GUI v2.19 (build 344)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -26,6 +26,7 @@
 - **Оптимизация встроенного Wi-Fi / LAN и OPDS-сервера** — упорядочена внутренняя структура веб-полки, кэширования обложек и конвертации на лету, а также обработки каталогов OPDS и полок чтения без изменения привычного рабочего процесса.
 - **Оптимизация стилей оформления и предпросмотра книг** — упорядочена внутренняя структура проверки и установки шрифтов, формирования таблиц стилей и сборки двухстраничного предпросмотра книг без изменения привычного рабочего процесса.
 - **Оптимизация импорта и сохранения книг EPUB** — упорядочена внутренняя структура безопасного разбора архивов, проверки защиты от копирования, чтения оглавления, конвертации в FB2 и записи обновлённых метаданных с обложкой обратно в исходный EPUB без изменения привычного рабочего процесса.
+- **Оптимизация фонового мониторинга папок автоконвертации** — упорядочена внутренняя структура проверки правил и состояния обработанных файлов, фонового сканирования папок, пакетной конвертации с изолированными пресетами и доставки готовых книг без изменения привычного рабочего процесса.
 
 ---
 
@@ -55,3 +56,4 @@
 - **Built-in Wi-Fi / LAN & OPDS Server Streamlining** — streamlined the internal structure of the web bookshelf, cover and on-the-fly conversion caching, and OPDS catalog and reading-shelf endpoints while keeping the familiar workflow unchanged.
 - **Styles & Book Preview Engine Streamlining** — streamlined the internal structure of font validation and installation, stylesheet generation, and two-page book preview rendering while keeping the familiar workflow unchanged.
 - **EPUB Import & Metadata Write-Back Streamlining** — streamlined the internal structure of safe archive and XML parsing, DRM checks, table-of-contents reading, EPUB-to-FB2 conversion, and saving updated metadata and covers back into source EPUB files while keeping the familiar workflow unchanged.
+- **Watch Folder Automation Streamlining** — streamlined the internal structure of rule normalization, processed-file state tracking, background folder scanning, isolated preset conversion batches, and automated book delivery while keeping the familiar workflow unchanged.
