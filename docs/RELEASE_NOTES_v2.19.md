@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 335)
+# FBC GUI v2.19 (build 336)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -18,6 +18,7 @@
 - **Автовыбор способа доставки по профилю и пресету устройства** — при выборе профиля устройства или пресета способ доставки теперь автоматически переключается на характерный для этого ридера (reMarkable, USB-том для Kobo и PocketBook, MTP для Kindle и ONYX BOOX, папка для PDF).
 - **Оптимизация работы с сетевыми библиотеками** — повышена стабильность и предсказуемость синхронизации каталогов, скачивания книг, отображения панели источников и отправки загруженных книг на ридер без изменения привычного интерфейса.
 - **Оптимизация инспектора книги и пакетного чистильщика** — упорядочена внутренняя работа вкладок диагностики, редактора оглавления, чистильщика спама, типографики и пакетной очистки без изменения привычного интерфейса.
+- **Оптимизация студии обложек** — упорядочена внутренняя работа редактора обложек, фонового предпросмотра, ИИ-генерации фонов и пакетного применения обложек к очереди книг без изменения привычного интерфейса.
 
 ---
 
@@ -39,3 +40,4 @@
 - **Automatic Delivery Mode per Device Profile & Preset** — selecting a device profile or preset now automatically switches the delivery method to match the reader (reMarkable, USB volume for Kobo and PocketBook, MTP for Kindle and ONYX BOOX, and folder for PDF).
 - **Online Libraries Stability & Streamlining** — improved reliability and predictability of catalog syncing, book downloads, source sidebar display, and sending downloaded books to a reader while keeping the familiar workflow unchanged.
 - **Book Inspector & Batch Cleaner Streamlining** — streamlined the internal structure of book diagnostics, TOC editing, spam cleaning, typography correction, and batch cleaning while keeping the familiar workflow unchanged.
+- **Cover Studio Streamlining** — streamlined the internal structure of the cover designer, background preview rendering, AI background generation, and batch cover application while keeping the familiar workflow unchanged.
