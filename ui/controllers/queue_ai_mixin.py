@@ -107,122 +107,149 @@ class QueueAiControllerMixin:
         data = self.files_data.get(item_id)
         if not data:
             return
-        try:
-            xml_bytes = get_book_xml(data)
-        except Exception as e:
-            logger.error("Ошибка чтения FB2 для X-Ray (%s): %s", data.get("display_name") or data.get("path"), e)
-            show_themed_message(self, tr("common.error"), str(e), "error")
-            return
-        if not xml_bytes:
-            show_themed_message(self, tr("common.error"), tr("xray.status_error", e="empty FB2"), "error")
-            return
+        snap = self._snapshot_book_for_bg_task(data)
 
-        book_label = (
-            (data.get("meta") or {}).get("title")
-            or data.get("display_name")
-            or os.path.basename(data.get("path", ""))
-        )
-        dlg = XRayDialog(
-            self,
-            book_label,
-            xml_bytes,
-            app_settings=self.app_settings,
-            base_dir=getattr(self, "base_dir", None),
-        )
-        try:
-            if dlg.exec() != QDialog.DialogCode.Accepted:
+        def _load_xml():
+            return get_book_xml(snap)
+
+        def _on_xml_loaded(xml_bytes, err):
+            if err is not None:
+                logger.error("Ошибка чтения FB2 для X-Ray (%s): %s", snap.get("display_name") or snap.get("path"), err)
+                show_themed_message(self, tr("common.error"), str(err), "error")
                 return
-            glossary, wordwise = dlg.get_results()
-        finally:
-            dlg.deleteLater()
+            if not xml_bytes:
+                show_themed_message(self, tr("common.error"), tr("xray.status_error", e="empty FB2"), "error")
+                return
+            live = self.files_data.get(item_id)
+            if live is None:
+                return
 
-        has_xray = glossary is not None and bool(glossary.entities)
-        has_ww = wordwise is not None and bool(wordwise.hints)
-        if not has_xray and not has_ww:
-            return
-
-        from core.ai.xray import inject_xray_and_wordwise_into_fb2
-
-        ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
-        try:
-            updated_xml = inject_xray_and_wordwise_into_fb2(
+            book_label = (
+                (live.get("meta") or {}).get("title")
+                or live.get("display_name")
+                or os.path.basename(live.get("path", ""))
+            )
+            dlg = XRayDialog(
+                self,
+                book_label,
                 xml_bytes,
-                glossary=glossary if has_xray else None,
-                wordwise=wordwise if has_ww else None,
-                lang=ui_lang,
+                app_settings=self.app_settings,
+                base_dir=getattr(self, "base_dir", None),
             )
-            live_data = self.files_data.get(item_id)
-            if live_data is None:
+            try:
+                if dlg.exec() != QDialog.DialogCode.Accepted:
+                    return
+                glossary, wordwise = dlg.get_results()
+            finally:
+                dlg.deleteLater()
+
+            has_xray = glossary is not None and bool(glossary.entities)
+            has_ww = wordwise is not None and bool(wordwise.hints)
+            if not has_xray and not has_ww:
                 return
-            rev_counter = int(live_data.get("_clean_rev", 0) or 0) + 1
-            ovl_path = write_session_cleaned_fb2(updated_xml, item_id=item_id, revision=rev_counter)
-            live_data["_clean_rev"] = rev_counter
-            before = snapshot_book_state(live_data)
-            after = {
-                **before,
-                "cleaned_xml_path": ovl_path,
-                "content_modified": True,
-            }
-            self.undo_stack.push(
-                UpdateBooksCommand(
-                    self,
-                    [{"item_id": item_id, "before": before, "after": after}],
-                    tr("converter.undo_xray_inject"),
+
+            live_after = self.files_data.get(item_id)
+            if live_after is None:
+                return
+            rev_counter = int(live_after.get("_clean_rev", 0) or 0) + 1
+            ui_lang = getattr(LOCALE, "lang_code", "ru") or "ru"
+
+            def _inject_work():
+                from core.ai.xray import inject_xray_and_wordwise_into_fb2
+
+                updated_xml = inject_xray_and_wordwise_into_fb2(
+                    xml_bytes,
+                    glossary=glossary if has_xray else None,
+                    wordwise=wordwise if has_ww else None,
+                    lang=ui_lang,
                 )
-            )
-            self._notify_success(
-                tr("common.success"),
-                tr(
-                    "xray.msg_applied_queue",
-                    xray=len(glossary.entities) if has_xray else 0,
-                    ww=len(wordwise.hints) if has_ww else 0,
-                ),
-                action_text=tr("common.toast_undo"),
-                action_callback=self.undo_last_action,
-            )
-        except Exception as e:
-            logger.error("Ошибка встраивания X-Ray/Word Wise в FB2: %s", e)
-            show_themed_message(self, tr("common.error"), tr("xray.status_error", e=e), "error")
+                return write_session_cleaned_fb2(updated_xml, item_id=item_id, revision=rev_counter)
+
+            def _on_inject_done(ovl_path, inject_err):
+                if inject_err is not None:
+                    logger.error("Ошибка встраивания X-Ray/Word Wise в FB2: %s", inject_err)
+                    show_themed_message(self, tr("common.error"), tr("xray.status_error", e=inject_err), "error")
+                    return
+                target_data = self.files_data.get(item_id)
+                if target_data is None:
+                    return
+                target_data["_clean_rev"] = rev_counter
+                before = snapshot_book_state(target_data)
+                after = {
+                    **before,
+                    "cleaned_xml_path": ovl_path,
+                    "content_modified": True,
+                }
+                self.undo_stack.push(
+                    UpdateBooksCommand(
+                        self,
+                        [{"item_id": item_id, "before": before, "after": after}],
+                        tr("converter.undo_xray_inject"),
+                    )
+                )
+                self._notify_success(
+                    tr("common.success"),
+                    tr(
+                        "xray.msg_applied_queue",
+                        xray=len(glossary.entities) if has_xray else 0,
+                        ww=len(wordwise.hints) if has_ww else 0,
+                    ),
+                    action_text=tr("common.toast_undo"),
+                    action_callback=self.undo_last_action,
+                )
+
+            self._run_queue_bg_task(_inject_work, _on_inject_done)
+
+        self._run_queue_bg_task(_load_xml, _on_xml_loaded)
 
     def open_audiobook_dialog_row(self, row, item_id):
         """Открывает диалог озвучки книги в аудиокнигу .m4b с главами и обложкой."""
         data = self.files_data.get(item_id)
         if not data:
             return
-        try:
-            xml_bytes = get_book_xml(data)
-        except Exception as e:
-            logger.error("Ошибка чтения FB2 для TTS (%s): %s", data.get("display_name") or data.get("path"), e)
-            show_themed_message(self, tr("common.error"), str(e), "error")
-            return
-        if not xml_bytes:
-            show_themed_message(self, tr("common.error"), tr("audiobook.status_error", e="empty FB2"), "error")
-            return
+        snap = self._snapshot_book_for_bg_task(data)
 
-        meta = data.get("meta") or {}
-        book_label = meta.get("title") or data.get("display_name") or os.path.basename(data.get("path", ""))
-        safe_stem = "".join(ch for ch in str(book_label) if ch not in '<>:"/\\|?*').strip() or "audiobook"
-        src_path = data.get("path") or ""
-        out_dir = (
-            self.app_settings.get("custom_output_dir")
-            if self.app_settings.get("save_mode") == "custom"
-            else (os.path.dirname(os.path.abspath(src_path)) if src_path else os.path.expanduser("~"))
-        )
-        default_m4b = os.path.join(out_dir or os.path.expanduser("~"), f"{safe_stem}.m4b")
-        dlg = AudiobookDialog(
-            self,
-            book_label,
-            xml_bytes,
-            default_output_path=default_m4b,
-            cover_bytes=data.get("cover_bytes"),
-            app_settings=self.app_settings,
-            fonts_dir=getattr(self, "fonts_dir", None),
-            base_dir=getattr(self, "base_dir", None),
-        )
-        try:
-            dlg.exec()
-        finally:
-            dlg.deleteLater()
+        def _load_xml():
+            return get_book_xml(snap)
+
+        def _on_xml_loaded(xml_bytes, err):
+            if err is not None:
+                logger.error("Ошибка чтения FB2 для TTS (%s): %s", snap.get("display_name") or snap.get("path"), err)
+                show_themed_message(self, tr("common.error"), str(err), "error")
+                return
+            if not xml_bytes:
+                show_themed_message(self, tr("common.error"), tr("audiobook.status_error", e="empty FB2"), "error")
+                return
+            live = self.files_data.get(item_id)
+            if live is None:
+                return
+
+            meta = live.get("meta") or {}
+            book_label = meta.get("title") or live.get("display_name") or os.path.basename(live.get("path", ""))
+            safe_stem = "".join(ch for ch in str(book_label) if ch not in '<>:"/\\|?*').strip() or "audiobook"
+            src_path = live.get("path") or ""
+            out_dir = (
+                self.app_settings.get("custom_output_dir")
+                if self.app_settings.get("save_mode") == "custom"
+                else (os.path.dirname(os.path.abspath(src_path)) if src_path else os.path.expanduser("~"))
+            )
+            default_m4b = os.path.join(out_dir or os.path.expanduser("~"), f"{safe_stem}.m4b")
+            dlg = AudiobookDialog(
+                self,
+                book_label,
+                xml_bytes,
+                default_output_path=default_m4b,
+                cover_bytes=live.get("cover_bytes"),
+                app_settings=self.app_settings,
+                fonts_dir=getattr(self, "fonts_dir", None),
+                base_dir=getattr(self, "base_dir", None),
+            )
+            try:
+                dlg.exec()
+            finally:
+                dlg.deleteLater()
+
+        self._run_queue_bg_task(_load_xml, _on_xml_loaded)
 
     def lookup_book_metadata_row(self, row, item_id):
         data = self.files_data.get(item_id)

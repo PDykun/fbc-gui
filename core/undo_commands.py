@@ -1,21 +1,11 @@
 from PyQt6.QtGui import QUndoCommand
 
-from core.fb2_processor import copy_meta_dict
+from core.queue_models import BookChange, BookStateSnapshot
 
 
 def snapshot_book_state(data):
     """Создаёт снимок редактируемого состояния книги (метаданные, обложка и оверлей контента)."""
-    summary = data.get("clean_summary")
-    return {
-        "meta": copy_meta_dict(data.get("meta") or {}),
-        "meta_source": str(data.get("meta_source") or "file"),
-        "cover_bytes": data.get("cover_bytes"),
-        "cover_mime": data.get("cover_mime"),
-        "cover_modified": bool(data.get("cover_modified", False)),
-        "cleaned_xml_path": str(data.get("cleaned_xml_path") or ""),
-        "content_modified": bool(data.get("content_modified", False)),
-        "clean_summary": dict(summary) if isinstance(summary, dict) else None,
-    }
+    return BookStateSnapshot.from_book_data(data).to_dict()
 
 
 class UpdateBooksCommand(QUndoCommand):
@@ -24,34 +14,34 @@ class UpdateBooksCommand(QUndoCommand):
     def __init__(self, target, changes, text=""):
         super().__init__(text)
         self._target = target
-        self._changes = [
-            {
-                "item_id": ch["item_id"],
-                "before": self._clone_snap(ch["before"]),
-                "after": self._clone_snap(ch["after"]),
-            }
-            for ch in changes
-        ]
+        self._changes = []
+        for ch in changes:
+            if isinstance(ch, BookChange):
+                self._changes.append(
+                    {
+                        "item_id": ch.item_id,
+                        "before": ch.before.clone(),
+                        "after": ch.after.clone(),
+                    }
+                )
+            else:
+                self._changes.append(
+                    {
+                        "item_id": ch["item_id"],
+                        "before": BookStateSnapshot.from_mapping(ch["before"]),
+                        "after": BookStateSnapshot.from_mapping(ch["after"]),
+                    }
+                )
 
     @staticmethod
     def _clone_snap(snap):
-        summary = snap.get("clean_summary")
-        return {
-            "meta": copy_meta_dict(snap["meta"]),
-            "meta_source": str(snap.get("meta_source") or "file"),
-            "cover_bytes": snap.get("cover_bytes"),
-            "cover_mime": snap.get("cover_mime"),
-            "cover_modified": bool(snap.get("cover_modified", False)),
-            "cleaned_xml_path": str(snap.get("cleaned_xml_path") or ""),
-            "content_modified": bool(snap.get("content_modified", False)),
-            "clean_summary": dict(summary) if isinstance(summary, dict) else None,
-        }
+        return BookStateSnapshot.from_mapping(snap).to_dict()
 
     def redo(self):
-        self._target._apply_book_snapshots([(ch["item_id"], self._clone_snap(ch["after"])) for ch in self._changes])
+        self._target._apply_book_snapshots([(ch["item_id"], ch["after"].to_dict()) for ch in self._changes])
 
     def undo(self):
-        self._target._apply_book_snapshots([(ch["item_id"], self._clone_snap(ch["before"])) for ch in self._changes])
+        self._target._apply_book_snapshots([(ch["item_id"], ch["before"].to_dict()) for ch in self._changes])
 
 
 class RemoveBooksCommand(QUndoCommand):
