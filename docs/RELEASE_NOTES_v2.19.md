@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 336)
+# FBC GUI v2.19 (build 337)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -19,6 +19,7 @@
 - **Оптимизация работы с сетевыми библиотеками** — повышена стабильность и предсказуемость синхронизации каталогов, скачивания книг, отображения панели источников и отправки загруженных книг на ридер без изменения привычного интерфейса.
 - **Оптимизация инспектора книги и пакетного чистильщика** — упорядочена внутренняя работа вкладок диагностики, редактора оглавления, чистильщика спама, типографики и пакетной очистки без изменения привычного интерфейса.
 - **Оптимизация студии обложек** — упорядочена внутренняя работа редактора обложек, фонового предпросмотра, ИИ-генерации фонов и пакетного применения обложек к очереди книг без изменения привычного интерфейса.
+- **Оптимизация главного окна и запуска приложения** — упорядочена внутренняя работа инициализации, переключения тем и языков, сохранения геометрии окна, горячих клавиш и корректного завершения фоновых задач без изменения привычного интерфейса.
 
 ---
 
@@ -41,3 +42,4 @@
 - **Online Libraries Stability & Streamlining** — improved reliability and predictability of catalog syncing, book downloads, source sidebar display, and sending downloaded books to a reader while keeping the familiar workflow unchanged.
 - **Book Inspector & Batch Cleaner Streamlining** — streamlined the internal structure of book diagnostics, TOC editing, spam cleaning, typography correction, and batch cleaning while keeping the familiar workflow unchanged.
 - **Cover Studio Streamlining** — streamlined the internal structure of the cover designer, background preview rendering, AI background generation, and batch cover application while keeping the familiar workflow unchanged.
+- **Main Window & Startup Streamlining** — streamlined application startup, theme and language switching, window layout persistence, keyboard shortcuts, and graceful background task shutdown while keeping the familiar workflow unchanged.
