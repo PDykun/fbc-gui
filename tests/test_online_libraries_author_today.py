@@ -241,18 +241,140 @@ class TestAuthorTodayProviderApi(unittest.TestCase):
 
         p1 = {"worksInLibrary": [{"id": 11, "title": "А", "authorFIO": "Автор 1"}], "totalCount": 2}
         p2 = {"worksInLibrary": [{"id": 12, "title": "Б", "authorFIO": "Автор 2"}], "totalCount": 2}
+        d11 = {
+            "id": 11,
+            "allowDownloads": True,
+            "privacyDownloads": "All",
+            "downloadErrorCode": "InvalidToken",
+            "downloadErrorMessage": None,
+        }
+        d12 = {
+            "id": 12,
+            "allowDownloads": False,
+            "privacyDownloads": "OnlySubscribers",
+            "downloadErrorCode": "AccessOnlyForSubscribers",
+            "downloadErrorMessage": "Скачивание доступно подписчикам и друзьям автора",
+        }
+
+        def fake_sync_api(req, **kw):
+            url = req.full_url
+            if "work/11/details" in url:
+                self.assertIn("recommendationsCount=0", url)
+                return self._stub_resp(json.dumps(d11).encode("utf-8"))
+            if "work/12/details" in url:
+                return self._stub_resp(json.dumps(d12).encode("utf-8"))
+            return self._stub_resp(json.dumps(p1 if "page=1" in url else p2).encode("utf-8"))
+
         with (
             patch("core.online_libraries.author_today_provider.DEFAULT_AUTHOR_TODAY_PAGE_SIZE", 1),
-            patch(
-                "core.online_libraries.author_today_provider.safe_urlopen",
-                side_effect=lambda req, **kw: self._stub_resp(
-                    json.dumps(p1 if "page=1" in req.full_url else p2).encode("utf-8")
-                ),
-            ),
+            patch("core.online_libraries.author_today_provider.safe_urlopen", side_effect=fake_sync_api),
         ):
             books, sync_res = provider.sync_catalog()
         self.assertEqual([b.remote_id for b in books], ["11", "12"])
         self.assertEqual(sync_res.total_remote, 2)
+        self.assertEqual(sync_res.drm_only, 1)
+        self.assertFalse(books[0].is_drm_only)
+        self.assertEqual(books[0].available_formats, ("fb2", "epub", "mobi", "txt"))
+        self.assertEqual(json.loads(books[0].extra_json).get("download_error_code"), "")
+        self.assertTrue(books[1].is_drm_only)
+        self.assertEqual(books[1].available_formats, ())
+        ex12 = json.loads(books[1].extra_json)
+        self.assertEqual(ex12.get("privacy_downloads"), "OnlySubscribers")
+        self.assertEqual(ex12.get("download_error_code"), "AccessOnlyForSubscribers")
+
+    def test_describe_book_status_and_tooltip_for_author_today(self):
+        import json
+
+        from core.online_libraries import RemoteBook
+        from core.online_libraries.services import describe_book_status, describe_book_status_tooltip
+
+        cases = [
+            ({"download_allowed": True, "privacy_downloads": "All"}, False, "online_lib.status_dl_allowed"),
+            (
+                {
+                    "download_allowed": False,
+                    "privacy_downloads": "OnlySubscribers",
+                    "download_error_code": "AccessOnlyForSubscribers",
+                },
+                True,
+                "online_lib.status_dl_subscribers",
+            ),
+            (
+                {
+                    "download_allowed": False,
+                    "privacy_downloads": "OnlyFriends",
+                    "download_error_code": "AccessOnlyForFriends",
+                },
+                True,
+                "online_lib.status_dl_friends",
+            ),
+            (
+                {"download_allowed": False, "download_error_code": "PurchaseRequired"},
+                True,
+                "online_lib.status_dl_purchase",
+            ),
+            (
+                {"download_allowed": False, "download_error_code": "WorkDownloadTemporarilyUnavailable"},
+                True,
+                "online_lib.status_dl_temp_unavailable",
+            ),
+            (
+                {"download_allowed": False, "download_error_code": "WorkDownloadMaxSize"},
+                True,
+                "online_lib.status_dl_max_size",
+            ),
+            (
+                {"download_allowed": False, "privacy_downloads": "Disable", "download_error_code": "NotFound"},
+                True,
+                "online_lib.status_dl_read_only",
+            ),
+            ({}, True, "online_lib.status_drm"),
+            ({}, False, "online_lib.status_cloud"),
+        ]
+        for extra_dict, is_drm, expected_key in cases:
+            bk = RemoteBook(
+                source_id="at_unit",
+                remote_id="1",
+                title="Тест",
+                is_drm_only=is_drm,
+                extra_json=json.dumps(extra_dict, ensure_ascii=False) if extra_dict else "",
+            )
+            key, _params = describe_book_status(bk, file_exists=lambda _p: False)
+            self.assertEqual(key, expected_key, msg=f"Failed for {extra_dict}")
+
+        # Уже скачанная книга имеет приоритет над облачным статусом
+        downloaded_bk = RemoteBook(
+            source_id="at_unit",
+            remote_id="2",
+            title="Скачана",
+            local_path="/tmp/book.fb2.zip",
+            local_format="fb2.zip",
+            extra_json=json.dumps({"download_allowed": True, "download_error_message": "ignored"}),
+        )
+        key, params = describe_book_status(downloaded_bk, file_exists=lambda _p: True)
+        self.assertEqual(key, "online_lib.status_downloaded_fmt")
+        self.assertEqual(params, {"fmt": "FB2.ZIP"})
+        self.assertEqual(describe_book_status_tooltip(downloaded_bk), "/tmp/book.fb2.zip")
+
+        # Подсказка с текстом ограничения от Author.Today
+        restricted_bk = RemoteBook(
+            source_id="at_unit",
+            remote_id="3",
+            title="Ограничена",
+            is_drm_only=True,
+            extra_json=json.dumps(
+                {
+                    "download_allowed": False,
+                    "download_error_code": "AccessOnlyForSubscribers",
+                    "download_error_message": "Скачивание доступно подписчикам и друзьям автора",
+                },
+                ensure_ascii=False,
+            ),
+        )
+        self.assertEqual(
+            describe_book_status_tooltip(restricted_bk),
+            "Скачивание доступно подписчикам и друзьям автора",
+        )
 
     def test_drm_restricted_and_download_manager_auto_cleaner(self):
         import io

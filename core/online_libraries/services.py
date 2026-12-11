@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -190,6 +191,17 @@ def format_book_formats(book: RemoteBook, *, max_items: int = 4) -> str:
     return ", ".join(f.upper() for f in book.available_formats[:max_items])
 
 
+def _parse_book_extra(book: RemoteBook) -> dict[str, Any]:
+    """Безопасно читает JSON-метаданные extra_json книги."""
+    if not book.extra_json:
+        return {}
+    try:
+        data = json.loads(book.extra_json)
+        return data if isinstance(data, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
 def describe_book_status(
     book: RemoteBook,
     *,
@@ -205,9 +217,37 @@ def describe_book_status(
         if fmt:
             return ("online_lib.status_downloaded_fmt", {"fmt": fmt})
         return ("online_lib.status_downloaded", {})
+    extra = _parse_book_extra(book)
+    dl_allowed = extra.get("download_allowed")
+    if dl_allowed is True:
+        return ("online_lib.status_dl_allowed", {})
+    if dl_allowed is False:
+        err_code = str(extra.get("download_error_code") or "").strip().lower()
+        privacy = str(extra.get("privacy_downloads") or "").strip().lower()
+        if err_code == "accessonlyforsubscribers" or privacy == "onlysubscribers":
+            return ("online_lib.status_dl_subscribers", {})
+        if err_code == "accessonlyforfriends" or privacy == "onlyfriends":
+            return ("online_lib.status_dl_friends", {})
+        if err_code == "purchaserequired":
+            return ("online_lib.status_dl_purchase", {})
+        if err_code == "workdownloadtemporarilyunavailable":
+            return ("online_lib.status_dl_temp_unavailable", {})
+        if err_code == "workdownloadmaxsize":
+            return ("online_lib.status_dl_max_size", {})
+        if privacy == "disable" or err_code in ("notfound", "downloaddisabled"):
+            return ("online_lib.status_dl_read_only", {})
+        return ("online_lib.status_drm", {})
     if book.is_drm_only:
         return ("online_lib.status_drm", {})
     return ("online_lib.status_cloud", {})
+
+
+def describe_book_status_tooltip(book: RemoteBook) -> str:
+    """Возвращает текст всплывающей подсказки для колонки статуса (путь файла или причина ограничения)."""
+    if book.local_path:
+        return book.local_path
+    extra = _parse_book_extra(book)
+    return str(extra.get("download_error_message") or "").strip()
 
 
 def build_online_import_entry(book: RemoteBook) -> dict[str, Any]:

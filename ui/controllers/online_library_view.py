@@ -17,6 +17,7 @@ from core.online_libraries import (
 )
 from core.online_libraries.services import (
     describe_book_status,
+    describe_book_status_tooltip,
     format_book_formats,
     format_book_series,
     summarize_selected_books,
@@ -277,8 +278,9 @@ class OnlineLibraryViewMixin:
                 item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
             else:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
-            if book.local_path:
-                item.setToolTip(4, book.local_path)
+            status_tip = describe_book_status_tooltip(book)
+            if status_tip:
+                item.setToolTip(4, status_tip)
             tree.addTopLevelItem(item)
 
         tree.blockSignals(False)

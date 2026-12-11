@@ -18,7 +18,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, replace
 from typing import Any
 
 from core.fb2.cleaner_engine import apply_spam_cleanup, scan_fb2_for_spam
@@ -65,7 +66,8 @@ DEFAULT_AUTHOR_TODAY_TIMEOUT_SEC = 20.0
 DEFAULT_AUTHOR_TODAY_DOWNLOAD_TIMEOUT_SEC = 60.0
 DEFAULT_AUTHOR_TODAY_PAGE_SIZE = 50
 DEFAULT_AUTHOR_TODAY_MAX_PAGES = 100
-DEFAULT_AUTHOR_TODAY_MIN_INTERVAL_SEC = 0.25
+DEFAULT_AUTHOR_TODAY_MIN_INTERVAL_SEC = 0.12
+DEFAULT_AUTHOR_TODAY_DETAILS_WORKERS = 3
 MAX_AUTHOR_TODAY_API_BYTES = 8 * 1024 * 1024
 MAX_AUTHOR_TODAY_DOWNLOAD_BYTES = 100 * 1024 * 1024
 _DOWNLOAD_CHUNK_SIZE = 64 * 1024
@@ -340,6 +342,11 @@ def parse_author_today_work_item(
     if len(pub_date) >= 4 and pub_date[:4].isdigit():
         year = pub_date[:4]
 
+    raw_dl_err_code = _extract_str(work, "downloadErrorCode")
+    raw_dl_err_msg = _extract_str(work, "downloadErrorMessage")
+    if download_allowed is True and not raw_dl_err_msg and raw_dl_err_code.lower() == "invalidtoken":
+        raw_dl_err_code = ""
+
     extra = {
         "provider": PROVIDER_AUTHOR_TODAY,
         "work_url": f"{web_base_url.rstrip('/')}/work/{work_id}",
@@ -348,8 +355,8 @@ def parse_author_today_work_item(
         "text_length": _extract_int(work, "textLength", default=0),
         "last_modified": last_mod,
         "download_allowed": download_allowed,
-        "download_error_code": _extract_str(work, "downloadErrorCode"),
-        "download_error_message": _extract_str(work, "downloadErrorMessage"),
+        "download_error_code": raw_dl_err_code,
+        "download_error_message": raw_dl_err_msg,
         "privacy_downloads": _extract_str(work, "privacyDownloads"),
         "is_purchased": bool(purchased) if purchased is not None else False,
         "is_free": price == 0,
@@ -375,6 +382,47 @@ def parse_author_today_work_item(
         purchased_at=_extract_str(raw, "purchaseTime", "addedToLibraryTime", "addedAt", "purchasedAt"),
         year=year,
         extra_json=json.dumps(extra, ensure_ascii=False),
+    )
+
+
+def _merge_work_details(base: RemoteBook, details: RemoteBook) -> RemoteBook:
+    """Объединяет базовую запись из user-library со статусом скачивания и форматами из /work/{id}/details."""
+    try:
+        base_extra = json.loads(base.extra_json or "{}")
+        if not isinstance(base_extra, dict):
+            base_extra = {}
+    except (ValueError, TypeError):
+        base_extra = {}
+    try:
+        det_extra = json.loads(details.extra_json or "{}")
+        if not isinstance(det_extra, dict):
+            det_extra = {}
+    except (ValueError, TypeError):
+        det_extra = {}
+
+    merged_extra = dict(base_extra)
+    for key in (
+        "download_allowed",
+        "download_error_code",
+        "download_error_message",
+        "privacy_downloads",
+    ):
+        if key in det_extra:
+            merged_extra[key] = det_extra[key]
+    for key in ("chapter_count", "text_length", "last_modified", "work_status"):
+        val = det_extra.get(key)
+        if val and (not merged_extra.get(key) or merged_extra.get(key) == "unknown"):
+            merged_extra[key] = val
+
+    return replace(
+        base,
+        annotation=base.annotation or details.annotation,
+        genres=base.genres or details.genres,
+        cover_url=base.cover_url or details.cover_url,
+        available_formats=details.available_formats,
+        download_urls=details.download_urls,
+        is_drm_only=details.is_drm_only,
+        extra_json=json.dumps(merged_extra, ensure_ascii=False),
     )
 
 
@@ -794,14 +842,19 @@ class AuthorTodayLibraryProvider(OnlineLibraryProvider):
 
     def get_work_details(self, work_id: str, *, cancel_event=None) -> RemoteBook:
         """Загружает актуальную карточку книги по ID (включая allowDownloads и причину ограничения)."""
-        wid = urllib.parse.quote(str(work_id or "").strip(), safe="")
+        raw_wid = str(work_id or "").strip()
+        wid = urllib.parse.quote(raw_wid, safe="")
         if not wid:
             raise ValueError("work_id must not be empty")
         data = self._api_get_json(
             f"work/{wid}/details",
+            params={"recommendationsCount": 0},
             include_auth=bool(self._get_bearer_token()),
             cancel_event=cancel_event,
         )
+        if isinstance(data, Mapping) and "id" not in data and "workId" not in data:
+            data = dict(data)
+            data["id"] = raw_wid
         book = parse_author_today_work_item(
             data,
             source_id=self.source.source_id,
@@ -812,10 +865,22 @@ class AuthorTodayLibraryProvider(OnlineLibraryProvider):
             raise OnlineLibraryError(f"Не удалось разобрать метаданные книги #{wid}")
         return book
 
+    @staticmethod
+    def _needs_download_status_lookup(book: RemoteBook) -> bool:
+        if book.media_type != MEDIA_TYPE_TEXT:
+            return False
+        try:
+            ex = json.loads(book.extra_json or "{}")
+            return isinstance(ex, dict) and ex.get("download_allowed") is None
+        except (ValueError, TypeError):
+            return True
+
     def sync_catalog(
         self,
         progress_callback: Callable[[int, int, str], None] | None = None,
         cancel_event=None,
+        *,
+        resolve_download_status: bool = True,
     ) -> tuple[list[RemoteBook], SyncResult]:
         """Синхронизирует личную библиотеку пользователя на Author.Today."""
         if not self._get_bearer_token():
@@ -883,6 +948,37 @@ class AuthorTodayLibraryProvider(OnlineLibraryProvider):
             if total_hint > 0 and len(books) >= total_hint:
                 break
 
+        if resolve_download_status and books and not (cancel_event is not None and cancel_event.is_set()):
+            pending_indices = [idx for idx, bk in enumerate(books) if self._needs_download_status_lookup(bk)]
+            total_to_check = len(pending_indices)
+            if total_to_check > 0:
+                if progress_callback is not None:
+                    progress_callback(0, total_to_check, f"Author.Today: доступность 0/{total_to_check}")
+                done = 0
+                max_workers = max(1, min(DEFAULT_AUTHOR_TODAY_DETAILS_WORKERS, total_to_check))
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    future_to_idx = {
+                        pool.submit(self.get_work_details, books[idx].remote_id, cancel_event=cancel_event): idx
+                        for idx in pending_indices
+                    }
+                    for fut in as_completed(future_to_idx):
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
+                        idx = future_to_idx[fut]
+                        try:
+                            details = fut.result()
+                            books[idx] = _merge_work_details(books[idx], details)
+                        except Exception as exc:
+                            logger.warning(
+                                "Не удалось получить статус скачивания Author.Today #%s: %s",
+                                books[idx].remote_id,
+                                exc,
+                            )
+                        done += 1
+                        if progress_callback is not None:
+                            progress_callback(done, total_to_check, f"Author.Today: доступность {done}/{total_to_check}")
+
+        drm_only = sum(1 for b in books if b.is_drm_only)
         result = SyncResult(
             source_id=self.source.source_id,
             total_remote=len(books),
