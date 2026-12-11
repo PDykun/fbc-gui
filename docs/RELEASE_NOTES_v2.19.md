@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 338)
+# FBC GUI v2.19 (build 339)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -21,6 +21,7 @@
 - **Оптимизация студии обложек** — упорядочена внутренняя работа редактора обложек, фонового предпросмотра, ИИ-генерации фонов и пакетного применения обложек к очереди книг без изменения привычного интерфейса.
 - **Оптимизация главного окна и запуска приложения** — упорядочена внутренняя работа инициализации, переключения тем и языков, сохранения геометрии окна, горячих клавиш и корректного завершения фоновых задач без изменения привычного интерфейса.
 - **Оптимизация компонентов интерфейса** — упорядочена внутренняя структура элементов управления: делегатов таблиц, переключателей тем, выбора палитры ридера, превью шрифтов, конструктора шаблонов и всплывающих уведомлений без изменения привычного интерфейса.
+- **Оптимизация движка озвучки и экспорта аудиокниг** — упорядочена внутренняя структура нормализации русского текста, работы с локальными и сетевыми движками синтеза речи, обработки звука и сборки глав аудиокниг с обложкой без изменения привычного рабочего процесса.
 
 ---
 
@@ -45,3 +46,4 @@
 - **Cover Studio Streamlining** — streamlined the internal structure of the cover designer, background preview rendering, AI background generation, and batch cover application while keeping the familiar workflow unchanged.
 - **Main Window & Startup Streamlining** — streamlined application startup, theme and language switching, window layout persistence, keyboard shortcuts, and graceful background task shutdown while keeping the familiar workflow unchanged.
 - **UI Components Streamlining** — streamlined the internal structure of shared UI controls including table delegates, theme switches, reader color pickers, font previews, the filename template builder, and toast notifications while keeping the familiar workflow unchanged.
+- **Audiobook & Speech Synthesis Engine Streamlining** — streamlined the internal structure of Russian text normalization, local and network TTS backends, audio post-processing, and chaptered audiobook assembly with cover art while keeping the familiar workflow unchanged.
