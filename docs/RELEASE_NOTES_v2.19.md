@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 339)
+# FBC GUI v2.19 (build 340)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -22,6 +22,7 @@
 - **Оптимизация главного окна и запуска приложения** — упорядочена внутренняя работа инициализации, переключения тем и языков, сохранения геометрии окна, горячих клавиш и корректного завершения фоновых задач без изменения привычного интерфейса.
 - **Оптимизация компонентов интерфейса** — упорядочена внутренняя структура элементов управления: делегатов таблиц, переключателей тем, выбора палитры ридера, превью шрифтов, конструктора шаблонов и всплывающих уведомлений без изменения привычного интерфейса.
 - **Оптимизация движка озвучки и экспорта аудиокниг** — упорядочена внутренняя структура нормализации русского текста, работы с локальными и сетевыми движками синтеза речи, обработки звука и сборки глав аудиокниг с обложкой без изменения привычного рабочего процесса.
+- **Оптимизация генерации X-Ray и Word Wise** — упорядочена внутренняя структура разбора глав книги, построения глоссария персонажей и терминов, подбора словарных подсказок, встраивания разделов в книгу и экспорта базы X-Ray для Kindle без изменения привычного рабочего процесса.
 
 ---
 
@@ -47,3 +48,4 @@
 - **Main Window & Startup Streamlining** — streamlined application startup, theme and language switching, window layout persistence, keyboard shortcuts, and graceful background task shutdown while keeping the familiar workflow unchanged.
 - **UI Components Streamlining** — streamlined the internal structure of shared UI controls including table delegates, theme switches, reader color pickers, font previews, the filename template builder, and toast notifications while keeping the familiar workflow unchanged.
 - **Audiobook & Speech Synthesis Engine Streamlining** — streamlined the internal structure of Russian text normalization, local and network TTS backends, audio post-processing, and chaptered audiobook assembly with cover art while keeping the familiar workflow unchanged.
+- **X-Ray & Word Wise Engine Streamlining** — streamlined the internal structure of book chapter extraction, character and term glossary building, rare-word hints generation, in-book glossary injection, and Kindle X-Ray database export while keeping the familiar workflow unchanged.
