@@ -3,8 +3,9 @@ import json
 import os
 import re
 
-from core.config import atomic_write_text
+from core.config import DEVICE_PROFILES, atomic_write_text
 from core.css_preview import normalize_css_obfuscation
+from core.device_sync import DEVICE_SYNC_MODES
 from core.fs_utils import WIN_RESERVED_NAMES
 from core.logger import get_logger
 
@@ -89,6 +90,7 @@ def sanitize_preset_css(css_text):
 # Только переносимые настройки конвертации и стилей (без SMTP, паролей, путей и UI-предпочтений)
 PRESET_SETTING_KEYS = (
     "device_profile",
+    "device_sync_mode",
     "output_format",
     "screen_width",
     "screen_height",
@@ -172,6 +174,12 @@ def extract_preset_settings(app_settings):
         if key == "title_template_tokens" and title_mode != "custom":
             continue
         val = app_settings[key]
+        if key == "device_sync_mode":
+            norm_mode = str(val or "").strip().lower()
+            if norm_mode not in DEVICE_SYNC_MODES:
+                continue
+            result[key] = norm_mode
+            continue
         if key == "css_ui_state" and not isinstance(val, dict):
             continue
         if key == "image_color_profile_custom":
@@ -304,6 +312,11 @@ def apply_preset_to_settings(app_settings, payload, *, reset_default_tokens=Fals
         if key == "title_template_mode" and val not in ("filename", "custom"):
             val = "filename"
         app_settings[key] = copy.deepcopy(val)
+    if "device_sync_mode" not in clean and "device_profile" in clean:
+        prof_key = str(clean["device_profile"] or "").strip().lower()
+        prof_sync_mode = (DEVICE_PROFILES.get(prof_key) or {}).get("device_sync_mode")
+        if prof_sync_mode in DEVICE_SYNC_MODES:
+            app_settings["device_sync_mode"] = prof_sync_mode
     if reset_default_tokens and isinstance(raw_settings, dict):
         for tok_key in ("filename_tokens", "title_template_tokens"):
             if isinstance(raw_settings.get(tok_key), list):

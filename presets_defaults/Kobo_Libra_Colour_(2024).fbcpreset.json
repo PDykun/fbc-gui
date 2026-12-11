@@ -3,6 +3,7 @@
   "name": "Kobo Libra Colour (2024)",
   "settings": {
     "device_profile": "kobo",
+    "device_sync_mode": "usb",
     "output_format": "kepub3",
     "screen_width": "1264",
     "screen_height": "1680",

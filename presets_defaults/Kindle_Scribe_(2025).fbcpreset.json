@@ -3,6 +3,7 @@
   "name": "Kindle Scribe (2025)",
   "settings": {
     "device_profile": "kindle_scribe_2025",
+    "device_sync_mode": "mtp",
     "output_format": "kfx",
     "screen_width": "1980",
     "screen_height": "2640",

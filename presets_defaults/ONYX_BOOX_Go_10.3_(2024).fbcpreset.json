@@ -3,6 +3,7 @@
   "name": "ONYX BOOX Go 10.3 (2024)",
   "settings": {
     "device_profile": "onyx_boox",
+    "device_sync_mode": "mtp",
     "output_format": "epub3",
     "screen_width": "1860",
     "screen_height": "2480",

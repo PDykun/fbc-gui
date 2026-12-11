@@ -3,6 +3,7 @@
   "name": "Kindle Paperwhite (2024)",
   "settings": {
     "device_profile": "kindle",
+    "device_sync_mode": "mtp",
     "output_format": "kfx",
     "screen_width": "1264",
     "screen_height": "1680",

@@ -69,6 +69,7 @@ LEGACY_THEME_MAP = {
 DEVICE_PROFILES = {
     "kindle": {
         "output_format": "kfx",
+        "device_sync_mode": "mtp",
         "screen_width": "1264",
         "screen_height": "1680",
         "screen_dpi": "300",
@@ -81,6 +82,7 @@ DEVICE_PROFILES = {
     },
     "kindle_scribe_2024": {
         "output_format": "kfx",
+        "device_sync_mode": "mtp",
         "screen_width": "1860",
         "screen_height": "2480",
         "screen_dpi": "300",
@@ -97,6 +99,7 @@ DEVICE_PROFILES = {
     },
     "kindle_scribe_2025": {
         "output_format": "kfx",
+        "device_sync_mode": "mtp",
         "screen_width": "1980",
         "screen_height": "2640",
         "screen_dpi": "300",
@@ -113,6 +116,7 @@ DEVICE_PROFILES = {
     },
     "kindle_scribe_colorsoft": {
         "output_format": "kfx",
+        "device_sync_mode": "mtp",
         "screen_width": "1980",
         "screen_height": "2640",
         "screen_dpi": "300",
@@ -129,6 +133,7 @@ DEVICE_PROFILES = {
     },
     "kobo": {
         "output_format": "kepub3",
+        "device_sync_mode": "usb",
         "screen_width": "1264",
         "screen_height": "1680",
         "screen_dpi": "300",
@@ -142,6 +147,7 @@ DEVICE_PROFILES = {
     },
     "pocketbook": {
         "output_format": "epub3",
+        "device_sync_mode": "usb",
         "screen_width": "1404",
         "screen_height": "1872",
         "screen_dpi": "300",
@@ -155,6 +161,7 @@ DEVICE_PROFILES = {
     },
     "onyx_boox": {
         "output_format": "epub3",
+        "device_sync_mode": "mtp",
         "screen_width": "1860",
         "screen_height": "2480",
         "screen_dpi": "300",
@@ -168,6 +175,7 @@ DEVICE_PROFILES = {
     },
     "remarkable": {
         "output_format": "pdf",
+        "device_sync_mode": "remarkable",
         "screen_width": "1620",
         "screen_height": "2160",
         "screen_dpi": "229",
@@ -182,6 +190,7 @@ DEVICE_PROFILES = {
     },
     "pdf": {
         "output_format": "pdf",
+        "device_sync_mode": "folder",
         "screen_width": "1748",
         "screen_height": "2480",
         "screen_dpi": "300",

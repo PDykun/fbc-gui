@@ -3,6 +3,7 @@
   "name": "PocketBook InkPad 4 (2023)",
   "settings": {
     "device_profile": "pocketbook",
+    "device_sync_mode": "usb",
     "output_format": "epub3",
     "screen_width": "1404",
     "screen_height": "1872",

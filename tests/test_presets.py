@@ -125,6 +125,7 @@ class TestPresets(unittest.TestCase):
             prof_key = st.get("device_profile")
             self.assertIn(prof_key, DEVICE_PROFILES)
             self.assertEqual(st.get("output_format"), DEVICE_PROFILES[prof_key]["output_format"])
+            self.assertEqual(st.get("device_sync_mode"), DEVICE_PROFILES[prof_key]["device_sync_mode"])
             css_ui = st.get("css_ui_state", {})
             for fk in ("font_para", "font_drop", "font_title", "font_author"):
                 self.assertIn(
@@ -420,6 +421,23 @@ class TestPresets(unittest.TestCase):
         self.assertIn('url("fonts/safe_Font-1.ttf")', cleaned)
         for blocked in ("../", "/etc/passwd", "escape.ttf", "backslash.ttf", "data:image"):
             self.assertNotIn(blocked, cleaned)
+
+    def test_preset_device_sync_mode_explicit_and_profile_fallback(self):
+        # Старый пресет без device_sync_mode получает характерный метод доставки из DEVICE_PROFILES
+        target = get_default_app_settings()
+        target["device_sync_mode"] = "mtp"
+        apply_preset_to_settings(target, {"settings": {"device_profile": "remarkable", "output_format": "pdf"}})
+        self.assertEqual(target["device_sync_mode"], "remarkable")
+
+        apply_preset_to_settings(target, {"settings": {"device_profile": "kobo", "output_format": "kepub3"}})
+        self.assertEqual(target["device_sync_mode"], "usb")
+
+        # Явно сохранённый в пресете способ доставки (например, webdav) имеет приоритет над дефолтом профиля
+        apply_preset_to_settings(
+            target,
+            {"settings": {"device_profile": "remarkable", "device_sync_mode": "webdav", "output_format": "pdf"}},
+        )
+        self.assertEqual(target["device_sync_mode"], "webdav")
 
 
 if __name__ == "__main__":

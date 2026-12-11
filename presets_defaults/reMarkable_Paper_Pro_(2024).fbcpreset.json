@@ -3,6 +3,7 @@
   "name": "reMarkable Paper Pro (2024)",
   "settings": {
     "device_profile": "remarkable",
+    "device_sync_mode": "remarkable",
     "output_format": "pdf",
     "screen_width": "1620",
     "screen_height": "2160",

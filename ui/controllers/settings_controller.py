@@ -282,6 +282,22 @@ class SettingsController(DeliverySettingsControllerMixin, AiSettingsControllerMi
                         self.format_combo.setCurrentIndex(idx)
                         self.format_combo.blockSignals(False)
 
+            sync_mode = preset.get("device_sync_mode")
+            if sync_mode:
+                if hasattr(self, "device_sync_mode_combo"):
+                    idx = self.device_sync_mode_combo.findData(sync_mode)
+                    if idx >= 0:
+                        self.device_sync_mode_combo.blockSignals(True)
+                        self.device_sync_mode_combo.setCurrentIndex(idx)
+                        self.device_sync_mode_combo.blockSignals(False)
+                if hasattr(self, "btn_choose_sync_target"):
+                    self.btn_choose_sync_target.setEnabled(sync_mode == "folder")
+                    self.btn_choose_sync_target.setToolTip(
+                        tr("settings.dlg_choose_sync_dir")
+                        if sync_mode == "folder"
+                        else tr("settings.tip_choose_sync_dir_mtp")
+                    )
+
             for attr, skey in (
                 ("screen_w_edit", "screen_width"),
                 ("screen_h_edit", "screen_height"),

@@ -567,6 +567,64 @@ class TestDeliverySettingsControllerMixin(unittest.TestCase):
             finally:
                 host.deleteLater()
 
+    def test_device_profile_switch_updates_delivery_mode_and_widgets(self) -> None:
+        from ui.controllers.settings_controller import SettingsController
+
+        class _ProfileHost(QWidget, SettingsController):
+            def __init__(self) -> None:
+                super().__init__()
+                self.app_settings: dict[str, object] = {
+                    "device_profile": "custom",
+                    "output_format": "kfx",
+                    "device_sync_mode": "mtp",
+                }
+                self.device_profile_combo = QComboBox(self)
+                for p in ("custom", "kindle", "kobo", "pocketbook", "onyx_boox", "remarkable", "pdf"):
+                    self.device_profile_combo.addItem(p, p)
+                self.device_sync_mode_combo = QComboBox(self)
+                for m in ("mtp", "usb", "folder", "remarkable", "webdav", "sftp", "koreader"):
+                    self.device_sync_mode_combo.addItem(m, m)
+                self.btn_choose_sync_target = QPushButton("Choose", self)
+
+            def save_app_settings(self) -> None:
+                pass
+
+            def update_fbc_config_file(self) -> None:
+                pass
+
+            def update_header_status(self) -> None:
+                pass
+
+            def _refresh_all_target_filenames(self) -> None:
+                pass
+
+            def _refresh_filename_builder_preview(self) -> None:
+                pass
+
+            def refresh_settings_visibility(self) -> None:
+                pass
+
+            def refresh_preview(self) -> None:
+                pass
+
+        host = _ProfileHost()
+        try:
+            expected = [
+                ("remarkable", "remarkable", False),
+                ("kobo", "usb", False),
+                ("pocketbook", "usb", False),
+                ("onyx_boox", "mtp", False),
+                ("kindle", "mtp", False),
+                ("pdf", "folder", True),
+            ]
+            for prof, expected_mode, folder_btn_enabled in expected:
+                host.on_device_profile_changed(prof)
+                self.assertEqual(host.app_settings["device_sync_mode"], expected_mode, f"profile={prof}")
+                self.assertEqual(host.device_sync_mode_combo.currentData(), expected_mode, f"combo profile={prof}")
+                self.assertEqual(host.btn_choose_sync_target.isEnabled(), folder_btn_enabled, f"btn profile={prof}")
+        finally:
+            host.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
