@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 347)
+# FBC GUI v2.19 (build 348)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -6,7 +6,7 @@
 - **Автовыбор способа доставки по профилю и пресету устройства** — при выборе профиля или пресета способ доставки автоматически переключается на подходящий для ридера (reMarkable, USB-том для Kobo и PocketBook, MTP для Kindle и ONYX BOOX, папка для PDF).
 - **Фоновое выполнение тяжёлых операций** — восстановление метаданных из исходных файлов, замена обложек, подготовка X-Ray/Word Wise и аудиокниг, экспорт и импорт резервных копий чтения, экспорт списка в CSV, перенос базы состояния и проверки соединений ИИ теперь выполняются в фоне без блокировки интерфейса и корректно завершаются при закрытии окна или переиндексации.
 - **Единообразие контекстных меню и списков** — унифицированы контекстные меню для одной и нескольких книг в очереди конвертера и библиотеке, повышена согласованность отображения статусов, фильтров и дерева авторов и серий.
-- **Комплексная внутренняя оптимизация** — проведена масштабная внутренняя оптимизация и стабилизация всех ключевых подсистем (главного окна и элементов интерфейса, очереди конвертера, библиотеки, настроек, сетевых библиотек и Литрес, инспектора книги, студии и движка обложек, предпросмотра и стилей, импорта и сохранения EPUB, папок автоконвертации, встроенного Wi-Fi/LAN и OPDS-сервера, озвучки аудиокниг и генерации X-Ray/Word Wise) без изменения привычного рабочего процесса.
+- **Комплексная внутренняя оптимизация** — проведена масштабная внутренняя оптимизация и стабилизация всех ключевых подсистем (главного окна и элементов интерфейса, очереди конвертера, библиотеки, настроек, сетевых библиотек и Литрес, онлайн-подбора метаданных, инспектора книги, студии и движка обложек, предпросмотра и стилей, импорта и сохранения EPUB, папок автоконвертации, встроенного Wi-Fi/LAN и OPDS-сервера, озвучки аудиокниг и генерации X-Ray/Word Wise) без изменения привычного рабочего процесса.
 
 ---
 
@@ -16,4 +16,4 @@
 - **Automatic Delivery Mode per Device Profile & Preset** — selecting a device profile or preset now automatically switches the delivery method to match the reader (reMarkable, USB volume for Kobo and PocketBook, MTP for Kindle and ONYX BOOX, and folder for PDF).
 - **Background Execution for Heavy Operations** — reloading metadata from source files, replacing covers, preparing X-Ray/Word Wise and audiobooks, exporting and importing reading backups, exporting to CSV, relocating the reading-state database, and running AI connection checks now run in the background without freezing the UI, draining cleanly on window close or reindexing.
 - **Unified Context Menus & Views** — standardized context menus for single and multi-book selections in both the converter queue and library, and improved consistency of statuses, filters, and the author/series tree.
-- **Comprehensive Internal Optimization** — streamlined and stabilized all core subsystems (main window and UI controls, converter queue, library catalog, settings, online libraries and LitRes, book inspector, Cover Studio and cover generator, styles and preview, EPUB import/write-back, watch folders, built-in Wi-Fi/LAN and OPDS server, audiobook TTS, and X-Ray/Word Wise) while keeping the familiar workflow unchanged.
+- **Comprehensive Internal Optimization** — streamlined and stabilized all core subsystems (main window and UI controls, converter queue, library catalog, settings, online libraries and LitRes, online metadata lookup, book inspector, Cover Studio and cover generator, styles and preview, EPUB import/write-back, watch folders, built-in Wi-Fi/LAN and OPDS server, audiobook TTS, and X-Ray/Word Wise) while keeping the familiar workflow unchanged.

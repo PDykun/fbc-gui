@@ -1,0 +1,412 @@
+"""Модели, константы и чистые хелперы для онлайн-подбора метаданных и обложек книг."""
+
+import base64
+import html
+import re
+import urllib.parse
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from xml.parsers import expat as _xml_expat
+
+from core.fb2_genres import KNOWN_GENRE_CODES, normalize_genre_list
+from core.fb2_processor import normalize_isbn
+from core.updater import is_allowed_network_target, is_safe_http_url
+
+MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_COVER_IMAGE_BYTES = 12 * 1024 * 1024
+DEFAULT_TIMEOUT_SEC = 8.0
+
+DEFAULT_PROVIDER_ORDER = ("fantlab", "litres", "openlibrary", "googlebooks", "opds")
+DEFAULT_ENABLED_PROVIDERS = ("fantlab", "litres", "openlibrary")
+PROVIDER_LABELS = {
+    "fantlab": "FantLab",
+    "litres": "LitRes",
+    "openlibrary": "Open Library",
+    "googlebooks": "Google Books",
+    "opds": "OPDS",
+}
+
+
+def _https_url(host, path="", query=None):
+    """Собирает безопасный HTTPS URL из хоста, пути и параметров запроса."""
+    q_str = urllib.parse.urlencode(query) if query else ""
+    return urllib.parse.urlunsplit(("https", host, path, q_str, ""))
+
+
+_LANG_MAP = {
+    "ru": "ru", "rus": "ru", "russian": "ru", "русский": "ru", "рус": "ru",
+    "en": "en", "eng": "en", "english": "en", "английский": "en",
+    "uk": "uk", "ukr": "uk", "ukrainian": "uk", "украинский": "uk",
+    "be": "be", "bel": "be", "belarusian": "be", "белорусский": "be",
+    "de": "de", "deu": "de", "ger": "de", "german": "de", "немецкий": "de",
+    "fr": "fr", "fra": "fr", "fre": "fr", "french": "fr", "французский": "fr",
+    "es": "es", "spa": "es", "spanish": "es", "испанский": "es",
+    "it": "it", "ita": "it", "italian": "it", "итальянский": "it",
+    "pl": "pl", "pol": "pl", "polish": "pl", "польский": "pl",
+    "zh": "zh", "zho": "zh", "chi": "zh", "chinese": "zh", "китайский": "zh",
+    "ja": "ja", "jpn": "ja", "japanese": "ja", "японский": "ja",
+}
+
+_GENRE_KEYWORD_RULES = (
+    # Фантастика и фэнтези
+    (("киберпанк", "cyberpunk"), "sf_cyberpunk"),
+    (("космическая фантастика", "космоопера", "space opera"), "sf_space"),
+    (("альтернативная история", "alternate history", "alternative history"), "sf_history"),
+    (("боевая фантастика", "military science fiction", "military sf"), "sf_action"),
+    (("эпическая фантастика", "эпическое фэнтези", "epic fantasy"), "sf_epic"),
+    (("героическое фэнтези", "героическая фантастика", "heroic fantasy"), "sf_heroic"),
+    (("детективная фантастика", "фантастический детектив"), "sf_detective"),
+    (("социальная фантастика", "антиутопия", "dystopia"), "sf_social"),
+    (("ужасы", "мистика", "хоррор", "horror", "gothic"), "sf_horror"),
+    (("юмористическая фантастика", "юмористическое фэнтези", "comic fantasy"), "sf_humor"),
+    (("фэнтези", "fantasy"), "sf_fantasy"),
+    (("научная фантастика", "фантастика", "science fiction", "sci-fi"), "sf"),
+    # Детективы и триллеры
+    (("триллер", "thriller", "suspense"), "thriller"),
+    (("шпионский детектив", "шпионский", "espionage", "spy"), "det_espionage"),
+    (("исторический детектив", "historical mystery"), "det_history"),
+    (("полицейский детектив", "police procedural"), "det_police"),
+    (("иронический детектив", "cozy mystery"), "det_irony"),
+    (("боевик", "action & adventure"), "det_action"),
+    (("криминал", "криминальный", "crime"), "det_crime"),
+    (("классический детектив", "classic mystery"), "det_classic"),
+    (("детектив", "mystery", "detective"), "detective"),
+    # Проза
+    (("русская классика", "russian classics"), "prose_rus_classic"),
+    (("советская классика", "soviet"), "prose_su_classics"),
+    (("историческая проза", "исторический роман", "historical fiction"), "prose_history"),
+    (("классическая проза", "классика", "classic literature", "classics"), "prose_classic"),
+    (("современная проза", "современная литература", "contemporary fiction", "literary fiction"), "prose_contemporary"),
+    (("проза", "fiction", "novel"), "prose"),
+    # Любовные романы
+    (("исторический любовный", "historical romance"), "love_history"),
+    (("современный любовный", "contemporary romance"), "love_contemporary"),
+    (("любовный роман", "любовные романы", "romance"), "love"),
+    # Приключения
+    (("вестерн", "western"), "adv_western"),
+    (("морские приключения", "sea stories"), "adv_maritime"),
+    (("путешествия", "travel"), "adv_geo"),
+    (("приключения", "adventure"), "adventure"),
+    # Детское
+    (("сказки", "сказка", "fairy tales"), "child_tale"),
+    (("детская фантастика", "juvenile fantasy", "young adult fantasy"), "child_sf"),
+    (("детская литература", "детские книги", "children", "juvenile fiction"), "children"),
+    # Поэзия и драматургия
+    (("поэзия", "стихи", "poetry"), "poetry"),
+    (("драматургия", "пьесы", "drama"), "dramaturgy"),
+    # Наука, бизнес, IT, нон-фикшн
+    (("программирование", "programming", "software engineering", "python", "algorithms"), "comp_programming"),
+    (("компьютеры", "информатика", "computer science", "computers"), "computers"),
+    (("бизнес", "экономика", "менеджмент", "business", "economics", "finance"), "sci_business"),
+    (("психология", "саморазвитие", "psychology", "self-help"), "sci_psychology"),
+    (("философия", "philosophy"), "sci_philosophy"),
+    (("история", "history"), "sci_history"),
+    (("политика", "политология", "political science"), "sci_politics"),
+    (("медицина", "medicine"), "sci_medicine"),
+    (("физика", "physics"), "sci_phys"),
+    (("математика", "mathematics"), "sci_math"),
+    (("биология", "biology"), "sci_biology"),
+    (("научпоп", "научно-популярная", "science"), "science"),
+    (("биография", "мемуары", "biography", "memoir", "autobiography"), "nonf_biography"),
+    (("публицистика", "essays", "journalism"), "nonf_publicism"),
+    (("документальная", "нон-фикшн", "nonfiction", "non-fiction"), "nonfiction"),
+    (("религия", "religion"), "religion"),
+    (("юмор", "сатира", "humor", "comedy"), "humor"),
+    (("кулинария", "cooking"), "home_cooking"),
+)
+
+
+@dataclass
+class BookMetadataCandidate:
+    """Нормализованный кандидат метаданных и обложек от онлайн-провайдера."""
+
+    provider: str
+    provider_id: str = ""
+    source_url: str = ""
+    title: str = ""
+    first: str = ""
+    last: str = ""
+    mid: str = ""
+    series: str = ""
+    num: str = ""
+    genres: list = field(default_factory=list)
+    lang: str = ""
+    annotation: str = ""
+    translator_first: str = ""
+    translator_last: str = ""
+    translator_middle: str = ""
+    publisher: str = ""
+    isbn: str = ""
+    year: str = ""
+    cover_urls: list = field(default_factory=list)
+    score: float = 0.0
+
+    def to_meta_patch(self):
+        """Возвращает словарь полей, совместимый с форматом data['meta'] в FBC GUI."""
+        return {
+            "title": self.title,
+            "first": self.first,
+            "last": self.last,
+            "mid": self.mid,
+            "series": self.series,
+            "num": self.num,
+            "genres": list(self.genres),
+            "lang": self.lang,
+            "annotation": self.annotation,
+            "translator_first": self.translator_first,
+            "translator_last": self.translator_last,
+            "translator_middle": self.translator_middle,
+            "publisher": self.publisher,
+            "isbn": self.isbn,
+        }
+
+
+@dataclass
+class LookupResult:
+    """Агрегированный результат онлайн-поиска по всем выбранным провайдерам."""
+
+    candidates: list = field(default_factory=list)
+    errors: dict = field(default_factory=dict)
+
+
+def clean_annotation_text(raw):
+    """Очищает HTML и BB-теги (FantLab/LitRes) в чистый текст аннотации с абзацами."""
+    if not raw:
+        return ""
+    text = str(raw)
+    text = re.sub(r"<\s*br\s*/?\s*>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</\s*(?:p|div|li|h[1-6])\s*>", "\n\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(
+        r"\[/?(?:b|i|u|s|p|quote|spoiler|url|color|size|left|right|center)(?:=[^\]]*)?\]",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = html.unescape(text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    paras = []
+    for chunk in re.split(r"\n{2,}", text):
+        lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in chunk.split("\n")]
+        cleaned_chunk = "\n".join(ln for ln in lines if ln)
+        if cleaned_chunk:
+            paras.append(cleaned_chunk)
+    return "\n\n".join(paras).strip()
+
+
+def split_author_name(full_name):
+    """Разбирает строку имени автора в кортеж (first, mid, last)."""
+    raw = re.sub(r"\s+", " ", str(full_name or "")).strip()
+    if not raw:
+        return "", "", ""
+    if "," in raw:
+        left, right = [p.strip() for p in raw.split(",", 1)]
+        r_parts = right.split()
+        if not r_parts:
+            return "", "", left
+        if len(r_parts) == 1:
+            return r_parts[0], "", left
+        return r_parts[0], " ".join(r_parts[1:]), left
+
+    parts = raw.split()
+    if len(parts) == 1:
+        return "", "", parts[0]
+    if len(parts) == 2:
+        return parts[0], "", parts[1]
+    if re.search(r"(?:ович|евич|ич|овна|евна|ична|инична)$", parts[2], re.IGNORECASE):
+        return parts[1], parts[2], parts[0]
+    return parts[0], " ".join(parts[1:-1]), parts[-1]
+
+
+def normalize_lang_code(raw):
+    """Приводит код или название языка к 2-буквенному коду FB2 (ru, en, ...)."""
+    if not raw:
+        return ""
+    token = str(raw).strip().lower().replace("_", "-")
+    if "-" in token:
+        token = token.split("-", 1)[0]
+    if token in _LANG_MAP:
+        return _LANG_MAP[token]
+    if re.fullmatch(r"[a-z]{2}", token):
+        return token
+    return ""
+
+
+def map_external_genres_to_fb2(raw_genres):
+    """Преобразует внешние жанры/темы в канонические коды FictionBook 2.1."""
+    if not raw_genres:
+        return []
+    items = [raw_genres] if isinstance(raw_genres, str) else list(raw_genres)
+
+    mapped = []
+    for item in items:
+        raw_str = str(item or "").strip().lower()
+        if not raw_str:
+            continue
+        if raw_str in KNOWN_GENRE_CODES:
+            mapped.append(raw_str)
+            continue
+        for keywords, fb2_code in _GENRE_KEYWORD_RULES:
+            if any(kw in raw_str for kw in keywords):
+                mapped.append(fb2_code)
+                break
+    return normalize_genre_list(mapped)[:5]
+
+
+def _normalize_compare_text(text):
+    cleaned = re.sub(r"[^0-9a-zа-яё]+", " ", str(text or "").lower().replace("ё", "е"))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def score_candidate(candidate, query_title="", query_author="", query_isbn=""):
+    """Оценивает релевантность кандидата в диапазоне [0.0, 1.0]."""
+    norm_q_isbn = normalize_isbn(query_isbn)
+    norm_c_isbn = normalize_isbn(candidate.isbn)
+
+    q_title = _normalize_compare_text(query_title)
+    c_title = _normalize_compare_text(candidate.title)
+    q_author = _normalize_compare_text(query_author)
+    c_author = _normalize_compare_text(" ".join(p for p in (candidate.last, candidate.first) if p))
+
+    title_sim = SequenceMatcher(None, q_title, c_title).ratio() if (q_title and c_title) else 0.0
+    if q_title and c_title and (q_title in c_title or c_title in q_title):
+        title_sim = max(title_sim, 0.85)
+
+    author_sim = 0.0
+    if q_author and c_author:
+        q_tokens = set(q_author.split())
+        c_tokens = set(c_author.split())
+        if q_tokens & c_tokens:
+            author_sim = max(
+                len(q_tokens & c_tokens) / max(1, len(q_tokens)),
+                SequenceMatcher(None, q_author, c_author).ratio(),
+            )
+        else:
+            author_sim = SequenceMatcher(None, q_author, c_author).ratio()
+
+    isbn_exact = bool(norm_q_isbn and norm_c_isbn and norm_q_isbn == norm_c_isbn)
+
+    if norm_q_isbn:
+        score = (0.55 if isbn_exact else 0.0) + 0.25 * title_sim + 0.12 * author_sim
+    elif q_title and q_author:
+        score = 0.62 * title_sim + 0.30 * author_sim
+    elif q_title:
+        score = 0.85 * title_sim
+    elif q_author:
+        score = 0.80 * author_sim
+    else:
+        score = 0.30
+
+    completeness = 0.0
+    if candidate.cover_urls:
+        completeness += 0.04
+    if candidate.annotation:
+        completeness += 0.02
+    if candidate.series:
+        completeness += 0.01
+    if candidate.genres:
+        completeness += 0.01
+
+    return round(min(1.0, max(0.0, score + completeness)), 4)
+
+
+def _mask_secrets_in_text(text):
+    """Маскирует API-ключи и Basic-токены в сообщениях об ошибках и логах."""
+    s = str(text or "")
+    s = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1***", s, flags=re.IGNORECASE)
+    s = re.sub(r"(Basic\s+)[A-Za-z0-9+/=]+", r"\1***", s, flags=re.IGNORECASE)
+    return s
+
+
+def _basic_auth_header(username, password):
+    user = str(username or "")
+    pwd = str(password or "")
+    if not user and not pwd:
+        return {}
+    token = base64.b64encode(f"{user}:{pwd}".encode()).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
+def _same_origin(url_a, url_b):
+    try:
+        pa = urllib.parse.urlsplit(str(url_a or ""))
+        pb = urllib.parse.urlsplit(str(url_b or ""))
+        if not pa.scheme or not pa.netloc or not pb.scheme or not pb.netloc:
+            return False
+        return pa.scheme.lower() == pb.scheme.lower() and pa.netloc.lower() == pb.netloc.lower()
+    except Exception:
+        return False
+
+
+def _is_private_opds_url(url):
+    """Возвращает True, если исходный OPDS URL указывает на приватный/loopback-хост (не link-local/multicast)."""
+    raw = str(url or "").strip()
+    if not raw or not is_safe_http_url(raw, allow_relative=False, require_https=False):
+        return False
+    return (
+        not is_allowed_network_target(raw, allow_private=False)
+        and is_allowed_network_target(raw, allow_private=True)
+    )
+
+
+def _safe_parse_xml(raw_bytes):
+    """Безопасно парсит XML (OPDS/OpenSearch) с защитой от XXE и Billion Laughs (включая UTF-16/UTF-32)."""
+    if not raw_bytes:
+        raise ValueError("Empty XML response")
+    if len(raw_bytes) > MAX_JSON_RESPONSE_BYTES:
+        raise ValueError("XML response exceeds size limit")
+    lower_head = raw_bytes[:65536].lower()
+    if b"<!doctype" in lower_head or b"<!entity" in lower_head:
+        raise ValueError("XML DOCTYPE/ENTITY declarations are not allowed")
+
+    def _reject_doctype(*_args):
+        raise ValueError("XML DOCTYPE/ENTITY declarations are not allowed")
+
+    expat_parser = _xml_expat.ParserCreate()
+    expat_parser.StartDoctypeDeclHandler = _reject_doctype
+    expat_parser.EntityDeclHandler = _reject_doctype
+    try:
+        expat_parser.Parse(raw_bytes, True)
+    except _xml_expat.ExpatError:
+        pass
+    return ET.fromstring(raw_bytes)
+
+
+def _xml_local_name(tag):
+    if not isinstance(tag, str):
+        return ""
+    return tag.rsplit("}", 1)[-1].lower() if "}" in tag else tag.lower()
+
+
+def _to_https_url(url, base_host=""):
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    elif raw.startswith("/") and base_host:
+        raw = _https_url(base_host, raw)
+    elif raw.lower().startswith("http://"):
+        raw = "https://" + raw[7:]
+    return raw if is_safe_http_url(raw, allow_relative=False, require_https=True) else ""
+
+
+def _resolve_opds_url(href, base_url):
+    raw = str(href or "").strip()
+    if not raw:
+        return ""
+    resolved = urllib.parse.urljoin(str(base_url or ""), raw)
+    return resolved if is_safe_http_url(resolved, allow_relative=False, require_https=False) else ""
+
+
+def _detect_image_mime_from_bytes(raw_bytes):
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw_bytes.startswith(b"RIFF") and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    if raw_bytes.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    return ""
