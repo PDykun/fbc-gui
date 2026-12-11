@@ -1,0 +1,450 @@
+"""Представление (боковая панель источников, дерево каталога, выбор и контекстное меню) сетевых библиотек."""
+
+from __future__ import annotations
+
+import os
+
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtWidgets import QMenu, QTreeWidgetItem
+
+from core.i18n import tr
+from core.online_libraries import (
+    MEDIA_TYPE_TEXT,
+    PROVIDER_LITRES,
+    RemoteBook,
+)
+from core.online_libraries.services import (
+    describe_book_status,
+    format_book_formats,
+    format_book_series,
+    summarize_selected_books,
+)
+from ui.svg_icons import SvgTextButton
+
+ONLINE_RAIL_WIDTH_EXPANDED = 192
+ONLINE_RAIL_WIDTH_COLLAPSED = 52
+
+_ROLE_REMOTE_ID = Qt.ItemDataRole.UserRole + 101
+_ROLE_ONLINE_RAW_TITLE = Qt.ItemDataRole.UserRole + 102
+
+
+class OnlineLibraryViewMixin:
+    """Миксин UI-представления сетевых библиотек: левый rail, дерево книг, подсветка ридера и меню."""
+
+    def _is_library_rail_collapsed(self) -> bool:
+        return str(self.app_settings.get("online_libraries_sidebar_collapsed", "false")).strip().lower() == "true"
+
+    def _toggle_library_source_rail(self) -> None:
+        self._apply_library_rail_collapsed(not self._is_library_rail_collapsed(), save=True)
+
+    def _apply_library_rail_collapsed(self, collapsed: bool, *, save: bool = False) -> None:
+        self._ensure_online_library_state()
+        is_col = bool(collapsed)
+        if save:
+            self.app_settings["online_libraries_sidebar_collapsed"] = "true" if is_col else "false"
+            self.save_app_settings()
+
+        rail = getattr(self, "lib_source_rail", None)
+        if rail is None:
+            return
+        rail.setFixedWidth(ONLINE_RAIL_WIDTH_COLLAPSED if is_col else ONLINE_RAIL_WIDTH_EXPANDED)
+        rail.setProperty("collapsed", "true" if is_col else "false")
+        st = rail.style()
+        if st is not None:
+            st.unpolish(rail)
+            st.polish(rail)
+
+        title_lbl = getattr(self, "lib_rail_title_lbl", None)
+        if title_lbl is not None:
+            title_lbl.setVisible(not is_col)
+
+        toggle_btn = getattr(self, "lib_rail_toggle_btn", None)
+        if toggle_btn is not None:
+            toggle_btn.set_icon_name("sidebar_expand" if is_col else "sidebar_collapse")
+            toggle_btn.setToolTip(
+                tr("online_lib.tip_expand_rail") if is_col else tr("online_lib.tip_collapse_rail")
+            )
+
+        local_btn = getattr(self, "lib_rail_local_btn", None)
+        if local_btn is not None:
+            local_btn.set_icon_only(is_col)
+            local_btn.setToolTip(tr("online_lib.source_local"))
+
+        for btn in self._online_rail_buttons.values():
+            btn.set_icon_only(is_col)
+
+        add_btn = getattr(self, "lib_rail_add_btn", None)
+        if add_btn is not None:
+            add_btn.set_icon_only(is_col)
+            add_btn.setToolTip(tr("online_lib.btn_add_source"))
+
+    def _rebuild_library_source_rail(self) -> None:
+        self._ensure_online_library_state()
+        lay = getattr(self, "lib_rail_sources_layout", None)
+        if lay is None:
+            return
+
+        for btn in list(self._online_rail_buttons.values()):
+            lay.removeWidget(btn)
+            btn.deleteLater()
+        self._online_rail_buttons.clear()
+
+        collapsed = self._is_library_rail_collapsed()
+        sources = self._get_online_library_sources()
+        for src in sources:
+            icon_name = "litres" if src.provider_type == PROVIDER_LITRES else "globe"
+            btn = SvgTextButton(icon_name, src.name, icon_size=15, icon_only=collapsed)
+            btn.setObjectName("SourceRailBtn")
+            btn.setProperty("source_id", src.source_id)
+            btn.setToolTip(f"{src.name} ({src.provider_type.upper()})")
+            sid = src.source_id
+            btn.clicked.connect(lambda _checked=False, s=sid: self._select_library_source(s))
+            lay.addWidget(btn)
+            self._online_rail_buttons[sid] = btn
+
+        if self._active_library_source_id != "local" and self._active_library_source_id not in self._online_rail_buttons:
+            self._active_library_source_id = "local"
+
+        self._apply_library_rail_collapsed(collapsed, save=False)
+        self._update_library_rail_active_styles()
+
+    def _update_library_rail_active_styles(self) -> None:
+        self._ensure_online_library_state()
+        active_id = self._active_library_source_id or "local"
+        local_btn = getattr(self, "lib_rail_local_btn", None)
+        if local_btn is not None:
+            local_btn.setProperty("active", "true" if active_id == "local" else "false")
+            st = local_btn.style()
+            if st is not None:
+                st.unpolish(local_btn)
+                st.polish(local_btn)
+
+        for sid, btn in self._online_rail_buttons.items():
+            btn.setProperty("active", "true" if sid == active_id else "false")
+            st = btn.style()
+            if st is not None:
+                st.unpolish(btn)
+                st.polish(btn)
+
+    def _set_online_busy_ui(self, busy: bool, status_text: str = "") -> None:
+        for attr in (
+            "online_lib_sync_btn",
+            "online_lib_edit_btn",
+            "online_lib_delete_btn",
+            "online_lib_download_sel_btn",
+            "online_lib_download_all_btn",
+            "online_lib_send_reader_btn",
+        ):
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.setEnabled(not busy)
+
+        prog = getattr(self, "online_lib_progress_bar", None)
+        if prog is not None:
+            prog.setVisible(busy)
+            if not busy:
+                prog.setRange(0, 100)
+                prog.setValue(0)
+        cancel_btn = getattr(self, "online_lib_cancel_btn", None)
+        if cancel_btn is not None:
+            cancel_btn.setVisible(busy)
+            cancel_btn.setEnabled(busy)
+
+        if status_text:
+            lbl = getattr(self, "online_lib_status_lbl", None)
+            if lbl is not None:
+                lbl.setText(status_text)
+
+        if not busy:
+            self._update_online_selection_buttons()
+
+    def _on_online_sync_progress(self, cur: int, total: int, msg: str) -> None:
+        prog = getattr(self, "online_lib_progress_bar", None)
+        if prog is not None:
+            if total > 0:
+                prog.setRange(0, total)
+                prog.setValue(min(cur, total))
+            else:
+                prog.setRange(0, 0)
+        lbl = getattr(self, "online_lib_status_lbl", None)
+        if lbl is not None:
+            lbl.setText(tr("online_lib.status_sync_progress", count=cur, detail=msg))
+
+    def _on_online_dl_progress(self, done: int, total: int, _dl_b: int, _exp_b: int, title: str) -> None:
+        prog = getattr(self, "online_lib_progress_bar", None)
+        if prog is not None:
+            prog.setRange(0, max(1, total))
+            prog.setValue(min(done, max(1, total)))
+        lbl = getattr(self, "online_lib_status_lbl", None)
+        if lbl is not None:
+            lbl.setText(tr("online_lib.status_downloading", cur=done, total=total, title=title))
+
+    def _format_online_book_status(self, book: RemoteBook) -> str:
+        key, params = describe_book_status(book)
+        return tr(key, **params)
+
+    def _refresh_online_books_view(self) -> None:
+        self._ensure_online_library_state()
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        if src is None:
+            return
+
+        title_lbl = getattr(self, "online_lib_title_lbl", None)
+        if title_lbl is not None:
+            title_lbl.setText(f"{src.name}  ({src.provider_type.upper()})")
+
+        index = self._get_online_catalog_index()
+        counts = index.get_counts(src.source_id, media_types=(MEDIA_TYPE_TEXT,))
+
+        status_lbl = getattr(self, "online_lib_status_lbl", None)
+        if status_lbl is not None and not self._is_online_library_busy():
+            if counts["total"] == 0 and src.last_sync_ts <= 0:
+                status_lbl.setText(tr("online_lib.status_not_synced"))
+            else:
+                status_lbl.setText(
+                    tr(
+                        "online_lib.status_summary",
+                        total=counts["total"],
+                        downloaded=counts["downloaded"],
+                        cloud=counts["cloud"],
+                        drm=counts["drm"],
+                    )
+                )
+
+        search_edit = getattr(self, "online_lib_search_edit", None)
+        query = search_edit.text().strip() if search_edit is not None else ""
+
+        status_combo = getattr(self, "online_lib_status_filter", None)
+        status_filter = str(status_combo.currentData() or "all") if status_combo is not None else "all"
+        query_status_filter = "all" if status_filter == "on_reader" else status_filter
+
+        res = index.search(
+            src.source_id,
+            query,
+            media_types=(MEDIA_TYPE_TEXT,),
+            status_filter=query_status_filter,
+            limit=500,
+        )
+        items: list[RemoteBook] = list(res.get("items") or [])
+        total = int(res.get("total") or 0)
+        truncated = bool(res.get("truncated"))
+
+        if status_filter == "on_reader":
+            items = [
+                b
+                for b in items
+                if hasattr(self, "is_online_book_on_reader") and self.is_online_book_on_reader(b)
+            ]
+            total = len(items)
+            truncated = False
+
+        tree = getattr(self, "online_lib_tree", None)
+        if tree is None:
+            return
+
+        tree.blockSignals(True)
+        tree.clear()
+        self._online_books_by_rid.clear()
+
+        for book in items:
+            self._online_books_by_rid[book.remote_id] = book
+            series_txt = format_book_series(book)
+            fmts_txt = format_book_formats(book)
+            status_txt = self._format_online_book_status(book)
+
+            item = QTreeWidgetItem([book.title, book.author_display, series_txt, fmts_txt, status_txt])
+            item.setData(0, _ROLE_REMOTE_ID, book.remote_id)
+            item.setData(0, _ROLE_ONLINE_RAW_TITLE, book.title)
+            if not book.is_drm_only and book.is_text:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                checked = book.remote_id in self._online_checked_rids
+                item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            else:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+            if book.local_path:
+                item.setToolTip(4, book.local_path)
+            tree.addTopLevelItem(item)
+
+        tree.blockSignals(False)
+        self._refresh_online_library_reader_highlights(_from_view=True)
+
+        count_lbl = getattr(self, "online_lib_count_lbl", None)
+        if count_lbl is not None:
+            if truncated:
+                count_lbl.setText(tr("library.results_truncated", shown=len(items), total=total))
+            else:
+                count_lbl.setText(tr("library.results_count", total=total))
+
+        self._update_online_selection_buttons()
+
+    def _refresh_online_library_reader_highlights(self, *, _from_view: bool = False) -> None:
+        self._ensure_online_library_state()
+        if not _from_view:
+            status_combo = getattr(self, "online_lib_status_filter", None)
+            if (
+                self._active_library_source_id != "local"
+                and status_combo is not None
+                and str(status_combo.currentData() or "all") == "on_reader"
+            ):
+                self._refresh_online_books_view()
+                return
+
+        tree = getattr(self, "online_lib_tree", None)
+        if tree is None:
+            return
+
+        reader_color = self._get_reader_highlight_color() if hasattr(self, "_get_reader_highlight_color") else None
+        reader_tip = tr("reader.tooltip_on_reader")
+
+        tree.blockSignals(True)
+        try:
+            for i in range(tree.topLevelItemCount()):
+                item = tree.topLevelItem(i)
+                if item is None:
+                    continue
+                rid = str(item.data(0, _ROLE_REMOTE_ID) or "")
+                book = self._online_books_by_rid.get(rid)
+                raw_title = item.data(0, _ROLE_ONLINE_RAW_TITLE)
+                if raw_title is None:
+                    raw_title = book.title if book is not None else item.text(0)
+                    item.setData(0, _ROLE_ONLINE_RAW_TITLE, raw_title)
+                on_r = bool(
+                    book is not None
+                    and hasattr(self, "is_online_book_on_reader")
+                    and self.is_online_book_on_reader(book)
+                )
+                if on_r:
+                    item.setText(0, f"✓ {raw_title}")
+                    item.setToolTip(0, reader_tip)
+                    if reader_color is not None:
+                        item.setForeground(0, reader_color)
+                else:
+                    item.setText(0, str(raw_title))
+                    item.setToolTip(0, "")
+                    item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+        finally:
+            tree.blockSignals(False)
+
+    def _on_online_book_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
+        self._ensure_online_library_state()
+        if column != 0 or item is None:
+            return
+        rid = item.data(0, _ROLE_REMOTE_ID)
+        if not rid:
+            return
+        if item.checkState(0) == Qt.CheckState.Checked:
+            self._online_checked_rids.add(str(rid))
+        else:
+            self._online_checked_rids.discard(str(rid))
+        self._update_online_selection_buttons()
+
+    def _clear_online_checked_books(self) -> None:
+        self._ensure_online_library_state()
+        self._online_checked_rids.clear()
+        tree = getattr(self, "online_lib_tree", None)
+        if tree is not None:
+            tree.blockSignals(True)
+            for i in range(tree.topLevelItemCount()):
+                it = tree.topLevelItem(i)
+                if it is not None and (it.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+                    it.setCheckState(0, Qt.CheckState.Unchecked)
+            tree.blockSignals(False)
+        self._update_online_selection_buttons()
+
+    def _get_selected_online_books(self) -> list[RemoteBook]:
+        self._ensure_online_library_state()
+        if self._online_checked_rids:
+            return [
+                self._online_books_by_rid[rid]
+                for rid in self._online_checked_rids
+                if rid in self._online_books_by_rid
+            ]
+        tree = getattr(self, "online_lib_tree", None)
+        if tree is None:
+            return []
+        selected: list[RemoteBook] = []
+        for it in tree.selectedItems():
+            rid = it.data(0, _ROLE_REMOTE_ID)
+            if rid and str(rid) in self._online_books_by_rid:
+                selected.append(self._online_books_by_rid[str(rid)])
+        return selected
+
+    def _update_online_selection_buttons(self) -> None:
+        self._ensure_online_library_state()
+        busy = self._is_online_library_busy()
+        selection = summarize_selected_books(self._get_selected_online_books())
+        to_dl = len(selection.downloadable)
+        downloaded_sel = len(selection.downloaded)
+
+        clear_btn = getattr(self, "online_lib_clear_checks_btn", None)
+        if clear_btn is not None:
+            clear_btn.setVisible(bool(self._online_checked_rids))
+
+        dl_sel_btn = getattr(self, "online_lib_download_sel_btn", None)
+        if dl_sel_btn is not None:
+            dl_sel_btn.setEnabled((not busy) and to_dl > 0)
+            dl_sel_btn.setText(
+                tr("online_lib.btn_download_sel_count", count=to_dl)
+                if to_dl > 0
+                else tr("online_lib.btn_download_sel")
+            )
+
+        add_btn = getattr(self, "online_lib_add_conv_btn", None)
+        if add_btn is not None:
+            add_btn.setEnabled(downloaded_sel > 0)
+            add_btn.setText(
+                tr("library.btn_add_to_converter", count=downloaded_sel)
+                if downloaded_sel > 0
+                else tr("library.btn_add_to_converter_empty")
+            )
+
+        send_btn = getattr(self, "online_lib_send_reader_btn", None)
+        if send_btn is not None:
+            send_btn.setEnabled((not busy) and downloaded_sel > 0)
+            send_btn.setText(
+                tr("library.btn_send_to_reader", count=downloaded_sel)
+                if downloaded_sel > 0
+                else tr("library.btn_send_to_reader_empty")
+            )
+
+    def _show_online_tree_context_menu(self, pos) -> None:
+        tree = getattr(self, "online_lib_tree", None)
+        if tree is None:
+            return
+        books = self._get_selected_online_books()
+        if not books:
+            return
+
+        menu = QMenu(self)
+        selection = summarize_selected_books(books)
+        to_dl = selection.downloadable
+        downloaded = selection.downloaded
+
+        if to_dl and not self._is_online_library_busy():
+            act_dl = menu.addAction(tr("online_lib.ctx_download", count=len(to_dl)))
+            act_dl.triggered.connect(self._download_selected_online_books)
+
+        if downloaded:
+            act_add = menu.addAction(
+                tr("library.ctx_add_one")
+                if len(downloaded) == 1
+                else tr("library.ctx_add_multi", count=len(downloaded))
+            )
+            act_add.triggered.connect(self._add_online_books_to_converter)
+
+            act_reader = menu.addAction(
+                tr("library.ctx_send_to_reader_one")
+                if len(downloaded) == 1
+                else tr("library.ctx_send_to_reader_multi", count=len(downloaded))
+            )
+            act_reader.setEnabled(not self._is_online_library_busy())
+            act_reader.triggered.connect(self._send_online_books_to_reader)
+
+            if len(downloaded) == 1:
+                act_open = menu.addAction(tr("online_lib.ctx_show_in_folder"))
+                folder = os.path.dirname(downloaded[0].local_path)
+                act_open.triggered.connect(lambda _=False, d=folder: QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
+
+        if not menu.isEmpty():
+            menu.exec(tree.viewport().mapToGlobal(pos))

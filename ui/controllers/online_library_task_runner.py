@@ -1,0 +1,264 @@
+"""Фоновые QThread-воркеры и оркестратор задач сетевых библиотек (синхронизация, скачивание, импорт)."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from typing import Any
+
+from PyQt6.QtCore import QObject, QThread, pyqtSignal
+
+from core.online_libraries import (
+    LibrarySourceConfig,
+    OnlineLibraryCatalogIndex,
+    OnlineLibraryCredentials,
+    OnlineLibraryDownloadManager,
+    RemoteBook,
+    create_provider,
+)
+from ui.controllers.library_task_runner import LibraryTaskRunner
+
+
+class OnlineLibrarySyncWorker(QThread):
+    """Фоновая синхронизация каталога сетевой библиотеки с поддержкой отмены."""
+
+    progress = pyqtSignal(int, int, str)
+    finished_ok = pyqtSignal(object, object)
+    finished_error = pyqtSignal(str)
+
+    def __init__(
+        self,
+        source: LibrarySourceConfig,
+        credentials: OnlineLibraryCredentials,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.source = source
+        self.credentials = credentials
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def run(self) -> None:
+        try:
+            provider = create_provider(self.source, credentials=self.credentials)
+            books, sync_result = provider.sync_catalog(
+                progress_callback=lambda cur, tot, msg: self.progress.emit(int(cur), int(tot), str(msg or "")),
+                cancel_event=self._cancel_event,
+            )
+            self.finished_ok.emit(books, sync_result)
+        except Exception as exc:
+            self.finished_error.emit(str(exc))
+
+
+class OnlineLibraryDownloadWorker(QThread):
+    """Фоновое скачивание выбранных книг сетевой библиотеки с поддержкой отмены."""
+
+    progress = pyqtSignal(int, int, int, int, str)
+    finished_ok = pyqtSignal(object)
+    finished_error = pyqtSignal(str)
+
+    def __init__(
+        self,
+        source: LibrarySourceConfig,
+        credentials: OnlineLibraryCredentials,
+        db_path: str,
+        storage_root: str,
+        books: list[RemoteBook],
+        *,
+        filename_tokens: list[dict] | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.source = source
+        self.credentials = credentials
+        self.db_path = db_path
+        self.storage_root = storage_root
+        self.books = list(books)
+        self.filename_tokens = list(filename_tokens) if filename_tokens else None
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def run(self) -> None:
+        try:
+            provider = create_provider(self.source, credentials=self.credentials)
+            index = OnlineLibraryCatalogIndex(self.db_path)
+            manager = OnlineLibraryDownloadManager(
+                provider=provider,
+                catalog_index=index,
+                storage_root=self.storage_root,
+                path_template=self.source.path_template,
+                filename_mode=self.source.filename_mode,
+                filename_tokens=self.filename_tokens,
+                preferred_formats=self.source.format_priority,
+            )
+            summary = manager.download_books(
+                self.books,
+                progress_callback=lambda done, tot, dl_b, exp_b, title: self.progress.emit(
+                    int(done), int(tot), int(dl_b), int(exp_b), str(title or "")
+                ),
+                cancel_event=self._cancel_event,
+            )
+            self.finished_ok.emit(summary)
+        except Exception as exc:
+            self.finished_error.emit(str(exc))
+
+
+class OnlineLibraryTaskRunner:
+    """Координирует жизненный цикл фоновых задач сетевых библиотек с защитой _closing и reentrancy."""
+
+    def __init__(
+        self,
+        host: Any,
+        *,
+        sync_worker_factory: Callable[..., Any] = OnlineLibrarySyncWorker,
+        download_worker_factory: Callable[..., Any] = OnlineLibraryDownloadWorker,
+    ) -> None:
+        self._host = host
+        self._sync_worker_factory = sync_worker_factory
+        self._download_worker_factory = download_worker_factory
+
+    def _parent_qobject(self) -> QObject | None:
+        return self._host if isinstance(self._host, QObject) else None
+
+    def is_closing(self) -> bool:
+        return bool(getattr(self._host, "_closing", False))
+
+    @staticmethod
+    def _is_worker_running(worker: Any) -> bool:
+        if worker is None:
+            return False
+        try:
+            return bool(worker.isRunning())
+        except RuntimeError:
+            return False
+
+    def is_busy(self) -> bool:
+        return self._is_worker_running(
+            getattr(self._host, "_online_lib_sync_worker", None)
+        ) or self._is_worker_running(getattr(self._host, "_online_lib_dl_worker", None))
+
+    def start_sync(
+        self,
+        source: LibrarySourceConfig,
+        credentials: OnlineLibraryCredentials,
+        *,
+        on_progress: Callable[[int, int, str], None],
+        on_done: Callable[[str, list[RemoteBook], Any, bool], None],
+        on_error: Callable[[str], None],
+    ) -> bool:
+        """Запускает фоновую синхронизацию каталога сетевого источника."""
+        if self.is_closing() or self.is_busy():
+            return False
+
+        worker = self._sync_worker_factory(source, credentials, parent=self._parent_qobject())
+        self._host._online_lib_sync_worker = worker
+
+        def _handle_ok(books: list[RemoteBook], sync_result: Any, w: Any = worker, sid: str = source.source_id) -> None:
+            was_cancelled = bool(w.is_cancelled())
+            if getattr(self._host, "_online_lib_sync_worker", None) is w:
+                self._host._online_lib_sync_worker = None
+            if self.is_closing():
+                return
+            on_done(sid, books, sync_result, was_cancelled)
+
+        def _handle_err(err: str, w: Any = worker) -> None:
+            if getattr(self._host, "_online_lib_sync_worker", None) is w:
+                self._host._online_lib_sync_worker = None
+            if self.is_closing():
+                return
+            on_error(err)
+
+        worker.progress.connect(on_progress)
+        worker.finished_ok.connect(_handle_ok)
+        worker.finished_error.connect(_handle_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return True
+
+    def start_download(
+        self,
+        source: LibrarySourceConfig,
+        credentials: OnlineLibraryCredentials,
+        *,
+        db_path: str,
+        storage_root: str,
+        books: list[RemoteBook],
+        filename_tokens: list[dict] | None,
+        on_progress: Callable[[int, int, int, int, str], None],
+        on_done: Callable[[Any], None],
+        on_error: Callable[[str], None],
+    ) -> bool:
+        """Запускает фоновое скачивание выбранных книг сетевой библиотеки."""
+        if self.is_closing() or self.is_busy() or not books:
+            return False
+
+        worker = self._download_worker_factory(
+            source=source,
+            credentials=credentials,
+            db_path=db_path,
+            storage_root=storage_root,
+            books=books,
+            filename_tokens=filename_tokens,
+            parent=self._parent_qobject(),
+        )
+        self._host._online_lib_dl_worker = worker
+
+        def _handle_ok(summary: Any, w: Any = worker) -> None:
+            if getattr(self._host, "_online_lib_dl_worker", None) is w:
+                self._host._online_lib_dl_worker = None
+            if self.is_closing():
+                return
+            on_done(summary)
+
+        def _handle_err(err: str, w: Any = worker) -> None:
+            if getattr(self._host, "_online_lib_dl_worker", None) is w:
+                self._host._online_lib_dl_worker = None
+            if self.is_closing():
+                return
+            on_error(err)
+
+        worker.progress.connect(on_progress)
+        worker.finished_ok.connect(_handle_ok)
+        worker.finished_error.connect(_handle_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return True
+
+    def cancel_active(self) -> None:
+        """Отменяет активный воркер синхронизации или скачивания."""
+        for attr in ("_online_lib_sync_worker", "_online_lib_dl_worker"):
+            worker = getattr(self._host, attr, None)
+            if worker is not None:
+                try:
+                    if worker.isRunning():
+                        worker.cancel()
+                except RuntimeError:
+                    pass
+
+    def start_import_for_reader(
+        self,
+        explicit_entries: list[dict[str, Any]],
+        *,
+        library_metadata_policy: str,
+        on_loaded: Callable[[list[dict[str, Any]], bool, list[Any]], None],
+    ) -> bool:
+        """Запускает FileImportWorker через LibraryTaskRunner для отправки скачанных книг на ридер."""
+        if hasattr(self._host, "_get_library_task_runner"):
+            runner = self._host._get_library_task_runner()
+        else:
+            runner = LibraryTaskRunner(self._host)
+        return runner.start_import_for_reader(
+            explicit_entries,
+            library_metadata_policy=library_metadata_policy,
+            on_loaded=on_loaded,
+        )

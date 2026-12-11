@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 333)
+# FBC GUI v2.19 (build 334)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -16,6 +16,7 @@
 - **Оптимизация настроек доставки и синхронизации ридеров** — упорядочена работа отправки по почте, проверки сетевых подключений, сопряжения облачных устройств, автоопределения ридеров и подготовки книг к синхронизации.
 - **Повышение надёжности и согласованности раздела «Настройки»** — завершена внутренняя оптимизация управления параметрами конвертации, профилями устройств, доставкой книг и настройками ИИ без изменения привычного интерфейса.
 - **Автовыбор способа доставки по профилю и пресету устройства** — при выборе профиля устройства или пресета способ доставки теперь автоматически переключается на характерный для этого ридера (reMarkable, USB-том для Kobo и PocketBook, MTP для Kindle и ONYX BOOX, папка для PDF).
+- **Оптимизация работы с сетевыми библиотеками** — повышена стабильность и предсказуемость синхронизации каталогов, скачивания книг, отображения панели источников и отправки загруженных книг на ридер без изменения привычного интерфейса.
 
 ---
 
@@ -35,3 +36,4 @@
 - **Streamlined Delivery & Reader Sync Settings** — improved consistency of email delivery, network connection checks, cloud reader pairing, USB reader auto-detection, and book sync preparation.
 - **Improved Settings Reliability & Consistency** — completed internal streamlining of conversion preferences, device profiles, book delivery, and AI settings while keeping the familiar workflow unchanged.
 - **Automatic Delivery Mode per Device Profile & Preset** — selecting a device profile or preset now automatically switches the delivery method to match the reader (reMarkable, USB volume for Kobo and PocketBook, MTP for Kindle and ONYX BOOX, and folder for PDF).
+- **Online Libraries Stability & Streamlining** — improved reliability and predictability of catalog syncing, book downloads, source sidebar display, and sending downloaded books to a reader while keeping the familiar workflow unchanged.
