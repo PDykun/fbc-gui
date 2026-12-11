@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 342)
+# FBC GUI v2.19 (build 343)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -25,6 +25,7 @@
 - **Оптимизация генерации X-Ray и Word Wise** — упорядочена внутренняя структура разбора глав книги, построения глоссария персонажей и терминов, подбора словарных подсказок, встраивания разделов в книгу и экспорта базы X-Ray для Kindle без изменения привычного рабочего процесса.
 - **Оптимизация встроенного Wi-Fi / LAN и OPDS-сервера** — упорядочена внутренняя структура веб-полки, кэширования обложек и конвертации на лету, а также обработки каталогов OPDS и полок чтения без изменения привычного рабочего процесса.
 - **Оптимизация стилей оформления и предпросмотра книг** — упорядочена внутренняя структура проверки и установки шрифтов, формирования таблиц стилей и сборки двухстраничного предпросмотра книг без изменения привычного рабочего процесса.
+- **Оптимизация импорта и сохранения книг EPUB** — упорядочена внутренняя структура безопасного разбора архивов, проверки защиты от копирования, чтения оглавления, конвертации в FB2 и записи обновлённых метаданных с обложкой обратно в исходный EPUB без изменения привычного рабочего процесса.
 
 ---
 
@@ -53,3 +54,4 @@
 - **X-Ray & Word Wise Engine Streamlining** — streamlined the internal structure of book chapter extraction, character and term glossary building, rare-word hints generation, in-book glossary injection, and Kindle X-Ray database export while keeping the familiar workflow unchanged.
 - **Built-in Wi-Fi / LAN & OPDS Server Streamlining** — streamlined the internal structure of the web bookshelf, cover and on-the-fly conversion caching, and OPDS catalog and reading-shelf endpoints while keeping the familiar workflow unchanged.
 - **Styles & Book Preview Engine Streamlining** — streamlined the internal structure of font validation and installation, stylesheet generation, and two-page book preview rendering while keeping the familiar workflow unchanged.
+- **EPUB Import & Metadata Write-Back Streamlining** — streamlined the internal structure of safe archive and XML parsing, DRM checks, table-of-contents reading, EPUB-to-FB2 conversion, and saving updated metadata and covers back into source EPUB files while keeping the familiar workflow unchanged.
