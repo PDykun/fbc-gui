@@ -1,0 +1,133 @@
+"""Порты (typing.Protocol) для внедрения зависимостей в слои локальной библиотеки."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Protocol
+
+
+class LibraryIndexPort(Protocol):
+    """Контракт доступа к локальному SQLite-индексу INPX (InpxLibraryIndex)."""
+
+    @property
+    def db_path(self) -> str: ...
+    def close(self) -> None: ...
+    def needs_reindex(self, inpx_path: str) -> bool: ...
+    def get_meta(self) -> dict[str, Any] | None: ...
+    def list_languages(self, *, hide_deleted: bool = True) -> list[str]: ...
+    def list_authors(
+        self,
+        *,
+        prefix: str = "*",
+        filter_text: str = "",
+        lang: str = "all",
+        hide_deleted: bool = True,
+    ) -> list[dict[str, Any]]: ...
+    def list_series(
+        self,
+        *,
+        prefix: str = "*",
+        filter_text: str = "",
+        lang: str = "all",
+        hide_deleted: bool = True,
+    ) -> list[dict[str, Any]]: ...
+    def list_genres(self, *, lang: str = "all", hide_deleted: bool = True) -> list[dict[str, Any]]: ...
+    def get_books_by_author(
+        self,
+        author_id: Any,
+        *,
+        lang: str = "all",
+        hide_deleted: bool = True,
+    ) -> list[dict[str, Any]]: ...
+    def get_books_by_series(
+        self,
+        series: str,
+        *,
+        lang: str = "all",
+        hide_deleted: bool = True,
+    ) -> list[dict[str, Any]]: ...
+    def get_books_by_genre(
+        self,
+        genre: str,
+        *,
+        lang: str = "all",
+        hide_deleted: bool = True,
+    ) -> dict[str, Any]: ...
+    def get_series_books(
+        self,
+        series: str,
+        *,
+        author_hint: str = "",
+        hide_deleted: bool = True,
+    ) -> list[dict[str, Any]]: ...
+    def get_books_by_libids(self, libids: Sequence[str]) -> dict[str, dict[str, Any]]: ...
+    def search_advanced(
+        self,
+        *,
+        title: str = "",
+        author: str = "",
+        series: str = "",
+        genre: str = "",
+        lang: str = "all",
+        hide_deleted: bool = True,
+    ) -> dict[str, Any]: ...
+
+
+class UserStatePort(Protocol):
+    """Контракт доступа к персистентному состоянию чтения и полкам (UserStateStore)."""
+
+    @property
+    def db_path(self) -> str: ...
+    def close(self) -> None: ...
+    def list_shelves(self) -> list[Any]: ...
+    def get_shelf(self, shelf_id: int) -> Any | None: ...
+    def create_shelf(self, name: str) -> Any: ...
+    def rename_shelf(self, shelf_id: int, new_name: str) -> None: ...
+    def update_shelf_color(self, shelf_id: int, color_hex: str) -> None: ...
+    def delete_shelf(self, shelf_id: int) -> None: ...
+    def get_item(self, *, book_row: Mapping[str, Any]) -> Any | None: ...
+    def get_book_shelf_ids(
+        self,
+        book_key: Any = None,
+        *,
+        book_row: Mapping[str, Any] | None = None,
+    ) -> set[int]: ...
+    def set_status(self, book_row: Mapping[str, Any], status: str) -> None: ...
+    def clear_status(self, book_row: Mapping[str, Any]) -> None: ...
+    def set_status_bulk(self, book_rows: Sequence[Mapping[str, Any]], status: str | None) -> None: ...
+    def set_rating(self, book_row: Mapping[str, Any], rating: int | None) -> None: ...
+    def set_note(self, book_row: Mapping[str, Any], note: str) -> None: ...
+    def set_book_shelf(self, book_or_key: Any, shelf_id: int, present: bool) -> None: ...
+    def matches_filter(
+        self,
+        book_row: Mapping[str, Any],
+        *,
+        status_filter: str = "all",
+        shelf_id: int | None = None,
+    ) -> bool: ...
+    def compute_series_progress(self, book_rows: Sequence[Mapping[str, Any]]) -> tuple[int, int, int]: ...
+    def filter_unread_books(self, book_rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]: ...
+    def export_json(self, path: str) -> dict[str, int]: ...
+    def import_json(self, path: str, *, mode: str = "merge") -> dict[str, int]: ...
+    def export_csv(
+        self,
+        path: str,
+        *,
+        metadata_resolver: Callable[[Sequence[str]], dict[str, Any]],
+    ) -> int: ...
+
+
+class LibraryTaskRunnerPort(Protocol):
+    """Контракт раннера фоновых задач локальной библиотеки."""
+
+    def is_indexing_running(self) -> bool: ...
+    def invalidate_channel(self, channel: str) -> int: ...
+    def run_latest_query(
+        self,
+        channel: str,
+        work: Callable[[], Any],
+        on_done: Callable[[Any, Exception | None], None],
+        *,
+        allow_during_indexing: bool = False,
+    ) -> bool: ...
+    def drain_all_workers(self, timeout_ms: int = 2500) -> None: ...

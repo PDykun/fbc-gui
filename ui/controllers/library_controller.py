@@ -1,107 +1,62 @@
-"""Контроллер вкладки локальной библиотеки INPX в стиле freeLib."""
+"""Тонкий фасад контроллера вкладки локальной библиотеки INPX в стиле freeLib."""
 
-import html
+from __future__ import annotations
+
 import os
-import shutil
 import sqlite3
-from collections import OrderedDict
 from urllib.parse import unquote
 
-from PyQt6.QtCore import QObject, Qt, QTimer
-from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
-from PyQt6.QtWidgets import (
-    QColorDialog,
-    QDialog,
-    QFileDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QMenu,
-    QPushButton,
-    QTreeWidgetItem,
-    QVBoxLayout,
-)
+from PyQt6.QtCore import QObject, QTimer
+from PyQt6.QtGui import QPixmap
+from PyQt6.QtWidgets import QFileDialog
 
 from core.fb2_genres import get_genre_label
 from core.fb2_processor import DEFAULT_LIBRARY_METADATA_POLICY, normalize_library_metadata_policy
 from core.i18n import tr
 from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_sources
+from core.library_services import LibraryBackupService, atomic_copy_sqlite_file
 from core.logger import get_logger
-from core.user_state import (
-    DEFAULT_SHELF_COLOR,
-    UserStateStore,
-    make_book_key,
+from core.user_state import UserStateStore
+from core.workers import BackgroundTaskWorker
+from ui.controllers.library_task_runner import LibraryTaskRunner
+from ui.controllers.library_tree_view import (
+    _ROLE_BOOK as _ROLE_BOOK,
 )
-from core.workers import BackgroundTaskWorker, FileImportWorker, InpxIndexWorker
+from ui.controllers.library_tree_view import (
+    _ROLE_ENTITY as _ROLE_ENTITY,
+)
+from ui.controllers.library_tree_view import (
+    _ROLE_KIND as _ROLE_KIND,
+)
+from ui.controllers.library_tree_view import (
+    _ROLE_RAW_SERIES as _ROLE_RAW_SERIES,
+)
+from ui.controllers.library_tree_view import (
+    _ROLE_RAW_TITLE as _ROLE_RAW_TITLE,
+)
+from ui.controllers.library_tree_view import (
+    _ROLE_SERIES_BOOKS as _ROLE_SERIES_BOOKS,
+)
+from ui.controllers.library_tree_view import (
+    LibraryTreeViewMixin,
+)
 from ui.controllers.online_library_controller import OnlineLibraryControllerMixin
 from ui.dialogs import (
-    ImportProgressDialog,
     ask_themed_text,
     show_themed_confirm,
     show_themed_message,
 )
-from ui.dialogs.common import apply_themed_dialog_style
+from ui.dialogs.library_dialogs import (
+    BackupImportModeDialog,
+    ManageShelvesDialog,
+)
 from ui.pages import PAGE_CONVERTER_INDEX, PAGE_LIBRARY_INDEX
 
 logger = get_logger("app")
 
-_ROLE_KIND = Qt.ItemDataRole.UserRole + 1
-_ROLE_BOOK = Qt.ItemDataRole.UserRole + 2
-_ROLE_ENTITY = Qt.ItemDataRole.UserRole + 3
-_ROLE_RAW_TITLE = Qt.ItemDataRole.UserRole + 4
-_ROLE_RAW_SERIES = Qt.ItemDataRole.UserRole + 5
-_ROLE_SERIES_BOOKS = Qt.ItemDataRole.UserRole + 6
 
-
-def _make_color_dot_icon(color_hex: str, size: int = 12) -> QIcon:
-    pm = QPixmap(size, size)
-    pm.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(color_hex or DEFAULT_SHELF_COLOR))
-    painter.drawEllipse(1, 1, size - 2, size - 2)
-    painter.end()
-    return QIcon(pm)
-
-
-def _format_book_size(size_bytes):
-    try:
-        b = int(size_bytes or 0)
-    except (TypeError, ValueError):
-        b = 0
-    if b <= 0:
-        return "—"
-    if b < 1024:
-        return f"{b} B"
-    if b < 1024 * 1024:
-        return f"{b / 1024:.0f} KB"
-    if b < 1024 * 1024 * 1024:
-        return f"{b / (1024 * 1024):.1f} MB"
-    return f"{b / (1024 * 1024 * 1024):.2f} GB"
-
-
-def _format_rating_stars(rate):
-    try:
-        r = max(0, min(5, int(rate or 0)))
-    except (TypeError, ValueError):
-        r = 0
-    if r <= 0:
-        return "☆☆☆☆☆"
-    return "★" * r + "☆" * (5 - r)
-
-
-def _format_genres_display(raw_genres):
-    if not raw_genres:
-        return ""
-    parts = [p.strip() for p in str(raw_genres).split(",") if p.strip()]
-    return ", ".join(get_genre_label(c, tr) for c in parts)
-
-
-class LibraryController(OnlineLibraryControllerMixin):
-    """Контроллер экрана «Библиотека»: INPX-индекс, навигация freeLib, дерево книг и сетевые библиотеки."""
+class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
+    """Фасад экрана «Библиотека»: связывает INPX-индекс, user_state, дерево книг, воркеры и сетевые библиотеки."""
 
     def is_library_enabled(self):
         return str(self.app_settings.get("library_enabled", "false")).lower() == "true"
@@ -125,7 +80,7 @@ class LibraryController(OnlineLibraryControllerMixin):
             idx.close()
             self._lib_index = None
 
-    # --- Независимое хранилище user_state.db ---
+    # --- Независимое хранилище user_state.db и сервисы ---
 
     def _get_default_user_state_db_path(self):
         return os.path.join(getattr(self, "base_dir", "."), "user_state.db")
@@ -150,18 +105,19 @@ class LibraryController(OnlineLibraryControllerMixin):
             store.close()
             self._user_state_store = None
 
-    def _get_tracker_status_colors(self):
-        tokens = getattr(self, "_current_theme_tokens", None) or {}
-        is_dark = getattr(self, "_current_eff_mode", "dark") == "dark"
-        text_sec = QColor(tokens.get("text_secondary") or ("#9AA2B1" if is_dark else "#5B6270"))
-        dropped = QColor(text_sec)
-        dropped.setAlpha(175)
-        return {
-            "read": text_sec,
-            "reading": QColor(tokens.get("accent") or ("#5E9BFF" if is_dark else "#2B6BE6")),
-            "want": QColor(tokens.get("status_warn") or ("#E5B567" if is_dark else "#B27316")),
-            "dropped": dropped,
-        }
+    def _get_library_task_runner(self) -> LibraryTaskRunner:
+        runner = getattr(self, "_lib_task_runner", None)
+        if runner is None:
+            runner = LibraryTaskRunner(self, bg_worker_factory=lambda: BackgroundTaskWorker)
+            self._lib_task_runner = runner
+        return runner
+
+    def _get_library_backup_service(self) -> LibraryBackupService:
+        svc = getattr(self, "_lib_backup_service", None)
+        if svc is None:
+            svc = LibraryBackupService(self._get_user_state_store, self._get_library_index)
+            self._lib_backup_service = svc
+        return svc
 
     def _update_library_nav_visibility(self):
         enabled = self.is_library_enabled()
@@ -279,82 +235,33 @@ class LibraryController(OnlineLibraryControllerMixin):
         self._start_library_indexing(inpx_path)
 
     def _is_library_indexing_running(self):
-        worker = getattr(self, "_inpx_index_worker", None)
-        if worker is None:
-            return False
-        try:
-            return bool(worker.isRunning())
-        except RuntimeError:
-            return False
+        return self._get_library_task_runner().is_indexing_running()
 
     def _wait_for_library_query_workers(self, timeout_ms=2500):
-        """Инвалидирует и дожидается завершения активных фоновых SQLite-запросов перед переиндексацией."""
-        for attr in ("_lib_left_req_id", "_lib_books_req_id", "_lib_adv_req_id", "_lib_resolve_req_id"):
-            setattr(self, attr, getattr(self, attr, 0) + 1)
-        workers = list(getattr(self, "_lib_query_workers", None) or ())
-        for worker in workers:
-            try:
-                if worker.isRunning():
-                    worker.wait(int(timeout_ms))
-            except RuntimeError:
-                pass
+        """Инвалидирует и дожидается завершения всех активных фоновых воркеров (запросы + превью)."""
+        self._get_library_task_runner().drain_all_workers(timeout_ms=timeout_ms)
 
     def _start_library_indexing(self, inpx_path):
-        if self._is_library_indexing_running():
-            return
+        status_text = tr("library.status_indexing", name=os.path.basename(inpx_path))
 
-        # Дожидаемся завершения активных SQLite-запросов и освобождаем кэшированное соединение перед пересборкой
-        self._wait_for_library_query_workers()
-        self._close_library_index()
-        self._set_library_status(tr("library.status_indexing", name=os.path.basename(inpx_path)))
-        dlg = ImportProgressDialog(self)
-        dlg.setWindowTitle(tr("library.index_progress_title"))
-        dlg.lbl_status.setText(tr("library.status_indexing", name=os.path.basename(inpx_path)))
-        self._inpx_progress_dlg = dlg
+        def _before_start():
+            self._close_library_index()
+            self._set_library_status(status_text)
 
-        worker = InpxIndexWorker(self._get_library_db_path(), inpx_path, parent=self)
-        self._inpx_index_worker = worker
-        worker.progress.connect(dlg.update_progress)
-        dlg.cancel_requested.connect(self._cancel_inpx_index_worker)
-        worker.finished_index.connect(self._on_inpx_index_finished)
-        worker.finished.connect(worker.deleteLater)
-
-        self._inpx_dlg_timer = QTimer(self)
-        self._inpx_dlg_timer.setSingleShot(True)
-        self._inpx_dlg_timer.timeout.connect(self._show_inpx_progress_dialog)
-        self._inpx_dlg_timer.start(220)
-        worker.start()
+        self._get_library_task_runner().start_indexing(
+            self._get_library_db_path(),
+            inpx_path,
+            self._on_inpx_index_finished,
+            status_text=status_text,
+            before_start=_before_start,
+        )
 
     def _cancel_inpx_index_worker(self):
-        worker = getattr(self, "_inpx_index_worker", None)
-        if worker is not None:
-            try:
-                worker.cancel()
-            except RuntimeError:
-                pass
-
-    def _show_inpx_progress_dialog(self):
-        worker = getattr(self, "_inpx_index_worker", None)
-        dlg = getattr(self, "_inpx_progress_dlg", None)
-        if worker is not None and worker.isRunning() and dlg is not None and not dlg.isVisible():
-            dlg.open()
+        self._get_library_task_runner().cancel_indexing()
 
     def _on_inpx_index_finished(self, ok, payload, cancelled):
-        self._inpx_index_worker = None
         if getattr(self, "_closing", False):
             return
-        timer = getattr(self, "_inpx_dlg_timer", None)
-        if timer is not None and timer.isActive():
-            timer.stop()
-        dlg = getattr(self, "_inpx_progress_dlg", None)
-        if dlg is not None:
-            self._inpx_progress_dlg = None
-            try:
-                dlg.finish_and_close()
-                dlg.deleteLater()
-            except RuntimeError:
-                pass
-
         if cancelled:
             self._set_library_status(tr("library.status_cancelled"))
             return
@@ -388,7 +295,6 @@ class LibraryController(OnlineLibraryControllerMixin):
             self.lib_alpha_container.setVisible(mode in ("authors", "series"))
 
         if mode == "search":
-            # В режиме «Поиск» правое дерево пустое, пока пользователь не выполнит поиск
             self._clear_library_book_tree()
             self._clear_library_details()
             if hasattr(self, "lbl_lib_results_info"):
@@ -424,64 +330,6 @@ class LibraryController(OnlineLibraryControllerMixin):
         else:
             self._reload_library_left_list()
 
-    def _clear_library_views(self):
-        self._lib_loaded_inpx_path = None
-        if hasattr(self, "lib_entity_list"):
-            self.lib_entity_list.clear()
-        self._clear_library_book_tree()
-        self._clear_library_details()
-        if hasattr(self, "lbl_lib_results_info"):
-            self.lbl_lib_results_info.setText("")
-
-    def _clear_library_book_tree(self):
-        self._lib_updating_tree = True
-        try:
-            if hasattr(self, "lib_book_tree"):
-                self.lib_book_tree.clear()
-        finally:
-            self._lib_updating_tree = False
-        self.on_library_selection_changed()
-
-    def _clear_library_details(self):
-        self.flush_library_card_note_save()
-        self._lib_current_book = None
-        self._lib_preview_req_id = getattr(self, "_lib_preview_req_id", 0) + 1
-        self._sync_library_card_tracker(None)
-        if hasattr(self, "lib_book_details"):
-            self.lib_book_details.clear()
-        if hasattr(self, "lib_book_cover"):
-            self.lib_book_cover.setPixmap(QPixmap())
-            self.lib_book_cover.setText(tr("library.cover_placeholder"))
-
-    def _get_library_tracker_filters(self):
-        st = self.lib_status_filter_combo.currentData() if hasattr(self, "lib_status_filter_combo") else "all"
-        sh = self.lib_shelf_filter_combo.currentData() if hasattr(self, "lib_shelf_filter_combo") else None
-        return (st or "all"), sh
-
-    def _refresh_library_shelves_filter(self):
-        if not hasattr(self, "lib_shelf_filter_combo"):
-            return
-        try:
-            shelves = self._get_user_state_store().list_shelves()
-        except Exception as e:
-            logger.warning("Не удалось загрузить список полок: %s", e)
-            shelves = []
-        cur_id = self.lib_shelf_filter_combo.currentData()
-        self.lib_shelf_filter_combo.blockSignals(True)
-        try:
-            self.lib_shelf_filter_combo.clear()
-            self.lib_shelf_filter_combo.addItem(tr("library.filter_shelf_all"), None)
-            for sh in shelves:
-                self.lib_shelf_filter_combo.addItem(_make_color_dot_icon(sh.color_hex), sh.name, sh.id)
-            idx = self.lib_shelf_filter_combo.findData(cur_id)
-            self.lib_shelf_filter_combo.setCurrentIndex(idx if idx >= 0 else 0)
-            has_shelves = len(shelves) > 0
-            self.lib_shelf_filter_combo.setVisible(has_shelves)
-            if hasattr(self, "lbl_lib_shelf_filter"):
-                self.lbl_lib_shelf_filter.setVisible(has_shelves)
-        finally:
-            self.lib_shelf_filter_combo.blockSignals(False)
-
     def on_library_tracker_filter_changed(self):
         raw_books = getattr(self, "_lib_current_raw_books", None)
         if raw_books is None:
@@ -494,77 +342,8 @@ class LibraryController(OnlineLibraryControllerMixin):
         )
 
     def _run_library_bg_query(self, req_attr, task_fn, on_done):
-        """Выполняет потенциально тяжёлый SQLite-запрос в BackgroundTaskWorker с защитой от устаревших ответов."""
-        if self._is_library_indexing_running():
-            return
-        req_id = getattr(self, req_attr, 0) + 1
-        setattr(self, req_attr, req_id)
-        workers = getattr(self, "_lib_query_workers", None)
-        if workers is None:
-            workers = set()
-            self._lib_query_workers = workers
-
-        parent = self if isinstance(self, QObject) else None
-        worker = BackgroundTaskWorker(task_fn, parent=parent)
-        workers.add(worker)
-
-        def _handle(res, err, rid=req_id):
-            if getattr(self, "_closing", False) or rid != getattr(self, req_attr, 0):
-                return
-            on_done(res, err)
-
-        def _cleanup(w=worker):
-            workers_set = getattr(self, "_lib_query_workers", None)
-            if workers_set is not None:
-                workers_set.discard(w)
-            try:
-                w.deleteLater()
-            except RuntimeError:
-                pass
-
-        worker.finished_task.connect(_handle)
-        worker.finished.connect(_cleanup)
-        worker.start()
-
-    def _apply_library_left_rows(self, mode, rows, filter_txt):
-        if not hasattr(self, "lib_entity_list"):
-            return
-        self.lib_entity_list.blockSignals(True)
-        try:
-            self.lib_entity_list.clear()
-            if mode == "authors":
-                for row in rows:
-                    it = QListWidgetItem(f"{row['name']} ({row['count']})")
-                    it.setData(_ROLE_ENTITY, ("author", row["id"], row["name"]))
-                    self.lib_entity_list.addItem(it)
-            elif mode == "series":
-                for row in rows:
-                    it = QListWidgetItem(f"{row['name']} ({row['count']})")
-                    it.setData(_ROLE_ENTITY, ("series", row["name"], row["name"]))
-                    self.lib_entity_list.addItem(it)
-            elif mode == "genres":
-                flt_low = filter_txt.lower()
-                items_named = []
-                for row in rows:
-                    label = get_genre_label(row["code"], tr)
-                    if flt_low and flt_low not in label.lower() and flt_low not in row["code"].lower():
-                        continue
-                    items_named.append((label, row["code"], row["count"]))
-                items_named.sort(key=lambda x: x[0].lower())
-                for label, code, cnt in items_named:
-                    it = QListWidgetItem(f"{label} ({cnt})")
-                    it.setData(_ROLE_ENTITY, ("genre", code, label))
-                    self.lib_entity_list.addItem(it)
-        finally:
-            self.lib_entity_list.blockSignals(False)
-
-        if self.lib_entity_list.count() > 0:
-            self.lib_entity_list.setCurrentRow(0)
-        else:
-            self._clear_library_book_tree()
-            self._clear_library_details()
-            if hasattr(self, "lbl_lib_results_info"):
-                self.lbl_lib_results_info.setText(tr("library.results_count", total=0))
+        """Выполняет потенциально тяжёлый SQLite-запрос через LibraryTaskRunner с защитой от устаревших ответов."""
+        return self._get_library_task_runner().run_latest_query(req_attr, task_fn, on_done)
 
     def _reload_library_left_list(self):
         if not hasattr(self, "lib_entity_list"):
@@ -593,13 +372,11 @@ class LibraryController(OnlineLibraryControllerMixin):
                 return index.list_genres(lang=lang, hide_deleted=hide_del)
             return []
 
-        # Быстрый путь (lang == "all"): чтение предвычисленных сводных таблиц (< 2 мс)
         if not lang or lang == "all":
             self._lib_left_req_id = getattr(self, "_lib_left_req_id", 0) + 1
             self._apply_library_left_rows(mode, _fetch(), filter_txt)
             return
 
-        # Путь с фильтром по языку: выполняем JOIN в фоне, чтобы не блокировать UI
         if hasattr(self, "lbl_lib_results_info"):
             self.lbl_lib_results_info.setText(tr("library.details_loading"))
 
@@ -697,368 +474,7 @@ class LibraryController(OnlineLibraryControllerMixin):
         if hasattr(self, "lbl_lib_results_info"):
             self.lbl_lib_results_info.setText("")
 
-    # --- Дерево книг (Автор -> Серия -> Книги) ---
-
-    def _populate_library_book_tree(self, books, *, total=None, truncated=False, _from_filter=False):
-        if not hasattr(self, "lib_book_tree"):
-            return
-        if not _from_filter:
-            self._lib_current_raw_books = list(books or [])
-            self._lib_current_total = len(self._lib_current_raw_books) if total is None else int(total)
-            self._lib_current_truncated = bool(truncated)
-
-        status_flt, shelf_flt = self._get_library_tracker_filters()
-        has_tracker_filter = (status_flt != "all") or (shelf_flt is not None)
-        store = self._get_user_state_store() if hasattr(self, "_get_user_state_store") else None
-
-        prev_checked_ids = (
-            {bk.get("id") for bk in self._collect_checked_books() if bk.get("id") is not None}
-            if _from_filter
-            else set()
-        )
-        self._lib_updating_tree = True
-        first_book_item = None
-        checked_book_items = []
-        shown_count = 0
-        try:
-            self.lib_book_tree.clear()
-            bold_font = QFont()
-            bold_font.setBold(True)
-
-            # Группировка: Автор -> Серия (или '') -> список всех книг серии (для точного прогресса [read / total])
-            by_author = OrderedDict()
-            for book in (books or []):
-                a_name = (book.get("author") or "").strip() or tr("converter.omnibus_unknown_author")
-                s_name = (book.get("series") or "").strip()
-                by_author.setdefault(a_name, OrderedDict()).setdefault(s_name, []).append(book)
-
-            for a_name, series_map in by_author.items():
-                filtered_series = []
-                for s_name, all_s_books in series_map.items():
-                    if has_tracker_filter and store is not None:
-                        vis_books = [
-                            bk for bk in all_s_books
-                            if store.matches_filter(bk, status_filter=status_flt, shelf_id=shelf_flt)
-                        ]
-                    else:
-                        vis_books = all_s_books
-                    if vis_books:
-                        filtered_series.append((s_name, vis_books, all_s_books))
-                if not filtered_series:
-                    continue
-
-                a_item = QTreeWidgetItem(self.lib_book_tree)
-                a_item.setText(0, a_name)
-                a_item.setFont(0, bold_font)
-                a_item.setFlags(a_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                a_item.setCheckState(0, Qt.CheckState.Unchecked)
-                a_item.setData(0, _ROLE_KIND, "author")
-
-                for s_name, vis_books, all_s_books in filtered_series:
-                    parent_node = a_item
-                    if s_name:
-                        s_item = QTreeWidgetItem(a_item)
-                        s_item.setText(0, s_name)
-                        s_item.setFont(0, bold_font)
-                        s_item.setFlags(s_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                        s_item.setCheckState(0, Qt.CheckState.Unchecked)
-                        s_item.setData(0, _ROLE_KIND, "series")
-                        s_item.setData(0, _ROLE_BOOK, all_s_books[0])
-                        s_item.setData(0, _ROLE_RAW_SERIES, s_name)
-                        s_item.setData(0, _ROLE_SERIES_BOOKS, all_s_books)
-                        parent_node = s_item
-
-                    for book in vis_books:
-                        b_item = QTreeWidgetItem(parent_node)
-                        raw_title = book.get("title") or book.get("file") or ""
-                        b_item.setData(0, _ROLE_RAW_TITLE, raw_title)
-                        b_item.setText(0, raw_title)
-                        b_item.setText(1, book.get("serno") or "")
-                        b_item.setText(2, _format_book_size(book.get("size")))
-                        b_item.setText(3, _format_rating_stars(book.get("librate")))
-                        b_item.setText(4, book.get("date") or "")
-                        b_item.setText(5, _format_genres_display(book.get("genres")))
-                        b_item.setFlags(b_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                        is_checked = bool(prev_checked_ids) and (book.get("id") in prev_checked_ids)
-                        b_item.setCheckState(
-                            0,
-                            Qt.CheckState.Checked if is_checked else Qt.CheckState.Unchecked,
-                        )
-                        b_item.setData(0, _ROLE_KIND, "book")
-                        b_item.setData(0, _ROLE_BOOK, book)
-                        if is_checked:
-                            checked_book_items.append(b_item)
-                        shown_count += 1
-                        if first_book_item is None:
-                            first_book_item = b_item
-
-            for it in checked_book_items:
-                self._update_parent_check_state(it)
-            self.lib_book_tree.expandAll()
-        finally:
-            self._lib_updating_tree = False
-        self._refresh_library_reader_highlights()
-
-        if hasattr(self, "lbl_lib_results_info"):
-            tot_val = shown_count if (has_tracker_filter or total is None) else int(total)
-            if truncated and not has_tracker_filter:
-                self.lbl_lib_results_info.setText(
-                    tr("library.results_truncated", shown=shown_count, total=tot_val)
-                )
-            else:
-                self.lbl_lib_results_info.setText(tr("library.results_count", total=tot_val))
-
-        if first_book_item is not None:
-            self.lib_book_tree.setCurrentItem(first_book_item)
-        else:
-            self._clear_library_details()
-        self.on_library_selection_changed()
-
-    def _refresh_library_reader_highlights(self):
-        if not hasattr(self, "lib_book_tree"):
-            return
-        self._lib_updating_tree = True
-        try:
-            reader_color = self._get_reader_highlight_color() if hasattr(self, "_get_reader_highlight_color") else None
-            reader_tip = tr("reader.tooltip_on_reader")
-            status_colors = self._get_tracker_status_colors()
-            try:
-                store = self._get_user_state_store()
-            except Exception as e:
-                logger.debug("Не удалось открыть user_state_store для подсветки: %s", e)
-                store = None
-
-            status_glyphs = {
-                "read": "✔",
-                "reading": "◉",
-                "want": "★",
-                "dropped": "⊘",
-            }
-            status_labels = {
-                "read": tr("library.status_read"),
-                "reading": tr("library.status_reading"),
-                "want": tr("library.status_want"),
-                "dropped": tr("library.status_dropped"),
-            }
-
-            def _walk(node):
-                kind = node.data(0, _ROLE_KIND)
-                if kind == "series":
-                    raw_series = node.data(0, _ROLE_RAW_SERIES)
-                    if raw_series is None:
-                        raw_series = node.text(0)
-                        node.setData(0, _ROLE_RAW_SERIES, raw_series)
-                    s_books = node.data(0, _ROLE_SERIES_BOOKS) or []
-                    if store is not None and s_books:
-                        read_cnt, marked_cnt, total_cnt = store.compute_series_progress(s_books)
-                        if marked_cnt > 0:
-                            node.setText(0, f"{raw_series}  [{read_cnt} / {total_cnt}]")
-                            node.setToolTip(0, tr("library.tooltip_series_progress", read=read_cnt, total=total_cnt))
-                        else:
-                            node.setText(0, raw_series)
-                            node.setToolTip(0, "")
-                    else:
-                        node.setText(0, raw_series)
-                        node.setToolTip(0, "")
-                elif kind == "book":
-                    bk = node.data(0, _ROLE_BOOK)
-                    raw_title = node.data(0, _ROLE_RAW_TITLE)
-                    if raw_title is None:
-                        raw_title = node.text(0)
-                        node.setData(0, _ROLE_RAW_TITLE, raw_title)
-                    on_r = bool(bk) and hasattr(self, "is_library_book_on_reader") and self.is_library_book_on_reader(bk)
-                    item = store.get_item(book_row=bk) if (store is not None and bk) else None
-
-                    prefixes = []
-                    tips = []
-                    if on_r:
-                        prefixes.append("✓")
-                        tips.append(reader_tip)
-                    if item is not None:
-                        glyph = status_glyphs.get(item.status, "")
-                        if item.status == "reading" and item.progress_pct > 0:
-                            prefixes.append(f"{glyph} {item.progress_pct}%")
-                            tips.append(f"{status_labels.get(item.status, item.status)} ({item.progress_pct}%)")
-                        elif glyph:
-                            prefixes.append(glyph)
-                            tips.append(status_labels.get(item.status, item.status))
-
-                    display_title = f"{' '.join(prefixes)} {raw_title}" if prefixes else raw_title
-                    node.setText(0, display_title)
-                    node.setToolTip(0, "  •  ".join(tips))
-
-                    # Цвет строки: приоритет у изумрудной подсветки «На ридере», если статус не задан;
-                    # при статусе read приглушаем всю строку для контраста с непрочитанными.
-                    if on_r and item is None:
-                        if reader_color is not None:
-                            node.setForeground(0, reader_color)
-                        for col in range(1, self.lib_book_tree.columnCount()):
-                            node.setData(col, Qt.ItemDataRole.ForegroundRole, None)
-                    elif item is not None:
-                        st_col = status_colors.get(item.status)
-                        if on_r and reader_color is not None and item.status != "read":
-                            node.setForeground(0, reader_color)
-                        elif st_col is not None:
-                            node.setForeground(0, st_col)
-                        else:
-                            node.setData(0, Qt.ItemDataRole.ForegroundRole, None)
-                        if item.status == "read" and st_col is not None:
-                            for col in range(1, self.lib_book_tree.columnCount()):
-                                node.setForeground(col, st_col)
-                        else:
-                            for col in range(1, self.lib_book_tree.columnCount()):
-                                node.setData(col, Qt.ItemDataRole.ForegroundRole, None)
-                    else:
-                        for col in range(self.lib_book_tree.columnCount()):
-                            node.setData(col, Qt.ItemDataRole.ForegroundRole, None)
-                for i in range(node.childCount()):
-                    _walk(node.child(i))
-
-            root = self.lib_book_tree.invisibleRootItem()
-            for i in range(root.childCount()):
-                _walk(root.child(i))
-        finally:
-            self._lib_updating_tree = False
-
-    def _set_subtree_check_state(self, item, state):
-        for i in range(item.childCount()):
-            child = item.child(i)
-            child.setCheckState(0, state)
-            self._set_subtree_check_state(child, state)
-
-    def _update_parent_check_state(self, item):
-        parent = item.parent()
-        if parent is None:
-            return
-        checked = 0
-        unchecked = 0
-        for i in range(parent.childCount()):
-            st = parent.child(i).checkState(0)
-            if st == Qt.CheckState.Checked:
-                checked += 1
-            elif st == Qt.CheckState.Unchecked:
-                unchecked += 1
-        if checked == parent.childCount():
-            parent.setCheckState(0, Qt.CheckState.Checked)
-        elif unchecked == parent.childCount():
-            parent.setCheckState(0, Qt.CheckState.Unchecked)
-        else:
-            parent.setCheckState(0, Qt.CheckState.PartiallyChecked)
-        self._update_parent_check_state(parent)
-
-    def on_library_tree_item_changed(self, item, column):
-        if getattr(self, "_lib_updating_tree", False) or column != 0 or item is None:
-            return
-        self._lib_updating_tree = True
-        try:
-            state = item.checkState(0)
-            if state != Qt.CheckState.PartiallyChecked and item.childCount() > 0:
-                self._set_subtree_check_state(item, state)
-            self._update_parent_check_state(item)
-        finally:
-            self._lib_updating_tree = False
-        self.on_library_selection_changed()
-
-    def _collect_checked_books(self):
-        if not hasattr(self, "lib_book_tree"):
-            return []
-        books = []
-        seen_ids = set()
-
-        def _walk(node):
-            if node.data(0, _ROLE_KIND) == "book" and node.checkState(0) == Qt.CheckState.Checked:
-                bk = node.data(0, _ROLE_BOOK)
-                if bk and bk.get("id") not in seen_ids:
-                    seen_ids.add(bk.get("id"))
-                    books.append(bk)
-            for i in range(node.childCount()):
-                _walk(node.child(i))
-
-        root = self.lib_book_tree.invisibleRootItem()
-        for i in range(root.childCount()):
-            _walk(root.child(i))
-        return books
-
-    def _collect_books_from_item(self, item):
-        books = []
-        seen_ids = set()
-
-        def _walk(node):
-            if node.data(0, _ROLE_KIND) == "book":
-                bk = node.data(0, _ROLE_BOOK)
-                if bk and bk.get("id") not in seen_ids:
-                    seen_ids.add(bk.get("id"))
-                    books.append(bk)
-            for i in range(node.childCount()):
-                _walk(node.child(i))
-
-        if item is not None:
-            _walk(item)
-        return books
-
-    def _get_target_library_books(self):
-        """Возвращает отмеченные чекбоксами книги; если ничего не отмечено — выделенные строки дерева."""
-        checked = self._collect_checked_books()
-        if checked:
-            return checked
-        if not hasattr(self, "lib_book_tree"):
-            return []
-        books = []
-        seen_ids = set()
-        for item in self.lib_book_tree.selectedItems():
-            for bk in self._collect_books_from_item(item):
-                if bk.get("id") not in seen_ids:
-                    seen_ids.add(bk.get("id"))
-                    books.append(bk)
-        return books
-
-    def _update_library_nav_badge(self, count=None):
-        btn = getattr(self, "nav_buttons", {}).get(PAGE_LIBRARY_INDEX)
-        if btn is None or not hasattr(btn, "set_badge_count"):
-            return
-        cnt = len(self._collect_checked_books()) if count is None else max(0, int(count or 0))
-        btn.set_badge_count(cnt)
-
-    def clear_library_checked_books(self):
-        """Снимает все чекбоксы в дереве книг Библиотеки и обновляет счётчики."""
-        if not hasattr(self, "lib_book_tree"):
-            return
-        self._lib_updating_tree = True
-        try:
-            root = self.lib_book_tree.invisibleRootItem()
-            for i in range(root.childCount()):
-                node = root.child(i)
-                node.setCheckState(0, Qt.CheckState.Unchecked)
-                self._set_subtree_check_state(node, Qt.CheckState.Unchecked)
-        finally:
-            self._lib_updating_tree = False
-        self.on_library_selection_changed()
-
-    def on_library_selection_changed(self):
-        checked_cnt = len(self._collect_checked_books())
-        self._update_library_nav_badge(checked_cnt)
-        if hasattr(self, "btn_lib_clear_checks"):
-            self.btn_lib_clear_checks.setVisible(checked_cnt > 0)
-            self.btn_lib_clear_checks.setText(tr("library.btn_clear_checks"))
-            if hasattr(self.btn_lib_clear_checks, "set_badge_count"):
-                self.btn_lib_clear_checks.set_badge_count(checked_cnt)
-        has_add = hasattr(self, "btn_lib_add_to_converter")
-        has_send = hasattr(self, "btn_lib_send_to_reader")
-        if not has_add and not has_send:
-            return
-        cnt = len(self._get_target_library_books())
-        if has_add:
-            self.btn_lib_add_to_converter.setEnabled(cnt > 0)
-            self.btn_lib_add_to_converter.setText(tr("library.btn_add_to_converter_empty"))
-            if hasattr(self.btn_lib_add_to_converter, "set_badge_count"):
-                self.btn_lib_add_to_converter.set_badge_count(cnt)
-        if has_send:
-            self.btn_lib_send_to_reader.setEnabled(cnt > 0)
-            self.btn_lib_send_to_reader.setText(tr("library.btn_send_to_reader_empty"))
-            if hasattr(self.btn_lib_send_to_reader, "set_badge_count"):
-                self.btn_lib_send_to_reader.set_badge_count(cnt)
-
-    # --- Нижняя карточка описания книги и обложки ---
+    # --- Нижняя карточка описания книги, трекер и предпросмотр обложки ---
 
     def on_library_tree_current_changed(self, current, _previous=None):
         self.flush_library_card_note_save()
@@ -1078,46 +494,6 @@ class LibraryController(OnlineLibraryControllerMixin):
             self._schedule_book_details_load(book)
         except Exception as e:
             logger.error("Ошибка отображения карточки книги: %s", e)
-
-    def _sync_library_card_tracker(self, book):
-        if not hasattr(self, "lib_tracker_bar"):
-            return
-        self._lib_syncing_card = True
-        try:
-            if not book:
-                self.lib_tracker_bar.setEnabled(False)
-                if hasattr(self, "lib_tracker_status_combo"):
-                    self.lib_tracker_status_combo.setCurrentIndex(0)
-                if hasattr(self, "lib_tracker_rating"):
-                    self.lib_tracker_rating.set_rating(None, emit=False)
-                if hasattr(self, "btn_lib_tracker_shelves"):
-                    self.btn_lib_tracker_shelves.setText(tr("library.btn_shelves"))
-                    if hasattr(self.btn_lib_tracker_shelves, "set_badge_count"):
-                        self.btn_lib_tracker_shelves.set_badge_count(0)
-                if hasattr(self, "lib_tracker_note_edit"):
-                    self.lib_tracker_note_edit.clear()
-                return
-
-            self.lib_tracker_bar.setEnabled(True)
-            store = self._get_user_state_store()
-            item = store.get_item(book_row=book)
-            bk_key = item.book_key if item is not None else make_book_key(book)
-            shelf_ids = store.get_book_shelf_ids(bk_key)
-
-            if hasattr(self, "lib_tracker_status_combo"):
-                st_val = item.status if item is not None else ""
-                idx = self.lib_tracker_status_combo.findData(st_val)
-                self.lib_tracker_status_combo.setCurrentIndex(idx if idx >= 0 else 0)
-            if hasattr(self, "lib_tracker_rating"):
-                self.lib_tracker_rating.set_rating(item.rating if item is not None else None, emit=False)
-            if hasattr(self, "btn_lib_tracker_shelves"):
-                self.btn_lib_tracker_shelves.setText(tr("library.btn_shelves"))
-                if hasattr(self.btn_lib_tracker_shelves, "set_badge_count"):
-                    self.btn_lib_tracker_shelves.set_badge_count(len(shelf_ids))
-            if hasattr(self, "lib_tracker_note_edit"):
-                self.lib_tracker_note_edit.setText(item.user_note if item is not None else "")
-        finally:
-            self._lib_syncing_card = False
 
     def _after_library_state_mutated(self, *, recheck_filter=True):
         st_flt, sh_flt = self._get_library_tracker_filters()
@@ -1195,112 +571,6 @@ class LibraryController(OnlineLibraryControllerMixin):
         self._refresh_library_shelves_filter()
         return shelf
 
-    def on_library_card_shelves_clicked(self):
-        book = getattr(self, "_lib_current_book", None)
-        if not book or not hasattr(self, "btn_lib_tracker_shelves"):
-            return
-        store = self._get_user_state_store()
-        shelves = store.list_shelves()
-        bk_key = make_book_key(book)
-        cur_ids = store.get_book_shelf_ids(bk_key)
-
-        menu = QMenu(self)
-        shelf_actions = {}
-        for sh in shelves:
-            act = QAction(_make_color_dot_icon(sh.color_hex), sh.name, menu)
-            act.setCheckable(True)
-            act.setChecked(sh.id in cur_ids)
-            menu.addAction(act)
-            shelf_actions[act] = sh
-        if shelves:
-            menu.addSeparator()
-        act_new = menu.addAction(tr("library.menu_new_shelf"))
-
-        chosen = menu.exec(self.btn_lib_tracker_shelves.mapToGlobal(self.btn_lib_tracker_shelves.rect().bottomLeft()))
-        if chosen is None:
-            return
-        if chosen == act_new:
-            new_sh = self._prompt_create_new_shelf()
-            if new_sh is not None:
-                store.set_book_shelf(bk_key, new_sh.id, True)
-                self._after_library_state_mutated(recheck_filter=True)
-        elif chosen in shelf_actions:
-            sh = shelf_actions[chosen]
-            store.set_book_shelf(bk_key, sh.id, chosen.isChecked())
-            self._after_library_state_mutated(recheck_filter=True)
-
-    def _render_book_details_html(self, book, details=None):
-        if not hasattr(self, "lib_book_details"):
-            return
-        self._lib_current_book_details = details
-        tokens = getattr(self, "_current_theme_tokens", None) or {}
-        is_dark = getattr(self, "_current_eff_mode", "dark") == "dark"
-        link_color = html.escape(tokens.get("accent") or ("#5E9BFF" if is_dark else "#2B6BE6"), quote=True)
-        title = html.escape(book.get("title") or book.get("file") or "")
-        authors_raw = [a.strip() for a in str(book.get("author") or "").split(",") if a.strip()]
-        authors_html = "; ".join(
-            f'<a href="author:{html.escape(a, quote=True)}" style="color:{link_color};text-decoration:none;">{html.escape(a)}</a>'
-            for a in authors_raw
-        ) or "—"
-
-        genres_raw = [g.strip() for g in str(book.get("genres") or "").split(",") if g.strip()]
-        genres_html = "; ".join(
-            f'<a href="genre:{html.escape(g, quote=True)}" style="color:{link_color};text-decoration:none;">{html.escape(get_genre_label(g, tr))}</a>'
-            for g in genres_raw
-        ) or "—"
-
-        ser = (book.get("series") or "").strip()
-        serno = (book.get("serno") or "").strip()
-        if ser:
-            ser_label = f"{ser} #{serno}" if serno else ser
-            series_html = f'<a href="series:{html.escape(ser, quote=True)}" style="color:{link_color};text-decoration:none;">{html.escape(ser_label)}</a>'
-        else:
-            series_html = "—"
-
-        if details is None:
-            anno_html = f'<p style="opacity:0.65;">{html.escape(tr("library.details_loading"))}</p>'
-        elif details.get("annotation"):
-            paras = [html.escape(p.strip()) for p in details["annotation"].splitlines() if p.strip()]
-            anno_html = "".join(f"<p style='margin:6px 0;line-height:1.45;'>{p}</p>" for p in paras)
-        else:
-            anno_html = f'<p style="opacity:0.6;">{html.escape(tr("library.details_no_annotation"))}</p>'
-
-        file_path_str = ""
-        archive_size_str = ""
-        if details and details.get("found"):
-            file_path_str = details.get("path") or ""
-            if details.get("archive_size"):
-                archive_size_str = _format_book_size(details["archive_size"])
-        else:
-            file_path_str = book.get("folder") or (f"{book.get('inp_name')}.zip" if book.get("inp_name") else "")
-
-        fname = f"{book.get('file') or ''}.{book.get('ext') or 'fb2'}"
-        date_str = book.get("date") or "—"
-        size_str = _format_book_size(book.get("size"))
-
-        footer_lines = [
-            f"<b>{html.escape(tr('library.detail_path'))}</b> {html.escape(file_path_str or '—')}",
-            f"<b>{html.escape(tr('library.detail_filename'))}</b> {html.escape(fname)} ({html.escape(size_str)})",
-        ]
-        if archive_size_str:
-            footer_lines.append(f"<b>{html.escape(tr('library.detail_archive_size'))}</b> {html.escape(archive_size_str)}")
-        footer_lines.append(f"<b>{html.escape(tr('library.detail_date'))}</b> {html.escape(date_str)}")
-
-        doc_html = (
-            f"<h2 style='margin:0 0 8px 0;font-size:18px;'>{title}</h2>"
-            f"<div style='margin-bottom:8px;line-height:1.45;'>"
-            f"<b>{html.escape(tr('library.detail_author'))}</b> {authors_html}<br>"
-            f"<b>{html.escape(tr('library.detail_genre'))}</b> {genres_html}<br>"
-            f"<b>{html.escape(tr('library.detail_series'))}</b> {series_html}"
-            f"</div>"
-            f"{anno_html}"
-            f"<div style='margin-top:10px;padding:8px 10px;border-radius:6px;"
-            f"background:rgba(127,127,127,0.14);font-size:12px;line-height:1.45;'>"
-            f"{'<br>'.join(footer_lines)}"
-            f"</div>"
-        )
-        self.lib_book_details.setHtml(doc_html)
-
     def _schedule_book_details_load(self, book):
         self._lib_pending_preview_book = dict(book)
         if hasattr(self, "lib_book_cover"):
@@ -1322,59 +592,21 @@ class LibraryController(OnlineLibraryControllerMixin):
 
     def _load_book_details_async(self, book):
         inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
-        req_id = getattr(self, "_lib_preview_req_id", 0) + 1
-        self._lib_preview_req_id = req_id
-
+        runner = self._get_library_task_runner()
         if not inpx_path or not os.path.isfile(inpx_path):
+            req_id = runner.invalidate_channel("preview")
             self._apply_book_preview_result(req_id, book, {"found": False})
             return
 
-        workers = getattr(self, "_lib_preview_workers", None)
-        if workers is None:
-            workers = set()
-            self._lib_preview_workers = workers
+        def _on_done(res, err, bk=book):
+            cur_rid = getattr(self, "_lib_preview_req_id", 0)
+            self._apply_book_preview_result(cur_rid, bk, res if err is None else {"found": False})
 
-        worker = BackgroundTaskWorker(lambda p=inpx_path, b=dict(book): load_book_preview_details(p, b), parent=self)
-        workers.add(worker)
-        self._lib_preview_worker = worker
-        worker.finished_task.connect(
-            lambda res, err, rid=req_id, bk=book: self._apply_book_preview_result(rid, bk, res if err is None else {"found": False})
+        runner.run_latest_query(
+            "preview",
+            lambda p=inpx_path, b=dict(book): load_book_preview_details(p, b),
+            _on_done,
         )
-        def _cleanup_worker(w=worker):
-            workers_set = getattr(self, "_lib_preview_workers", None)
-            if workers_set is not None:
-                workers_set.discard(w)
-            if getattr(self, "_lib_preview_worker", None) is w:
-                self._lib_preview_worker = None
-            try:
-                w.deleteLater()
-            except RuntimeError:
-                pass
-        worker.finished.connect(_cleanup_worker)
-        worker.start()
-
-    def _apply_book_preview_result(self, req_id, book, details):
-        if getattr(self, "_closing", False) or req_id != getattr(self, "_lib_preview_req_id", 0):
-            return
-        try:
-            self._render_book_details_html(book, details=details or {"found": False})
-            if not hasattr(self, "lib_book_cover"):
-                return
-            cover_bytes = (details or {}).get("cover_bytes")
-            if cover_bytes:
-                pm = QPixmap()
-                if pm.loadFromData(cover_bytes):
-                    target_w = max(140, self.lib_book_cover.width() - 8)
-                    target_h = max(180, self.lib_book_cover.height() - 8)
-                    self.lib_book_cover.setPixmap(
-                        pm.scaled(target_w, target_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                    )
-                    self.lib_book_cover.setText("")
-                    return
-            self.lib_book_cover.setPixmap(QPixmap())
-            self.lib_book_cover.setText(tr("library.cover_missing"))
-        except Exception as e:
-            logger.error("Ошибка обновления карточки предпросмотра книги: %s", e)
 
     def on_library_detail_link_clicked(self, url):
         scheme = url.scheme()
@@ -1401,120 +633,13 @@ class LibraryController(OnlineLibraryControllerMixin):
             self.lib_left_filter_edit.blockSignals(False)
         self._reload_library_left_list()
 
-    # --- Контекстное меню и передача книг в конвертер ---
+    # --- Передача книг в конвертер, на ридер и пакетные действия с сериями ---
 
     def on_library_tree_double_clicked(self, item, _column):
         if item is not None and item.data(0, _ROLE_KIND) == "book":
             book = item.data(0, _ROLE_BOOK)
             if book:
                 self._send_library_books_to_converter([book])
-
-    def on_library_tree_context_menu(self, pos):
-        item = self.lib_book_tree.itemAt(pos)
-        if item is None:
-            return
-        item_kind = item.data(0, _ROLE_KIND)
-        clicked_books = self._collect_books_from_item(item)
-        target_books = self._get_target_library_books()
-        books_to_add = target_books if len(target_books) > len(clicked_books) else clicked_books
-        if not books_to_add:
-            return
-
-        ref_book = item.data(0, _ROLE_BOOK) if item_kind in ("book", "series") else books_to_add[0]
-        series_name = ((ref_book or {}).get("series") or "").strip()
-        store = self._get_user_state_store()
-
-        menu = QMenu(self)
-        if len(books_to_add) == 1:
-            act_add = menu.addAction(tr("library.ctx_add_one"))
-            act_reader = menu.addAction(tr("library.ctx_send_to_reader_one"))
-        else:
-            act_add = menu.addAction(tr("library.ctx_add_multi", count=len(books_to_add)))
-            act_reader = menu.addAction(tr("library.ctx_send_to_reader_multi", count=len(books_to_add)))
-
-        menu.addSeparator()
-
-        # Подменю «Статус чтения»
-        status_menu = menu.addMenu(tr("library.ctx_status_menu"))
-        status_actions = {}
-        cur_status = None
-        if len(books_to_add) == 1:
-            cur_it = store.get_item(book_row=books_to_add[0])
-            cur_status = cur_it.status if cur_it is not None else ""
-        for label_key, st_val in (
-            ("library.status_want", "want"),
-            ("library.status_reading", "reading"),
-            ("library.status_read", "read"),
-            ("library.status_dropped", "dropped"),
-            ("library.status_none", ""),
-        ):
-            act = status_menu.addAction(tr(label_key))
-            if cur_status is not None:
-                act.setCheckable(True)
-                act.setChecked(cur_status == st_val)
-            status_actions[act] = st_val
-
-        # Подменю «Полки»
-        shelves_menu = menu.addMenu(tr("library.ctx_shelves_menu"))
-        shelf_actions = {}
-        shelves = store.list_shelves()
-        single_shelf_ids = store.get_book_shelf_ids(book_row=books_to_add[0]) if len(books_to_add) == 1 else set()
-        for sh in shelves:
-            act = QAction(_make_color_dot_icon(sh.color_hex), sh.name, shelves_menu)
-            act.setCheckable(True)
-            if len(books_to_add) == 1:
-                act.setChecked(sh.id in single_shelf_ids)
-            else:
-                all_have = all(sh.id in store.get_book_shelf_ids(book_row=bk) for bk in books_to_add)
-                act.setChecked(all_have)
-            shelves_menu.addAction(act)
-            shelf_actions[act] = sh
-        if shelves:
-            shelves_menu.addSeparator()
-        act_new_shelf = shelves_menu.addAction(tr("library.menu_new_shelf"))
-
-        act_series = None
-        act_series_unread = None
-        act_series_mark_read = None
-        act_series_clear = None
-        if series_name:
-            menu.addSeparator()
-            act_series = menu.addAction(tr("library.ctx_add_series", series=series_name))
-            act_series_unread = menu.addAction(tr("library.ctx_series_add_unread"))
-            act_series_mark_read = menu.addAction(tr("library.ctx_series_mark_read"))
-            act_series_clear = menu.addAction(tr("library.ctx_series_clear_status"))
-
-        chosen = menu.exec(self.lib_book_tree.viewport().mapToGlobal(pos))
-        if chosen is None:
-            return
-        if chosen == act_add:
-            self._send_library_books_to_converter(books_to_add)
-        elif chosen == act_reader:
-            self._send_library_books_to_reader(books_to_add)
-        elif chosen in status_actions:
-            new_st = status_actions[chosen]
-            store.set_status_bulk(books_to_add, new_st or None)
-            self._after_library_state_mutated(recheck_filter=True)
-        elif chosen == act_new_shelf:
-            new_sh = self._prompt_create_new_shelf()
-            if new_sh is not None:
-                for bk in books_to_add:
-                    store.set_book_shelf(bk, new_sh.id, True)
-                self._after_library_state_mutated(recheck_filter=True)
-        elif chosen in shelf_actions:
-            sh = shelf_actions[chosen]
-            present = chosen.isChecked()
-            for bk in books_to_add:
-                store.set_book_shelf(bk, sh.id, present)
-            self._after_library_state_mutated(recheck_filter=True)
-        elif act_series is not None and chosen == act_series:
-            self.add_library_series_to_converter(ref_book)
-        elif act_series_unread is not None and chosen == act_series_unread:
-            self.add_unread_library_series_to_converter(ref_book)
-        elif act_series_mark_read is not None and chosen == act_series_mark_read:
-            self.mark_library_series_status(ref_book, "read")
-        elif act_series_clear is not None and chosen == act_series_clear:
-            self.mark_library_series_status(ref_book, None)
 
     def _get_series_books_for_row(self, book_row):
         series_name = str((book_row or {}).get("series") or "").strip()
@@ -1569,7 +694,11 @@ class LibraryController(OnlineLibraryControllerMixin):
             self._run_library_bg_query(
                 "_lib_resolve_req_id",
                 lambda p=inpx_path, b=rows: resolve_book_sources(p, b),
-                lambda res, err: self._start_library_books_to_reader(*(res or ([], []))) if err is None else logger.error("Ошибка поиска файлов библиотеки: %s", err),
+                lambda res, err: (
+                    self._start_library_books_to_reader(*(res or ([], [])))
+                    if err is None
+                    else logger.error("Ошибка поиска файлов библиотеки: %s", err)
+                ),
             )
             return
         resolved, missing = resolve_book_sources(inpx_path, rows)
@@ -1588,35 +717,7 @@ class LibraryController(OnlineLibraryControllerMixin):
             )
             return
 
-        self._import_progress_dlg = ImportProgressDialog(self)
-        worker = FileImportWorker(
-            [],
-            set(),
-            parent=self,
-            explicit_entries=resolved,
-            library_metadata_policy=getattr(self, "app_settings", {}).get(
-                "library_metadata_policy", DEFAULT_LIBRARY_METADATA_POLICY
-            ),
-        )
-        self._import_worker = worker
-        worker.progress.connect(self._import_progress_dlg.update_progress)
-        self._import_progress_dlg.cancel_requested.connect(self._cancel_import_worker)
-
         def _on_loaded(imported_items, cancelled, skipped_items=None):
-            self._import_worker = None
-            if getattr(self, "_closing", False):
-                return
-            timer = getattr(self, "_import_dlg_timer", None)
-            if timer is not None and timer.isActive():
-                timer.stop()
-            dlg = getattr(self, "_import_progress_dlg", None)
-            if dlg is not None:
-                self._import_progress_dlg = None
-                try:
-                    dlg.finish_and_close()
-                    dlg.deleteLater()
-                except RuntimeError:
-                    pass
             skipped = list(skipped_items or [])
             if skipped and not cancelled:
                 max_shown = 10
@@ -1637,14 +738,13 @@ class LibraryController(OnlineLibraryControllerMixin):
                 return
             self.send_to_reader_clicked(target_items=imported_items)
 
-        worker.finished_import.connect(_on_loaded)
-        worker.finished.connect(worker.deleteLater)
-
-        self._import_dlg_timer = QTimer(self)
-        self._import_dlg_timer.setSingleShot(True)
-        self._import_dlg_timer.timeout.connect(self._show_import_progress_dialog)
-        self._import_dlg_timer.start(180)
-        worker.start()
+        self._get_library_task_runner().start_import_for_reader(
+            resolved,
+            library_metadata_policy=getattr(self, "app_settings", {}).get(
+                "library_metadata_policy", DEFAULT_LIBRARY_METADATA_POLICY
+            ),
+            on_loaded=_on_loaded,
+        )
 
     def add_selected_library_books_to_converter(self):
         books = self._get_target_library_books()
@@ -1657,15 +757,7 @@ class LibraryController(OnlineLibraryControllerMixin):
             self._send_library_books_to_reader(books)
 
     def add_library_series_to_converter(self, book_row):
-        series_name = str((book_row or {}).get("series") or "").strip()
-        if not series_name:
-            return
-        hide_del = self.chk_lib_hide_deleted.isChecked() if hasattr(self, "chk_lib_hide_deleted") else True
-        series_books = self._get_library_index().get_series_books(
-            series_name,
-            author_hint=book_row.get("author") or "",
-            hide_deleted=hide_del,
-        )
+        series_books = self._get_series_books_for_row(book_row)
         if series_books:
             self._send_library_books_to_converter(series_books)
 
@@ -1681,7 +773,11 @@ class LibraryController(OnlineLibraryControllerMixin):
             self._run_library_bg_query(
                 "_lib_resolve_req_id",
                 lambda p=inpx_path, b=rows: resolve_book_sources(p, b),
-                lambda res, err: self._finish_send_library_books_to_converter(*(res or ([], []))) if err is None else logger.error("Ошибка поиска файлов библиотеки: %s", err),
+                lambda res, err: (
+                    self._finish_send_library_books_to_converter(*(res or ([], [])))
+                    if err is None
+                    else logger.error("Ошибка поиска файлов библиотеки: %s", err)
+                ),
             )
             return
         resolved, missing = resolve_book_sources(inpx_path, rows)
@@ -1704,7 +800,6 @@ class LibraryController(OnlineLibraryControllerMixin):
             )
             return
 
-        # Передаём выбранные книги в очередь конвертера и остаёмся на вкладке «Библиотека»
         self.enqueue_library_entries(resolved)
         added_msg = tr("library.msg_added_to_converter", count=len(resolved))
         if hasattr(self, "lbl_lib_results_info"):
@@ -1731,26 +826,34 @@ class LibraryController(OnlineLibraryControllerMixin):
         if os.path.normcase(old_path) == os.path.normcase(target) and not save_empty:
             return
         self._close_user_state_store()
-        try:
-            if os.path.isfile(old_path) and not os.path.exists(target):
-                parent = os.path.dirname(target)
-                if parent:
-                    os.makedirs(parent, exist_ok=True)
-                shutil.copy2(old_path, target)
-            self.app_settings["user_state_db_path"] = "" if save_empty else target
-            self.save_app_settings()
-            self._get_user_state_store()
-            if hasattr(self, "lbl_user_state_db_path"):
-                self.lbl_user_state_db_path.setText(self._get_user_state_db_path())
-            self._refresh_library_shelves_filter()
-            self._after_library_state_mutated(recheck_filter=True)
-            self._notify_library_info(
-                tr("common.success"),
-                tr("library.msg_user_state_db_switched", path=self._get_user_state_db_path()),
-            )
-        except Exception as e:
-            logger.error("Ошибка переключения user_state.db на %s: %s", target, e)
-            show_themed_message(self, tr("common.error"), tr("library.err_user_state_db", e=e), "error")
+
+        def _on_done(_copied, err):
+            if err is not None:
+                logger.error("Ошибка переключения user_state.db на %s: %s", target, err)
+                show_themed_message(self, tr("common.error"), tr("library.err_user_state_db", e=err), "error")
+                return
+            try:
+                self.app_settings["user_state_db_path"] = "" if save_empty else target
+                self.save_app_settings()
+                self._get_user_state_store()
+                if hasattr(self, "lbl_user_state_db_path"):
+                    self.lbl_user_state_db_path.setText(self._get_user_state_db_path())
+                self._refresh_library_shelves_filter()
+                self._after_library_state_mutated(recheck_filter=True)
+                self._notify_library_info(
+                    tr("common.success"),
+                    tr("library.msg_user_state_db_switched", path=self._get_user_state_db_path()),
+                )
+            except Exception as e:
+                logger.error("Ошибка переключения user_state.db на %s: %s", target, e)
+                show_themed_message(self, tr("common.error"), tr("library.err_user_state_db", e=e), "error")
+
+        self._get_library_task_runner().run_latest_query(
+            "switch_db",
+            lambda src=old_path, dst=target: atomic_copy_sqlite_file(src, dst),
+            _on_done,
+            allow_during_indexing=True,
+        )
 
     def choose_user_state_db_clicked(self):
         cur = self._get_user_state_db_path()
@@ -1778,76 +881,28 @@ class LibraryController(OnlineLibraryControllerMixin):
         )
         if not path:
             return
-        try:
-            stats = self._get_user_state_store().export_json(path)
+        self._get_user_state_store()
+        svc = self._get_library_backup_service()
+
+        def _on_done(stats, err):
+            if err is not None:
+                logger.error("Ошибка экспорта JSON бэкапа: %s", err)
+                show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=err), "error")
+                return
             self._notify_library_info(
                 tr("common.success"),
-                tr("library.msg_export_json_ok", items=stats["items"], shelves=stats["shelves"]),
+                tr("library.msg_export_json_ok", items=stats.items, shelves=stats.shelves),
             )
-        except Exception as e:
-            logger.error("Ошибка экспорта JSON бэкапа: %s", e)
-            show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=e), "error")
+
+        self._get_library_task_runner().run_latest_query(
+            "backup",
+            lambda p=path: svc.export_json(p),
+            _on_done,
+            allow_during_indexing=True,
+        )
 
     def _ask_backup_import_mode(self):
-        dlg = QDialog(self)
-        dlg.setWindowTitle(tr("library.dlg_import_mode_title"))
-        apply_themed_dialog_style(dlg, self)
-        dlg.setModal(True)
-        dlg.setMinimumWidth(440)
-        chosen = {"mode": None}
-
-        root = QVBoxLayout(dlg)
-        root.setContentsMargins(20, 20, 20, 18)
-        root.setSpacing(14)
-
-        card = QFrame()
-        card.setObjectName("SectionCard")
-        c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(16, 14, 16, 14)
-        lbl = QLabel(tr("library.dlg_import_mode_text"))
-        lbl.setObjectName("RowDesc")
-        lbl.setWordWrap(True)
-        c_lay.addWidget(lbl)
-        root.addWidget(card)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_cancel = QPushButton(tr("common.cancel"))
-        btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_cancel.clicked.connect(dlg.reject)
-        btn_row.addWidget(btn_cancel)
-
-        btn_over = QPushButton(tr("library.btn_import_overwrite"))
-        btn_over.setObjectName("SecondaryButton")
-        btn_over.setProperty("variant", "secondary")
-        btn_over.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        def _pick_over():
-            chosen["mode"] = "overwrite"
-            dlg.accept()
-
-        btn_over.clicked.connect(_pick_over)
-        btn_row.addWidget(btn_over)
-
-        btn_merge = QPushButton(tr("library.btn_import_merge"))
-        btn_merge.setObjectName("AccentButton")
-        btn_merge.setProperty("variant", "primary")
-        btn_merge.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_merge.setDefault(True)
-
-        def _pick_merge():
-            chosen["mode"] = "merge"
-            dlg.accept()
-
-        btn_merge.clicked.connect(_pick_merge)
-        btn_row.addWidget(btn_merge)
-        root.addLayout(btn_row)
-
-        try:
-            dlg.exec()
-        finally:
-            dlg.deleteLater()
-        return chosen["mode"]
+        return BackupImportModeDialog.ask(self)
 
     def import_user_state_json_clicked(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1861,17 +916,27 @@ class LibraryController(OnlineLibraryControllerMixin):
         mode = self._ask_backup_import_mode()
         if not mode:
             return
-        try:
-            stats = self._get_user_state_store().import_json(path, mode=mode)
+        self._get_user_state_store()
+        svc = self._get_library_backup_service()
+
+        def _on_done(stats, err):
+            if err is not None:
+                logger.error("Ошибка импорта JSON бэкапа: %s", err)
+                show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=err), "error")
+                return
             self._refresh_library_shelves_filter()
             self._after_library_state_mutated(recheck_filter=True)
             self._notify_library_info(
                 tr("common.success"),
-                tr("library.msg_import_json_ok", items=stats["items"], shelves=stats["shelves"]),
+                tr("library.msg_import_json_ok", items=stats.items, shelves=stats.shelves),
             )
-        except Exception as e:
-            logger.error("Ошибка импорта JSON бэкапа: %s", e)
-            show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=e), "error")
+
+        self._get_library_task_runner().run_latest_query(
+            "backup",
+            lambda p=path, m=mode: svc.import_json(p, mode=m),
+            _on_done,
+            allow_during_indexing=True,
+        )
 
     def export_user_state_csv_clicked(self):
         default_fp = os.path.join(os.path.expanduser("~"), "fbc_reading_list.csv")
@@ -1883,156 +948,28 @@ class LibraryController(OnlineLibraryControllerMixin):
         )
         if not path:
             return
+        self._get_user_state_store()
+        self._get_library_index()
+        svc = self._get_library_backup_service()
 
-        def _resolve_meta(book_keys):
-            libids = [k[5:] for k in book_keys if k.startswith("inpx:")]
-            if not libids:
-                return {}
-            by_lid = self._get_library_index().get_books_by_libids(libids)
-            return {f"inpx:{lid}": row for lid, row in by_lid.items()}
-
-        try:
-            count = self._get_user_state_store().export_csv(path, metadata_resolver=_resolve_meta)
+        def _on_done(count, err):
+            if err is not None:
+                logger.error("Ошибка экспорта CSV: %s", err)
+                show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=err), "error")
+                return
             self._notify_library_info(tr("common.success"), tr("library.msg_export_csv_ok", count=count))
-        except Exception as e:
-            logger.error("Ошибка экспорта CSV: %s", e)
-            show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=e), "error")
+
+        self._get_library_task_runner().run_latest_query(
+            "backup",
+            lambda p=path: svc.export_csv(p),
+            _on_done,
+            allow_during_indexing=False,
+        )
 
     def manage_shelves_clicked(self):
-        store = self._get_user_state_store()
-        dlg = QDialog(self)
-        dlg.setWindowTitle(tr("library.dlg_shelves_title"))
-        apply_themed_dialog_style(dlg, self)
-        dlg.setModal(True)
-        dlg.setMinimumSize(460, 340)
-
-        root = QVBoxLayout(dlg)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(12)
-
-        lst = QListWidget()
-        root.addWidget(lst, 1)
-
-        lbl_empty = QLabel(tr("library.shelves_empty"))
-        lbl_empty.setObjectName("RowDesc")
-        lbl_empty.setWordWrap(True)
-        root.addWidget(lbl_empty)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-
-        btn_add = QPushButton(tr("library.btn_shelf_add"))
-        btn_add.setObjectName("AccentButton")
-        btn_add.setProperty("variant", "primary")
-        btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_row.addWidget(btn_add)
-
-        btn_rename = QPushButton(tr("library.btn_shelf_rename"))
-        btn_rename.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_row.addWidget(btn_rename)
-
-        btn_color = QPushButton(tr("library.btn_shelf_color"))
-        btn_color.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_row.addWidget(btn_color)
-
-        btn_delete = QPushButton(tr("library.btn_shelf_delete"))
-        btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_row.addWidget(btn_delete)
-
-        btn_row.addStretch()
-        btn_close = QPushButton(tr("common.ok"))
-        btn_close.setObjectName("SecondaryButton")
-        btn_close.setProperty("variant", "secondary")
-        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_close.clicked.connect(dlg.accept)
-        btn_row.addWidget(btn_close)
-        root.addLayout(btn_row)
-
-        def _reload_list(select_id=None):
-            lst.clear()
-            shelves = store.list_shelves()
-            lbl_empty.setVisible(len(shelves) == 0)
-            sel_row = 0 if shelves else -1
-            for idx, sh in enumerate(shelves):
-                it = QListWidgetItem(_make_color_dot_icon(sh.color_hex), sh.name)
-                it.setData(Qt.ItemDataRole.UserRole, sh.id)
-                lst.addItem(it)
-                if select_id is not None and sh.id == select_id:
-                    sel_row = idx
-            if sel_row >= 0:
-                lst.setCurrentRow(sel_row)
-            _update_btns()
-
-        def _current_shelf():
-            it = lst.currentItem()
-            if it is None:
-                return None
-            return store.get_shelf(it.data(Qt.ItemDataRole.UserRole))
-
-        def _update_btns():
-            has_sel = _current_shelf() is not None
-            btn_rename.setEnabled(has_sel)
-            btn_color.setEnabled(has_sel)
-            btn_delete.setEnabled(has_sel)
-
-        def _on_add():
-            sh = self._prompt_create_new_shelf()
-            if sh is not None:
-                _reload_list(select_id=sh.id)
-
-        def _on_rename():
-            sh = _current_shelf()
-            if sh is None:
-                return
-            new_name, ok = ask_themed_text(
-                dlg,
-                tr("library.dlg_rename_shelf_title"),
-                tr("library.dlg_rename_shelf_prompt"),
-                sh.name,
-            )
-            if not ok:
-                return
-            clean = (new_name or "").strip()
-            if not clean or clean == sh.name:
-                return
-            try:
-                store.rename_shelf(sh.id, clean)
-            except sqlite3.IntegrityError:
-                show_themed_message(dlg, tr("common.warning"), tr("library.err_shelf_exists", name=clean), "warning")
-                return
-            self._refresh_library_shelves_filter()
-            _reload_list(select_id=sh.id)
-
-        def _on_color():
-            sh = _current_shelf()
-            if sh is None:
-                return
-            col = QColorDialog.getColor(QColor(sh.color_hex), dlg, tr("common.choose_color"))
-            if not col.isValid():
-                return
-            store.update_shelf_color(sh.id, col.name())
-            self._refresh_library_shelves_filter()
-            _reload_list(select_id=sh.id)
-
-        def _on_delete():
-            sh = _current_shelf()
-            if sh is None:
-                return
-            if not show_themed_confirm(dlg, tr("common.warning"), tr("library.confirm_delete_shelf", name=sh.name)):
-                return
-            store.delete_shelf(sh.id)
-            self._refresh_library_shelves_filter()
-            self._after_library_state_mutated(recheck_filter=True)
-            _reload_list()
-
-        lst.currentItemChanged.connect(lambda _c, _p: _update_btns())
-        btn_add.clicked.connect(_on_add)
-        btn_rename.clicked.connect(_on_rename)
-        btn_color.clicked.connect(_on_color)
-        btn_delete.clicked.connect(_on_delete)
-        _reload_list()
-
-        try:
-            dlg.exec()
-        finally:
-            dlg.deleteLater()
+        ManageShelvesDialog.open_modal(
+            self._get_user_state_store(),
+            self,
+            on_shelves_changed=self._refresh_library_shelves_filter,
+            on_state_mutated=lambda: self._after_library_state_mutated(recheck_filter=True),
+        )

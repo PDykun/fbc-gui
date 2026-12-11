@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 324)
+# FBC GUI v2.19 (build 328)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -7,6 +7,10 @@
 - **Фоновое восстановление метаданных и пакетные операции** — чтение метаданных из исходных файлов при восстановлении больше не блокирует интерфейс, а пакетное редактирование, автонумерация серий, подготовка омнибуса и очистка книг стали надёжнее.
 - **Повышение отзывчивости при замене обложек и работе с ИИ-инструментами** — обработка новых обложек, подготовка книг для X-Ray/Word Wise и аудиокниг, а также встраивание глоссария перенесены в фон без зависания интерфейса; усилена защита фоновых задач при закрытии окна и раскладке файлов по папкам.
 - **Единообразие таблицы очереди и контекстных меню** — унифицированы контекстные меню для одной и нескольких выбранных книг, улучшена согласованность отображения статусов, фильтров, колонок и панели действий в очереди конвертера.
+- **Оптимизация работы каталога библиотеки** — подготовлена основа для ускорения построения дерева книг, работы с полками, отображения карточек книг и надёжного резервного копирования базы библиотеки.
+- **Фоновые резервные копии и стабильность индексации библиотеки** — экспорт и импорт резервных копий чтения, экспорт списка в CSV и перенос файла состояния чтения теперь выполняются в фоне без блокировки интерфейса, а перед переиндексацией каталога корректно завершаются все активные фоновые операции.
+- **Ускорение дерева книг и унификация контекстного меню библиотеки** — оптимизировано отображение дерева авторов и серий, подсветки статусов и прогресса, а контекстное меню для одной и нескольких книг и полки приведены к единому формату без лишних обращений к базе.
+- **Повышение надёжности и согласованности вкладки «Библиотека»** — завершена внутренняя оптимизация работы каталога: отображение дерева книг, карточки, фильтров, полок и фоновых операций приведено к единой схеме для более стабильной и предсказуемой работы.
 
 ---
 
@@ -17,3 +21,7 @@
 - **Background Metadata Reload & Batch Operations** — reloading metadata from source files no longer blocks the interface, and batch editing, series autonumbering, omnibus preparation, and book cleaning operations are now more reliable.
 - **More Responsive Cover Replacement & AI Tools** — cover image processing, preparing books for X-Ray/Word Wise and audiobooks, and glossary injection now run in the background without freezing the UI, with stronger safety for background tasks during window closing and file organization.
 - **Unified Queue Table & Context Menus** — unified context menus for single and multi-book selections and improved consistency of queue status display, filters, column visibility, and the selection action bar.
+- **Library Catalog Optimization** — laid the groundwork for faster book tree building, shelf management, book details rendering, and reliable library database backups.
+- **Background Reading Backups & Indexing Stability** — exporting and importing reading backups, exporting reading lists to CSV, and relocating the reading-state database now run in the background without freezing the UI, and all active background tasks cleanly drain before catalog reindexing.
+- **Faster Library Tree & Unified Context Menus** — streamlined book tree rendering, status and series progress highlights, and unified context menus for single, multi-book, and series selections with fewer database lookups.
+- **Improved Library Tab Reliability & Consistency** — completed internal library catalog streamlining, unifying book tree rendering, details cards, filters, shelves, and background tasks for smoother, more predictable behavior.
