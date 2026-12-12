@@ -43,6 +43,7 @@ _LITRES_FORMAT_MAP = {
     "epub": "epub",
     "epub.zip": "epub",
     "ios.epub": "epub",
+    "epub2": "epub",
     "epub3": "epub",
     "pdf": "pdf",
     "pdf.zip": "pdf",
@@ -50,14 +51,24 @@ _LITRES_FORMAT_MAP = {
     "a6.pdf": "pdf",
     "mobi": "mobi",
     "mobi.zip": "mobi",
-    "mobi.prc": "mobi",
-    "prc": "mobi",
+    "mobi.prc": "prc",
+    "prc": "prc",
+    "prc.zip": "prc",
+    "azw": "azw",
+    "azw.zip": "azw",
     "azw3": "azw3",
     "azw3.zip": "azw3",
+    "kf8": "azw3",
+    "kf8.zip": "azw3",
+    "docx": "docx",
+    "docx.zip": "docx",
     "rtf": "rtf",
     "rtf.zip": "rtf",
     "txt": "txt",
     "txt.zip": "txt",
+    "md": "md",
+    "md.zip": "md",
+    "markdown": "md",
     "html": "html",
     "html.zip": "html",
     "lrf": "lrf",
@@ -70,7 +81,7 @@ _LITRES_FORMAT_MAP = {
     "ogg": "ogg",
 }
 _FORMAT_TOKEN_RE = re.compile(
-    r"\b(fb2\.zip|fb2_zip|fb2|fb3|epub|pdf|mobi|azw3|rtf|txt|html|djvu|lrf|cbz|cbr|mp3|m4b|ogg)\b"
+    r"\b(fb2\.zip|fb2_zip|fb2|fb3|epub3|epub2|epub|pdf|mobi\.prc|mobi|prc|azw3|azw|kf8|docx|rtf|txt|markdown|md|html|djvu|lrf|cbz|cbr|mp3|m4b|ogg)\b"
 )
 _FILE_CONTAINER_KEYS = ("files", "available_files", "items", "file_list", "formats", "groups", "data")
 _FILE_LEAF_HINT_KEYS = frozenset(
@@ -117,9 +128,14 @@ _MIME_TO_FORMAT = {
     "application/epub+zip": "epub",
     "application/pdf": "pdf",
     "application/x-mobipocket-ebook": "mobi",
+    "application/x-mobi8-ebook": "azw3",
+    "application/vnd.amazon.ebook": "azw",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/rtf": "rtf",
     "text/rtf": "rtf",
     "text/plain": "txt",
+    "text/markdown": "md",
+    "text/x-markdown": "md",
     "application/vnd.comicbook+zip": "cbz",
     "application/vnd.comicbook-rar": "cbr",
     "audio/mpeg": "mp3",
@@ -377,15 +393,21 @@ def _normalize_litres_format(raw_type: str, mime: str = "", filename: str = "") 
     low_name = str(filename or "").strip().lower()
     if low_name.endswith(".fb2.zip"):
         return "fb2.zip"
+    if low_name.endswith(".mobi.prc"):
+        return "prc"
     for ext in (
         "fb2",
         "fb3",
         "epub",
         "pdf",
         "mobi",
+        "prc",
         "azw3",
+        "azw",
+        "docx",
         "rtf",
         "txt",
+        "md",
         "html",
         "lrf",
         "djvu",
@@ -395,7 +417,7 @@ def _normalize_litres_format(raw_type: str, mime: str = "", filename: str = "") 
         "m4b",
         "ogg",
     ):
-        if low_name.endswith(f".{ext}"):
+        if low_name.endswith(f".{ext}") or low_name.endswith(f".{ext}.zip"):
             return ext
     return ""
 

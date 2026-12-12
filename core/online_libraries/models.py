@@ -30,7 +30,42 @@ FILENAME_MODE_TEMPLATE = "template"
 FILENAME_MODE_SETTINGS = "settings"
 VALID_FILENAME_MODES = (FILENAME_MODE_TEMPLATE, FILENAME_MODE_SETTINGS)
 
-DEFAULT_FORMAT_PRIORITY = ("fb2", "fb2.zip", "epub", "pdf", "mobi", "rtf", "txt")
+FBC_SUPPORTED_ONLINE_FORMATS = (
+    "fb2",
+    "fb2.zip",
+    "epub",
+    "azw3",
+    "mobi",
+    "prc",
+    "azw",
+    "docx",
+    "txt",
+    "md",
+)
+DEFAULT_FORMAT_PRIORITY = (
+    "fb2",
+    "fb2.zip",
+    "epub",
+    "azw3",
+    "mobi",
+    "prc",
+    "azw",
+    "docx",
+    "txt",
+    "md",
+    "pdf",
+    "rtf",
+)
+_LEGACY_DEFAULT_FORMAT_PRIORITY = ("fb2", "fb2.zip", "epub", "pdf", "mobi", "rtf", "txt")
+
+
+def build_format_priority(preferred_format: str = "") -> tuple[str, ...]:
+    """Строит приоритет скачивания с выбранным форматом на первом месте и фолбэком по всем форматам FBC GUI."""
+    pref = str(preferred_format or "").strip().lower().lstrip(".")
+    if not pref or pref == "auto":
+        return DEFAULT_FORMAT_PRIORITY
+    head = ("fb2", "fb2.zip") if pref == "fb2" else (pref,)
+    return tuple(dict.fromkeys(head + DEFAULT_FORMAT_PRIORITY))
 DEFAULT_PATH_TEMPLATE = "{author}/{series}/{serno} - {title}"
 DEFAULT_STORAGE_SUBDIR = "online_libraries"
 DEFAULT_LITRES_URL = "https://www.litres.ru"
@@ -202,7 +237,17 @@ class LibrarySourceConfig:
         if provider_type not in VALID_PROVIDER_TYPES:
             raise ValueError(f"Unsupported provider_type: {provider_type!r}")
         raw_fmts = clean.get("format_priority")
-        fmts = tuple(raw_fmts) if isinstance(raw_fmts, (list, tuple)) else DEFAULT_FORMAT_PRIORITY
+        if isinstance(raw_fmts, (list, tuple)):
+            norm_raw = tuple(
+                str(f).strip().lower().lstrip(".") for f in raw_fmts if str(f or "").strip()
+            )
+            fmts = (
+                DEFAULT_FORMAT_PRIORITY
+                if (not norm_raw or norm_raw == _LEGACY_DEFAULT_FORMAT_PRIORITY)
+                else norm_raw
+            )
+        else:
+            fmts = DEFAULT_FORMAT_PRIORITY
         raw_mtypes = clean.get("include_media_types")
         mtypes = tuple(raw_mtypes) if isinstance(raw_mtypes, (list, tuple)) else (MEDIA_TYPE_TEXT,)
         default_auth = (

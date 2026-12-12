@@ -41,18 +41,24 @@ DEFAULT_MAX_DOWNLOAD_WORKERS = 2
 MAX_ALLOWED_DOWNLOAD_WORKERS = 4
 DEFAULT_MIN_REQUEST_INTERVAL_SEC = 0.25
 _ZIP_MAGIC = b"PK\x03\x04"
-_ZIP_BASED_FORMATS = frozenset({"zip", "fb2.zip", "epub", "cbz"})
+_ZIP_BASED_FORMATS = frozenset({"zip", "fb2.zip", "epub", "docx", "cbz"})
+_NATIVE_ZIP_BOOK_FORMATS = frozenset({"fb2", "fb2.zip", "cbz"})
+_UNWRAPPABLE_BOOK_EXTS = (".epub", ".azw3", ".mobi", ".prc", ".azw", ".docx", ".txt", ".md")
+
+
+def _has_zip_magic(filepath: str) -> bool:
+    try:
+        with open(filepath, "rb") as fh:
+            return fh.read(4) == _ZIP_MAGIC
+    except OSError:
+        return False
 
 
 def _is_zip_file_or_format(filepath: str, fmt: str = "") -> bool:
     norm_fmt = str(fmt or "").strip().lower().lstrip(".")
     if norm_fmt in _ZIP_BASED_FORMATS or norm_fmt.endswith(".zip"):
         return True
-    try:
-        with open(filepath, "rb") as fh:
-            return fh.read(4) == _ZIP_MAGIC
-    except OSError:
-        return False
+    return _has_zip_magic(filepath)
 
 
 def validate_downloaded_archive(
@@ -61,7 +67,7 @@ def validate_downloaded_archive(
     *,
     budget: ZipReadBudget | None = None,
 ) -> None:
-    """Проверяет скачанный ZIP-архив (fb2.zip, epub, cbz, zip) на ZIP-бомбы и целостность."""
+    """Проверяет скачанный ZIP-архив (fb2.zip, epub, docx, cbz, zip) на ZIP-бомбы и целостность."""
     if not _is_zip_file_or_format(filepath, fmt):
         return
     check_budget = budget or ZipReadBudget()
@@ -74,6 +80,73 @@ def validate_downloaded_archive(
                 read_zip_entry_streaming(zf, info, budget=check_budget)
     except (zipfile.BadZipFile, ZipSecurityError) as exc:
         raise OnlineLibraryError(f"Архив не прошёл проверку безопасности: {exc}") from exc
+
+
+def _unwrap_zipped_book_if_needed(tmp_path: str, actual_fmt: str) -> str:
+    """Распаковывает однофайловую ZIP-обёртку для форматов, которые FBC GUI читает напрямую (epub/mobi/prc/azw3/docx/txt/md)."""
+    norm_fmt = str(actual_fmt or "").strip().lower().lstrip(".")
+    if norm_fmt in _NATIVE_ZIP_BOOK_FORMATS or not _has_zip_magic(tmp_path):
+        return norm_fmt
+    try:
+        with zipfile.ZipFile(tmp_path, "r") as zf:
+            file_infos = [info for info in zf.infolist() if not info.is_dir()]
+            if not file_infos:
+                return norm_fmt
+            names_low = {info.filename.replace("\\", "/").lower() for info in file_infos}
+            # Нативный EPUB и DOCX сами являются ZIP-контейнерами — их не распаковываем
+            if norm_fmt == "epub" and ("mimetype" in names_low or "meta-inf/container.xml" in names_low):
+                return norm_fmt
+            if norm_fmt == "docx" and "[content_types].xml" in names_low:
+                return norm_fmt
+
+            def _ext_of(info: zipfile.ZipInfo) -> str:
+                low = info.filename.replace("\\", "/").lower()
+                if low.endswith(".mobi.prc"):
+                    return ".prc"
+                return os.path.splitext(low)[1]
+
+            target_info: zipfile.ZipInfo | None = None
+            if norm_fmt and norm_fmt != "zip":
+                want_ext = f".{norm_fmt}"
+                for info in file_infos:
+                    if _ext_of(info) == want_ext:
+                        target_info = info
+                        break
+            if target_info is None:
+                for ext in _UNWRAPPABLE_BOOK_EXTS:
+                    for info in file_infos:
+                        if _ext_of(info) == ext:
+                            target_info = info
+                            break
+                    if target_info is not None:
+                        break
+            if target_info is None:
+                return norm_fmt
+
+            inner_ext = _ext_of(target_info).lstrip(".")
+            data = read_zip_entry_streaming(zf, target_info, budget=ZipReadBudget())
+    except (zipfile.BadZipFile, ZipSecurityError, OSError):
+        return norm_fmt
+
+    parent_dir = os.path.dirname(os.path.abspath(tmp_path)) or "."
+    unpacked_path = ""
+    try:
+        fd, unpacked_path = tempfile.mkstemp(prefix=".fbc_unp_", suffix=".tmp", dir=parent_dir)
+        with os.fdopen(fd, "wb") as out_fh:
+            out_fh.write(data)
+        atomic_replace(
+            prepare_windows_io_path(unpacked_path),
+            prepare_windows_io_path(tmp_path),
+        )
+        unpacked_path = ""
+        return inner_ext or norm_fmt
+    finally:
+        if unpacked_path:
+            try:
+                if os.path.exists(unpacked_path):
+                    os.unlink(unpacked_path)
+            except OSError:
+                pass
 
 
 @dataclass(slots=True)
@@ -264,6 +337,7 @@ class OnlineLibraryDownloadManager:
                     return task
 
                 validate_downloaded_archive(tmp_path, actual_fmt)
+                actual_fmt = _unwrap_zipped_book_if_needed(tmp_path, actual_fmt)
 
                 # Пересчитываем целевой путь, если формат определён лениво или сервер вернул иной формат (fb2.zip вместо fb2)
                 if actual_fmt and actual_fmt != fmt:

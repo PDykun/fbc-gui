@@ -1,9 +1,10 @@
-# FBC GUI v2.19 (build 359)
+# FBC GUI v2.19 (build 360)
 
 ## 🇷🇺 Что нового (Русский)
 
 ### Новые возможности
 - **Сетевая библиотека Author.Today (официальный API)** — во вкладке «Библиотека» появилась поддержка личной библиотеки Author.Today со входом по логину и паролю (включая двухфакторную аутентификацию по коду из письма) и хранением токена в системном защищённом хранилище ключей. Поддерживаются синхронизация каталога с отображением серий и точного статуса доступности скачивания для каждой книги («Разрешено», «Для подписчиков», «Для друзей», «Только чтение», «Требуется покупка», «Временно недоступно», «Превышен размер» с подробной подсказкой при наведении), легальное скачивание разрешённых книг и опциональная автоматическая очистка скачанных FB2 встроенным Чистильщиком.
+- **Скачивание всех поддерживаемых форматов в Литрес и выбор предпочтительного формата** — модуль Литрес теперь распознаёт и скачивает книги во всех поддерживаемых FBC GUI форматах (FB2, FB2.ZIP, EPUB, AZW3, MOBI, PRC, AZW, DOCX, TXT и MD) с приоритетом над PDF и RTF и автоматической безопасной распаковкой книг в ZIP-обёртках (при сохранении нативных EPUB и DOCX). В настройках источников Литрес и OPDS появился выбор предпочтительного формата скачивания с автоматическим переходом на следующий доступный формат.
 - **Статусы доступности скачивания в Литрес, переход на сайт и экспорт нескачанных книг в HTML** — для каталога Литрес отображается подробный статус доступности скачивания («Разрешено», «Только чтение», «Только DRM», «Для подписчиков», «Требуется покупка», «В облаке» с подсказкой при наведении). В контекстном меню сетевой библиотеки появился пункт «На сайт» для открытия страницы книги в браузере (поддерживается для Литрес, Author.Today и OPDS), а на нижней панели — кнопки «Выделить нескачанные» и «Список в HTML...» для выгрузки списка нескачанных книг с кликабельными ссылками для ручной загрузки.
 
 ### Улучшения и оптимизация
@@ -22,6 +23,7 @@
 
 ### New Features
 - **Author.Today Online Library (Official API)** — added Author.Today as a native online library source in the Library tab with email/password sign-in (including email 2FA verification) and secure OS keychain token storage. Supports catalog synchronization with series tracking and per-book download-availability statuses (Allowed, Subscribers only, Friends only, Read online only, Purchase required, Temporarily unavailable, File too large, with detailed hover tooltips), legal downloads for author-permitted books, and optional automatic cleanup of downloaded FB2 files via the built-in Cleaner.
+- **All Supported Formats for LitRes Downloads & Preferred Format Selector** — the LitRes library now recognizes and downloads books in every format supported by FBC GUI (FB2, FB2.ZIP, EPUB, AZW3, MOBI, PRC, AZW, DOCX, TXT, and MD) ahead of PDF and RTF, automatically and safely unpacking ZIP-wrapped files while keeping native EPUB and DOCX containers intact. LitRes and OPDS source settings now include a preferred download format selector with automatic fallback to other available formats.
 - **LitRes Download-Availability Statuses, Open on Website & Undownloaded HTML Export** — LitRes catalog entries now show clear download-availability statuses (Allowed, Read online only, DRM only, Subscribers only, Purchase required, In cloud, with hover tooltips). Added an **Open on Website** context menu action for LitRes, Author.Today, and OPDS books, along with **Select Undownloaded** and **Export HTML...** actions to select all undownloaded books (including read-only and DRM titles) and export a standalone HTML list with clickable website links for manual downloading.
 
 ### Improvements & Optimization

@@ -892,6 +892,64 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             dlg.hide()
             dlg.deleteLater()
 
+    def test_source_dialog_preferred_format_selection_and_restore(self) -> None:
+        from core.online_libraries import (
+            DEFAULT_FORMAT_PRIORITY,
+            PROVIDER_AUTHOR_TODAY,
+            build_format_priority,
+        )
+
+        dlg = OnlineLibrarySourceDialog(
+            None,
+            source=None,
+            existing_ids=set(),
+            default_path_template=DEFAULT_PATH_TEMPLATE,
+            credentials=self.creds,
+        )
+        try:
+            # Видимо для LitRes и OPDS, скрыто для Author.Today
+            self.assertTrue(dlg.format_priority_combo.isVisibleTo(dlg))
+            idx_at = dlg.provider_combo.findData(PROVIDER_AUTHOR_TODAY)
+            dlg.provider_combo.setCurrentIndex(idx_at)
+            self.assertFalse(dlg.format_priority_combo.isVisibleTo(dlg))
+            idx_litres = dlg.provider_combo.findData(PROVIDER_LITRES)
+            dlg.provider_combo.setCurrentIndex(idx_litres)
+            self.assertTrue(dlg.format_priority_combo.isVisibleTo(dlg))
+
+            # По умолчанию — Авто (DEFAULT_FORMAT_PRIORITY)
+            self.assertEqual(dlg.format_priority_combo.currentData(), "")
+            cfg_auto, _ = dlg._collect_and_validate()
+            self.assertIsNotNone(cfg_auto)
+            self.assertEqual(cfg_auto.format_priority, DEFAULT_FORMAT_PRIORITY)
+
+            # Выбор PRC ставит prc на первое место с фолбэком по остальным форматам FBC GUI
+            idx_prc = dlg.format_priority_combo.findData("prc")
+            self.assertGreaterEqual(idx_prc, 0)
+            dlg.format_priority_combo.setCurrentIndex(idx_prc)
+            cfg_prc, _ = dlg._collect_and_validate()
+            self.assertIsNotNone(cfg_prc)
+            self.assertEqual(cfg_prc.format_priority, build_format_priority("prc"))
+        finally:
+            dlg.deleteLater()
+
+        # Повторное открытие диалога редактирования восстанавливает выбранный формат
+        dlg_edit = OnlineLibrarySourceDialog(
+            None,
+            source=cfg_prc,
+            existing_ids={cfg_prc.source_id},
+            default_path_template=DEFAULT_PATH_TEMPLATE,
+            credentials=self.creds,
+        )
+        try:
+            self.assertEqual(dlg_edit.format_priority_combo.currentData(), "prc")
+            idx_epub = dlg_edit.format_priority_combo.findData("epub")
+            dlg_edit.format_priority_combo.setCurrentIndex(idx_epub)
+            cfg_epub, _ = dlg_edit._collect_and_validate()
+            self.assertIsNotNone(cfg_epub)
+            self.assertEqual(cfg_epub.format_priority, build_format_priority("epub"))
+        finally:
+            dlg_edit.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

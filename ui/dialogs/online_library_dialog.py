@@ -49,6 +49,7 @@ from core.online_libraries import (
     LitresLibraryProvider,
     OnlineLibraryCredentials,
     RemoteBook,
+    build_format_priority,
     create_provider,
     extract_litres_sid,
     parse_cookie_header,
@@ -306,6 +307,27 @@ class OnlineLibrarySourceDialog(QDialog):
         storage_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         storage_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
+        self.format_priority_lbl = QLabel(tr("online_lib.lbl_preferred_format"))
+        self.format_priority_combo = QComboBox()
+        self.format_priority_combo.addItem(tr("online_lib.fmt_priority_auto"), "")
+        for _label, _fmt_val in (
+            ("FB2 / FB2.ZIP", "fb2"),
+            ("EPUB", "epub"),
+            ("AZW3", "azw3"),
+            ("MOBI", "mobi"),
+            ("PRC", "prc"),
+            ("AZW", "azw"),
+            ("DOCX", "docx"),
+            ("TXT", "txt"),
+            ("MD", "md"),
+        ):
+            self.format_priority_combo.addItem(_label, _fmt_val)
+        storage_form.addRow(self.format_priority_lbl, self.format_priority_combo)
+
+        self.format_priority_hint_lbl = _WrappingHintLabel(tr("online_lib.hint_preferred_format"))
+        self.format_priority_hint_lbl.setObjectName("RowDesc")
+        storage_form.addRow("", self.format_priority_hint_lbl)
+
         self.storage_mode_combo = QComboBox()
         self.storage_mode_combo.addItem(tr("online_lib.storage_app"), STORAGE_MODE_APP)
         self.storage_mode_combo.addItem(tr("online_lib.storage_custom"), STORAGE_MODE_CUSTOM)
@@ -388,6 +410,7 @@ class OnlineLibrarySourceDialog(QDialog):
             self.auto_clean_fb2_chk.setChecked(bool(src.auto_clean_fb2))
             self.litres_page_size_spin.setValue(int(getattr(src, "litres_page_size", DEFAULT_LITRES_PAGE_SIZE)))
             self.litres_max_pages_spin.setValue(int(getattr(src, "litres_max_pages", DEFAULT_MAX_LITRES_PAGES)))
+            self._select_format_priority_combo(src.format_priority)
 
             s_idx = self.storage_mode_combo.findData(src.storage_mode)
             if s_idx >= 0:
@@ -410,6 +433,20 @@ class OnlineLibrarySourceDialog(QDialog):
         self._on_storage_mode_changed()
         self._on_filename_mode_changed()
         self._update_template_preview()
+
+    def _select_format_priority_combo(self, format_priority: tuple[str, ...] | None) -> None:
+        self._preserve_custom_format_priority = False
+        fmts = tuple(str(f).strip().lower().lstrip(".") for f in (format_priority or ()) if str(f or "").strip())
+        if not fmts or fmts == DEFAULT_FORMAT_PRIORITY:
+            self.format_priority_combo.setCurrentIndex(0)
+            return
+        first = "fb2" if fmts[0] == "fb2.zip" else fmts[0]
+        idx = self.format_priority_combo.findData(first)
+        if idx >= 0:
+            self.format_priority_combo.setCurrentIndex(idx)
+        else:
+            self._preserve_custom_format_priority = True
+            self.format_priority_combo.setCurrentIndex(0)
 
     def _current_provider_type(self) -> str:
         return str(self.provider_combo.currentData() or PROVIDER_LITRES)
@@ -438,6 +475,10 @@ class OnlineLibrarySourceDialog(QDialog):
         self.litres_max_pages_lbl.setVisible(is_litres)
         self.litres_max_pages_spin.setVisible(is_litres)
         self.litres_pagination_hint_lbl.setVisible(is_litres)
+        show_fmt_pref = is_litres or is_opds
+        self.format_priority_lbl.setVisible(show_fmt_pref)
+        self.format_priority_combo.setVisible(show_fmt_pref)
+        self.format_priority_hint_lbl.setVisible(show_fmt_pref)
         if is_opds:
             self.url_lbl.setText(tr("online_lib.lbl_opds_url"))
             self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
@@ -656,13 +697,28 @@ class OnlineLibrarySourceDialog(QDialog):
         if self._editing and self._initial_source is not None:
             source_id = self._initial_source.source_id
             last_sync_ts = self._initial_source.last_sync_ts
-            format_priority = self._initial_source.format_priority
+            base_format_priority = self._initial_source.format_priority
             enabled = self._initial_source.enabled
         else:
             source_id = _generate_source_id(ptype, name, self._existing_ids)
             last_sync_ts = 0.0
-            format_priority = DEFAULT_FORMAT_PRIORITY
+            base_format_priority = DEFAULT_FORMAT_PRIORITY
             enabled = True
+
+        if ptype in (PROVIDER_LITRES, PROVIDER_OPDS):
+            selected_fmt = str(self.format_priority_combo.currentData() or "").strip().lower()
+            if selected_fmt:
+                format_priority = build_format_priority(selected_fmt)
+            elif (
+                self._editing
+                and self._initial_source is not None
+                and getattr(self, "_preserve_custom_format_priority", False)
+            ):
+                format_priority = base_format_priority
+            else:
+                format_priority = DEFAULT_FORMAT_PRIORITY
+        else:
+            format_priority = base_format_priority
 
         src = LibrarySourceConfig(
             source_id=source_id,

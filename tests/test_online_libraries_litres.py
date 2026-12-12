@@ -988,6 +988,252 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertNotIn("download_allowed", e9607)
         self.assertEqual(describe_book_status(by_id["9607"]), ("online_lib.status_cloud", {}))
 
+    def test_all_fbc_gui_formats_normalization_priority_and_legacy_migration(self):
+        from core.online_libraries import (
+            DEFAULT_FORMAT_PRIORITY,
+            FBC_SUPPORTED_ONLINE_FORMATS,
+            build_format_priority,
+        )
+        from core.online_libraries.litres_utils import _normalize_litres_format
+
+        # Все поддерживаемые FBC GUI форматы идут раньше неподдерживаемых (pdf/rtf)
+        pdf_idx = DEFAULT_FORMAT_PRIORITY.index("pdf")
+        for fmt in FBC_SUPPORTED_ONLINE_FORMATS:
+            self.assertIn(fmt, DEFAULT_FORMAT_PRIORITY)
+            self.assertLess(DEFAULT_FORMAT_PRIORITY.index(fmt), pdf_idx)
+
+        # Нормализация типов, MIME и имён файлов (включая .zip-обёртки)
+        self.assertEqual(_normalize_litres_format("epub2"), "epub")
+        self.assertEqual(_normalize_litres_format("epub.zip"), "epub")
+        self.assertEqual(_normalize_litres_format("mobi.prc"), "prc")
+        self.assertEqual(_normalize_litres_format("prc.zip"), "prc")
+        self.assertEqual(_normalize_litres_format("azw.zip"), "azw")
+        self.assertEqual(_normalize_litres_format("kf8"), "azw3")
+        self.assertEqual(_normalize_litres_format("docx.zip"), "docx")
+        self.assertEqual(_normalize_litres_format("markdown"), "md")
+        self.assertEqual(_normalize_litres_format("", mime="application/x-mobi8-ebook"), "azw3")
+        self.assertEqual(_normalize_litres_format("", mime="application/vnd.amazon.ebook"), "azw")
+        self.assertEqual(
+            _normalize_litres_format(
+                "", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ),
+            "docx",
+        )
+        self.assertEqual(_normalize_litres_format("", mime="text/markdown"), "md")
+        self.assertEqual(_normalize_litres_format("", filename="book.mobi.prc"), "prc")
+        self.assertEqual(_normalize_litres_format("", filename="book.prc.zip"), "prc")
+        self.assertEqual(_normalize_litres_format("", filename="book.txt.zip"), "txt")
+        self.assertEqual(_normalize_litres_format("", filename="book.epub.zip"), "epub")
+        self.assertEqual(_normalize_litres_format("", filename="book.docx.zip"), "docx")
+        self.assertEqual(_normalize_litres_format("", filename="book.md.zip"), "md")
+
+        # Выбор формата по умолчанию предпочитает prc/mobi/azw3/docx/txt/md перед pdf
+        prov = self._make_authed_provider()
+        book_prc_vs_pdf = RemoteBook(
+            source_id="litres_main",
+            remote_id="9701",
+            title="Книга в PRC и PDF",
+            available_formats=("pdf", "prc"),
+            download_urls={
+                "pdf": "https://api.lr.test/foundation/api/arts/9701/files/1/download",
+                "prc": "https://api.lr.test/foundation/api/arts/9701/files/2/download",
+            },
+        )
+        self.assertEqual(prov.select_best_format(book_prc_vs_pdf), "prc")
+
+        # Пользовательский приоритет ставит выбранный формат первым и сохраняет фолбэк
+        epub_prio = build_format_priority("epub")
+        self.assertEqual(epub_prio[0], "epub")
+        self.assertIn("prc", epub_prio)
+        self.assertIn("mobi", epub_prio)
+
+        # Автоматическая миграция старого дефолтного format_priority в LibrarySourceConfig.from_dict
+        legacy_cfg = LibrarySourceConfig.from_dict(
+            {
+                "source_id": "litres_old",
+                "provider_type": PROVIDER_LITRES,
+                "name": "Литрес",
+                "format_priority": ["fb2", "fb2.zip", "epub", "pdf", "mobi", "rtf", "txt"],
+            }
+        )
+        self.assertEqual(legacy_cfg.format_priority, DEFAULT_FORMAT_PRIORITY)
+
+        # Пользовательский порядок не перезаписывается
+        custom_cfg = LibrarySourceConfig.from_dict(
+            {
+                "source_id": "litres_custom_fmt",
+                "provider_type": PROVIDER_LITRES,
+                "name": "Литрес",
+                "format_priority": ["epub", "mobi"],
+            }
+        )
+        self.assertEqual(custom_cfg.format_priority, ("epub", "mobi"))
+
+    def test_download_zip_wrapped_non_fb2_formats_unwraps_safely_and_keeps_native_epub_docx(self):
+        from core.online_libraries import build_format_priority
+
+        prov = self._make_authed_provider()
+
+        # 1. ZIP-обёртка вокруг .prc
+        prc_payload = b"PALMDOC-PRC-RAW-BYTES-12345"
+        prc_zip_buf = io.BytesIO()
+        with zipfile.ZipFile(prc_zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("novel.mobi.prc", prc_payload)
+        prc_zip_bytes = prc_zip_buf.getvalue()
+
+        # 2. ZIP-обёртка вокруг .txt
+        txt_payload = "Привет, мир! Текст книги.".encode()
+        txt_zip_buf = io.BytesIO()
+        with zipfile.ZipFile(txt_zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("story.txt", txt_payload)
+        txt_zip_bytes = txt_zip_buf.getvalue()
+
+        # 3. Нативный EPUB (ZIP-контейнер с mimetype) — не должен распаковываться
+        native_epub_buf = io.BytesIO()
+        with zipfile.ZipFile(native_epub_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("mimetype", b"application/epub+zip")
+            zf.writestr("META-INF/container.xml", b"<container/>")
+        native_epub_bytes = native_epub_buf.getvalue()
+
+        # 4. Двойная обёртка .epub.zip — должна распаковаться до внутреннего .epub
+        wrapped_epub_buf = io.BytesIO()
+        with zipfile.ZipFile(wrapped_epub_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("inner.epub", native_epub_bytes)
+        wrapped_epub_bytes = wrapped_epub_buf.getvalue()
+
+        # 5. Нативный DOCX (ZIP-контейнер с [Content_Types].xml) — не должен распаковываться
+        native_docx_buf = io.BytesIO()
+        with zipfile.ZipFile(native_docx_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("[Content_Types].xml", b"<Types/>")
+            zf.writestr("word/document.xml", b"<w:document/>")
+        native_docx_bytes = native_docx_buf.getvalue()
+
+        b_prc = RemoteBook(
+            source_id="litres_main",
+            remote_id="9801",
+            title="Книга PRC",
+            authors=("Автор Один",),
+            available_formats=("prc",),
+            download_urls={"prc": "https://api.lr.test/foundation/api/arts/9801/files/1/download"},
+        )
+        b_txt = RemoteBook(
+            source_id="litres_main",
+            remote_id="9802",
+            title="Книга TXT",
+            authors=("Автор Два",),
+            available_formats=("txt",),
+            download_urls={"txt": "https://api.lr.test/foundation/api/arts/9802/files/2/download"},
+        )
+        b_epub_native = RemoteBook(
+            source_id="litres_main",
+            remote_id="9803",
+            title="Книга EPUB Native",
+            authors=("Автор Три",),
+            available_formats=("fb2.zip", "epub"),
+            download_urls={
+                "fb2.zip": "https://api.lr.test/foundation/api/arts/9803/files/30/download",
+                "epub": "https://api.lr.test/foundation/api/arts/9803/files/31/download",
+            },
+        )
+        b_epub_wrapped = RemoteBook(
+            source_id="litres_main",
+            remote_id="9804",
+            title="Книга EPUB Wrapped",
+            authors=("Автор Четыре",),
+            available_formats=("epub",),
+            download_urls={"epub": "https://api.lr.test/foundation/api/arts/9804/files/4/download"},
+        )
+        b_docx = RemoteBook(
+            source_id="litres_main",
+            remote_id="9805",
+            title="Книга DOCX",
+            authors=("Автор Пять",),
+            available_formats=("docx",),
+            download_urls={"docx": "https://api.lr.test/foundation/api/arts/9805/files/5/download"},
+        )
+
+        def _fake_open(req, **_kw):
+            u = req.full_url
+            if u.endswith("/9801/files/1/download"):
+                return _FakeResponse(
+                    prc_zip_bytes,
+                    content_type="application/zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.prc.zip"'},
+                )
+            if u.endswith("/9802/files/2/download"):
+                return _FakeResponse(
+                    txt_zip_bytes,
+                    content_type="application/zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.txt.zip"'},
+                )
+            if u.endswith("/9803/files/31/download"):
+                return _FakeResponse(
+                    native_epub_bytes,
+                    content_type="application/epub+zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.epub"'},
+                )
+            if u.endswith("/9804/files/4/download"):
+                return _FakeResponse(
+                    wrapped_epub_bytes,
+                    content_type="application/zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.epub.zip"'},
+                )
+            if u.endswith("/9805/files/5/download"):
+                return _FakeResponse(
+                    native_docx_bytes,
+                    content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.docx"'},
+                )
+            raise AssertionError(f"Unexpected URL: {u}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = OnlineLibraryCatalogIndex(os.path.join(tmp, "online.sqlite"))
+            books = [b_prc, b_txt, b_epub_native, b_epub_wrapped, b_docx]
+            idx.upsert_books("litres_main", books)
+            mgr = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=os.path.join(tmp, "books"),
+                max_workers=1,
+                min_request_interval=0.0,
+                preferred_formats=build_format_priority("epub"),
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                summary = mgr.download_books(books)
+
+            self.assertEqual(summary.downloaded, 5)
+            self.assertEqual(summary.failed, 0)
+
+            s_prc = idx.get_book("litres_main", "9801")
+            self.assertEqual(s_prc.local_format, "prc")
+            self.assertTrue(s_prc.local_path.endswith(".prc"))
+            with open(s_prc.local_path, "rb") as fh:
+                self.assertEqual(fh.read(), prc_payload)
+
+            s_txt = idx.get_book("litres_main", "9802")
+            self.assertEqual(s_txt.local_format, "txt")
+            self.assertTrue(s_txt.local_path.endswith(".txt"))
+            with open(s_txt.local_path, "rb") as fh:
+                self.assertEqual(fh.read(), txt_payload)
+
+            s_epub_nat = idx.get_book("litres_main", "9803")
+            self.assertEqual(s_epub_nat.local_format, "epub")
+            self.assertTrue(s_epub_nat.local_path.endswith(".epub"))
+            with open(s_epub_nat.local_path, "rb") as fh:
+                self.assertEqual(fh.read(), native_epub_bytes)
+
+            s_epub_wrap = idx.get_book("litres_main", "9804")
+            self.assertEqual(s_epub_wrap.local_format, "epub")
+            self.assertTrue(s_epub_wrap.local_path.endswith(".epub"))
+            with open(s_epub_wrap.local_path, "rb") as fh:
+                self.assertEqual(fh.read(), native_epub_bytes)
+
+            s_docx = idx.get_book("litres_main", "9805")
+            self.assertEqual(s_docx.local_format, "docx")
+            self.assertTrue(s_docx.local_path.endswith(".docx"))
+            with open(s_docx.local_path, "rb") as fh:
+                self.assertEqual(fh.read(), native_docx_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
