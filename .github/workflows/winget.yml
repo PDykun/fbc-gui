@@ -17,6 +17,7 @@ permissions:
 jobs:
   update-winget:
     name: Update microsoft/winget-pkgs (PDykun.FBCGUI)
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: windows-latest
     steps:
       - name: Resolve release tag and full build version

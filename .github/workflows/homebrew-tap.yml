@@ -16,6 +16,7 @@ permissions:
 jobs:
   update-homebrew-cask:
     name: Update PDykun/homebrew-tap Cask
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     steps:
       - name: Resolve release version

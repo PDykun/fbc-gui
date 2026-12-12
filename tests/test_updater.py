@@ -511,9 +511,11 @@ class TestUpdater(unittest.TestCase):
         self.assertNotIn("vedantmgoyal9/winget-releaser@main", winget_src)
         self.assertRegex(winget_src, r"vedantmgoyal9/winget-releaser@[0-9a-f]{40}\b")
         self.assertIn("workflow_dispatch", winget_src)
+        self.assertIn("!github.event.release.prerelease", winget_src)
 
         with open(os.path.join(repo_root, ".github", "workflows", "homebrew-tap.yml"), encoding="utf-8") as fh:
             brew_src = fh.read()
+        self.assertIn("!github.event.release.prerelease", brew_src)
         self.assertIn('arch arm: "arm64", intel: "x64"', brew_src)
         self.assertIn('depends_on formula: "libmtp"', brew_src)
         self.assertIn("git diff --cached --quiet", brew_src)
