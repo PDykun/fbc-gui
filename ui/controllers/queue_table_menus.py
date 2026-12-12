@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMenu, QWidget
 
+from core.comic_converter import is_comic_convertible_format
 from core.comic_importer import is_comic_book_data
+from core.config import DEFAULT_OUTPUT_FORMAT
 from core.i18n import LOCALE, tr
 
 
@@ -441,18 +443,21 @@ class QueueTableMenusMixin:
         is_single = cnt == 1
         target_rows = [primary_row] if is_single else list(rows)
         has_comic = self._selection_has_comic(target_rows)
+        out_fmt = (getattr(self, "app_settings", None) or {}).get("output_format", DEFAULT_OUTPUT_FORMAT)
+        can_convert = (not has_comic) or is_comic_convertible_format(out_fmt)
         specs: list[ContextMenuActionSpec] = []
-        if not has_comic:
-            specs.extend(
-                (
-                    ContextMenuActionSpec(
-                        tr("converter.ctx_convert_selected")
-                        if is_single
-                        else tr("converter.ctx_convert_selected_multi", count=cnt),
-                        self.convert_selected,
-                    ),
-                    ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True)),
+        if can_convert:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_convert_selected")
+                    if is_single
+                    else tr("converter.ctx_convert_selected_multi", count=cnt),
+                    self.convert_selected,
                 )
+            )
+        if not has_comic:
+            specs.append(
+                ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True))
             )
             if is_single and primary_id is not None:
                 specs.append(

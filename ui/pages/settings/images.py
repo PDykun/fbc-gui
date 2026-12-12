@@ -125,4 +125,44 @@ def _build_images_section(win, s_layout):
         tr("settings.desc_no_cover"),
         win.no_cover_selector,
     )
+
+    win.comic_fit_screen_selector = PillSelector(
+        [(tr("settings.opt_on"), "true"), (tr("settings.opt_off"), "false")],
+        default=str(win.app_settings.get("comic_fit_screen", "true")),
+        callback=lambda v: win.on_comic_setting_changed("comic_fit_screen", v),
+    )
+    _register_row(
+        win, card_img, "images", l_img,
+        tr("settings.lbl_comic_fit_screen"),
+        tr("settings.desc_comic_fit_screen"),
+        win.comic_fit_screen_selector,
+    )
+
+    win.comic_crop_margins_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("comic_crop_margins", "false")),
+        callback=lambda v: win.on_comic_setting_changed("comic_crop_margins", v),
+    )
+    _register_row(
+        win, card_img, "images", l_img,
+        tr("settings.lbl_comic_crop_margins"),
+        tr("settings.desc_comic_crop_margins"),
+        win.comic_crop_margins_selector,
+    )
+
+    win.comic_manga_rtl_selector = PillSelector(
+        [
+            (tr("settings.opt_auto"), "auto"),
+            (tr("settings.opt_comic_ltr"), "ltr"),
+            (tr("settings.opt_comic_rtl"), "rtl"),
+        ],
+        default=str(win.app_settings.get("comic_manga_rtl", "auto")),
+        callback=lambda v: win.on_comic_setting_changed("comic_manga_rtl", v),
+    )
+    _register_row(
+        win, card_img, "images", l_img,
+        tr("settings.lbl_comic_manga_rtl"),
+        tr("settings.desc_comic_manga_rtl"),
+        win.comic_manga_rtl_selector,
+    )
     s_layout.addWidget(card_img)

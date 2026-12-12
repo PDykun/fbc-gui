@@ -9,6 +9,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from core.comic_converter import convert_comic_file as _default_convert_comic_file
+from core.comic_importer import is_comic_book_data
 from core.email_sender import EmailCancelledError
 from core.email_sender import send_converted_files_via_email as _default_send_email_attachments
 from core.fb2_processor import (
@@ -28,6 +30,13 @@ def _resolve_convert_book_file():
     if facade is not None and hasattr(facade, "convert_book_file"):
         return facade.convert_book_file
     return _default_convert_book_file
+
+
+def _resolve_convert_comic_file():
+    facade = sys.modules.get("core.workers")
+    if facade is not None and hasattr(facade, "convert_comic_file"):
+        return facade.convert_comic_file
+    return _default_convert_comic_file
 
 
 def _resolve_send_email_attachments():
@@ -147,24 +156,39 @@ class ConversionWorker(QThread):
                 jpeg_q = int(self.app_settings.get("jpeg_quality_level", "95"))
             except (TypeError, ValueError):
                 jpeg_q = 95
-            convert_fn = _resolve_convert_book_file()
-            created = convert_fn(
-                self.fbc_cmd,
-                self.fbc_config,
-                self.base_dir,
-                data,
-                dest_dir,
-                self.selected_format,
-                self.title_style_params,
-                compression=self.compression,
-                cancel_event=self._cancel_event,
-                debug=self.debug,
-                no_cover=self.no_cover,
-                claimed_outputs=self._claimed_outputs,
-                image_color_profile=self.app_settings.get("image_color_profile", "none"),
-                jpeg_quality=jpeg_q,
-                image_color_profile_custom=self.app_settings.get("image_color_profile_custom"),
-            )
+            if is_comic_book_data(data):
+                comic_fn = _resolve_convert_comic_file()
+                created = comic_fn(
+                    data,
+                    dest_dir,
+                    self.selected_format,
+                    app_settings=self.app_settings,
+                    cancel_event=self._cancel_event,
+                    no_cover=self.no_cover,
+                    claimed_outputs=self._claimed_outputs,
+                    image_color_profile=self.app_settings.get("image_color_profile", "none"),
+                    jpeg_quality=jpeg_q,
+                    image_color_profile_custom=self.app_settings.get("image_color_profile_custom"),
+                )
+            else:
+                convert_fn = _resolve_convert_book_file()
+                created = convert_fn(
+                    self.fbc_cmd,
+                    self.fbc_config,
+                    self.base_dir,
+                    data,
+                    dest_dir,
+                    self.selected_format,
+                    self.title_style_params,
+                    compression=self.compression,
+                    cancel_event=self._cancel_event,
+                    debug=self.debug,
+                    no_cover=self.no_cover,
+                    claimed_outputs=self._claimed_outputs,
+                    image_color_profile=self.app_settings.get("image_color_profile", "none"),
+                    jpeg_quality=jpeg_q,
+                    image_color_profile_custom=self.app_settings.get("image_color_profile_custom"),
+                )
             elapsed = time.monotonic() - t0
             logger.info(
                 "Конвертация ОК [%.2fs]: %s -> %s",

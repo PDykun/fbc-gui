@@ -9,6 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QMenu, QTableWidgetItem
 
+from core.comic_converter import is_comic_convertible_format
 from core.comic_importer import is_comic_book_data
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import (
@@ -55,6 +56,9 @@ class QueueTableViewMixin(QueueTableMenusMixin):
 
     def _format_target_cell_text(self, data):
         if is_comic_book_data(data):
+            out_fmt = self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT)
+            if is_comic_convertible_format(out_fmt):
+                return self.simulate_fbc_target(data["meta"])
             path = str(data.get("path") or "")
             return os.path.basename(path) if path else str(data.get("display_name") or "")
         return self.simulate_fbc_target(data["meta"])

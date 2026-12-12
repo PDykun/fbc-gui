@@ -4,6 +4,7 @@ import tempfile
 
 from PyQt6.QtCore import Qt, QTimer
 
+from core.comic_converter import is_comic_convertible_format
 from core.comic_importer import is_comic_book_data
 from core.config import DEFAULT_OUTPUT_FORMAT, is_library_book_item
 from core.fb2_processor import copy_meta_dict
@@ -230,13 +231,18 @@ class ConversionController:
         if not items:
             show_themed_message(self, tr("common.warning"), tr("converter.warn_empty_list"), "warning")
             return None
-        convertible_items = [it for it in items if not is_comic_book_data(it)]
+        selected_format = self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT)
+        comic_format_ok = is_comic_convertible_format(selected_format)
+        convertible_items = [
+            it for it in items if (not is_comic_book_data(it) or comic_format_ok)
+        ]
         if not convertible_items:
             show_themed_message(self, tr("common.info"), tr("converter.msg_comic_convert_unsupported"), "info")
             return None
         items = convertible_items
+        needs_fbc = any(not is_comic_book_data(it) for it in items)
         fbc_bin = self.fbc_cmd
-        if not fbc_bin or not os.path.isfile(fbc_bin):
+        if needs_fbc and (not fbc_bin or not os.path.isfile(fbc_bin)):
             self._ensure_fbc_on_startup(
                 interactive=True,
                 on_ready=lambda it=items, d=debug, sp=device_sync_params: self._run_conversion(
@@ -245,8 +251,9 @@ class ConversionController:
             )
             return None
 
-        self.save_visual_css(show_alert=False)
-        self.update_fbc_config_file()
+        if needs_fbc:
+            self.save_visual_css(show_alert=False)
+            self.update_fbc_config_file()
         params = self._prepare_conversion_params(debug, device_sync_params)
         progress_dlg = ConversionProgressDialog(
             self, len(items), show_email=params["email_enabled"], secondary_mode=params["secondary_mode"],

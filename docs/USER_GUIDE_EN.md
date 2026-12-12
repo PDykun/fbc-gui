@@ -97,7 +97,7 @@ Select a book to inspect its cover and dimensions in the right panel:
 - **Create Cover... (Cover Studio)** — built-in offline typographic cover generator (also available in the queue context menu for single or batch selection, and inside the **Edit Book** dialog). Features 6 templates (*Classic Binding*, *E Ink Minimal*, *Series Edition*, *Modern Poster*, *Chronicle*, *Art Poster*), 6 primary palettes, custom background/accent hex pickers, **Consistent color for all books in the same series**, bundled/user font selection from `fonts/`, live E Ink display simulation (*Color / Carta / Kaleido 3 / Gallery 3*), optional **AI background illustration generation** from book annotations (via ComfyUI, Automatic1111/Forge, or OpenAI Images with `ai_cache.sqlite` caching and automatic **E Ink Contrast Guard**), and batch modes (**Apply to All** or **Missing Covers Only**) with full Undo/Redo. The last used style is persisted in settings and exported/imported inside user presets (`.fbcpreset.json`).
 
 ### Running Conversion
-- Choose the target format from the toolbar dropdown (`EPUB2`, `EPUB3`, `KEPUB`, `KEPUB3`, `AZW3`, `KFX`, `AZW8`, `PDF`, `TXT`, `MD`).
+- Choose the target format from the toolbar dropdown (`EPUB2`, `EPUB3`, `KEPUB`, `KEPUB3`, `AZW3`, `KFX`, `AZW8`, `PDF`, `TXT`, `MD`). For `.cbz` comics, built-in conversion outputs Fixed-Layout `EPUB2` / `EPUB3` / `KEPUB` / `KEPUB3` and multi-page `PDF` (with E Ink optimization, margin trimming, and Manga RTL) without requiring `fb2cng`.
 - Click **Convert All** (`Cmd+Enter` / `Ctrl+Enter`) or **Selected (N)** (`Shift+Cmd+Enter` / `Ctrl+Shift+Enter`).
 - Clicking **Cancel** terminates active `fbc` processes immediately. If any books fail, click **Retry Failed** in the summary dialog.
 
@@ -163,7 +163,7 @@ The Settings tab is organized into an **8-category sidebar** with an **instant c
 - **General:** interface appearance (theme and language), user presets, and output file saving.
 - **Profile & Format:** device profile, target format, screen/DPI dimensions, filename template builder, filename transliteration, format-specific options (`AZW3`, `KFX`, `MD`), conversion threads, and legacy ZIP compatibility.
 - **Text & Structure:** three focused cards — *Typography & Footnotes*, *Table of Contents & Annotation*, and *Book Title & Page Map*.
-- **Images & Covers:** raster format, SVG rasterization, transparency removal, image optimization & JPEG quality, illustration scale factor, baseline JPEG, and cover generation/omission.
+- **Images & Covers:** raster format, SVG rasterization, transparency removal, image optimization & JPEG quality, illustration scale factor, baseline JPEG, cover generation/omission, and CBZ comic conversion options (fit pages to reader screen, auto-trim margins, and Manga RTL reading direction).
 - **Delivery:** direct and network device delivery (`MTP`, `USB`, `Folder + Kobo DB`, `reMarkable`, `WebDAV`, `SFTP`, `KOReader Wi-Fi`), built-in Wi-Fi / LAN + OPDS server, and email delivery (`SMTP`).
 - **Auto-Convert & Lookup:** watch folders, system tray / Menu Bar icon, and online metadata & cover lookup.
 - **Library:** Library tab toggle, metadata policy on export from Library (Library priority / Fill missing / File only), Library output folder, `user_state.db` location, JSON/CSV backup & export, and custom shelf management.

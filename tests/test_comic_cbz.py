@@ -369,6 +369,7 @@ class ComicCbzDeliveryAndIntegrationTest(unittest.TestCase):
         class _DummyMenuHost(QueueTableMenusMixin):
             table = _FakeTable()
             files_data = {"comic-1": {"path": "/tmp/x.cbz", "source_format": "CBZ", "is_comic": True}}
+            app_settings = {"output_format": "kfx"}
 
             def _rows_can_reload_meta_from_file(self, _rows):
                 return False
@@ -395,7 +396,7 @@ class ComicCbzDeliveryAndIntegrationTest(unittest.TestCase):
         host = _DummyMenuHost()
         specs = host._build_table_context_menu_spec([0], 0, "comic-1")
         labels = [s.label for s in specs if not s.separator]
-        # Text-only actions must be omitted for CBZ
+        # Text-only actions and unsupported KFX conversion must be omitted for CBZ
         from core.i18n import tr
 
         self.assertNotIn(tr("converter.ctx_convert_selected"), labels)
@@ -410,9 +411,17 @@ class ComicCbzDeliveryAndIntegrationTest(unittest.TestCase):
         self.assertIn(tr("converter.ctx_save_source"), labels)
         self.assertIn(tr("converter.ctx_delete"), labels)
 
-        # ConversionController._run_conversion must not invoke fb2cng for CBZ-only list
+        # When output_format is EPUB3/KEPUB3/PDF, ctx_convert_selected IS shown for CBZ
+        host.app_settings = {"output_format": "epub3"}
+        specs_epub = host._build_table_context_menu_spec([0], 0, "comic-1")
+        labels_epub = [s.label for s in specs_epub if not s.separator]
+        self.assertIn(tr("converter.ctx_convert_selected"), labels_epub)
+        self.assertNotIn(tr("converter.ctx_debug_convert"), labels_epub)
+
+        # ConversionController._run_conversion rejects CBZ for unsupported formats (e.g. kfx)
         class _DummyConvHost(ConversionController):
             fbc_cmd = "/nonexistent/fbc"
+            app_settings = {"output_format": "kfx"}
 
         conv_host = _DummyConvHost()
         with patch("ui.controllers.conversion_controller.show_themed_message") as mock_msg:
@@ -421,6 +430,253 @@ class ComicCbzDeliveryAndIntegrationTest(unittest.TestCase):
             )
             self.assertIsNone(res)
             mock_msg.assert_called_once()
+
+
+class ComicCbzConverterStage2Test(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_format_checks_and_rtl_resolution(self):
+        from core.comic_converter import is_comic_convertible_format, resolve_comic_rtl
+
+        for fmt in ("epub2", "epub3", "kepub", "kepub3", "pdf", "EPUB3", "PDF"):
+            self.assertTrue(is_comic_convertible_format(fmt))
+        for fmt in ("kfx", "azw3", "azw8", "txt", "md", "", None):
+            self.assertFalse(is_comic_convertible_format(fmt))
+
+        self.assertTrue(resolve_comic_rtl("Yes", "auto"))
+        self.assertTrue(resolve_comic_rtl("YesAndRightToLeft", "auto"))
+        self.assertFalse(resolve_comic_rtl("No", "auto"))
+        self.assertFalse(resolve_comic_rtl("Yes", "ltr"))
+        self.assertTrue(resolve_comic_rtl("No", "rtl"))
+
+    def test_trim_page_margins_and_fit_screen(self):
+        from core.comic_converter import fit_image_to_screen, trim_page_margins
+
+        # White 200x300 page with a dark 100x160 artwork box in the center
+        im = Image.new("RGB", (200, 300), (255, 255, 255))
+        for x in range(50, 150):
+            for y in range(70, 230):
+                im.putpixel((x, y), (30, 40, 50))
+        cropped = trim_page_margins(im, pad_px=4)
+        self.assertLess(cropped.width, 130)
+        self.assertLess(cropped.height, 190)
+        self.assertGreaterEqual(cropped.width, 100)
+        self.assertGreaterEqual(cropped.height, 160)
+
+        # Blank page must not be collapsed
+        blank = Image.new("RGB", (200, 300), (255, 255, 255))
+        self.assertEqual(trim_page_margins(blank).size, (200, 300))
+
+        # Fit screen downscales preserving aspect ratio, never upscales
+        big = Image.new("RGB", (2000, 3000), (100, 100, 100))
+        fitted = fit_image_to_screen(big, 1000, 1200)
+        self.assertEqual(fitted.size, (800, 1200))
+
+        small = Image.new("RGB", (400, 600), (100, 100, 100))
+        self.assertEqual(fit_image_to_screen(small, 1000, 1200).size, (400, 600))
+
+    def test_convert_cbz_to_fixed_layout_epub3_with_manga_rtl_and_eink(self):
+        from core.comic_converter import convert_comic_file
+
+        xml = b"""<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo>
+  <Title>Blame! Vol 1</Title>
+  <Series>Blame!</Series>
+  <Number>1</Number>
+  <Writer>Tsutomu Nihei</Writer>
+  <LanguageISO>en</LanguageISO>
+  <Manga>YesAndRightToLeft</Manga>
+</ComicInfo>"""
+        page1 = _make_png_bytes((220, 40, 40), size=(600, 900))
+        page2 = _make_png_bytes((40, 180, 60), size=(600, 900))
+        cbz_path = _create_cbz(
+            os.path.join(self.tmp_dir, "blame_01.cbz"),
+            pages={"01.png": page1, "02.png": page2},
+            comic_info_xml=xml,
+        )
+        out_dir = os.path.join(self.tmp_dir, "out")
+        data = {
+            "path": cbz_path,
+            "source_format": "CBZ",
+            "is_comic": True,
+            "meta": {
+                "title": "Blame! Vol 1",
+                "first": "Tsutomu",
+                "last": "Nihei",
+                "series": "Blame!",
+                "num": "1",
+                "lang": "en",
+            },
+        }
+        settings = {
+            "comic_fit_screen": "true",
+            "comic_crop_margins": "false",
+            "comic_manga_rtl": "auto",
+            "screen_width": "300",
+            "screen_height": "450",
+            "screen_dpi": "300",
+        }
+        claimed = set()
+        created = convert_comic_file(
+            data,
+            out_dir,
+            "epub3",
+            app_settings=settings,
+            claimed_outputs=claimed,
+            image_color_profile="eink_bw",
+            jpeg_quality=85,
+        )
+        self.assertEqual(len(created), 1)
+        epub_path = created[0]
+        self.assertTrue(epub_path.endswith(".epub"))
+        self.assertTrue(os.path.isfile(epub_path))
+
+        with zipfile.ZipFile(epub_path, "r") as zf:
+            self.assertIsNone(zf.testzip())
+            infos = zf.infolist()
+            self.assertEqual(infos[0].filename, "mimetype")
+            self.assertEqual(infos[0].compress_type, zipfile.ZIP_STORED)
+            self.assertEqual(zf.read("mimetype"), b"application/epub+zip")
+            names = set(zf.namelist())
+            self.assertIn("META-INF/container.xml", names)
+            self.assertIn("OEBPS/content.opf", names)
+            self.assertIn("OEBPS/nav.xhtml", names)
+            self.assertIn("OEBPS/toc.ncx", names)
+            self.assertIn("OEBPS/xhtml/page_0001.xhtml", names)
+            self.assertIn("OEBPS/xhtml/page_0002.xhtml", names)
+
+            opf = zf.read("OEBPS/content.opf").decode("utf-8")
+            self.assertIn("pre-paginated", opf)
+            self.assertIn('page-progression-direction="rtl"', opf)
+            self.assertIn("Blame! Vol 1", opf)
+            self.assertIn("Tsutomu Nihei", opf)
+
+            # Verify screen fitting was applied to page image
+            img_entry = next(n for n in names if n.startswith("OEBPS/images/page_0001."))
+            with Image.open(io.BytesIO(zf.read(img_entry))) as im:
+                self.assertEqual(im.size, (300, 450))
+
+        # Second conversion into same claimed_outputs must avoid filename collision
+        created2 = convert_comic_file(
+            data,
+            out_dir,
+            "epub3",
+            app_settings=settings,
+            claimed_outputs=claimed,
+        )
+        self.assertEqual(len(created2), 1)
+        self.assertNotEqual(created2[0], epub_path)
+        self.assertTrue(created2[0].endswith(" (2).epub"))
+
+    def test_convert_cbz_to_kepub3_and_pdf(self):
+        from core.comic_converter import convert_comic_file
+
+        cbz_path = _create_cbz(
+            os.path.join(self.tmp_dir, "issue_01.cbz"),
+            pages={"p1.png": _make_png_bytes((200, 100, 50), (120, 180)), "p2.jpg": _make_jpg_bytes((50, 100, 200), (120, 180))},
+        )
+        out_dir = os.path.join(self.tmp_dir, "out_multi")
+        data = {
+            "path": cbz_path,
+            "source_format": "CBZ",
+            "is_comic": True,
+            "meta": {"title": "Issue 1", "last": "Artist"},
+        }
+
+        kepub_files = convert_comic_file(data, out_dir, "kepub3", app_settings={"comic_manga_rtl": "ltr"})
+        self.assertEqual(len(kepub_files), 1)
+        self.assertTrue(kepub_files[0].endswith(".kepub.epub"))
+        with zipfile.ZipFile(kepub_files[0], "r") as zf:
+            opf = zf.read("OEBPS/content.opf").decode("utf-8")
+            self.assertIn('page-progression-direction="ltr"', opf)
+
+        pdf_files = convert_comic_file(data, out_dir, "pdf", app_settings={"screen_dpi": "229"})
+        self.assertEqual(len(pdf_files), 1)
+        self.assertTrue(pdf_files[0].endswith(".pdf"))
+        with open(pdf_files[0], "rb") as fh:
+            header = fh.read(5)
+        self.assertEqual(header, b"%PDF-")
+
+    def test_convert_cbz_cancellation_and_unsupported_format(self):
+        import threading
+
+        from core.comic_converter import convert_comic_file
+        from core.fb2.common import ConversionCancelledError
+
+        cbz_path = _create_cbz(os.path.join(self.tmp_dir, "cancel.cbz"))
+        data = {"path": cbz_path, "source_format": "CBZ", "is_comic": True, "meta": {"title": "Cancel"}}
+
+        cancel_ev = threading.Event()
+        cancel_ev.set()
+        with self.assertRaises(ConversionCancelledError):
+            convert_comic_file(data, self.tmp_dir, "epub3", cancel_event=cancel_ev)
+
+        with self.assertRaises(ValueError):
+            convert_comic_file(data, self.tmp_dir, "kfx")
+
+    def test_conversion_worker_dispatches_cbz_without_fbc_cmd(self):
+        from core.workers.conversion_worker import ConversionWorker
+
+        cbz_path = _create_cbz(os.path.join(self.tmp_dir, "worker_conv.cbz"))
+        out_dir = os.path.join(self.tmp_dir, "worker_out")
+        os.makedirs(out_dir, exist_ok=True)
+        item = {
+            "item_id": "cbz-1",
+            "path": cbz_path,
+            "source_format": "CBZ",
+            "is_comic": True,
+            "meta": {"title": "Worker Comic", "last": "Author"},
+        }
+        worker = ConversionWorker(
+            items=[item],
+            selected_format="epub3",
+            save_mode="custom",
+            custom_dir=out_dir,
+            title_style_params={},
+            compression=None,
+            email_enabled=False,
+            app_settings={"comic_fit_screen": "true", "comic_crop_margins": "false", "comic_manga_rtl": "auto"},
+            fbc_cmd="",
+            fbc_config="",
+        )
+        results = []
+        worker.finished_all.connect(lambda *args: results.append(args))
+        worker.run()
+
+        self.assertEqual(len(results), 1)
+        success_count, converted_files, convert_errors, _email_err, cancelled, _failed = results[0]
+        self.assertFalse(cancelled)
+        self.assertEqual(convert_errors, [])
+        self.assertEqual(success_count, 1)
+        self.assertEqual(len(converted_files), 1)
+        self.assertTrue(converted_files[0].endswith(".epub"))
+        self.assertTrue(os.path.isfile(converted_files[0]))
+
+    def test_queue_target_cell_and_config_defaults(self):
+        from core.config_defaults import get_default_app_settings
+        from ui.controllers.queue_table_view import QueueTableViewMixin
+
+        defaults = get_default_app_settings()
+        self.assertEqual(defaults["comic_fit_screen"], "true")
+        self.assertEqual(defaults["comic_crop_margins"], "false")
+        self.assertEqual(defaults["comic_manga_rtl"], "auto")
+
+        class _DummyTableHost(QueueTableViewMixin):
+            def __init__(self, fmt):
+                self.app_settings = {"output_format": fmt}
+
+            def simulate_fbc_target(self, meta):
+                return f"{meta.get('title')}.{self.app_settings['output_format']}"
+
+        comic_data = {"path": "/tmp/vol1.cbz", "source_format": "CBZ", "is_comic": True, "meta": {"title": "Vol 1"}}
+        self.assertEqual(_DummyTableHost("epub3")._format_target_cell_text(comic_data), "Vol 1.epub3")
+        self.assertEqual(_DummyTableHost("pdf")._format_target_cell_text(comic_data), "Vol 1.pdf")
+        self.assertEqual(_DummyTableHost("kfx")._format_target_cell_text(comic_data), "vol1.cbz")
 
 
 if __name__ == "__main__":

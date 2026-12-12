@@ -150,6 +150,11 @@ class SettingsController(DeliverySettingsControllerMixin, AiSettingsControllerMi
     def on_baseline_jpeg_changed(self, val):
         self._set_setting("baseline_jpeg", val)
 
+    def on_comic_setting_changed(self, key, val):
+        if key not in ("comic_fit_screen", "comic_crop_margins", "comic_manga_rtl"):
+            return
+        self._set_setting(key, str(val or ""), update_fbc=False)
+
     def on_grayscale_changed(self, idx=None):
         self._set_setting("grayscale", self._get_combo_data(self.grayscale_cb, "none"), refresh_preview=True)
         if hasattr(self, "sync_style_color_palettes"):
