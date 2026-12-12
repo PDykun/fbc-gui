@@ -237,6 +237,24 @@ def _build_online_library_view(win):
     win.online_lib_clear_checks_btn.clicked.connect(win._clear_online_checked_books)
     bot_row.addWidget(win.online_lib_clear_checks_btn)
 
+    win.online_lib_select_undownloaded_btn = QPushButton(tr("online_lib.btn_select_undownloaded"))
+    win.online_lib_select_undownloaded_btn.setObjectName("SecondaryButton")
+    win.online_lib_select_undownloaded_btn.setProperty("variant", "secondary")
+    win.online_lib_select_undownloaded_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_select_undownloaded_btn.setToolTip(tr("online_lib.tip_select_undownloaded"))
+    win.online_lib_select_undownloaded_btn.setEnabled(False)
+    win.online_lib_select_undownloaded_btn.clicked.connect(win._select_all_undownloaded_online_books)
+    bot_row.addWidget(win.online_lib_select_undownloaded_btn)
+
+    win.online_lib_export_html_btn = QPushButton(tr("online_lib.btn_export_html"))
+    win.online_lib_export_html_btn.setObjectName("SecondaryButton")
+    win.online_lib_export_html_btn.setProperty("variant", "secondary")
+    win.online_lib_export_html_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_export_html_btn.setToolTip(tr("online_lib.tip_export_html"))
+    win.online_lib_export_html_btn.setEnabled(False)
+    win.online_lib_export_html_btn.clicked.connect(win._export_undownloaded_online_books_html)
+    bot_row.addWidget(win.online_lib_export_html_btn)
+
     bot_row.addStretch(1)
 
     win.online_lib_download_sel_btn = QPushButton(tr("online_lib.btn_download_sel"))

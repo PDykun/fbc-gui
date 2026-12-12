@@ -14,6 +14,7 @@ from core.online_libraries import (
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
+    PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     PROVIDER_OPDS,
     LibrarySourceConfig,
@@ -25,14 +26,17 @@ from core.online_libraries.services import (
     build_online_import_entry,
     describe_book_status,
     describe_download_summary,
+    filter_undownloaded_books,
     find_online_source_by_id,
     format_book_formats,
     format_book_series,
+    get_book_web_url,
     is_book_downloadable,
     is_book_ready_local,
     load_online_library_sources,
     mark_source_synced,
     remove_online_source,
+    render_undownloaded_books_html,
     serialize_online_library_sources,
     summarize_selected_books,
     upsert_online_source,
@@ -260,6 +264,99 @@ class TestOnlineLibraryServices(unittest.TestCase):
         self.assertEqual(ok.kind, "success")
         self.assertEqual(ok.i18n_key, "online_lib.toast_dl_done")
         self.assertEqual(ok.params, {"downloaded": 4, "skipped": 1})
+
+
+    def test_web_url_resolution_undownloaded_filter_and_html_export(self) -> None:
+        import json
+
+        litres_src = LibrarySourceConfig(
+            source_id="litres_1",
+            provider_type=PROVIDER_LITRES,
+            name="Литрес",
+            url="https://litres.example.test",
+        )
+        at_src = LibrarySourceConfig(
+            source_id="at_1",
+            provider_type=PROVIDER_AUTHOR_TODAY,
+            name="Author.Today",
+            url="https://at.example.test",
+        )
+        opds_src = LibrarySourceConfig(
+            source_id="opds_1",
+            provider_type=PROVIDER_OPDS,
+            name="OPDS",
+            url="https://opds.example.test/catalog",
+        )
+
+        b_litres = RemoteBook(
+            source_id="litres_1",
+            remote_id="12345",
+            title="Книга <Литрес>",
+            authors=("Иван & Co",),
+            extra_json=json.dumps({"download_allowed": False, "download_error_code": "only_online"}),
+            is_drm_only=True,
+        )
+        b_at = RemoteBook(
+            source_id="at_1",
+            remote_id="54321",
+            title="Книга AT",
+            authors=("Автор AT",),
+        )
+        b_opds = RemoteBook(
+            source_id="opds_1",
+            remote_id="opds-9",
+            title="OPDS Book",
+            extra_json=json.dumps({"book_url": "https://opds.example.test/book/9"}),
+        )
+        b_unsafe = RemoteBook(
+            source_id="opds_1",
+            remote_id="opds-bad",
+            title="Unsafe Link",
+            extra_json=json.dumps({"book_url": "ftp://unsafe.example.test/book"}),
+        )
+        b_audio = RemoteBook(
+            source_id="litres_1",
+            remote_id="999",
+            title="Audio",
+            media_type=MEDIA_TYPE_AUDIO,
+        )
+
+        litres_url = get_book_web_url(b_litres, litres_src)
+        self.assertTrue(litres_url.endswith("/book/12345/"))
+        self.assertTrue(get_book_web_url(b_at, at_src).endswith("/work/54321"))
+        self.assertEqual(get_book_web_url(b_opds, opds_src), "https://opds.example.test/book/9")
+        self.assertEqual(get_book_web_url(b_unsafe, opds_src), "")
+        self.assertEqual(describe_book_status(b_litres), ("online_lib.status_dl_read_only", {}))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            local_fp = os.path.join(tmp, "ready.fb2")
+            with open(local_fp, "w", encoding="utf-8") as f:
+                f.write("<FictionBook/>")
+            b_local = RemoteBook(
+                source_id="litres_1",
+                remote_id="777",
+                title="Already Downloaded",
+                local_path=local_fp,
+                local_format="fb2",
+            )
+            undownloaded = filter_undownloaded_books([b_local, b_litres, b_audio])
+            self.assertEqual([b.remote_id for b in undownloaded], ["12345"])
+
+        html_doc = render_undownloaded_books_html(
+            [b_litres, b_unsafe],
+            source=litres_src,
+            status_resolver=lambda b: describe_book_status(b)[0],
+            title="Export <Title>",
+            col_labels=("#", "Title", "Authors", "Series", "Status", "Link"),
+            link_label="Open",
+            lang="en",
+        )
+        self.assertIn("<!DOCTYPE html>", html_doc)
+        self.assertIn("Export &lt;Title&gt;", html_doc)
+        self.assertIn("Книга &lt;Литрес&gt;", html_doc)
+        self.assertIn("Иван &amp; Co", html_doc)
+        self.assertIn(litres_url, html_doc)
+        self.assertNotIn("ftp://unsafe.example.test", html_doc)
 
 
 if __name__ == "__main__":

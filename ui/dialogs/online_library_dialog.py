@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
 )
@@ -124,6 +125,47 @@ def _generate_source_id(provider_type: str, name: str, existing_ids: set[str]) -
     return sanitize_source_id(f"{provider_type}_{uuid.uuid4().hex[:8]}")
 
 
+class _WrappingHintLabel(QLabel):
+    """Многострочная подпись с пересчётом минимальной высоты внутри QFormLayout."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        sp = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        sp.setHeightForWidth(True)
+        self.setSizePolicy(sp)
+        self.setWordWrap(True)
+        self._sync_min_height()
+
+    def _sync_min_height(self) -> None:
+        if not self.text():
+            if self.minimumHeight() != 0:
+                self.setMinimumHeight(0)
+            return
+        w = self.width()
+        if w <= 0:
+            parent = self.parentWidget()
+            if parent is not None and parent.width() > 200:
+                w = max(240, parent.width() - 200)
+            else:
+                w = 340
+        h = self.heightForWidth(w)
+        if h > 0 and self.minimumHeight() != h:
+            self.setMinimumHeight(h)
+            self.updateGeometry()
+
+    def setText(self, text: str | None) -> None:
+        super().setText(text or "")
+        self._sync_min_height()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_min_height()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_min_height()
+
+
 class OnlineLibrarySourceDialog(QDialog):
     """Модальное окно настройки источника сетевой библиотеки (Литрес или OPDS)."""
 
@@ -172,6 +214,7 @@ class OnlineLibrarySourceDialog(QDialog):
         conn_form = QFormLayout(conn_card)
         conn_form.setContentsMargins(14, 12, 14, 12)
         conn_form.setSpacing(10)
+        conn_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         conn_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.provider_combo = QComboBox()
@@ -223,9 +266,8 @@ class OnlineLibrarySourceDialog(QDialog):
         self.btn_author_today_login.clicked.connect(self._on_author_today_login)
         conn_form.addRow("", self.btn_author_today_login)
 
-        self.auth_hint_lbl = QLabel("")
+        self.auth_hint_lbl = _WrappingHintLabel("")
         self.auth_hint_lbl.setObjectName("RowDesc")
-        self.auth_hint_lbl.setWordWrap(True)
         conn_form.addRow("", self.auth_hint_lbl)
 
         self.allow_private_chk = QCheckBox(tr("online_lib.chk_allow_private"))
@@ -249,9 +291,8 @@ class OnlineLibrarySourceDialog(QDialog):
         self.litres_max_pages_spin.setValue(DEFAULT_MAX_LITRES_PAGES)
         conn_form.addRow(self.litres_max_pages_lbl, self.litres_max_pages_spin)
 
-        self.litres_pagination_hint_lbl = QLabel(tr("online_lib.hint_litres_pagination"))
+        self.litres_pagination_hint_lbl = _WrappingHintLabel(tr("online_lib.hint_litres_pagination"))
         self.litres_pagination_hint_lbl.setObjectName("RowDesc")
-        self.litres_pagination_hint_lbl.setWordWrap(True)
         conn_form.addRow("", self.litres_pagination_hint_lbl)
 
         root.addWidget(conn_card)
@@ -262,6 +303,7 @@ class OnlineLibrarySourceDialog(QDialog):
         storage_form = QFormLayout(storage_card)
         storage_form.setContentsMargins(14, 12, 14, 12)
         storage_form.setSpacing(10)
+        storage_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         storage_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.storage_mode_combo = QComboBox()
@@ -295,17 +337,15 @@ class OnlineLibrarySourceDialog(QDialog):
         self.template_edit.textChanged.connect(self._update_template_preview)
         storage_form.addRow(self.template_lbl, self.template_edit)
 
-        self.template_preview_lbl = QLabel("")
+        self.template_preview_lbl = _WrappingHintLabel("")
         self.template_preview_lbl.setObjectName("RowDesc")
-        self.template_preview_lbl.setWordWrap(True)
         storage_form.addRow("", self.template_preview_lbl)
 
         root.addWidget(storage_card)
 
         # --- Строка статуса проверки / валидации ---
-        self.status_lbl = QLabel("")
+        self.status_lbl = _WrappingHintLabel("")
         self.status_lbl.setObjectName("RowDesc")
-        self.status_lbl.setWordWrap(True)
         root.addWidget(self.status_lbl)
 
         # --- Кнопки действий ---

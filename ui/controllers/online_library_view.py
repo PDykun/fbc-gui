@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QMenu, QTreeWidgetItem
+from PyQt6.QtWidgets import QFileDialog, QMenu, QTreeWidgetItem
 
-from core.i18n import tr
+from core.fbc_yaml_config import atomic_write_text
+from core.i18n import LOCALE, tr
 from core.online_libraries import (
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
@@ -18,10 +20,14 @@ from core.online_libraries import (
 from core.online_libraries.services import (
     describe_book_status,
     describe_book_status_tooltip,
+    filter_undownloaded_books,
     format_book_formats,
     format_book_series,
+    get_book_web_url,
+    render_undownloaded_books_html,
     summarize_selected_books,
 )
+from ui.dialogs import show_themed_message
 from ui.svg_icons import SvgTextButton
 
 ONLINE_RAIL_WIDTH_EXPANDED = 192
@@ -272,7 +278,7 @@ class OnlineLibraryViewMixin:
             item = QTreeWidgetItem([book.title, book.author_display, series_txt, fmts_txt, status_txt])
             item.setData(0, _ROLE_REMOTE_ID, book.remote_id)
             item.setData(0, _ROLE_ONLINE_RAW_TITLE, book.title)
-            if not book.is_drm_only and book.is_text:
+            if book.is_text:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 checked = book.remote_id in self._online_checked_rids
                 item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
@@ -369,6 +375,86 @@ class OnlineLibraryViewMixin:
             tree.blockSignals(False)
         self._update_online_selection_buttons()
 
+    def _select_all_undownloaded_online_books(self) -> None:
+        self._ensure_online_library_state()
+        undownloaded_rids = {
+            b.remote_id for b in filter_undownloaded_books(list(self._online_books_by_rid.values()))
+        }
+        if not undownloaded_rids:
+            self._notify_online_toast(tr("online_lib.msg_no_undownloaded"), kind="info")
+            return
+        self._online_checked_rids = set(undownloaded_rids)
+        tree = getattr(self, "online_lib_tree", None)
+        if tree is not None:
+            tree.blockSignals(True)
+            for i in range(tree.topLevelItemCount()):
+                it = tree.topLevelItem(i)
+                if it is None or not (it.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+                    continue
+                rid = str(it.data(0, _ROLE_REMOTE_ID) or "")
+                it.setCheckState(
+                    0,
+                    Qt.CheckState.Checked if rid in undownloaded_rids else Qt.CheckState.Unchecked,
+                )
+            tree.blockSignals(False)
+        self._update_online_selection_buttons()
+
+    def _open_online_book_on_website(self, book: RemoteBook) -> None:
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        url = get_book_web_url(book, src)
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _export_undownloaded_online_books_html(self, *, save_path: str | None = None) -> str:
+        self._ensure_online_library_state()
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        selected = self._get_selected_online_books()
+        if selected:
+            target_books = filter_undownloaded_books(selected)
+        else:
+            target_books = filter_undownloaded_books(list(self._online_books_by_rid.values()))
+        if not target_books:
+            self._notify_online_toast(tr("online_lib.msg_no_undownloaded"), kind="info")
+            return ""
+
+        chosen_path = save_path
+        if not chosen_path:
+            src_slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", (src.name if src is not None else "books")).strip("_") or "books"
+            default_file = os.path.join(os.path.expanduser("~"), f"{src_slug}_undownloaded.html")
+            chosen_path, _flt = QFileDialog.getSaveFileName(
+                self,
+                tr("online_lib.dlg_export_html_title"),
+                default_file,
+                tr("online_lib.filter_html"),
+            )
+        if not chosen_path:
+            return ""
+        if not chosen_path.lower().endswith((".html", ".htm")):
+            chosen_path += ".html"
+
+        src_name = src.name if src is not None else ""
+        html_doc = render_undownloaded_books_html(
+            target_books,
+            source=src,
+            source_name=src_name,
+            title=tr("online_lib.html_title", name=src_name) if src_name else "",
+            lang=getattr(LOCALE, "lang", "ru"),
+            status_resolver=self._format_online_book_status,
+            col_labels=tr("online_lib.html_columns"),
+            link_label=tr("online_lib.html_open_link"),
+        )
+        try:
+            atomic_write_text(chosen_path, html_doc)
+        except OSError as exc:
+            show_themed_message(self, tr("common.error"), tr("online_lib.err_export_html", error=str(exc)), "error")
+            return ""
+
+        self._notify_online_toast(
+            tr("online_lib.toast_html_exported", count=len(target_books), path=os.path.basename(chosen_path)),
+            kind="success",
+        )
+        return chosen_path
+
     def _get_selected_online_books(self) -> list[RemoteBook]:
         self._ensure_online_library_state()
         if self._online_checked_rids:
@@ -390,13 +476,24 @@ class OnlineLibraryViewMixin:
     def _update_online_selection_buttons(self) -> None:
         self._ensure_online_library_state()
         busy = self._is_online_library_busy()
-        selection = summarize_selected_books(self._get_selected_online_books())
+        selected_books = self._get_selected_online_books()
+        selection = summarize_selected_books(selected_books)
         to_dl = len(selection.downloadable)
         downloaded_sel = len(selection.downloaded)
+        undownloaded_visible = filter_undownloaded_books(list(self._online_books_by_rid.values()))
+        undownloaded_target = filter_undownloaded_books(selected_books) if selected_books else undownloaded_visible
 
         clear_btn = getattr(self, "online_lib_clear_checks_btn", None)
         if clear_btn is not None:
             clear_btn.setVisible(bool(self._online_checked_rids))
+
+        sel_undl_btn = getattr(self, "online_lib_select_undownloaded_btn", None)
+        if sel_undl_btn is not None:
+            sel_undl_btn.setEnabled(bool(undownloaded_visible))
+
+        export_html_btn = getattr(self, "online_lib_export_html_btn", None)
+        if export_html_btn is not None:
+            export_html_btn.setEnabled(bool(undownloaded_target))
 
         dl_sel_btn = getattr(self, "online_lib_download_sel_btn", None)
         if dl_sel_btn is not None:
@@ -433,10 +530,12 @@ class OnlineLibraryViewMixin:
         if not books:
             return
 
+        src = self._get_online_source_by_id(self._active_library_source_id)
         menu = QMenu(self)
         selection = summarize_selected_books(books)
         to_dl = selection.downloadable
         downloaded = selection.downloaded
+        undownloaded = filter_undownloaded_books(books)
 
         if to_dl and not self._is_online_library_busy():
             act_dl = menu.addAction(tr("online_lib.ctx_download", count=len(to_dl)))
@@ -462,6 +561,20 @@ class OnlineLibraryViewMixin:
                 act_open = menu.addAction(tr("online_lib.ctx_show_in_folder"))
                 folder = os.path.dirname(downloaded[0].local_path)
                 act_open.triggered.connect(lambda _=False, d=folder: QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
+
+        if len(books) == 1:
+            web_url = get_book_web_url(books[0], src)
+            if web_url:
+                if not menu.isEmpty():
+                    menu.addSeparator()
+                act_site = menu.addAction(tr("online_lib.ctx_open_website"))
+                act_site.triggered.connect(lambda _=False, u=web_url: QDesktopServices.openUrl(QUrl(u)))
+
+        if undownloaded:
+            if not menu.isEmpty() and len(books) != 1:
+                menu.addSeparator()
+            act_export = menu.addAction(tr("online_lib.ctx_export_html", count=len(undownloaded)))
+            act_export.triggered.connect(lambda _=False: self._export_undownloaded_online_books_html())
 
         if not menu.isEmpty():
             menu.exec(tree.viewport().mapToGlobal(pos))

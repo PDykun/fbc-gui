@@ -878,5 +878,116 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertEqual(summary.total_remote, 2)
 
 
+    def test_download_availability_statuses_and_book_urls(self):
+        from core.online_libraries.services import describe_book_status, get_book_web_url
+
+        prov = self._make_authed_provider()
+        payload = {
+            "payload": {
+                "data": [
+                    {
+                        "id": 9601,
+                        "title": "Доступна для скачивания",
+                        "art_type": 0,
+                        "url": "/book/author-test/dostupna-9601/",
+                        "persons": [{"full_name": "Автор Один", "role": "author"}],
+                        "files": [{"id": 1, "encoding_type": "fb2", "is_drm": False}],
+                    },
+                    {
+                        "id": 9602,
+                        "title": "Только чтение онлайн",
+                        "art_type": 0,
+                        "only_online": True,
+                        "persons": [{"full_name": "Автор Два", "role": "author"}],
+                    },
+                    {
+                        "id": 9603,
+                        "title": "Только DRM",
+                        "art_type": 0,
+                        "persons": [{"full_name": "Автор Три", "role": "author"}],
+                        "files": [{"id": 2, "encoding_type": "epub", "is_drm": True}],
+                    },
+                    {
+                        "id": 9604,
+                        "title": "Подписка",
+                        "art_type": 0,
+                        "is_subscription": True,
+                        "files": [],
+                        "persons": [{"full_name": "Автор Четыре", "role": "author"}],
+                    },
+                    {
+                        "id": 9605,
+                        "title": "Не куплена",
+                        "art_type": 0,
+                        "is_purchased": False,
+                        "files": [],
+                        "persons": [{"full_name": "Автор Пять", "role": "author"}],
+                    },
+                    {
+                        "id": 9606,
+                        "title": "Скачивание запрещено",
+                        "art_type": 0,
+                        "can_download": False,
+                        "persons": [{"full_name": "Автор Шесть", "role": "author"}],
+                    },
+                    {
+                        "id": 9607,
+                        "title": "Ленивая облачная книга",
+                        "art_type": 0,
+                        "persons": [{"full_name": "Автор Семь", "role": "author"}],
+                    },
+                ],
+                "pagination": {"next_offset": None, "total_count": 7},
+            }
+        }
+
+        with patch(
+            "core.online_libraries.litres_provider.safe_urlopen",
+            return_value=_FakeResponse(json.dumps(payload).encode("utf-8")),
+        ):
+            books, _summary = prov.sync_catalog()
+
+        by_id = {b.remote_id: b for b in books}
+
+        # 9601: разрешено + относительный URL книги
+        e9601 = json.loads(by_id["9601"].extra_json)
+        self.assertTrue(e9601.get("download_allowed"))
+        self.assertEqual(describe_book_status(by_id["9601"]), ("online_lib.status_dl_allowed", {}))
+        self.assertEqual(get_book_web_url(by_id["9601"], prov.source), "https://www.lr.test/book/author-test/dostupna-9601/")
+
+        # 9602: только чтение онлайн + fallback URL
+        e9602 = json.loads(by_id["9602"].extra_json)
+        self.assertFalse(e9602.get("download_allowed"))
+        self.assertEqual(e9602.get("download_error_code"), "only_online")
+        self.assertEqual(describe_book_status(by_id["9602"]), ("online_lib.status_dl_read_only", {}))
+        self.assertEqual(get_book_web_url(by_id["9602"], prov.source), "https://www.lr.test/book/9602/")
+
+        # 9603: DRM
+        e9603 = json.loads(by_id["9603"].extra_json)
+        self.assertFalse(e9603.get("download_allowed"))
+        self.assertEqual(e9603.get("download_error_code"), "drm")
+        self.assertEqual(describe_book_status(by_id["9603"]), ("online_lib.status_drm", {}))
+
+        # 9604: подписка
+        e9604 = json.loads(by_id["9604"].extra_json)
+        self.assertFalse(e9604.get("download_allowed"))
+        self.assertEqual(describe_book_status(by_id["9604"]), ("online_lib.status_dl_subscribers", {}))
+
+        # 9605: требуется покупка
+        e9605 = json.loads(by_id["9605"].extra_json)
+        self.assertFalse(e9605.get("download_allowed"))
+        self.assertEqual(describe_book_status(by_id["9605"]), ("online_lib.status_dl_purchase", {}))
+
+        # 9606: скачивание отключено
+        e9606 = json.loads(by_id["9606"].extra_json)
+        self.assertFalse(e9606.get("download_allowed"))
+        self.assertEqual(describe_book_status(by_id["9606"]), ("online_lib.status_dl_read_only", {}))
+
+        # 9607: нет массива files и нет флагов ограничения -> «В облаке» (ленивая загрузка)
+        e9607 = json.loads(by_id["9607"].extra_json)
+        self.assertNotIn("download_allowed", e9607)
+        self.assertEqual(describe_book_status(by_id["9607"]), ("online_lib.status_cloud", {}))
+
+
 if __name__ == "__main__":
     unittest.main()

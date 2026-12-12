@@ -358,13 +358,18 @@ class TestOnlineLibrariesUI(unittest.TestCase):
 
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 3)
 
-            # Check DRM item is not user-checkable while text non-DRM items are
+            # Text items (including DRM/read-only) are user-checkable for HTML export,
+            # while checking only DRM keeps Download button disabled and enables HTML export.
             items_by_title = {
                 win.online_lib_tree.topLevelItem(i).text(0): win.online_lib_tree.topLevelItem(i)
                 for i in range(win.online_lib_tree.topLevelItemCount())
             }
             self.assertTrue(bool(items_by_title["Alpha Synthetic Chronicle"].flags() & Qt.ItemFlag.ItemIsUserCheckable))
-            self.assertFalse(bool(items_by_title["Gamma Protected Edition"].flags() & Qt.ItemFlag.ItemIsUserCheckable))
+            self.assertTrue(bool(items_by_title["Gamma Protected Edition"].flags() & Qt.ItemFlag.ItemIsUserCheckable))
+            items_by_title["Gamma Protected Edition"].setCheckState(0, Qt.CheckState.Checked)
+            self.assertFalse(win.online_lib_download_sel_btn.isEnabled())
+            self.assertTrue(win.online_lib_export_html_btn.isEnabled())
+            items_by_title["Gamma Protected Edition"].setCheckState(0, Qt.CheckState.Unchecked)
 
             # Filter by status = downloaded
             idx_dl = win.online_lib_status_filter.findData("downloaded")
@@ -777,6 +782,115 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         finally:
             win._close_online_catalog_index()
             win.deleteLater()
+
+
+    def test_select_undownloaded_export_html_and_open_on_website(self) -> None:
+        from unittest.mock import patch
+
+        win = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            src = LibrarySourceConfig(
+                source_id="litres_export_test",
+                provider_type=PROVIDER_LITRES,
+                name="LitRes Export",
+                url="https://litres.example.test",
+                auth_type=AUTH_WEB_SESSION,
+            )
+            win.app_settings["online_libraries"] = [src.to_dict()]
+
+            local_fp = os.path.join(self.base_dir, "local_ready.fb2")
+            with open(local_fp, "w", encoding="utf-8") as f:
+                f.write("<FictionBook/>")
+
+            idx = OnlineLibraryCatalogIndex(win._online_catalog_db_path())
+            idx.upsert_books(
+                "litres_export_test",
+                [
+                    RemoteBook(
+                        source_id="litres_export_test",
+                        remote_id="e1",
+                        title="Downloaded Book",
+                        authors=["Author A"],
+                        media_type=MEDIA_TYPE_TEXT,
+                        local_path=local_fp,
+                        local_format="fb2",
+                    ),
+                    RemoteBook(
+                        source_id="litres_export_test",
+                        remote_id="e2",
+                        title="Cloud Book",
+                        authors=["Author B"],
+                        media_type=MEDIA_TYPE_TEXT,
+                        available_formats=["fb2"],
+                        extra_json='{"book_url": "https://litres.example.test/book/cloud-e2/", "download_allowed": true}',
+                    ),
+                    RemoteBook(
+                        source_id="litres_export_test",
+                        remote_id="e3",
+                        title="Online Only Book",
+                        authors=["Author C"],
+                        media_type=MEDIA_TYPE_TEXT,
+                        is_drm_only=True,
+                        extra_json='{"download_allowed": false, "download_error_code": "only_online"}',
+                    ),
+                ],
+            )
+            win._refresh_online_library_view_on_show()
+            win._select_library_source("litres_export_test")
+
+            # Select all undownloaded selects e2 and e3, not e1
+            win._select_all_undownloaded_online_books()
+            self.assertEqual(win._online_checked_rids, {"e2", "e3"})
+            self.assertTrue(win.online_lib_export_html_btn.isEnabled())
+
+            # Export HTML to file
+            out_html = os.path.join(self.base_dir, "undownloaded.html")
+            win._export_undownloaded_online_books_html(save_path=out_html)
+            self.assertTrue(os.path.isfile(out_html))
+            with open(out_html, encoding="utf-8") as f:
+                html_text = f.read()
+            self.assertIn("Cloud Book", html_text)
+            self.assertIn("Online Only Book", html_text)
+            self.assertNotIn("Downloaded Book", html_text)
+            self.assertIn("https://litres.example.test/book/cloud-e2/", html_text)
+            self.assertIn("/book/e3/", html_text)
+
+            # Open on website uses QDesktopServices.openUrl with safe URL
+            opened_urls: list[str] = []
+
+            def _fake_open_url(qurl):
+                opened_urls.append(qurl.toString())
+                return True
+
+            with patch("ui.controllers.online_library_view.QDesktopServices.openUrl", side_effect=_fake_open_url):
+                book_e2 = idx.get_book("litres_export_test", "e2")
+                win._open_online_book_on_website(book_e2)
+            self.assertEqual(opened_urls, ["https://litres.example.test/book/cloud-e2/"])
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
+
+    def test_source_dialog_wrapping_hint_does_not_clip_vertically(self) -> None:
+        dlg = OnlineLibrarySourceDialog(
+            None,
+            source=None,
+            existing_ids=set(),
+            default_path_template=DEFAULT_PATH_TEMPLATE,
+            credentials=self.creds,
+        )
+        try:
+            dlg.resize(560, dlg.sizeHint().height())
+            dlg.show()
+            self._app.processEvents()
+            lbl = dlg.litres_pagination_hint_lbl
+            w = max(lbl.width(), 240)
+            needed_h = lbl.heightForWidth(w)
+            self.assertGreater(needed_h, 0)
+            self.assertGreaterEqual(lbl.minimumHeight(), needed_h)
+            self.assertGreaterEqual(lbl.height(), needed_h)
+        finally:
+            dlg.hide()
+            dlg.deleteLater()
 
 
 if __name__ == "__main__":

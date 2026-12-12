@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import html as _html
 import json
 import os
 import time
+import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from core.logger import get_logger
@@ -16,12 +19,16 @@ from core.online_libraries.litres_provider import LitresLibraryProvider
 from core.online_libraries.models import (
     AUTH_NONE,
     AUTH_WEB_SESSION,
+    DEFAULT_AUTHOR_TODAY_URL,
+    DEFAULT_LITRES_URL,
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_COMIC,
+    PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     LibrarySourceConfig,
     RemoteBook,
 )
+from core.updater import is_safe_http_url
 
 logger = get_logger("online_library_services")
 
@@ -234,7 +241,9 @@ def describe_book_status(
             return ("online_lib.status_dl_temp_unavailable", {})
         if err_code == "workdownloadmaxsize":
             return ("online_lib.status_dl_max_size", {})
-        if privacy == "disable" or err_code in ("notfound", "downloaddisabled"):
+        if err_code == "drm":
+            return ("online_lib.status_drm", {})
+        if privacy == "disable" or err_code in ("notfound", "downloaddisabled", "only_online"):
             return ("online_lib.status_dl_read_only", {})
         return ("online_lib.status_drm", {})
     if book.is_drm_only:
@@ -248,6 +257,155 @@ def describe_book_status_tooltip(book: RemoteBook) -> str:
         return book.local_path
     extra = _parse_book_extra(book)
     return str(extra.get("download_error_message") or "").strip()
+
+
+def get_book_web_url(book: RemoteBook, source: LibrarySourceConfig | None = None) -> str:
+    """Возвращает безопасный HTTP(S)-адрес страницы книги на сайте источника или пустую строку."""
+    extra = _parse_book_extra(book)
+    for key in ("book_url", "work_url", "web_url", "url", "alternate_url"):
+        cand = str(extra.get(key) or "").strip()
+        if cand and is_safe_http_url(cand, allow_relative=False, require_https=False):
+            return cand
+    if source is not None and book.remote_id:
+        rid = urllib.parse.quote(str(book.remote_id).strip(), safe="")
+        if source.provider_type == PROVIDER_LITRES:
+            base = str(source.url or DEFAULT_LITRES_URL).strip().rstrip("/")
+            cand = f"{base}/book/{rid}/"
+            if is_safe_http_url(cand, allow_relative=False, require_https=False):
+                return cand
+        elif source.provider_type == PROVIDER_AUTHOR_TODAY:
+            base = str(source.url or DEFAULT_AUTHOR_TODAY_URL).strip().rstrip("/")
+            cand = f"{base}/work/{rid}"
+            if is_safe_http_url(cand, allow_relative=False, require_https=False):
+                return cand
+    return ""
+
+
+def filter_undownloaded_books(
+    books: Sequence[RemoteBook],
+    *,
+    file_exists: Callable[[str], bool] | None = None,
+) -> list[RemoteBook]:
+    """Возвращает все нескачанные текстовые книги (включая книги только для чтения и DRM)."""
+    return [b for b in books if b.is_text and not is_book_ready_local(b, file_exists=file_exists)]
+
+
+def render_undownloaded_books_html(
+    books: Sequence[RemoteBook],
+    *,
+    source: LibrarySourceConfig | None = None,
+    source_name: str = "",
+    title: str = "",
+    lang: str = "ru",
+    status_resolver: Callable[[RemoteBook], str] | None = None,
+    col_labels: Sequence[str] | None = None,
+    link_label: str = "",
+    generated_at: str = "",
+) -> str:
+    """Генерирует автономный HTML-список нескачанных книг со ссылками на страницы на сайте."""
+    clean_lang = "en" if str(lang or "").strip().lower().startswith("en") else "ru"
+    src_title = str(source_name or (source.name if source is not None else "") or "").strip()
+    if title:
+        page_title = str(title).strip()
+    elif clean_lang == "en":
+        page_title = f"Undownloaded Books — {src_title}" if src_title else "Undownloaded Books"
+    else:
+        page_title = f"Нескачанные книги — {src_title}" if src_title else "Нескачанные книги"
+
+    cols = list(col_labels or ())
+    if len(cols) < 6:
+        if clean_lang == "en":
+            cols = ["#", "Title", "Author", "Series", "Status", "Website"]
+        else:
+            cols = ["№", "Название", "Автор", "Серия", "Статус", "Сайт"]
+    open_lbl = str(link_label or ("Open" if clean_lang == "en" else "Открыть")).strip()
+    ts_text = str(generated_at or datetime.now().strftime("%Y-%m-%d %H:%M")).strip()
+    count_lbl = f"Total: {len(books)}" if clean_lang == "en" else f"Всего книг: {len(books)}"
+
+    rows_html: list[str] = []
+    for idx, book in enumerate(books, start=1):
+        web_url = get_book_web_url(book, source)
+        safe_title = _html.escape(str(book.title or ""), quote=True)
+        safe_author = _html.escape(str(book.author_display or ""), quote=True)
+        safe_series = _html.escape(format_book_series(book), quote=True)
+        if status_resolver is not None:
+            raw_status = str(status_resolver(book) or "")
+        else:
+            st_key, _st_params = describe_book_status(book)
+            raw_status = st_key
+        safe_status = _html.escape(raw_status, quote=True)
+        status_tip = describe_book_status_tooltip(book)
+        tip_attr = f' title="{_html.escape(status_tip, quote=True)}"' if status_tip else ""
+
+        if web_url:
+            safe_url = _html.escape(web_url, quote=True)
+            title_cell = f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_title}</a>'
+            link_cell = (
+                f'<a class="btn" href="{safe_url}" target="_blank" rel="noopener noreferrer">'
+                f"{_html.escape(open_lbl, quote=True)}</a>"
+            )
+        else:
+            title_cell = safe_title
+            link_cell = "—"
+
+        rows_html.append(
+            "<tr>"
+            f'<td class="num">{idx}</td>'
+            f"<td>{title_cell}</td>"
+            f"<td>{safe_author}</td>"
+            f"<td>{safe_series}</td>"
+            f'<td{tip_attr}>{safe_status}</td>'
+            f'<td class="link">{link_cell}</td>'
+            "</tr>"
+        )
+
+    body_rows = "\n".join(rows_html)
+    head_cells = "".join(f"<th>{_html.escape(str(c), quote=True)}</th>" for c in cols[:6])
+    return (
+        "<!DOCTYPE html>\n"
+        f'<html lang="{clean_lang}">\n'
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{_html.escape(page_title, quote=True)}</title>\n"
+        "<style>\n"
+        ":root { color-scheme: light dark; }\n"
+        "body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; "
+        "margin: 24px; line-height: 1.45; color: #1f2328; background: #ffffff; }\n"
+        "@media (prefers-color-scheme: dark) { "
+        "body { color: #e6edf3; background: #0d1117; } "
+        "table { border-color: #30363d; } "
+        "th { background: #161b22; } "
+        "tr:nth-child(even) { background: #161b22; } "
+        "a { color: #58a6ff; } "
+        ".meta { color: #8b949e; } "
+        ".btn { border-color: #30363d; background: #21262d; } }\n"
+        "h1 { font-size: 20px; margin: 0 0 6px 0; }\n"
+        ".meta { font-size: 13px; color: #57606a; margin-bottom: 16px; }\n"
+        "table { width: 100%; border-collapse: collapse; border: 1px solid #d0d7de; font-size: 14px; }\n"
+        "th, td { padding: 8px 10px; border-bottom: 1px solid #d0d7de; text-align: left; vertical-align: top; }\n"
+        "th { background: #f6f8fa; font-weight: 600; }\n"
+        "tr:nth-child(even) { background: #f6f8fa; }\n"
+        "td.num { width: 40px; text-align: right; color: #57606a; }\n"
+        "td.link { white-space: nowrap; }\n"
+        "a { color: #0969da; text-decoration: none; }\n"
+        "a:hover { text-decoration: underline; }\n"
+        ".btn { display: inline-block; padding: 3px 10px; border: 1px solid #d0d7de; "
+        "border-radius: 6px; background: #f6f8fa; font-size: 13px; }\n"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        f"<h1>{_html.escape(page_title, quote=True)}</h1>\n"
+        f'<div class="meta">{_html.escape(count_lbl, quote=True)} &bull; {_html.escape(ts_text, quote=True)}</div>\n'
+        "<table>\n"
+        f"<thead><tr>{head_cells}</tr></thead>\n"
+        "<tbody>\n"
+        f"{body_rows}\n"
+        "</tbody>\n"
+        "</table>\n"
+        "</body>\n"
+        "</html>\n"
+    )
 
 
 def build_online_import_entry(book: RemoteBook) -> dict[str, Any]:

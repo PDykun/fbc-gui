@@ -364,6 +364,8 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
         available_formats: list[str] = []
         size_bytes = 0
         has_drm_link = False
+        book_url = ""
+        book_url_is_html = False
 
         for child in entry:
             lname = _xml_local_name(child.tag)
@@ -437,6 +439,11 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
                             raw_len = child.attrib.get("length")
                             if raw_len and str(raw_len).isdigit():
                                 size_bytes = int(raw_len)
+                elif any(tok in ("alternate", "via") for tok in rel.split()):
+                    is_html = "html" in ltype
+                    if not book_url or (is_html and not book_url_is_html):
+                        book_url = href
+                        book_url_is_html = is_html
 
         if not title:
             return None
@@ -447,6 +454,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
         remote_id = entry_id or f"opds:{title}:{authors[0] if authors else ''}"
         media_type = _infer_media_type(available_formats)
         is_drm_only = bool(has_drm_link and not download_urls)
+        extra_json = json.dumps({"book_url": book_url}, ensure_ascii=False) if book_url else "{}"
         return RemoteBook(
             source_id=self.source.source_id,
             remote_id=remote_id,
@@ -464,6 +472,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
             is_drm_only=is_drm_only,
             size_bytes=size_bytes,
             year=year,
+            extra_json=extra_json,
         )
 
     def _parse_opds2_json(self, raw: bytes, base_url: str) -> dict[str, Any]:
@@ -570,12 +579,21 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
         available_formats: list[str] = []
         size_bytes = 0
         has_drm_link = False
+        book_url = ""
+        book_url_is_html = False
 
         for link in (pub.get("links") or []):
             if not isinstance(link, dict):
                 continue
             rels = _normalize_rels(link.get("rel"))
             if not any(_is_acquisition_rel(r) for r in rels):
+                if any(r in ("alternate", "via") for r in rels):
+                    alt_href = _resolve_opds_url(link.get("href"), base_url)
+                    if alt_href:
+                        is_html = "html" in str(link.get("type") or "").lower()
+                        if not book_url or (is_html and not book_url_is_html):
+                            book_url = alt_href
+                            book_url_is_html = is_html
                 continue
             href = _resolve_opds_url(link.get("href"), base_url)
             if not href:
@@ -608,6 +626,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
 
         rid = remote_id or f"opds2:{title}:{authors[0] if authors else ''}"
         media_type = _infer_media_type(available_formats, type_hint=str(meta.get("@type") or ""))
+        extra_json = json.dumps({"book_url": book_url}, ensure_ascii=False) if book_url else "{}"
         return RemoteBook(
             source_id=self.source.source_id,
             remote_id=rid,
@@ -625,6 +644,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
             is_drm_only=bool(has_drm_link and not download_urls),
             size_bytes=size_bytes,
             year=year,
+            extra_json=extra_json,
         )
 
     def check_session(self) -> tuple[bool, str]:

@@ -52,6 +52,104 @@ class _LitresParserMixin:
                 return val[:200]
         return ""
 
+    @staticmethod
+    def _classify_litres_download_status(
+        raw_files: Any,
+        art: dict[str, Any],
+        download_urls: dict[str, str],
+        has_drm_file: bool,
+        has_explicit_empty_files: bool,
+    ) -> tuple[bool | None, str, str]:
+        """Классифицирует статус доступности скачивания книги Литрес по данным API."""
+        if download_urls:
+            return True, "", ""
+
+        files_list = raw_files if isinstance(raw_files, list) else []
+
+        def _file_has_markers(fobj: dict[str, Any], markers: tuple[str, ...]) -> bool:
+            combined = " ".join(
+                str(fobj.get(k) or "").lower()
+                for k in ("encoding_type", "type", "mime_type", "description", "drm_type")
+            )
+            return any(m in combined for m in markers)
+
+        is_drm = bool(art.get("is_drm") is True)
+        is_only_online = bool(art.get("only_online") is True)
+        is_dl_disabled = bool(
+            art.get("is_available_for_download") is False or art.get("can_download") is False
+        )
+        for fobj in files_list:
+            if not isinstance(fobj, dict):
+                continue
+            if (
+                fobj.get("is_drm") is True
+                or fobj.get("drm") is True
+                or fobj.get("has_drm") is True
+                or fobj.get("is_protected") is True
+                or _file_has_markers(fobj, ("drm", "adept", "lcp"))
+            ):
+                is_drm = True
+            if fobj.get("only_online") is True or _file_has_markers(
+                fobj, ("online_only", "read_online", "stream_only")
+            ):
+                is_only_online = True
+            if (
+                fobj.get("download_forbidden") is True
+                or fobj.get("is_available_for_download") is False
+                or fobj.get("can_download") is False
+            ):
+                is_dl_disabled = True
+
+        access_raw = str(art.get("access_type") or art.get("availability_type") or "").strip().lower()
+        is_subscription = bool(
+            art.get("is_subscription") is True
+            or art.get("subscription_only") is True
+            or access_raw in ("subscription", "abonement", "mybook")
+        )
+        is_not_purchased = art.get("is_purchased") is False
+        restricted = bool(
+            is_drm or is_only_online or is_dl_disabled or has_drm_file or has_explicit_empty_files
+        )
+
+        if is_drm:
+            return False, "drm", "Защищено DRM (доступно только онлайн-чтение на Литрес)"
+        if is_only_online:
+            return False, "only_online", "Доступно только для чтения онлайн на Литрес"
+        if is_subscription and (restricted or is_not_purchased):
+            return (
+                False,
+                "accessonlyforsubscribers",
+                "Доступно по подписке Литрес (скачивание файла ограничено)",
+            )
+        if is_not_purchased and restricted:
+            return (
+                False,
+                "purchaserequired",
+                "Требуется покупка книги на Литрес для скачивания файла",
+            )
+        if is_dl_disabled:
+            return False, "downloaddisabled", "Скачивание файла отключено правообладателем на Литрес"
+        if has_drm_file:
+            return False, "drm", "Защищено DRM (нет DRM-free файлов для скачивания)"
+        if has_explicit_empty_files:
+            return False, "downloaddisabled", "Нет доступных файлов для скачивания (только онлайн-чтение)"
+        return None, "", ""
+
+    def _extract_art_web_url(self, art_id: str, art: dict[str, Any]) -> str:
+        """Извлекает безопасный веб-URL страницы книги на litres.ru."""
+        for key in ("url", "book_url", "web_url", "link", "href"):
+            raw_u = str(art.get(key) or "").strip()
+            if not raw_u:
+                continue
+            resolved = self._resolve_trusted_url(raw_u, self.web_base_url)
+            if resolved:
+                return resolved
+        if art_id:
+            fallback = f"{self.web_base_url.rstrip('/')}/book/{urllib.parse.quote(art_id, safe='')}/"
+            if self._is_trusted_url(fallback):
+                return fallback
+        return ""
+
     def _parse_art_files(
         self,
         art_id: str,
@@ -219,18 +317,42 @@ class _LitresParserMixin:
                 break
         purchased_at = str(art.get("purchased_at") or art.get("date_purchased") or "").strip()
 
+        raw_files = art.get("files") if art.get("files") is not None else art.get("available_files")
         available_formats, download_urls, size_bytes, is_drm_only, file_ids = self._parse_art_files(
             art_id,
-            art.get("files") if art.get("files") is not None else art.get("available_files"),
+            raw_files,
             art,
         )
+        has_explicit_empty_files = isinstance(raw_files, list) and not raw_files
+        has_drm_file = any(
+            isinstance(fobj, dict) and _is_file_drm(fobj)
+            for fobj in (raw_files if isinstance(raw_files, list) else ())
+        )
+        download_allowed, download_error_code, download_error_message = self._classify_litres_download_status(
+            raw_files,
+            art,
+            download_urls,
+            has_drm_file,
+            has_explicit_empty_files,
+        )
+        if download_allowed is False and not download_urls:
+            is_drm_only = True
+        book_url = self._extract_art_web_url(art_id, art)
         media_type = _detect_litres_media_type(art, available_formats)
 
-        extra = {
+        extra: dict[str, Any] = {
             "art_id": art_id,
             "art_type": art.get("art_type"),
             "file_ids": file_ids,
         }
+        if book_url:
+            extra["book_url"] = book_url
+        if download_allowed is not None:
+            extra["download_allowed"] = download_allowed
+        if download_error_code:
+            extra["download_error_code"] = download_error_code
+        if download_error_message:
+            extra["download_error_message"] = download_error_message
         return RemoteBook(
             source_id=self.source.source_id,
             remote_id=art_id,
