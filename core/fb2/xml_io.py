@@ -69,7 +69,7 @@ def extract_fb2_xml(filepath):
     return None
 
 
-SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub', '.docx', '.txt', '.md', '.mobi', '.prc', '.azw', '.azw3')
+SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub', '.docx', '.txt', '.md', '.mobi', '.prc', '.azw', '.azw3', '.cbz')
 
 
 def detect_source_format(filepath, archive_entry=None):
@@ -86,6 +86,7 @@ def detect_source_format(filepath, archive_entry=None):
     if low.endswith(".fb2"):
         return "FB2"
     for ext, label in (
+        (".cbz", "CBZ"),
         (".docx", "DOCX"),
         (".pdf", "PDF"),
         (".kfx", "KFX"),

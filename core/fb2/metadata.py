@@ -717,6 +717,30 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
         raise FileNotFoundError(f"Исходный файл не найден: {src_path}")
 
     low_src = src_path.lower()
+    if low_src.endswith(".cbz"):
+        from core.comic_importer import inspect_cbz, save_cbz_metadata_to_source
+
+        save_cbz_metadata_to_source(
+            src_path,
+            data["meta"],
+            cover_bytes=data.get("cover_bytes"),
+            cover_mime=data.get("cover_mime", "image/jpeg"),
+            cover_modified=bool(data.get("cover_modified", False)),
+        )
+        refreshed = inspect_cbz(src_path)
+        updates = {
+            "orig_meta": copy_meta_dict(data["meta"]),
+            "warnings": list(refreshed.get("warnings") or []),
+            "page_count": int(refreshed.get("page_count") or 0),
+        }
+        if data.get("cover_modified"):
+            updates["orig_cover_bytes"] = data.get("cover_bytes")
+            updates["orig_cover_mime"] = data.get("cover_mime")
+            updates["cover_modified"] = False
+        if mutate:
+            data.update(updates)
+        return (src_path, updates) if return_updates else src_path
+
     if low_src.endswith(".epub"):
         from core.epub_importer import epub_to_fb2_bytes, save_epub_metadata_to_source
 

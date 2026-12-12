@@ -2,7 +2,7 @@
 
 **Русская версия:** [Руководство пользователя (RU)](USER_GUIDE_RU.md) • **✨ AI Guide:** [AI_GUIDE_EN.md](AI_GUIDE_EN.md) • **Release History:** [docs/README.md](README.md)
 
-**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, and **Markdown** e-books using the `fb2cng` engine.
+**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, **Markdown** e-books, and **CBZ** comics using the `fb2cng` engine.
 
 ## Table of Contents
 
@@ -53,7 +53,7 @@ Application settings and user assets are stored in the `FBC_GUI` folder inside y
 </picture>
 
 ### Adding Books
-- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, font files, or entire folders onto the window — a full-window **Drag-and-drop overlay** highlights the drop target and distinguishes books from fonts.
+- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, `.cbz` comics, font files, or entire folders onto the window — a full-window **Drag-and-drop overlay** highlights the drop target and distinguishes books from fonts.
 - Click **Add Files** (`Cmd+O` / `Ctrl+O`).
 - Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (other input formats are opened inside FBC GUI without registering OS-level file associations).
 
@@ -68,7 +68,7 @@ Importing runs in a background thread with lazy on-demand XML loading so large l
 - **Online Cover & Metadata Lookup:** click **Fetch Online** right below **Restore Original** on the right cover panel (or inside the Edit Book dialog), or right-click a book → **Find Cover & Metadata Online...**. Searches **FantLab**, **LitRes** (ideal for Russian editions), **Open Library** (no key required), optional **Google Books** (using your own API key), and a universal **OPDS** catalog provider. Review the **Current → Found** comparison table, pick fields via checkboxes or presets (**Empty Only**, **All Found**, **Cover Only**), and select a cover from the deduplicated gallery — all backed by Undo/Redo.
 - **Batch editing:** select multiple books → right-click → **Batch Edit...** to update author, series, language, or **Add / Replace / Remove genres** in one step.
 - **Series auto-numbering:** select books in order → right-click → **Auto-number Series** (`1, 2, 3…`). Reorder rows anytime with `Alt+↑` / `Alt+↓`.
-- **Save back to source file (FB2 / ZIP / EPUB / DOCX / MD):** check the option in the Edit dialog or choose **Save Metadata to Source File** from the context menu. FB2/ZIP writes are atomic in FictionBook 2.1 XSD order, `.epub` updates OPF and cover (OCF-compliant), `.docx` updates `docProps/core.xml`, and `.md` updates YAML frontmatter.
+- **Save back to source file (FB2 / ZIP / EPUB / DOCX / MD / CBZ):** check the option in the Edit dialog or choose **Save Metadata to Source File** from the context menu. FB2/ZIP writes are atomic in FictionBook 2.1 XSD order, `.epub` updates OPF and cover (OCF-compliant), `.docx` updates `docProps/core.xml`, `.md` updates YAML frontmatter, and `.cbz` updates `ComicInfo.xml` and cover.
 - **Source FB2 Organizer (without conversion):** select one or more books → right-click → **Organize / Rename Source FB2...**. Pick a destination folder, layout (**Author / Series / File**, **Author / File**, or **Flat**), and action (**Copy** or **Move**), review the **Before → After** preview table, and click **Run**.
 - **Merge into Omnibus:** select 2 or more books in the desired order → right-click → **Merge into Omnibus (N)...** to combine them into a single valid `.fb2` volume with a unified table of contents, volume list annotation, and isolated internal IDs, footnotes, and images.
 - **Spoiler-Free X-Ray Glossary & Word Wise:** right-click a book → **X-Ray Glossary & Word Wise...** to analyze chapters via your configured LLM (or offline heuristic) and build a spoiler-free glossary of characters, locations, and terms plus rare-word **Word Wise** reading hints. Embed results idempotently as reference chapters in the queue overlay (Undo/Redo supported across EPUB/KEPUB/AZW3/KFX/PDF) or export a Kindle `XRAY.entities.<ASIN>.asc` sidecar.
@@ -221,7 +221,7 @@ Passwords are stored in your OS secret vault (**macOS Keychain** or **Windows Cr
 </picture>
 In **Settings → Delivery → Device Delivery** (as well as via **Send to Reader** in Converter/Library and **Watch Folder** rules):
 - **MTP (Kindle)** uses FBC GUI's built-in MTP engine (**Windows Portable Devices (WPD)** on Windows and system **`libmtp`** on macOS — no external delivery binaries required) for modern Kindles (Scribe, Paperwhite 12, Colorsoft), and **USB (Kindle)** for legacy USB mass-storage Kindles.
-- **Reader Folder + Native Kobo DB Driver (`KoboReader.sqlite`):** copies converted e-books (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`) and `.apnx` sidecars to a mounted Kobo / PocketBook / ONYX BOOX folder. When `.kobo/KoboReader.sqlite` is detected, FBC GUI automatically creates a backup (`KoboReader.sqlite.fbc.bak`), writes series metadata on the **very first plug-in** (no double-plug cable reconnection required), and creates/updates Kobo collections/shelves by **Series**, **Genre**, or **Series & Genre**.
+- **Reader Folder + Native Kobo DB Driver (`KoboReader.sqlite`):** copies converted e-books and comics (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`, `.cbz`) and `.apnx` sidecars to a mounted Kobo / PocketBook / ONYX BOOX folder. When `.kobo/KoboReader.sqlite` is detected, FBC GUI automatically creates a backup (`KoboReader.sqlite.fbc.bak`), writes series metadata on the **very first plug-in** (no double-plug cable reconnection required), and creates/updates Kobo collections/shelves by **Series**, **Genre**, or **Series & Genre**.
 - **reMarkable (USB Web / SSH / Cloud API):** sends optimized `PDF` and `EPUB` files directly via the built-in USB Web Interface (`10.11.99.1`), over SSH/SFTP (native `xochitl` document bundle), or via HTTPS Cloud API (compatible with `rmfakecloud`; device token stored in system Keychain / `keyring`).
 - **WebDAV (Nextcloud / Synology NAS / PocketBook / Boox):** uploads books with automatic directory creation (`MKCOL`) and size-based skip (`HEAD`); passwords are stored in the OS secret vault.
 - **SFTP (OpenSSH):** batch transfers books to a home NAS or server using system `sftp` with SSH key or `ssh-agent` authentication.

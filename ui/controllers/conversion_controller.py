@@ -4,6 +4,7 @@ import tempfile
 
 from PyQt6.QtCore import Qt, QTimer
 
+from core.comic_importer import is_comic_book_data
 from core.config import DEFAULT_OUTPUT_FORMAT, is_library_book_item
 from core.fb2_processor import copy_meta_dict
 from core.i18n import tr
@@ -229,6 +230,11 @@ class ConversionController:
         if not items:
             show_themed_message(self, tr("common.warning"), tr("converter.warn_empty_list"), "warning")
             return None
+        convertible_items = [it for it in items if not is_comic_book_data(it)]
+        if not convertible_items:
+            show_themed_message(self, tr("common.info"), tr("converter.msg_comic_convert_unsupported"), "info")
+            return None
+        items = convertible_items
         fbc_bin = self.fbc_cmd
         if not fbc_bin or not os.path.isfile(fbc_bin):
             self._ensure_fbc_on_startup(

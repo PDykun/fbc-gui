@@ -97,6 +97,53 @@ class FileImportWorker(QThread):
             "warnings": warnings,
         }
 
+    def _build_comic_book_entry(
+        self,
+        path,
+        source_key,
+        display_name,
+        from_library=False,
+        library_meta=None,
+    ):
+        from core.comic_importer import inspect_cbz
+
+        info = inspect_cbz(path)
+        file_meta = info["meta"]
+        lib_meta_copy = copy.deepcopy(library_meta) if isinstance(library_meta, dict) and library_meta else None
+        if lib_meta_copy:
+            meta = merge_library_metadata(
+                file_meta,
+                lib_meta_copy,
+                policy=self.library_metadata_policy,
+            )
+            meta_source = "library" if meta != file_meta else "file"
+        else:
+            meta = copy_meta_dict(file_meta)
+            meta_source = "file"
+        cover_bytes = info.get("cover_bytes")
+        cover_mime = info.get("cover_mime")
+        return {
+            "path": path,
+            "archive_entry": None,
+            "source_key": source_key,
+            "display_name": display_name,
+            "source_format": "CBZ",
+            "is_comic": True,
+            "page_count": int(info.get("page_count", 0) or 0),
+            "from_library": bool(from_library),
+            "meta": meta,
+            "orig_meta": copy_meta_dict(file_meta),
+            "baseline_meta": copy_meta_dict(meta),
+            "library_meta": lib_meta_copy,
+            "meta_source": meta_source,
+            "orig_cover_bytes": cover_bytes,
+            "orig_cover_mime": cover_mime,
+            "cover_bytes": cover_bytes,
+            "cover_mime": cover_mime,
+            "cover_modified": False,
+            "warnings": list(info.get("warnings") or ()),
+        }
+
     def run(self):
         imported = []
         skipped = []
@@ -121,6 +168,22 @@ class FileImportWorker(QThread):
                     source_key = f"{path}::{archive_entry}" if archive_entry else os.path.abspath(path)
                     self.progress.emit(idx, total, display_name)
                     if source_key in seen_keys:
+                        continue
+                    if archive_entry is None and path.lower().endswith(".cbz"):
+                        try:
+                            entry = self._build_comic_book_entry(
+                                path,
+                                source_key,
+                                display_name,
+                                from_library=bool(item.get("from_library", False)),
+                                library_meta=item.get("library_meta"),
+                            )
+                        except Exception as e:
+                            logger.warning("Не удалось импортировать комикс %s: %s", display_name, e)
+                            skipped.append({"name": display_name, "reason": "parse_error", "detail": str(e)})
+                            continue
+                        seen_keys.add(source_key)
+                        imported.append(entry)
                         continue
                     xml_bytes = None
                     err_detail = ""
@@ -173,6 +236,19 @@ class FileImportWorker(QThread):
                 break
             base_name = os.path.basename(path)
             self.progress.emit(idx, total, base_name)
+            if path.lower().endswith(".cbz"):
+                source_key = os.path.abspath(path)
+                if source_key in seen_keys:
+                    continue
+                try:
+                    entry = self._build_comic_book_entry(path, source_key, base_name)
+                except Exception as e:
+                    logger.warning("Не удалось импортировать комикс %s: %s", base_name, e)
+                    skipped.append({"name": base_name, "reason": "parse_error", "detail": str(e)})
+                    continue
+                seen_keys.add(source_key)
+                imported.append(entry)
+                continue
             yielded_any = False
             had_error = False
 

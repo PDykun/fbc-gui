@@ -7,6 +7,7 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from core.comic_importer import is_comic_book_data
 from core.config import DEFAULT_OUTPUT_FORMAT, DEVICE_PROFILES, is_library_book_item
 from core.fb2_processor import (
     find_existing_conversion_output,
@@ -289,12 +290,20 @@ def build_sync_book_metadata_map(
         if not isinstance(data, Mapping) or not isinstance(data.get("meta"), Mapping):
             continue
         meta = dict(data["meta"])
+        p = data.get("path")
+        if is_comic_book_data(data) and p:
+            abs_p = os.path.abspath(str(p))
+            bname = os.path.basename(abs_p)
+            meta_map[bname] = meta
+            meta_map[bname.lower()] = meta
+            meta_map[abs_p] = meta
+            meta_map[os.path.normcase(abs_p)] = meta
+            continue
         target_name = simulate_fbc_target(meta, cur_fmt, fn_mode, fn_tokens)
         if not target_name:
             continue
         meta_map[target_name] = meta
         meta_map[target_name.lower()] = meta
-        p = data.get("path")
         if p:
             dest_dir = resolve_item_dest_dir(p, app_settings)
             full_p = os.path.abspath(os.path.join(dest_dir, target_name))
@@ -317,6 +326,8 @@ def collect_unconverted_queue_items(
     for item_id, data in (files_data or {}).items():
         if not isinstance(data, dict) or not data.get("path"):
             continue
+        if is_comic_book_data(data):
+            continue
         if delete_after or is_library_book_item(data, app_settings):
             data["item_id"] = item_id
             pending.append(data)
@@ -334,9 +345,8 @@ def collect_existing_queue_output_files(
     files_data: Mapping[Any, Any],
     target_format: str,
 ) -> list[str]:
-    """Возвращает пути уже существующих сконвертированных файлов для книг с диска из очереди."""
-    if is_delete_after_send_enabled(app_settings):
-        return []
+    """Возвращает пути уже существующих сконвертированных файлов (и прямых CBZ) для книг с диска из очереди."""
+    delete_after = is_delete_after_send_enabled(app_settings)
     found: list[str] = []
     seen: set[str] = set()
     fn_translit = is_filename_transliterate_enabled(app_settings)
@@ -345,7 +355,15 @@ def collect_existing_queue_output_files(
     for data in (files_data or {}).values():
         if not isinstance(data, Mapping) or not data.get("path"):
             continue
-        if is_library_book_item(data, app_settings):
+        if is_comic_book_data(data):
+            cand = os.path.abspath(str(data["path"]))
+            if os.path.isfile(cand):
+                norm = os.path.normcase(cand)
+                if norm not in seen:
+                    seen.add(norm)
+                    found.append(cand)
+            continue
+        if delete_after or is_library_book_item(data, app_settings):
             continue
         target_name = simulate_fbc_target(data.get("meta") or {}, target_format, fn_mode, fn_tokens)
         dest_dir = resolve_item_dest_dir(data["path"], app_settings)
@@ -379,6 +397,14 @@ def partition_items_for_reader_send(
     seen: set[str] = set()
 
     for data in items:
+        if is_comic_book_data(data):
+            cand = os.path.abspath(str(data["path"]))
+            if os.path.isfile(cand):
+                norm = os.path.normcase(cand)
+                if norm not in seen:
+                    seen.add(norm)
+                    existing_files.append(cand)
+            continue
         if delete_after or is_library_book_item(data, app_settings):
             pending_items.append(data)
             continue

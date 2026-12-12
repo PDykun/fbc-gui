@@ -67,6 +67,8 @@ def _kobo_mime_type(book_path: str) -> str:
         return "application/pdf"
     if low.endswith(".mobi"):
         return "application/x-mobipocket-ebook"
+    if low.endswith(".cbz"):
+        return "application/x-cbz"
     return "application/epub+zip"
 
 
@@ -166,14 +168,19 @@ def _extract_epub_opf_metadata(book_path: str) -> dict:
 
 
 def extract_book_metadata_for_kobo(book_path: str, explicit_meta: dict | None = None) -> dict:
-    """Объединяет явные метаданные очереди/FB2 и метаданные из EPUB/KEPUB OPF для записи в Kobo DB."""
-    opf_meta = _extract_epub_opf_metadata(book_path)
+    """Объединяет явные метаданные очереди/FB2 и метаданные из EPUB/KEPUB OPF или CBZ ComicInfo.xml для записи в Kobo DB."""
+    if str(book_path or "").lower().endswith(".cbz"):
+        from core.comic_importer import extract_cbz_metadata_for_kobo
+
+        opf_meta = extract_cbz_metadata_for_kobo(book_path)
+    else:
+        opf_meta = _extract_epub_opf_metadata(book_path)
     src = explicit_meta if isinstance(explicit_meta, dict) else {}
 
     title = str(src.get("title") or opf_meta.get("title") or "").strip()
     if not title:
         base = os.path.basename(book_path)
-        for ext in (".kepub.epub", ".epub", ".pdf", ".mobi"):
+        for ext in (".kepub.epub", ".epub", ".pdf", ".mobi", ".cbz"):
             if base.lower().endswith(ext):
                 base = base[: -len(ext)]
                 break

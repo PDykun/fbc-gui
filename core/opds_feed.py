@@ -347,7 +347,7 @@ def render_queue_acquisition_feed(
                     "href": f"{prefix}/queue/{safe_id}/download?mode=ready&idx={idx}",
                     "type": mime,
                 })
-        elif can_convert:
+        elif can_convert and (book.source_format or "").upper() != "CBZ":
             ET.SubElement(entry, _atom_tag("link"), {
                 "rel": REL_ACQ,
                 "href": f"{prefix}/queue/{safe_id}/download?mode=convert",

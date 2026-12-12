@@ -9,6 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import QMenu, QTableWidgetItem
 
+from core.comic_importer import is_comic_book_data
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import (
     COVER_PREVIEW_SIZE,
@@ -52,13 +53,19 @@ class QueueTableViewMixin(QueueTableMenusMixin):
         it_file.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
         return it_file
 
+    def _format_target_cell_text(self, data):
+        if is_comic_book_data(data):
+            path = str(data.get("path") or "")
+            return os.path.basename(path) if path else str(data.get("display_name") or "")
+        return self.simulate_fbc_target(data["meta"])
+
     def _populate_table_row(self, row, item_id, data, *, checked=False):
         meta = data["meta"]
         it_file = self._make_file_cell_item(item_id, data, checked=checked)
         self.table.setItem(row, 0, it_file)
         for col_idx, key in enumerate(_META_COLUMN_KEYS, start=1):
             self.table.setItem(row, col_idx, QTableWidgetItem(meta.get(key, "")))
-        it_target = QTableWidgetItem(self.simulate_fbc_target(meta))
+        it_target = QTableWidgetItem(self._format_target_cell_text(data))
         it_target.setFlags(it_target.flags() & ~Qt.ItemFlag.ItemIsEditable)
         self.table.setItem(row, 7, it_target)
         self.table.setItem(
@@ -193,7 +200,7 @@ class QueueTableViewMixin(QueueTableMenusMixin):
                 row_index[item_id] = r
                 data = self.files_data.get(item_id)
                 if data:
-                    it_target = QTableWidgetItem(self.simulate_fbc_target(data["meta"]))
+                    it_target = QTableWidgetItem(self._format_target_cell_text(data))
                     it_target.setFlags(it_target.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     self.table.setItem(r, 7, it_target)
             self._row_by_item_id = row_index
@@ -505,7 +512,7 @@ class QueueTableViewMixin(QueueTableMenusMixin):
                             cell.setText(new_meta.get(key, ""))
                         else:
                             self.table.setItem(r, idx_c, QTableWidgetItem(new_meta.get(key, "")))
-                    it_target = QTableWidgetItem(self.simulate_fbc_target(new_meta))
+                    it_target = QTableWidgetItem(self._format_target_cell_text(data))
                     it_target.setFlags(it_target.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     self.table.setItem(r, 7, it_target)
                     if not data.get("status"):

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMenu, QWidget
 
+from core.comic_importer import is_comic_book_data
 from core.i18n import LOCALE, tr
 
 
@@ -138,6 +139,19 @@ class QueueTableMenusMixin:
             {idx.row() for idx in self.table.selectionModel().selectedRows() if not self.table.isRowHidden(idx.row())}
         )
 
+    def _selection_has_comic(self, rows) -> bool:
+        if not rows or not hasattr(self, "table") or not hasattr(self, "files_data"):
+            return False
+        for r in rows:
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if data and is_comic_book_data(data):
+                return True
+        return False
+
     def _update_selection_action_bar(self, rows):
         bar = getattr(self, "selection_action_bar", None)
         if bar is None:
@@ -146,6 +160,7 @@ class QueueTableMenusMixin:
         bar.setVisible(cnt > 0)
         if cnt <= 0:
             return
+        has_comic = self._selection_has_comic(rows)
         if hasattr(self, "lbl_sel_count"):
             self.lbl_sel_count.setText(tr("converter.sel_count", count=cnt))
         if hasattr(self, "btn_sel_edit"):
@@ -153,13 +168,14 @@ class QueueTableMenusMixin:
             if hasattr(self.btn_sel_edit, "set_badge_count"):
                 self.btn_sel_edit.set_badge_count(cnt if cnt > 1 else 0)
         if hasattr(self, "btn_sel_inspect"):
+            self.btn_sel_inspect.setVisible(not has_comic)
             self.btn_sel_inspect.setText(tr("converter.sel_inspect") if cnt == 1 else tr("converter.sel_clean"))
             if hasattr(self.btn_sel_inspect, "set_badge_count"):
                 self.btn_sel_inspect.set_badge_count(cnt if cnt > 1 else 0)
         if hasattr(self, "btn_sel_ai"):
-            self.btn_sel_ai.setVisible(cnt == 1)
+            self.btn_sel_ai.setVisible(cnt == 1 and not has_comic)
         if hasattr(self, "btn_sel_omnibus"):
-            self.btn_sel_omnibus.setVisible(cnt >= 2)
+            self.btn_sel_omnibus.setVisible(cnt >= 2 and not has_comic)
             if hasattr(self.btn_sel_omnibus, "set_badge_count"):
                 self.btn_sel_omnibus.set_badge_count(cnt if cnt >= 2 else 0)
 
@@ -239,8 +255,9 @@ class QueueTableMenusMixin:
         if not rows:
             return
         cnt = len(rows)
+        has_comic = self._selection_has_comic(rows)
         specs: list[ContextMenuActionSpec] = []
-        if cnt == 1:
+        if cnt == 1 and not has_comic:
             specs.append(
                 ContextMenuActionSpec(
                     tr("converter.ctx_clean_menu"),
@@ -286,23 +303,29 @@ class QueueTableMenusMixin:
         if added_meta_ops:
             specs.append(ContextMenuActionSpec(separator=True))
 
-        specs.extend(
-            (
-                ContextMenuActionSpec(
-                    tr("converter.ctx_save_source")
-                    if cnt == 1
-                    else tr("converter.ctx_save_source_multi", count=cnt),
-                    lambda r=rows: self.save_rows_to_source(r),
-                ),
-                ContextMenuActionSpec(tr("converter.ctx_organize_fb2"), lambda r=rows: self.organize_fb2_rows(r)),
-                ContextMenuActionSpec(
-                    tr("converter.ctx_autonumber_series", count=cnt),
-                    lambda r=rows: self.autonumber_series_rows(r),
-                ),
-                ContextMenuActionSpec(separator=True),
-                ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True)),
+        specs.append(
+            ContextMenuActionSpec(
+                tr("converter.ctx_save_source")
+                if cnt == 1
+                else tr("converter.ctx_save_source_multi", count=cnt),
+                lambda r=rows: self.save_rows_to_source(r),
             )
         )
+        if not has_comic:
+            specs.append(ContextMenuActionSpec(tr("converter.ctx_organize_fb2"), lambda r=rows: self.organize_fb2_rows(r)))
+        specs.append(
+            ContextMenuActionSpec(
+                tr("converter.ctx_autonumber_series", count=cnt),
+                lambda r=rows: self.autonumber_series_rows(r),
+            )
+        )
+        if not has_comic:
+            specs.extend(
+                (
+                    ContextMenuActionSpec(separator=True),
+                    ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True)),
+                )
+            )
         btn = getattr(self, "btn_sel_more", None)
         anchor = btn.mapToGlobal(btn.rect().topLeft()) if btn is not None else self.mapToGlobal(self.rect().center())
         self._exec_declarative_menu(specs, anchor)
@@ -417,50 +440,57 @@ class QueueTableMenusMixin:
         cnt = len(rows)
         is_single = cnt == 1
         target_rows = [primary_row] if is_single else list(rows)
-        specs: list[ContextMenuActionSpec] = [
-            ContextMenuActionSpec(
-                tr("converter.ctx_convert_selected")
-                if is_single
-                else tr("converter.ctx_convert_selected_multi", count=cnt),
-                self.convert_selected,
-            ),
-            ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True)),
-        ]
-        if is_single and primary_id is not None:
-            specs.append(
-                ContextMenuActionSpec(
-                    tr("converter.ctx_inspect"),
-                    lambda r=primary_row, iid=primary_id: self.inspect_book_row(r, iid),
+        has_comic = self._selection_has_comic(target_rows)
+        specs: list[ContextMenuActionSpec] = []
+        if not has_comic:
+            specs.extend(
+                (
+                    ContextMenuActionSpec(
+                        tr("converter.ctx_convert_selected")
+                        if is_single
+                        else tr("converter.ctx_convert_selected_multi", count=cnt),
+                        self.convert_selected,
+                    ),
+                    ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True)),
                 )
             )
-        specs.extend(
-            (
-                ContextMenuActionSpec(
-                    tr("converter.ctx_clean_menu")
-                    if is_single
-                    else tr("converter.ctx_clean_menu_multi", count=cnt),
-                    submenu=(
-                        ContextMenuActionSpec(
-                            tr("converter.ctx_clean_review"),
-                            lambda r=target_rows: self.clean_books_rows(r, mode="review"),
-                        ),
-                        ContextMenuActionSpec(
-                            tr("converter.ctx_clean_all"),
-                            lambda r=target_rows: self.clean_books_rows(r, mode="all"),
-                        ),
-                        ContextMenuActionSpec(
-                            tr("converter.ctx_clean_high"),
-                            lambda r=target_rows: self.clean_books_rows(r, mode="high"),
+            if is_single and primary_id is not None:
+                specs.append(
+                    ContextMenuActionSpec(
+                        tr("converter.ctx_inspect"),
+                        lambda r=primary_row, iid=primary_id: self.inspect_book_row(r, iid),
+                    )
+                )
+            specs.extend(
+                (
+                    ContextMenuActionSpec(
+                        tr("converter.ctx_clean_menu")
+                        if is_single
+                        else tr("converter.ctx_clean_menu_multi", count=cnt),
+                        submenu=(
+                            ContextMenuActionSpec(
+                                tr("converter.ctx_clean_review"),
+                                lambda r=target_rows: self.clean_books_rows(r, mode="review"),
+                            ),
+                            ContextMenuActionSpec(
+                                tr("converter.ctx_clean_all"),
+                                lambda r=target_rows: self.clean_books_rows(r, mode="all"),
+                            ),
+                            ContextMenuActionSpec(
+                                tr("converter.ctx_clean_high"),
+                                lambda r=target_rows: self.clean_books_rows(r, mode="high"),
+                            ),
                         ),
                     ),
-                ),
-                ContextMenuActionSpec(separator=True),
-                ContextMenuActionSpec(
-                    tr("converter.ctx_edit") if is_single else tr("converter.ctx_batch_edit", count=cnt),
-                    (lambda r=primary_row, iid=primary_id: self.edit_book_row(r, iid))
-                    if is_single
-                    else (lambda r=target_rows: self.batch_edit_rows(r)),
-                ),
+                    ContextMenuActionSpec(separator=True),
+                )
+            )
+        specs.append(
+            ContextMenuActionSpec(
+                tr("converter.ctx_edit") if is_single else tr("converter.ctx_batch_edit", count=cnt),
+                (lambda r=primary_row, iid=primary_id: self.edit_book_row(r, iid))
+                if is_single
+                else (lambda r=target_rows: self.batch_edit_rows(r)),
             )
         )
         if is_single and primary_id is not None:
@@ -496,7 +526,7 @@ class QueueTableMenusMixin:
                 lambda r=target_rows: self.open_cover_studio_rows(r),
             )
         )
-        if is_single and primary_id is not None:
+        if is_single and primary_id is not None and not has_comic:
             specs.extend(
                 (
                     ContextMenuActionSpec(
@@ -511,21 +541,22 @@ class QueueTableMenusMixin:
                     ),
                 )
             )
-        specs.extend(
-            (
-                ContextMenuActionSpec(
-                    tr("converter.ctx_save_source")
-                    if is_single
-                    else tr("converter.ctx_save_source_multi", count=cnt),
-                    lambda r=target_rows: self.save_rows_to_source(r),
-                ),
+        specs.append(
+            ContextMenuActionSpec(
+                tr("converter.ctx_save_source")
+                if is_single
+                else tr("converter.ctx_save_source_multi", count=cnt),
+                lambda r=target_rows: self.save_rows_to_source(r),
+            )
+        )
+        if not has_comic:
+            specs.append(
                 ContextMenuActionSpec(
                     tr("converter.ctx_organize_fb2"),
                     lambda r=target_rows: self.organize_fb2_rows(r),
-                ),
+                )
             )
-        )
-        if not is_single:
+        if not is_single and not has_comic:
             specs.append(
                 ContextMenuActionSpec(
                     tr("converter.ctx_merge_omnibus", count=cnt),

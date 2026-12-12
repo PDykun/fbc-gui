@@ -139,6 +139,8 @@ def guess_ebook_mime(filename: str) -> str:
         return "application/vnd.amazon.ebook"
     if low.endswith(".pdf"):
         return "application/pdf"
+    if low.endswith(".cbz"):
+        return "application/vnd.comicbook+zip"
     if low.endswith(".zip"):
         return "application/zip"
     return "application/octet-stream"
@@ -419,7 +421,7 @@ def render_queue_html(
                 actions.append(
                     f'<a class="btn btn-primary" href="{prefix}/queue/{safe_id}/download?mode=ready&amp;idx={idx}">{btn_lbl}</a>'
                 )
-        elif can_convert:
+        elif can_convert and (book.source_format or "").upper() != "CBZ":
             fmt_up = html.escape((book.target_format or "epub").upper(), quote=True)
             btn_lbl = html.escape(tr("lan_server.web_btn_convert_download", fmt=fmt_up), quote=True)
             actions.append(

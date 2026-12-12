@@ -128,6 +128,8 @@ class BookBgSnapshot:
     source_key: str = ""
     display_name: str = ""
     source_format: str = ""
+    is_comic: bool = False
+    page_count: int = 0
     meta: dict[str, Any] = field(default_factory=dict)
     orig_meta: dict[str, Any] = field(default_factory=dict)
     cover_bytes: bytes | None = None
@@ -152,6 +154,8 @@ class BookBgSnapshot:
             source_key=str(data.get("source_key") or ""),
             display_name=str(data.get("display_name") or ""),
             source_format=str(data.get("source_format") or ""),
+            is_comic=bool(data.get("is_comic", False)),
+            page_count=int(data.get("page_count", 0) or 0),
             meta=copy_meta_dict(data.get("meta") or {}),
             orig_meta=copy_meta_dict(data.get("orig_meta") or {}),
             cover_bytes=data.get("cover_bytes"),
@@ -174,6 +178,8 @@ class BookBgSnapshot:
             "source_key": self.source_key,
             "display_name": self.display_name,
             "source_format": self.source_format,
+            "is_comic": self.is_comic,
+            "page_count": self.page_count,
             "meta": copy_meta_dict(self.meta),
             "orig_meta": copy_meta_dict(self.orig_meta),
             "cover_bytes": self.cover_bytes,

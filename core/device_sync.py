@@ -24,7 +24,7 @@ from core.logger import get_logger
 
 logger = get_logger("device_sync")
 
-EBOOK_SYNC_EXTENSIONS = (".epub", ".azw3", ".kfx", ".azw8", ".pdf", ".mobi")
+EBOOK_SYNC_EXTENSIONS = (".epub", ".azw3", ".kfx", ".azw8", ".pdf", ".mobi", ".cbz")
 BOOK_SIDECAR_EXTENSIONS = (".apnx",)
 KINDLE_FORMATS = ("kfx", "azw3", "pdf")
 REMARKABLE_FORMATS = ("pdf", "epub3", "epub2")

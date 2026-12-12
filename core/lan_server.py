@@ -779,6 +779,17 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
                     return
 
                 if mode == "convert":
+                    if (book.source_format or "").upper() == "CBZ":
+                        if book.source_path and os.path.isfile(book.source_path):
+                            self._stream_file(
+                                book.source_path,
+                                os.path.basename(book.source_path),
+                                head_only=head_only,
+                                mode="source",
+                            )
+                            return
+                        self._send_error_text(HTTPStatus.NOT_FOUND, "Source file not found", head_only=head_only)
+                        return
                     try:
                         out_path = owner._convert_book_on_the_fly(book)
                     except ConversionCancelledError:
