@@ -35,6 +35,10 @@ DEFAULT_PATH_TEMPLATE = "{author}/{series}/{serno} - {title}"
 DEFAULT_STORAGE_SUBDIR = "online_libraries"
 DEFAULT_LITRES_URL = "https://www.litres.ru"
 DEFAULT_AUTHOR_TODAY_URL = "https://author.today"
+DEFAULT_LITRES_PAGE_SIZE = 50
+MAX_LITRES_PAGE_SIZE = 200
+DEFAULT_MAX_LITRES_PAGES = 100
+MAX_LITRES_MAX_PAGES = 10000
 
 _SECRET_FIELD_NAMES = frozenset(
     {"password", "token", "access_token", "refresh_token", "cookie", "cookies", "session", "secret", "api_key"}
@@ -90,6 +94,8 @@ class LibrarySourceConfig:
     skip_drm_only: bool = True
     auto_clean_fb2: bool = True
     include_media_types: tuple[str, ...] = (MEDIA_TYPE_TEXT,)
+    litres_page_size: int = DEFAULT_LITRES_PAGE_SIZE
+    litres_max_pages: int = DEFAULT_MAX_LITRES_PAGES
     last_sync_ts: float = 0.0
 
     def __post_init__(self) -> None:
@@ -149,6 +155,17 @@ class LibrarySourceConfig:
         )
         self.include_media_types = mtypes or (MEDIA_TYPE_TEXT,)
         try:
+            ps = int(self.litres_page_size)
+        except (TypeError, ValueError):
+            ps = DEFAULT_LITRES_PAGE_SIZE
+        self.litres_page_size = max(1, min(MAX_LITRES_PAGE_SIZE, ps))
+
+        try:
+            mp = int(self.litres_max_pages)
+        except (TypeError, ValueError):
+            mp = DEFAULT_MAX_LITRES_PAGES
+        self.litres_max_pages = max(1, min(MAX_LITRES_MAX_PAGES, mp))
+        try:
             self.last_sync_ts = max(0.0, float(self.last_sync_ts or 0.0))
         except (TypeError, ValueError):
             self.last_sync_ts = 0.0
@@ -171,6 +188,8 @@ class LibrarySourceConfig:
             "skip_drm_only": self.skip_drm_only,
             "auto_clean_fb2": self.auto_clean_fb2,
             "include_media_types": list(self.include_media_types),
+            "litres_page_size": self.litres_page_size,
+            "litres_max_pages": self.litres_max_pages,
             "last_sync_ts": self.last_sync_ts,
         }
 
@@ -208,6 +227,8 @@ class LibrarySourceConfig:
             skip_drm_only=bool(clean.get("skip_drm_only", True)),
             auto_clean_fb2=bool(clean.get("auto_clean_fb2", True)),
             include_media_types=mtypes,
+            litres_page_size=clean.get("litres_page_size", DEFAULT_LITRES_PAGE_SIZE),
+            litres_max_pages=clean.get("litres_max_pages", DEFAULT_MAX_LITRES_PAGES),
             last_sync_ts=float(clean.get("last_sync_ts") or 0.0),
         )
 

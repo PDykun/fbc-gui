@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
 )
 
@@ -30,10 +31,14 @@ from core.online_libraries import (
     AUTH_WEB_SESSION,
     DEFAULT_AUTHOR_TODAY_URL,
     DEFAULT_FORMAT_PRIORITY,
+    DEFAULT_LITRES_PAGE_SIZE,
     DEFAULT_LITRES_URL,
+    DEFAULT_MAX_LITRES_PAGES,
     DEFAULT_PATH_TEMPLATE,
     FILENAME_MODE_SETTINGS,
     FILENAME_MODE_TEMPLATE,
+    MAX_LITRES_MAX_PAGES,
+    MAX_LITRES_PAGE_SIZE,
     PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     PROVIDER_OPDS,
@@ -232,6 +237,23 @@ class OnlineLibrarySourceDialog(QDialog):
         self.auto_clean_fb2_chk.setChecked(True)
         conn_form.addRow("", self.auto_clean_fb2_chk)
 
+        self.litres_page_size_lbl = QLabel(tr("online_lib.lbl_litres_page_size"))
+        self.litres_page_size_spin = QSpinBox()
+        self.litres_page_size_spin.setRange(1, MAX_LITRES_PAGE_SIZE)
+        self.litres_page_size_spin.setValue(DEFAULT_LITRES_PAGE_SIZE)
+        conn_form.addRow(self.litres_page_size_lbl, self.litres_page_size_spin)
+
+        self.litres_max_pages_lbl = QLabel(tr("online_lib.lbl_litres_max_pages"))
+        self.litres_max_pages_spin = QSpinBox()
+        self.litres_max_pages_spin.setRange(1, MAX_LITRES_MAX_PAGES)
+        self.litres_max_pages_spin.setValue(DEFAULT_MAX_LITRES_PAGES)
+        conn_form.addRow(self.litres_max_pages_lbl, self.litres_max_pages_spin)
+
+        self.litres_pagination_hint_lbl = QLabel(tr("online_lib.hint_litres_pagination"))
+        self.litres_pagination_hint_lbl.setObjectName("RowDesc")
+        self.litres_pagination_hint_lbl.setWordWrap(True)
+        conn_form.addRow("", self.litres_pagination_hint_lbl)
+
         root.addWidget(conn_card)
 
         # --- Карточка хранения и структуры папок ---
@@ -324,6 +346,8 @@ class OnlineLibrarySourceDialog(QDialog):
             self.user_edit.setText(src.username)
             self.allow_private_chk.setChecked(bool(src.allow_private_ips))
             self.auto_clean_fb2_chk.setChecked(bool(src.auto_clean_fb2))
+            self.litres_page_size_spin.setValue(int(getattr(src, "litres_page_size", DEFAULT_LITRES_PAGE_SIZE)))
+            self.litres_max_pages_spin.setValue(int(getattr(src, "litres_max_pages", DEFAULT_MAX_LITRES_PAGES)))
 
             s_idx = self.storage_mode_combo.findData(src.storage_mode)
             if s_idx >= 0:
@@ -338,6 +362,8 @@ class OnlineLibrarySourceDialog(QDialog):
             self._rebuild_auth_options(PROVIDER_LITRES)
             self.name_edit.setText(tr("online_lib.default_name_litres"))
             self.url_edit.setText(DEFAULT_LITRES_URL)
+            self.litres_page_size_spin.setValue(DEFAULT_LITRES_PAGE_SIZE)
+            self.litres_max_pages_spin.setValue(DEFAULT_MAX_LITRES_PAGES)
             self.template_edit.setText(self._default_path_template)
 
         self._on_auth_changed()
@@ -364,8 +390,14 @@ class OnlineLibrarySourceDialog(QDialog):
 
         is_opds = provider_type == PROVIDER_OPDS
         is_at = provider_type == PROVIDER_AUTHOR_TODAY
+        is_litres = provider_type == PROVIDER_LITRES
         self.allow_private_chk.setVisible(is_opds)
         self.auto_clean_fb2_chk.setVisible(is_at)
+        self.litres_page_size_lbl.setVisible(is_litres)
+        self.litres_page_size_spin.setVisible(is_litres)
+        self.litres_max_pages_lbl.setVisible(is_litres)
+        self.litres_max_pages_spin.setVisible(is_litres)
+        self.litres_pagination_hint_lbl.setVisible(is_litres)
         if is_opds:
             self.url_lbl.setText(tr("online_lib.lbl_opds_url"))
             self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
@@ -607,6 +639,24 @@ class OnlineLibrarySourceDialog(QDialog):
             format_priority=format_priority,
             allow_private_ips=bool(self.allow_private_chk.isChecked()) if ptype == PROVIDER_OPDS else False,
             auto_clean_fb2=(bool(self.auto_clean_fb2_chk.isChecked()) if ptype == PROVIDER_AUTHOR_TODAY else True),
+            litres_page_size=(
+                int(self.litres_page_size_spin.value())
+                if ptype == PROVIDER_LITRES
+                else (
+                    int(self._initial_source.litres_page_size)
+                    if self._editing and self._initial_source is not None
+                    else DEFAULT_LITRES_PAGE_SIZE
+                )
+            ),
+            litres_max_pages=(
+                int(self.litres_max_pages_spin.value())
+                if ptype == PROVIDER_LITRES
+                else (
+                    int(self._initial_source.litres_max_pages)
+                    if self._editing and self._initial_source is not None
+                    else DEFAULT_MAX_LITRES_PAGES
+                )
+            ),
             last_sync_ts=last_sync_ts,
         )
 

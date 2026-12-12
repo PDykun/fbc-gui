@@ -47,9 +47,7 @@ from core.online_libraries.litres_utils import (  # noqa: F401
     DEFAULT_LITRES_ALLOWED_HOSTS,
     DEFAULT_LITRES_API_URL,
     DEFAULT_LITRES_DOWNLOAD_TIMEOUT_SEC,
-    DEFAULT_LITRES_PAGE_SIZE,
     DEFAULT_LITRES_TIMEOUT_SEC,
-    DEFAULT_MAX_LITRES_PAGES,
     LITRES_USER_AGENT,
     MAX_LITRES_API_BYTES,
     MAX_LITRES_DOWNLOAD_BYTES,
@@ -72,7 +70,11 @@ from core.online_libraries.litres_utils import (  # noqa: F401
     parse_cookie_header,
 )
 from core.online_libraries.models import (
+    DEFAULT_LITRES_PAGE_SIZE,
     DEFAULT_LITRES_URL,
+    DEFAULT_MAX_LITRES_PAGES,
+    MAX_LITRES_MAX_PAGES,
+    MAX_LITRES_PAGE_SIZE,
     MEDIA_TYPE_TEXT,
     PROVIDER_LITRES,
     LibrarySourceConfig,
@@ -106,8 +108,8 @@ class LitresLibraryProvider(_LitresParserMixin, OnlineLibraryProvider):
         allowed_hosts: Sequence[str] = DEFAULT_LITRES_ALLOWED_HOSTS,
         timeout: float = DEFAULT_LITRES_TIMEOUT_SEC,
         download_timeout: float = DEFAULT_LITRES_DOWNLOAD_TIMEOUT_SEC,
-        page_size: int = DEFAULT_LITRES_PAGE_SIZE,
-        max_pages: int = DEFAULT_MAX_LITRES_PAGES,
+        page_size: int | None = None,
+        max_pages: int | None = None,
         max_download_bytes: int = MAX_LITRES_DOWNLOAD_BYTES,
     ) -> None:
         super().__init__(source=source, credentials=credentials)
@@ -116,8 +118,14 @@ class LitresLibraryProvider(_LitresParserMixin, OnlineLibraryProvider):
         self.allowed_hosts = tuple(str(h).strip().lower() for h in (allowed_hosts or ()) if str(h).strip())
         self.timeout = max(2.0, float(timeout))
         self.download_timeout = max(5.0, float(download_timeout))
-        self.page_size = max(1, min(200, int(page_size or DEFAULT_LITRES_PAGE_SIZE)))
-        self.max_pages = max(1, int(max_pages or DEFAULT_MAX_LITRES_PAGES))
+        raw_page_size = (
+            page_size if page_size is not None else getattr(source, "litres_page_size", DEFAULT_LITRES_PAGE_SIZE)
+        )
+        raw_max_pages = (
+            max_pages if max_pages is not None else getattr(source, "litres_max_pages", DEFAULT_MAX_LITRES_PAGES)
+        )
+        self.page_size = max(1, min(MAX_LITRES_PAGE_SIZE, int(raw_page_size or DEFAULT_LITRES_PAGE_SIZE)))
+        self.max_pages = max(1, min(MAX_LITRES_MAX_PAGES, int(raw_max_pages or DEFAULT_MAX_LITRES_PAGES)))
         self.max_download_bytes = max(1024, int(max_download_bytes or MAX_LITRES_DOWNLOAD_BYTES))
 
     def _is_trusted_url(self, url: str) -> bool:

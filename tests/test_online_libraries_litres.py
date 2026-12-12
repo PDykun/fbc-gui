@@ -773,5 +773,110 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertEqual(len(seen_urls), 2)
 
 
+    def test_pagination_config_defaults_clamping_serialization_and_provider_usage(self):
+        from core.online_libraries import (
+            DEFAULT_LITRES_PAGE_SIZE,
+            DEFAULT_MAX_LITRES_PAGES,
+            MAX_LITRES_MAX_PAGES,
+            MAX_LITRES_PAGE_SIZE,
+            create_provider,
+        )
+
+        # Значения по умолчанию и обратная совместимость при загрузке старого dict
+        legacy = LibrarySourceConfig.from_dict(
+            {
+                "source_id": "litres_legacy",
+                "provider_type": PROVIDER_LITRES,
+                "name": "Литрес",
+            }
+        )
+        self.assertEqual(legacy.litres_page_size, DEFAULT_LITRES_PAGE_SIZE)
+        self.assertEqual(legacy.litres_max_pages, DEFAULT_MAX_LITRES_PAGES)
+
+        # Ограничение диапазона (clamping) и сериализация
+        clamped_low = LibrarySourceConfig(
+            source_id="litres_low",
+            provider_type=PROVIDER_LITRES,
+            name="Литрес",
+            litres_page_size=0,
+            litres_max_pages=-5,
+        )
+        self.assertEqual(clamped_low.litres_page_size, 1)
+        self.assertEqual(clamped_low.litres_max_pages, 1)
+
+        clamped_high = LibrarySourceConfig(
+            source_id="litres_high",
+            provider_type=PROVIDER_LITRES,
+            name="Литрес",
+            litres_page_size=999,
+            litres_max_pages=999999,
+        )
+        self.assertEqual(clamped_high.litres_page_size, MAX_LITRES_PAGE_SIZE)
+        self.assertEqual(clamped_high.litres_max_pages, MAX_LITRES_MAX_PAGES)
+
+        custom = LibrarySourceConfig(
+            source_id="litres_custom",
+            provider_type=PROVIDER_LITRES,
+            name="Литрес",
+            litres_page_size=75,
+            litres_max_pages=2,
+        )
+        restored = LibrarySourceConfig.from_dict(custom.to_dict())
+        self.assertEqual(restored.litres_page_size, 75)
+        self.assertEqual(restored.litres_max_pages, 2)
+
+        creds, _store = _make_memory_credentials()
+        prov_created = create_provider(restored, credentials=creds)
+        self.assertIsInstance(prov_created, LitresLibraryProvider)
+        self.assertEqual(prov_created.page_size, 75)
+        self.assertEqual(prov_created.max_pages, 2)
+
+        # Проверка, что sync_catalog ограничивает число страниц по source.litres_max_pages
+        src_limited = LibrarySourceConfig(
+            source_id="litres_limited",
+            provider_type=PROVIDER_LITRES,
+            name="Литрес",
+            url="https://www.lr.test",
+            litres_page_size=1,
+            litres_max_pages=2,
+        )
+        prov_limited = LitresLibraryProvider(
+            src_limited,
+            credentials=creds,
+            api_base_url="https://api.lr.test",
+            web_base_url="https://www.lr.test",
+            allowed_hosts=("lr.test",),
+        )
+        prov_limited.save_web_session({"SID": "valid_sid"})
+        seen_urls: list[str] = []
+
+        def _fake_open(req, **_kw):
+            seen_urls.append(req.full_url)
+            idx = len(seen_urls)
+            payload = {
+                "payload": {
+                    "data": [
+                        {
+                            "id": 9500 + idx,
+                            "title": f"Книга {idx}",
+                            "art_type": 0,
+                            "persons": [{"full_name": "Автор", "role": "author"}],
+                            "files": [{"id": idx, "encoding_type": "fb2", "is_drm": False}],
+                        }
+                    ],
+                    "pagination": {"next_offset": idx, "total_count": 10},
+                }
+            }
+            return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+        with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+            books, summary = prov_limited.sync_catalog()
+
+        self.assertEqual(len(seen_urls), 2)
+        self.assertIn("limit=1", seen_urls[0])
+        self.assertEqual(len(books), 2)
+        self.assertEqual(summary.total_remote, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
