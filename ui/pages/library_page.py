@@ -196,7 +196,11 @@ def _build_online_library_view(win):
 
     online_lay.addLayout(flt_row)
 
-    # 3. Таблица/дерево книг сетевой библиотеки
+    # 3. Вертикальный сплиттер: сверху таблица книг, снизу карточка описания и обложка
+    win.online_lib_splitter = QSplitter(Qt.Orientation.Vertical)
+    win.online_lib_splitter.setChildrenCollapsible(False)
+    win.online_lib_splitter.setHandleWidth(6)
+
     win.online_lib_tree = QTreeWidget()
     win.online_lib_tree_style = ItemViewCheckboxProxyStyle("Fusion")
     win.online_lib_tree_style.setParent(win.online_lib_tree)
@@ -211,6 +215,7 @@ def _build_online_library_view(win):
     win.online_lib_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     win.online_lib_tree.customContextMenuRequested.connect(win._show_online_tree_context_menu)
     win.online_lib_tree.itemChanged.connect(win._on_online_book_item_changed)
+    win.online_lib_tree.currentItemChanged.connect(win._on_online_book_current_changed)
     win.online_lib_tree.itemSelectionChanged.connect(win._update_online_selection_buttons)
 
     ohdr = win.online_lib_tree.header()
@@ -222,7 +227,32 @@ def _build_online_library_view(win):
     ohdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
     win.online_lib_tree.setColumnWidth(1, 180)
     win.online_lib_tree.setColumnWidth(2, 170)
-    online_lay.addWidget(win.online_lib_tree, 1)
+    win.online_lib_splitter.addWidget(win.online_lib_tree)
+
+    # Нижняя карточка превью: описание/аннотация (слева) + обложка (справа)
+    win.online_lib_details_frame = QFrame()
+    win.online_lib_details_frame.setObjectName("SectionCard")
+    odet_lay = QHBoxLayout(win.online_lib_details_frame)
+    odet_lay.setContentsMargins(12, 10, 12, 10)
+    odet_lay.setSpacing(12)
+
+    win.online_lib_book_details = QTextBrowser()
+    win.online_lib_book_details.setOpenLinks(False)
+    win.online_lib_book_details.setReadOnly(True)
+    win.online_lib_book_details.setFrameShape(QFrame.Shape.NoFrame)
+    odet_lay.addWidget(win.online_lib_book_details, 1)
+
+    win.online_lib_book_cover = QLabel(tr("library.cover_placeholder"))
+    win.online_lib_book_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.online_lib_book_cover.setMinimumWidth(150)
+    win.online_lib_book_cover.setMaximumWidth(220)
+    win.online_lib_book_cover.setWordWrap(True)
+    win.online_lib_book_cover.setObjectName("RowDesc")
+    odet_lay.addWidget(win.online_lib_book_cover)
+
+    win.online_lib_splitter.addWidget(win.online_lib_details_frame)
+    win.online_lib_splitter.setSizes([360, 210])
+    online_lay.addWidget(win.online_lib_splitter, 1)
 
     # 4. Нижняя панель действий (скачивание и отправка в конвертер)
     bot_row = QHBoxLayout()

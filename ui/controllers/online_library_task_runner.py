@@ -16,6 +16,7 @@ from core.online_libraries import (
     OnlineLibraryDownloadManager,
     RemoteBook,
     create_provider,
+    extract_local_file_preview,
 )
 from ui.controllers.library_task_runner import LibraryTaskRunner
 
@@ -123,6 +124,40 @@ class OnlineLibraryDownloadWorker(QThread):
             self.finished_error.emit(str(exc))
 
 
+class OnlineBookPreviewWorker(QThread):
+    """Фоновое извлечение обложки и аннотации локального файла для карточки превью."""
+
+    finished_preview = pyqtSignal(int, object, dict)
+
+    def __init__(self, req_id: int, book: RemoteBook, parent=None):
+        super().__init__(parent)
+        self.req_id = int(req_id)
+        self.book = book
+
+    def run(self) -> None:
+        details = extract_local_file_preview(self.book.local_path, self.book.local_format)
+        if not self.isInterruptionRequested():
+            self.finished_preview.emit(self.req_id, self.book, details)
+
+
+class OnlineLibraryBgTaskWorker(QThread):
+    """Лёгкий фоновый воркер для операций чтения/записи метаданных и конвертации CBR → CBZ."""
+
+    finished_ok = pyqtSignal(object)
+    finished_error = pyqtSignal(str)
+
+    def __init__(self, fn: Callable[[], Any], parent=None):
+        super().__init__(parent)
+        self._fn = fn
+
+    def run(self) -> None:
+        try:
+            res = self._fn()
+            self.finished_ok.emit(res)
+        except Exception as exc:
+            self.finished_error.emit(str(exc))
+
+
 class OnlineLibraryTaskRunner:
     """Координирует жизненный цикл фоновых задач сетевых библиотек с защитой _closing и reentrancy."""
 
@@ -132,10 +167,14 @@ class OnlineLibraryTaskRunner:
         *,
         sync_worker_factory: Callable[..., Any] = OnlineLibrarySyncWorker,
         download_worker_factory: Callable[..., Any] = OnlineLibraryDownloadWorker,
+        preview_worker_factory: Callable[..., Any] = OnlineBookPreviewWorker,
+        bg_worker_factory: Callable[..., Any] = OnlineLibraryBgTaskWorker,
     ) -> None:
         self._host = host
         self._sync_worker_factory = sync_worker_factory
         self._download_worker_factory = download_worker_factory
+        self._preview_worker_factory = preview_worker_factory
+        self._bg_worker_factory = bg_worker_factory
 
     def _parent_qobject(self) -> QObject | None:
         return self._host if isinstance(self._host, QObject) else None
@@ -153,9 +192,11 @@ class OnlineLibraryTaskRunner:
             return False
 
     def is_busy(self) -> bool:
-        return self._is_worker_running(
-            getattr(self._host, "_online_lib_sync_worker", None)
-        ) or self._is_worker_running(getattr(self._host, "_online_lib_dl_worker", None))
+        return (
+            self._is_worker_running(getattr(self._host, "_online_lib_sync_worker", None))
+            or self._is_worker_running(getattr(self._host, "_online_lib_dl_worker", None))
+            or self._is_worker_running(getattr(self._host, "_online_lib_bg_worker", None))
+        )
 
     def start_sync(
         self,
@@ -260,6 +301,71 @@ class OnlineLibraryTaskRunner:
                         worker.cancel()
                 except RuntimeError:
                     pass
+
+    def start_preview(
+        self,
+        req_id: int,
+        book: RemoteBook,
+        *,
+        on_done: Callable[[int, RemoteBook, dict[str, Any]], None],
+    ) -> bool:
+        """Запускает неблокирующее извлечение обложки и аннотации локальной книги."""
+        if self.is_closing():
+            return False
+        workers = getattr(self._host, "_online_lib_preview_workers", None)
+        if workers is None:
+            workers = set()
+            self._host._online_lib_preview_workers = workers
+        worker = self._preview_worker_factory(req_id, book, parent=self._parent_qobject())
+        workers.add(worker)
+
+        def _handle_done(rid: int, b: RemoteBook, details: dict[str, Any], w: Any = worker) -> None:
+            workers.discard(w)
+            if self.is_closing():
+                return
+            on_done(rid, b, details)
+
+        def _handle_finished(w: Any = worker) -> None:
+            workers.discard(w)
+            w.deleteLater()
+
+        worker.finished_preview.connect(_handle_done)
+        worker.finished.connect(_handle_finished)
+        worker.start()
+        return True
+
+    def start_bg_task(
+        self,
+        fn: Callable[[], Any],
+        *,
+        on_done: Callable[[Any], None],
+        on_error: Callable[[str], None],
+    ) -> bool:
+        """Запускает одиночную фоновую операцию (чтение/запись метаданных или CBR → CBZ)."""
+        if self.is_closing() or self.is_busy():
+            return False
+        worker = self._bg_worker_factory(fn, parent=self._parent_qobject())
+        self._host._online_lib_bg_worker = worker
+
+        def _handle_ok(res: Any, w: Any = worker) -> None:
+            if getattr(self._host, "_online_lib_bg_worker", None) is w:
+                self._host._online_lib_bg_worker = None
+            if self.is_closing():
+                return
+            on_done(res)
+
+        def _handle_err(err: str, w: Any = worker) -> None:
+            if getattr(self._host, "_online_lib_bg_worker", None) is w:
+                self._host._online_lib_bg_worker = None
+            if self.is_closing():
+                return
+            on_error(err)
+
+        worker.finished_ok.connect(_handle_ok)
+        worker.finished_error.connect(_handle_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return True
 
     def start_import_for_reader(
         self,

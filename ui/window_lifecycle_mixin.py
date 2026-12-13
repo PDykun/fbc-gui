@@ -107,6 +107,7 @@ class MainWindowLifecycleMixin:
         for attr, key in (
             ("lib_main_splitter", "library_main_splitter_state"),
             ("lib_right_splitter", "library_right_splitter_state"),
+            ("online_lib_splitter", "online_library_splitter_state"),
             ("styles_preview_splitter", "styles_preview_splitter_state"),
         ):
             sp = getattr(self, attr, None)
@@ -160,6 +161,7 @@ class MainWindowLifecycleMixin:
         for attr, key in (
             ("lib_main_splitter", "library_main_splitter_state"),
             ("lib_right_splitter", "library_right_splitter_state"),
+            ("online_lib_splitter", "online_library_splitter_state"),
             ("styles_preview_splitter", "styles_preview_splitter_state"),
         ):
             sp = getattr(self, attr, None)
@@ -179,6 +181,7 @@ class MainWindowLifecycleMixin:
             "_lib_preview_worker",
             "_online_lib_sync_worker",
             "_online_lib_dl_worker",
+            "_online_lib_bg_worker",
             "_fbc_worker",
             "_update_worker",
             "_update_dl_worker",
@@ -212,6 +215,7 @@ class MainWindowLifecycleMixin:
                     "_inpx_index_worker",
                     "_online_lib_sync_worker",
                     "_online_lib_dl_worker",
+                    "_online_lib_bg_worker",
                     "_test_email_worker",
                     "_device_sync_worker",
                     "_reader_scan_worker",
@@ -284,6 +288,7 @@ class MainWindowLifecycleMixin:
         seen_workers = {w for _, w in active}
         for set_attr, label in (
             ("_lib_preview_workers", "_lib_preview_worker"),
+            ("_online_lib_preview_workers", "_online_lib_preview_worker"),
             ("_lib_query_workers", "_lib_query_worker"),
             ("_inspect_workers", "_inspect_worker"),
             ("_book_preview_workers", "_book_preview_worker"),

@@ -6,7 +6,7 @@ import os
 import re
 
 from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtWidgets import QFileDialog, QMenu, QTreeWidgetItem
 
 from core.fbc_yaml_config import atomic_write_text
@@ -20,12 +20,15 @@ from core.online_libraries import (
     RemoteBook,
 )
 from core.online_libraries.services import (
+    build_online_book_details_html,
+    can_write_back_local_book,
     describe_book_status,
     describe_book_status_tooltip,
     filter_undownloaded_books,
     format_book_formats,
     format_book_series,
     get_book_web_url,
+    is_local_cbr_book,
     is_local_folder_source,
     render_undownloaded_books_html,
     summarize_selected_books,
@@ -252,10 +255,89 @@ class OnlineLibraryViewMixin:
         )
         return tr(key, **params)
 
-    def _refresh_online_books_view(self) -> None:
+    def _clear_online_book_details(self) -> None:
+        self._ensure_online_library_state()
+        self._online_preview_req_id = int(getattr(self, "_online_preview_req_id", 0)) + 1
+        self._online_current_book = None
+        det = getattr(self, "online_lib_book_details", None)
+        if det is not None:
+            det.clear()
+        cov = getattr(self, "online_lib_book_cover", None)
+        if cov is not None:
+            cov.setPixmap(QPixmap())
+            cov.setText(tr("library.cover_placeholder"))
+
+    def _render_online_book_details(self, book: RemoteBook, details: dict | None = None) -> None:
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        det = getattr(self, "online_lib_book_details", None)
+        if det is not None:
+            html_txt = build_online_book_details_html(
+                book,
+                details,
+                tr_fn=tr,
+                is_local_folder=is_local_folder_source(src),
+            )
+            det.setHtml(html_txt)
+        cov = getattr(self, "online_lib_book_cover", None)
+        if cov is not None:
+            if details is None:
+                cov.setPixmap(QPixmap())
+                cov.setText(tr("library.cover_loading"))
+            else:
+                cov_bytes = details.get("cover_bytes")
+                if cov_bytes:
+                    pix = QPixmap()
+                    if pix.loadFromData(cov_bytes) and not pix.isNull():
+                        scaled = pix.scaled(
+                            190,
+                            270,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                        cov.setText("")
+                        cov.setPixmap(scaled)
+                    else:
+                        cov.setPixmap(QPixmap())
+                        cov.setText(tr("library.cover_missing"))
+                else:
+                    cov.setPixmap(QPixmap())
+                    cov.setText(tr("library.cover_missing"))
+
+    def _on_online_book_current_changed(self, current: QTreeWidgetItem | None, _previous=None) -> None:
+        self._ensure_online_library_state()
+        if current is None:
+            self._clear_online_book_details()
+            return
+        rid = str(current.data(0, _ROLE_REMOTE_ID) or "")
+        book = self._online_books_by_rid.get(rid)
+        if book is None:
+            self._clear_online_book_details()
+            return
+        self._online_current_book = book
+        self._online_preview_req_id = int(getattr(self, "_online_preview_req_id", 0)) + 1
+        req_id = self._online_preview_req_id
+        if book.local_path and os.path.isfile(book.local_path):
+            self._render_online_book_details(book, details=None)
+            self._get_online_library_task_runner().start_preview(
+                req_id,
+                book,
+                on_done=self._apply_online_book_preview,
+            )
+        else:
+            self._render_online_book_details(book, details={})
+
+    def _apply_online_book_preview(self, req_id: int, book: RemoteBook, details: dict) -> None:
+        if getattr(self, "_closing", False):
+            return
+        if req_id != getattr(self, "_online_preview_req_id", 0):
+            return
+        self._render_online_book_details(book, details=details)
+
+    def _refresh_online_books_view(self, *, select_remote_id: str | None = None) -> None:
         self._ensure_online_library_state()
         src = self._get_online_source_by_id(self._active_library_source_id)
         if src is None:
+            self._clear_online_book_details()
             return
 
         is_local = is_local_folder_source(src)
@@ -344,9 +426,16 @@ class OnlineLibraryViewMixin:
         if tree is None:
             return
 
+        prev_rid = select_remote_id
+        if not prev_rid:
+            cur_it = tree.currentItem()
+            if cur_it is not None:
+                prev_rid = str(cur_it.data(0, _ROLE_REMOTE_ID) or "") or None
+
         tree.blockSignals(True)
         tree.clear()
         self._online_books_by_rid.clear()
+        target_item: QTreeWidgetItem | None = None
 
         for book in items:
             self._online_books_by_rid[book.remote_id] = book
@@ -367,6 +456,11 @@ class OnlineLibraryViewMixin:
             if status_tip:
                 item.setToolTip(4, status_tip)
             tree.addTopLevelItem(item)
+            if prev_rid and book.remote_id == prev_rid:
+                target_item = item
+
+        if target_item is not None:
+            tree.setCurrentItem(target_item)
 
         tree.blockSignals(False)
         self._refresh_online_library_reader_highlights(_from_view=True)
@@ -379,6 +473,10 @@ class OnlineLibraryViewMixin:
                 count_lbl.setText(tr("library.results_count", total=total))
 
         self._update_online_selection_buttons()
+        if target_item is not None:
+            self._on_online_book_current_changed(target_item)
+        else:
+            self._clear_online_book_details()
 
     def _refresh_online_library_reader_highlights(self, *, _from_view: bool = False) -> None:
         self._ensure_online_library_state()
@@ -650,8 +748,17 @@ class OnlineLibraryViewMixin:
             act_reader.triggered.connect(self._send_online_books_to_reader)
 
             if len(downloaded) == 1:
+                single_book = downloaded[0]
+                if can_write_back_local_book(single_book):
+                    act_edit = menu.addAction(tr("online_lib.ctx_edit_metadata"))
+                    act_edit.setEnabled(not self._is_online_library_busy())
+                    act_edit.triggered.connect(lambda _=False, b=single_book: self._edit_online_local_book(b))
+                if is_local_cbr_book(single_book):
+                    act_cbr = menu.addAction(tr("online_lib.ctx_cbr_to_cbz"))
+                    act_cbr.setEnabled(not self._is_online_library_busy())
+                    act_cbr.triggered.connect(lambda _=False, b=single_book: self._convert_online_local_cbr(b))
                 act_open = menu.addAction(tr("online_lib.ctx_show_in_folder"))
-                folder = os.path.dirname(downloaded[0].local_path)
+                folder = os.path.dirname(single_book.local_path)
                 act_open.triggered.connect(lambda _=False, d=folder: QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
 
         if len(books) == 1:

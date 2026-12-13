@@ -17,13 +17,18 @@ from core.online_libraries import (
     OnlineLibraryCatalogIndex,
     OnlineLibraryCredentials,
     RemoteBook,
+    apply_local_book_edit_and_sync,
+    convert_local_cbr_to_cbz_and_sync,
+    load_local_book_for_edit,
     resolve_source_storage_dir,
 )
 from core.online_libraries.services import (
     apply_source_credentials,
     build_online_import_entry,
+    can_write_back_local_book,
     describe_download_summary,
     find_online_source_by_id,
+    is_local_cbr_book,
     is_local_folder_source,
     load_online_library_sources,
     mark_source_synced,
@@ -57,6 +62,7 @@ from ui.controllers.online_library_view import (
     OnlineLibraryViewMixin,
 )
 from ui.dialogs import (
+    BookEditDialog,
     OnlineLibrarySourceDialog,
     show_themed_confirm,
     show_themed_message,
@@ -92,6 +98,14 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             self._online_lib_sync_worker: OnlineLibrarySyncWorker | None = None
         if not hasattr(self, "_online_lib_dl_worker"):
             self._online_lib_dl_worker: OnlineLibraryDownloadWorker | None = None
+        if not hasattr(self, "_online_lib_bg_worker"):
+            self._online_lib_bg_worker = None
+        if not hasattr(self, "_online_lib_preview_workers"):
+            self._online_lib_preview_workers = set()
+        if not hasattr(self, "_online_preview_req_id"):
+            self._online_preview_req_id = 0
+        if not hasattr(self, "_online_current_book"):
+            self._online_current_book: RemoteBook | None = None
 
     def _get_online_library_task_runner(self) -> OnlineLibraryTaskRunner:
         runner = getattr(self, "_online_lib_task_runner", None)
@@ -487,4 +501,138 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             entries,
             library_metadata_policy=policy,
             on_loaded=_on_loaded,
+        )
+
+    def _edit_online_local_book(self, book: RemoteBook) -> None:
+        """Открывает редактор метаданных/обложки для локальной книги или комикса и сразу обновляет кэш."""
+        self._ensure_online_library_state()
+        if self._is_online_library_busy():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        if not can_write_back_local_book(book):
+            return
+
+        src = self._get_online_source_by_id(book.source_id)
+        root_dir = str(src.custom_dir or "") if is_local_folder_source(src) else ""
+        db_path = self._online_catalog_db_path()
+
+        def _on_loaded(data: dict) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            out_fmt = str(self.app_settings.get("format", "epub") or "epub")
+            fn_mode = str(self.app_settings.get("filename_mode", "default") or "default")
+            fn_tokens = self.app_settings.get("filename_tokens")
+            dlg = BookEditDialog(
+                self,
+                data,
+                out_fmt,
+                filename_mode=fn_mode,
+                filename_tokens=fn_tokens if isinstance(fn_tokens, list) else None,
+                app_settings=self.app_settings,
+            )
+            dlg.chk_save_source.setChecked(True)
+            dlg.chk_save_source.setEnabled(False)
+            try:
+                if dlg.exec() != dlg.DialogCode.Accepted:
+                    return
+                data["meta"] = dlg.get_meta()
+                cov_bytes, cov_mime, cov_mod = dlg.get_cover_state()
+                if cov_mod:
+                    data["cover_bytes"] = cov_bytes
+                    data["cover_mime"] = cov_mime
+                    data["cover_modified"] = True
+                cs_spec = dlg.get_cover_studio_spec()
+                if cs_spec and cs_spec != self.app_settings.get("cover_studio_spec"):
+                    self.app_settings["cover_studio_spec"] = cs_spec
+                    self.save_app_settings()
+            finally:
+                dlg.deleteLater()
+
+            def _save_fn() -> RemoteBook:
+                idx = OnlineLibraryCatalogIndex(db_path)
+                return apply_local_book_edit_and_sync(
+                    data,
+                    book,
+                    catalog_index=idx,
+                    root_dir=root_dir,
+                )
+
+            def _on_saved(updated: RemoteBook) -> None:
+                if getattr(self, "_closing", False):
+                    return
+                self._set_online_busy_ui(False)
+                self._refresh_online_books_view(select_remote_id=updated.remote_id)
+                self._notify_online_toast(tr("online_lib.toast_meta_saved", title=updated.title), kind="success")
+
+            def _on_save_err(err: str) -> None:
+                if getattr(self, "_closing", False):
+                    return
+                self._set_online_busy_ui(False)
+                self._refresh_online_books_view()
+                show_themed_message(self, tr("common.error"), tr("online_lib.err_edit_meta", error=err), "error")
+
+            self._set_online_busy_ui(True)
+            self._get_online_library_task_runner().start_bg_task(
+                _save_fn,
+                on_done=_on_saved,
+                on_error=_on_save_err,
+            )
+
+        def _on_load_err(err: str) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            show_themed_message(self, tr("common.error"), tr("online_lib.err_edit_meta", error=err), "error")
+
+        self._set_online_busy_ui(True)
+        self._get_online_library_task_runner().start_bg_task(
+            lambda: load_local_book_for_edit(book),
+            on_done=_on_loaded,
+            on_error=_on_load_err,
+        )
+
+    def _convert_online_local_cbr(self, book: RemoteBook) -> None:
+        """Конвертирует локальный .cbr в .cbz рядом с исходником и сразу регистрирует его в каталоге."""
+        self._ensure_online_library_state()
+        if self._is_online_library_busy():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        if not is_local_cbr_book(book):
+            return
+
+        src = self._get_online_source_by_id(book.source_id)
+        root_dir = str(src.custom_dir or "") if is_local_folder_source(src) else ""
+        db_path = self._online_catalog_db_path()
+
+        def _conv_fn() -> RemoteBook:
+            idx = OnlineLibraryCatalogIndex(db_path)
+            return convert_local_cbr_to_cbz_and_sync(
+                book,
+                catalog_index=idx,
+                root_dir=root_dir,
+            )
+
+        def _on_done(new_book: RemoteBook) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            self._refresh_online_books_view(select_remote_id=new_book.remote_id)
+            self._notify_online_toast(
+                tr("online_lib.toast_cbr_converted", name=os.path.basename(new_book.local_path)),
+                kind="success",
+            )
+
+        def _on_err(err: str) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            self._refresh_online_books_view()
+            show_themed_message(self, tr("common.error"), tr("online_lib.err_cbr_to_cbz", error=err), "error")
+
+        self._set_online_busy_ui(True)
+        self._get_online_library_task_runner().start_bg_task(
+            _conv_fn,
+            on_done=_on_done,
+            on_error=_on_err,
         )

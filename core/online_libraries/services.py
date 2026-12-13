@@ -12,11 +12,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from core.fs_utils import format_bytes_human
+from core.fb2_genres import get_genre_label
+from core.fs_utils import format_bytes_human, split_ebook_ext
 from core.logger import get_logger
 from core.online_libraries.base import create_provider
 from core.online_libraries.credentials import OnlineLibraryCredentials
 from core.online_libraries.litres_provider import LitresLibraryProvider
+from core.online_libraries.local_folder_provider import LOCAL_WRITABLE_FORMATS
 from core.online_libraries.models import (
     AUTH_NONE,
     AUTH_WEB_SESSION,
@@ -189,6 +191,125 @@ def is_book_ready_local(
         return False
     exists_fn = file_exists or os.path.isfile
     return bool(exists_fn(book.local_path))
+
+
+def _resolve_local_book_format(book: RemoteBook) -> str:
+    fmt = str(book.local_format or "").strip().lower().lstrip(".")
+    if fmt:
+        return fmt
+    if book.local_path:
+        _stem, ext = split_ebook_ext(os.path.basename(book.local_path))
+        return ext.lower().lstrip(".")
+    return ""
+
+
+def can_write_back_local_book(
+    book: RemoteBook,
+    *,
+    file_exists: Callable[[str], bool] | None = None,
+) -> bool:
+    """Возвращает True, если локальный файл книги/комикса поддерживает атомарную запись метаданных."""
+    if not is_book_ready_local(book, file_exists=file_exists):
+        return False
+    return _resolve_local_book_format(book) in LOCAL_WRITABLE_FORMATS
+
+
+def is_local_cbr_book(
+    book: RemoteBook,
+    *,
+    file_exists: Callable[[str], bool] | None = None,
+) -> bool:
+    """Возвращает True, если локальный файл является комиксом .cbr."""
+    if not is_book_ready_local(book, file_exists=file_exists):
+        return False
+    return _resolve_local_book_format(book) == "cbr"
+
+
+def build_online_book_details_html(
+    book: RemoteBook,
+    details: Mapping[str, Any] | None,
+    *,
+    link_color: str = "#5E9BFF",
+    tr_fn: Callable[..., str],
+    is_local_folder: bool = False,
+) -> str:
+    """Строит безопасный (HTML-экранированный) HTML карточки описания книги/комикса."""
+    del link_color  # зарезервировано для единообразия с build_book_details_html
+    title = _html.escape(str(book.title or book.remote_id or ""), quote=True)
+    authors_txt = _html.escape(str(book.author_display or "").strip() or "—", quote=True)
+    series_txt = _html.escape(format_book_series(book) or "—", quote=True)
+    genres_list = [get_genre_label(g, tr_fn) for g in (book.genres or ()) if str(g).strip()]
+    genres_txt = _html.escape(", ".join(genres_list) or "—", quote=True)
+
+    extra = _parse_book_extra(book)
+    page_count = int((details or {}).get("page_count") or extra.get("page_count") or 0)
+    manga_flag = str((details or {}).get("manga") or extra.get("manga") or "").strip().lower()
+    is_rtl = manga_flag in ("yes", "yesandrighttoleft")
+
+    annotation = str((details or {}).get("annotation") or book.annotation or "").strip()
+    if details is None and book.local_path:
+        anno_html = f'<p style="opacity:0.65;">{_html.escape(tr_fn("library.details_loading"))}</p>'
+    elif annotation:
+        paras = [_html.escape(p.strip()) for p in annotation.splitlines() if p.strip()]
+        anno_html = "".join(f"<p style='margin:6px 0;line-height:1.45;'>{p}</p>" for p in paras)
+    else:
+        anno_html = f'<p style="opacity:0.6;">{_html.escape(tr_fn("library.details_no_annotation"))}</p>'
+
+    fmt_str = (book.local_format or format_book_formats(book) or "").upper()
+    size_val = int((details or {}).get("size_bytes") or book.local_size or book.size_bytes or 0)
+    size_str = format_bytes_human(size_val) if size_val > 0 else ""
+
+    meta_badges: list[str] = []
+    if fmt_str:
+        meta_badges.append(fmt_str)
+    if size_str:
+        meta_badges.append(size_str)
+    if page_count > 0:
+        meta_badges.append(tr_fn("online_lib.detail_pages", count=page_count))
+    if is_rtl:
+        meta_badges.append("RTL")
+    if book.year:
+        meta_badges.append(str(book.year))
+    if book.lang:
+        meta_badges.append(str(book.lang).upper())
+
+    footer_lines: list[str] = []
+    if meta_badges:
+        footer_lines.append(
+            f"<b>{_html.escape(tr_fn('online_lib.detail_format_info'))}</b> "
+            f"{_html.escape(' • '.join(meta_badges))}"
+        )
+    if book.local_path:
+        footer_lines.append(
+            f"<b>{_html.escape(tr_fn('library.detail_path'))}</b> "
+            f"{_html.escape(book.local_path)}"
+        )
+    elif not is_local_folder:
+        st_key, st_params = describe_book_status(book)
+        footer_lines.append(
+            f"<b>{_html.escape(tr_fn('online_lib.detail_status'))}</b> "
+            f"{_html.escape(tr_fn(st_key, **st_params))}"
+        )
+
+    footer_html = (
+        "<div style='margin-top:10px;padding:8px 10px;border-radius:6px;"
+        "background:rgba(127,127,127,0.14);font-size:12px;line-height:1.45;'>"
+        + "<br>".join(footer_lines)
+        + "</div>"
+        if footer_lines
+        else ""
+    )
+
+    return (
+        f"<h2 style='margin:0 0 8px 0;font-size:18px;'>{title}</h2>"
+        f"<div style='margin-bottom:8px;line-height:1.45;'>"
+        f"<b>{_html.escape(tr_fn('library.detail_author'))}</b> {authors_txt}<br>"
+        f"<b>{_html.escape(tr_fn('library.detail_genre'))}</b> {genres_txt}<br>"
+        f"<b>{_html.escape(tr_fn('library.detail_series'))}</b> {series_txt}"
+        f"</div>"
+        f"{anno_html}"
+        f"{footer_html}"
+    )
 
 
 def format_book_series(book: RemoteBook) -> str:

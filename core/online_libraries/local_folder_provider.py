@@ -14,13 +14,21 @@ from core.comic_importer import (
     MAX_COMIC_XML_BYTES,
     _list_comic_image_entries,
     _select_comic_info_entry,
+    inspect_comic,
     parse_comic_info_xml,
 )
-from core.comic_rar import is_zip_renamed_as_cbr
+from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
 from core.doc_common import _infer_author_title_from_filename
 from core.epub_opf import _find_opf_path, _parse_opf_package
 from core.epub_xml_utils import _effective_build_zip_index, _effective_zip_limits
-from core.fb2.metadata import parse_metadata as parse_fb2_metadata
+from core.fb2.metadata import (
+    copy_meta_dict,
+    save_book_changes_to_source,
+)
+from core.fb2.metadata import (
+    parse_metadata as parse_fb2_metadata,
+)
+from core.fb2.xml_io import detect_source_format, extract_cover_from_fb2, load_book_xml
 from core.fb3_importer import extract_fb3_metadata_and_cover
 from core.fs_utils import ensure_within_dir, prepare_windows_io_path, split_ebook_ext
 from core.logger import get_logger
@@ -66,6 +74,7 @@ LOCAL_TEXT_FORMATS = frozenset(
 )
 LOCAL_COMIC_FORMATS = frozenset({"cbz", "cbr"})
 LOCAL_SUPPORTED_FORMATS = LOCAL_TEXT_FORMATS | LOCAL_COMIC_FORMATS
+LOCAL_WRITABLE_FORMATS = frozenset({"cbz", "fb2", "fb2.zip", "fb3", "epub", "docx", "md"})
 
 _SKIP_DIR_NAMES = frozenset({"__macosx", ".git", ".svn", ".hg", "@eadir", "#recycle", "$recycle.bin"})
 _SKIP_FILE_NAMES = frozenset({"thumbs.db", ".ds_store", "desktop.ini"})
@@ -351,6 +360,311 @@ def extract_local_file_metadata(filepath: str, fmt: str) -> dict[str, Any]:
     return _fallback_filename_meta(filepath)
 
 
+_MAX_PREVIEW_COVER_BYTES = 20 * 1024 * 1024
+
+
+def _extract_epub_cover_and_annotation(filepath: str) -> dict[str, Any]:
+    io_path = prepare_windows_io_path(filepath)
+    _, max_entry, max_total = _effective_zip_limits()
+    budget = ZipReadBudget(max_total_bytes=max_total, max_entry_bytes=max_entry)
+    cover_bytes: bytes | None = None
+    cover_mime = ""
+    with zipfile.ZipFile(io_path, "r") as zf:
+        zindex = _effective_build_zip_index(zf)
+        opf_path = _find_opf_path(zf, zindex, budget=budget)
+        pkg = _parse_opf_package(zf, zindex, opf_path, budget=budget)
+        cov_path = str(pkg.get("cover_path") or "").strip()
+        if cov_path and cov_path in zindex:
+            try:
+                cover_bytes = read_zip_entry_streaming(
+                    zf,
+                    zindex[cov_path],
+                    max_bytes=min(_MAX_PREVIEW_COVER_BYTES, max_entry),
+                    budget=budget,
+                )
+                cover_mime = str(pkg.get("cover_mime") or "image/jpeg").strip()
+            except Exception:
+                cover_bytes = None
+                cover_mime = ""
+    return {
+        "annotation": str(pkg.get("annotation") or "").strip(),
+        "cover_bytes": cover_bytes,
+        "cover_mime": cover_mime,
+    }
+
+
+def extract_local_file_preview(filepath: str, fmt: str = "") -> dict[str, Any]:
+    """Извлекает обложку, аннотацию и краткие техпараметры локального файла для карточки превью."""
+    result: dict[str, Any] = {
+        "annotation": "",
+        "cover_bytes": None,
+        "cover_mime": "",
+        "page_count": 0,
+        "manga": "",
+        "size_bytes": 0,
+    }
+    if not filepath or not os.path.isfile(filepath):
+        return result
+
+    io_path = prepare_windows_io_path(filepath)
+    try:
+        result["size_bytes"] = max(0, int(os.path.getsize(io_path)))
+    except OSError:
+        pass
+
+    norm = str(fmt or "").strip().lower().lstrip(".")
+    if not norm:
+        _stem, ext = split_ebook_ext(os.path.basename(filepath))
+        norm = ext.lower().lstrip(".")
+
+    try:
+        if norm in ("cbz", "cbr"):
+            info = inspect_comic(filepath)
+            meta = info.get("meta") if isinstance(info.get("meta"), dict) else {}
+            result["annotation"] = str(meta.get("annotation") or "").strip()
+            result["cover_bytes"] = info.get("cover_bytes")
+            result["cover_mime"] = str(info.get("cover_mime") or "")
+            result["page_count"] = int(info.get("page_count") or 0)
+            result["manga"] = str(info.get("manga") or "")
+            return result
+        if norm in ("fb3", "fb3.zip"):
+            meta, cover_bytes, cover_mime = extract_fb3_metadata_and_cover(io_path, include_cover=True)
+            result["annotation"] = str(meta.get("annotation") or "").strip()
+            result["cover_bytes"] = cover_bytes
+            result["cover_mime"] = str(cover_mime or "")
+            return result
+        if norm == "epub":
+            ep = _extract_epub_cover_and_annotation(filepath)
+            result.update(ep)
+            return result
+        xml_bytes = load_book_xml(filepath, None)
+        if xml_bytes:
+            meta = parse_fb2_metadata(xml_bytes)
+            cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes)
+            result["annotation"] = str(meta.get("annotation") or "").strip()
+            result["cover_bytes"] = cover_bytes
+            result["cover_mime"] = str(cover_mime or "")
+    except Exception as exc:
+        logger.debug("Не удалось извлечь превью для %s (%s): %s", filepath, norm, exc)
+    return result
+
+
+def build_remote_book_from_local_file(
+    source_id: str,
+    abs_path: str,
+    *,
+    root_dir: str = "",
+    remote_id: str = "",
+    now: float | None = None,
+    prev_extra: Mapping[str, Any] | None = None,
+    base_book: RemoteBook | None = None,
+) -> RemoteBook:
+    """Строит ``RemoteBook`` из локального файла книги или комикса на диске."""
+    norm_abs = os.path.abspath(abs_path)
+    classified = classify_local_file_format(os.path.basename(norm_abs))
+    if classified is None:
+        raise OnlineLibraryError(f"Неподдерживаемый формат файла: {os.path.basename(norm_abs)}")
+    fmt, mtype = classified
+
+    st = os.stat(prepare_windows_io_path(norm_abs))
+    size_bytes = max(0, int(st.st_size))
+    mtime_ns = max(0, int(st.st_mtime_ns))
+    ts = time.time() if now is None else float(now)
+
+    rel_posix = ""
+    if root_dir:
+        norm_root = os.path.abspath(os.path.expanduser(root_dir))
+        try:
+            ensure_within_dir(norm_root, norm_abs)
+            rel_posix = os.path.relpath(norm_abs, norm_root).replace("\\", "/")
+        except ValueError:
+            rel_posix = ""
+    rid = str(remote_id or rel_posix or os.path.basename(norm_abs)).strip()
+
+    meta = extract_local_file_metadata(norm_abs, fmt)
+    extra_dict: dict[str, Any] = dict(prev_extra or {})
+    extra_dict.update(meta.get("extra") or {})
+    if rel_posix:
+        extra_dict["rel_path"] = rel_posix
+
+    avail_fmts = (fmt,)
+    cover_url = ""
+    download_urls: dict[str, str] = {}
+    if base_book is not None:
+        if base_book.available_formats:
+            avail_fmts = tuple(base_book.available_formats)
+        cover_url = base_book.cover_url
+        download_urls = dict(base_book.download_urls or {})
+
+    return RemoteBook(
+        source_id=source_id,
+        remote_id=rid,
+        title=str(meta.get("title") or split_ebook_ext(os.path.basename(norm_abs))[0]),
+        authors=tuple(meta.get("authors") or ()),
+        series=str(meta.get("series") or ""),
+        series_index=str(meta.get("series_index") or ""),
+        genres=tuple(meta.get("genres") or ()),
+        lang=str(meta.get("lang") or ""),
+        annotation=str(meta.get("annotation") or ""),
+        cover_url=cover_url,
+        download_urls=download_urls,
+        media_type=mtype,
+        available_formats=avail_fmts,
+        is_drm_only=False,
+        size_bytes=size_bytes,
+        year=str(meta.get("year") or ""),
+        local_path=norm_abs,
+        local_format=fmt,
+        local_size=size_bytes,
+        local_mtime_ns=mtime_ns,
+        downloaded_at=ts,
+        extra_json=json.dumps(extra_dict, ensure_ascii=False),
+    )
+
+
+def load_local_book_for_edit(book: RemoteBook) -> dict[str, Any]:
+    """Загружает локальную книгу или комикс в структуру ``data`` для ``BookEditDialog``."""
+    path = str(book.local_path or "").strip()
+    if not path or not os.path.isfile(path):
+        raise OnlineLibraryError(f"Локальный файл не найден: {path or book.remote_id}")
+
+    _stem, ext = split_ebook_ext(os.path.basename(path))
+    fmt = str(book.local_format or ext.lstrip(".")).strip().lower().lstrip(".")
+    if fmt not in LOCAL_WRITABLE_FORMATS:
+        raise OnlineLibraryError(f"Формат .{fmt or '?'} не поддерживает прямую запись метаданных.")
+
+    source_key = os.path.abspath(path)
+    display_name = os.path.basename(path)
+
+    if fmt == "cbz":
+        info = inspect_comic(path)
+        file_meta = copy_meta_dict(info["meta"])
+        cover_bytes = info.get("cover_bytes")
+        cover_mime = info.get("cover_mime")
+        return {
+            "path": path,
+            "archive_entry": None,
+            "source_key": source_key,
+            "display_name": display_name,
+            "source_format": "CBZ",
+            "is_comic": True,
+            "comic_manga": str(info.get("manga") or ""),
+            "page_count": int(info.get("page_count") or 0),
+            "from_library": True,
+            "meta": copy_meta_dict(file_meta),
+            "orig_meta": copy_meta_dict(file_meta),
+            "baseline_meta": copy_meta_dict(file_meta),
+            "orig_cover_bytes": cover_bytes,
+            "orig_cover_mime": cover_mime,
+            "cover_bytes": cover_bytes,
+            "cover_mime": cover_mime,
+            "cover_modified": False,
+            "warnings": list(info.get("warnings") or ()),
+        }
+
+    if fmt == "fb3":
+        meta, cover_bytes, cover_mime = extract_fb3_metadata_and_cover(
+            prepare_windows_io_path(path), include_cover=True
+        )
+        file_meta = copy_meta_dict(meta)
+        return {
+            "path": path,
+            "archive_entry": None,
+            "source_key": source_key,
+            "display_name": display_name,
+            "source_format": "FB3",
+            "from_library": True,
+            "meta": copy_meta_dict(file_meta),
+            "orig_meta": copy_meta_dict(file_meta),
+            "baseline_meta": copy_meta_dict(file_meta),
+            "orig_cover_bytes": cover_bytes,
+            "orig_cover_mime": cover_mime,
+            "cover_bytes": cover_bytes,
+            "cover_mime": cover_mime,
+            "cover_modified": False,
+            "warnings": [],
+        }
+
+    xml_bytes = load_book_xml(path, None)
+    if not xml_bytes:
+        raise OnlineLibraryError(f"Не удалось прочитать файл для редактирования: {display_name}")
+    file_meta = copy_meta_dict(parse_fb2_metadata(xml_bytes))
+    cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes)
+    return {
+        "path": path,
+        "archive_entry": None,
+        "source_key": source_key,
+        "display_name": display_name,
+        "source_format": detect_source_format(path),
+        "from_library": True,
+        "meta": copy_meta_dict(file_meta),
+        "orig_meta": copy_meta_dict(file_meta),
+        "baseline_meta": copy_meta_dict(file_meta),
+        "orig_cover_bytes": cover_bytes,
+        "orig_cover_mime": cover_mime,
+        "cover_bytes": cover_bytes,
+        "cover_mime": cover_mime,
+        "cover_modified": False,
+        "warnings": [],
+    }
+
+
+def apply_local_book_edit_and_sync(
+    data: dict[str, Any],
+    book: RemoteBook,
+    *,
+    catalog_index: Any = None,
+    root_dir: str = "",
+) -> RemoteBook:
+    """Атомарно сохраняет метаданные/обложку в исходный файл и сразу обновляет кэш-каталог."""
+    save_book_changes_to_source(data, mutate=True)
+
+    prev_extra: dict[str, Any] = {}
+    if book.extra_json:
+        try:
+            parsed = json.loads(book.extra_json)
+            if isinstance(parsed, dict):
+                prev_extra = parsed
+        except (ValueError, TypeError):
+            prev_extra = {}
+
+    updated = build_remote_book_from_local_file(
+        book.source_id,
+        book.local_path,
+        root_dir=root_dir,
+        remote_id=book.remote_id,
+        prev_extra=prev_extra,
+        base_book=book,
+    )
+    if catalog_index is not None:
+        catalog_index.upsert_books(updated.source_id, [updated], prune_missing=False)
+    return updated
+
+
+def convert_local_cbr_to_cbz_and_sync(
+    book: RemoteBook,
+    *,
+    catalog_index: Any = None,
+    root_dir: str = "",
+) -> RemoteBook:
+    """Конвертирует локальный ``.cbr`` в ``.cbz`` рядом с исходником и добавляет его в кэш-каталог."""
+    path = str(book.local_path or "").strip()
+    if not path or not os.path.isfile(path):
+        raise OnlineLibraryError(f"Локальный файл не найден: {path or book.remote_id}")
+    if not path.lower().endswith(".cbr"):
+        raise OnlineLibraryError("Конвертация CBR → CBZ доступна только для файлов .cbr.")
+
+    cbz_path = convert_cbr_to_cbz(path, overwrite=False)
+    new_book = build_remote_book_from_local_file(
+        book.source_id,
+        cbz_path,
+        root_dir=root_dir,
+    )
+    if catalog_index is not None:
+        catalog_index.upsert_books(new_book.source_id, [new_book], prune_missing=False)
+    return new_book
+
+
 @register_provider
 class LocalFolderLibraryProvider(OnlineLibraryProvider):
     """Провайдер локальной папки-библиотеки с инкрементальным сканированием книг и комиксов."""
@@ -483,31 +797,13 @@ class LocalFolderLibraryProvider(OnlineLibraryProvider):
             ):
                 books.append(prev)
             else:
-                meta = extract_local_file_metadata(abs_path, fmt)
-                extra_dict = dict(meta.get("extra") or {})
-                extra_dict["rel_path"] = rel_posix
                 books.append(
-                    RemoteBook(
-                        source_id=self.source.source_id,
+                    build_remote_book_from_local_file(
+                        self.source.source_id,
+                        abs_path,
+                        root_dir=root_dir,
                         remote_id=rel_posix,
-                        title=str(meta.get("title") or split_ebook_ext(os.path.basename(abs_path))[0]),
-                        authors=tuple(meta.get("authors") or ()),
-                        series=str(meta.get("series") or ""),
-                        series_index=str(meta.get("series_index") or ""),
-                        genres=tuple(meta.get("genres") or ()),
-                        lang=str(meta.get("lang") or ""),
-                        annotation=str(meta.get("annotation") or ""),
-                        media_type=mtype,
-                        available_formats=(fmt,),
-                        is_drm_only=False,
-                        size_bytes=size_bytes,
-                        year=str(meta.get("year") or ""),
-                        local_path=abs_path,
-                        local_format=fmt,
-                        local_size=size_bytes,
-                        local_mtime_ns=mtime_ns,
-                        downloaded_at=now,
-                        extra_json=json.dumps(extra_dict, ensure_ascii=False),
+                        now=now,
                     )
                 )
 

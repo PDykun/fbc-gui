@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QTextBrowser,
     QTreeWidget,
     QVBoxLayout,
     QWidget,
@@ -33,22 +34,39 @@ from core.online_libraries import (
     LocalFolderLibraryProvider,
     OnlineLibraryCatalogIndex,
     OnlineLibraryCredentials,
+    RemoteBook,
+    apply_local_book_edit_and_sync,
     classify_local_file_format,
+    convert_local_cbr_to_cbz_and_sync,
     create_provider,
+    extract_local_file_preview,
+    load_local_book_for_edit,
 )
 from core.online_libraries.services import (
+    build_online_book_details_html,
+    can_write_back_local_book,
     describe_book_status,
+    is_local_cbr_book,
     is_local_folder_source,
     summarize_selected_books,
 )
 from ui.controllers.online_library_controller import OnlineLibraryControllerMixin
 from ui.dialogs.online_library_dialog import OnlineLibrarySourceDialog
 
-_TINY_PNG = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
-    b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
-    b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
-)
+
+def _make_valid_png_bytes() -> bytes:
+    import struct
+    import zlib
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
+    raw = b"\x00" + b"\xff\x00\x00" * 2 + b"\x00" + b"\x00\xff\x00" * 2
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
+
+
+_TINY_PNG = _make_valid_png_bytes()
 
 
 def _make_cbz(path: str, comic_info_xml: str | None = None, pages: int = 2) -> None:
@@ -324,6 +342,230 @@ class TestLocalFolderLibraryCore(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(bool(msg))
 
+    def test_extract_local_file_preview_cbz_fb2_epub_and_missing(self) -> None:
+        cbz_path = os.path.join(self.lib_dir, "Akira_01.cbz")
+        _make_cbz(
+            cbz_path,
+            comic_info_xml=(
+                "<ComicInfo>"
+                "<Title>Neo-Tokyo</Title>"
+                "<Series>Akira</Series>"
+                "<Summary>Cyberpunk classic</Summary>"
+                "<Manga>YesAndRightToLeft</Manga>"
+                "</ComicInfo>"
+            ),
+            pages=3,
+        )
+        prev_cbz = extract_local_file_preview(cbz_path, "cbz")
+        self.assertEqual(prev_cbz["annotation"], "Cyberpunk classic")
+        self.assertEqual(prev_cbz["page_count"], 3)
+        self.assertEqual(prev_cbz["manga"], "YesAndRightToLeft")
+        self.assertTrue(bool(prev_cbz["cover_bytes"]))
+        self.assertGreater(prev_cbz["size_bytes"], 0)
+
+        import base64
+
+        b64_png = base64.b64encode(_TINY_PNG).decode("ascii")
+        fb2_path = os.path.join(self.lib_dir, "with_cover.fb2")
+        fb2_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+            'xmlns:l="http://www.w3.org/1999/xlink">'
+            "<description><title-info>"
+            "<book-title>With Cover</book-title>"
+            "<annotation><p>FB2 annotation text</p></annotation>"
+            '<coverpage><image l:href="#cov.png"/></coverpage>'
+            "</title-info></description>"
+            "<body><section><p>Body</p></section></body>"
+            f'<binary id="cov.png" content-type="image/png">{b64_png}</binary>'
+            "</FictionBook>"
+        )
+        with open(fb2_path, "wb") as fh:
+            fh.write(fb2_xml.encode("utf-8"))
+        prev_fb2 = extract_local_file_preview(fb2_path, "fb2")
+        self.assertEqual(prev_fb2["annotation"], "FB2 annotation text")
+        self.assertEqual(prev_fb2["cover_bytes"], _TINY_PNG)
+
+        epub_path = os.path.join(self.lib_dir, "with_cover.epub")
+        container = (
+            '<?xml version="1.0"?>'
+            '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+            "</container>"
+        )
+        opf = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            "<dc:title>EPUB Book</dc:title>"
+            "<dc:description>EPUB summary line</dc:description>"
+            "</metadata>"
+            "<manifest>"
+            '<item id="cov" href="cover.png" media-type="image/png" properties="cover-image"/>'
+            '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
+            "</manifest>"
+            '<spine><itemref idref="c1"/></spine>'
+            "</package>"
+        )
+        with zipfile.ZipFile(epub_path, "w") as zf:
+            zf.writestr("mimetype", "application/epub+zip")
+            zf.writestr("META-INF/container.xml", container)
+            zf.writestr("OEBPS/content.opf", opf)
+            zf.writestr("OEBPS/cover.png", _TINY_PNG)
+            zf.writestr("OEBPS/c1.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Hi</p></body></html>")
+        prev_epub = extract_local_file_preview(epub_path, "epub")
+        self.assertEqual(prev_epub["annotation"], "EPUB summary line")
+        self.assertEqual(prev_epub["cover_bytes"], _TINY_PNG)
+
+        prev_missing = extract_local_file_preview(os.path.join(self.lib_dir, "missing.cbz"), "cbz")
+        self.assertIsNone(prev_missing["cover_bytes"])
+        self.assertEqual(prev_missing["annotation"], "")
+        self.assertEqual(prev_missing["size_bytes"], 0)
+
+    def test_build_online_book_details_html_and_write_back_flags(self) -> None:
+        cbz_path = os.path.join(self.lib_dir, "test.cbz")
+        _make_cbz(cbz_path)
+        cbr_path = os.path.join(self.lib_dir, "test.cbr")
+        _make_cbz(cbr_path)
+        txt_path = os.path.join(self.lib_dir, "notes.txt")
+        with open(txt_path, "w", encoding="utf-8") as fh:
+            fh.write("notes")
+
+        b_cbz = RemoteBook(
+            source_id="s1",
+            remote_id="test.cbz",
+            title="<script>alert(1)</script>Comic",
+            authors=("Author <One>",),
+            series="MySeries",
+            series_index="2",
+            media_type=MEDIA_TYPE_COMIC,
+            available_formats=("cbz",),
+            local_path=cbz_path,
+            local_format="cbz",
+            local_size=2048,
+            extra_json=json.dumps({"page_count": 24, "manga": "YesAndRightToLeft"}),
+        )
+        self.assertTrue(can_write_back_local_book(b_cbz))
+        self.assertFalse(is_local_cbr_book(b_cbz))
+
+        html_doc = build_online_book_details_html(
+            b_cbz,
+            {"annotation": "Line 1\n<b>Bold</b>", "page_count": 24, "manga": "YesAndRightToLeft", "size_bytes": 2048},
+            tr_fn=lambda k, **kw: f"{kw['count']} pages" if k == "online_lib.detail_pages" else k,
+            is_local_folder=True,
+        )
+        self.assertNotIn("<script>", html_doc)
+        self.assertIn("&lt;script&gt;", html_doc)
+        self.assertIn("24", html_doc)
+        self.assertIn("RTL", html_doc)
+        self.assertIn("CBZ", html_doc)
+
+        b_cbr = RemoteBook(
+            source_id="s1",
+            remote_id="test.cbr",
+            title="Test CBR",
+            media_type=MEDIA_TYPE_COMIC,
+            local_path=cbr_path,
+            local_format="cbr",
+        )
+        self.assertFalse(can_write_back_local_book(b_cbr))
+        self.assertTrue(is_local_cbr_book(b_cbr))
+
+        b_txt = RemoteBook(
+            source_id="s1",
+            remote_id="notes.txt",
+            title="Notes",
+            local_path=txt_path,
+            local_format="txt",
+        )
+        self.assertFalse(can_write_back_local_book(b_txt))
+        self.assertFalse(is_local_cbr_book(b_txt))
+
+    def test_edit_write_back_and_instant_cache_sync_cbz_and_fb2(self) -> None:
+        cbz_path = os.path.join(self.lib_dir, "Comics", "Hero_01.cbz")
+        _make_cbz(cbz_path, comic_info_xml="<ComicInfo><Title>Old Title</Title></ComicInfo>", pages=2)
+        fb2_path = os.path.join(self.lib_dir, "Books", "novel.fb2")
+        os.makedirs(os.path.dirname(fb2_path), exist_ok=True)
+        with open(fb2_path, "wb") as fh:
+            fh.write(_make_fb2_bytes("Старое название", "Иван", "Петров"))
+
+        src = LibrarySourceConfig(
+            source_id="local_edit",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Библиотека",
+            custom_dir=self.lib_dir,
+            include_media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        )
+        provider = LocalFolderLibraryProvider(src)
+        books, _ = provider.sync_catalog()
+        index = OnlineLibraryCatalogIndex(self.db_path)
+        index.upsert_books(src.source_id, books, prune_missing=True)
+
+        by_id = index.get_books_map(src.source_id)
+        cbz_book = by_id["Comics/Hero_01.cbz"]
+        data_cbz = load_local_book_for_edit(cbz_book)
+        data_cbz["meta"]["title"] = "Updated Hero"
+        data_cbz["meta"]["series"] = "Hero Saga"
+        data_cbz["meta"]["num"] = "1"
+        data_cbz["meta"]["last"] = "Kirby"
+        data_cbz["meta"]["first"] = "Jack"
+        data_cbz["meta"]["annotation"] = "Fresh summary"
+        updated_cbz = apply_local_book_edit_and_sync(
+            data_cbz, cbz_book, catalog_index=index, root_dir=self.lib_dir
+        )
+        self.assertEqual(updated_cbz.title, "Updated Hero")
+        self.assertEqual(updated_cbz.series, "Hero Saga")
+        self.assertEqual(updated_cbz.authors, ("Jack Kirby",))
+
+        found = index.search(src.source_id, "Updated Hero", media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC))
+        self.assertEqual(found["total"], 1)
+        self.assertEqual(found["items"][0].remote_id, "Comics/Hero_01.cbz")
+
+        fb2_book = by_id["Books/novel.fb2"]
+        data_fb2 = load_local_book_for_edit(fb2_book)
+        data_fb2["meta"]["title"] = "Новое название"
+        updated_fb2 = apply_local_book_edit_and_sync(
+            data_fb2, fb2_book, catalog_index=index, root_dir=self.lib_dir
+        )
+        self.assertEqual(updated_fb2.title, "Новое название")
+        found_fb2 = index.search(src.source_id, "Новое название", media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC))
+        self.assertEqual(found_fb2["total"], 1)
+
+        provider.set_cached_books(index.get_books_map(src.source_id))
+        with mock.patch("core.online_libraries.local_folder_provider.extract_local_file_metadata") as mock_extract:
+            rescanned, _ = provider.sync_catalog()
+            self.assertEqual(len(rescanned), 2)
+            mock_extract.assert_not_called()
+
+    def test_convert_local_cbr_to_cbz_and_sync(self) -> None:
+        cbr_path = os.path.join(self.lib_dir, "Comics", "Issue_01.cbr")
+        _make_cbz(
+            cbr_path,
+            comic_info_xml="<ComicInfo><Title>Issue One</Title><Series>TestRun</Series></ComicInfo>",
+            pages=2,
+        )
+        src = LibrarySourceConfig(
+            source_id="local_cbr",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Комиксы",
+            custom_dir=self.lib_dir,
+            include_media_types=(MEDIA_TYPE_COMIC,),
+        )
+        books, _ = LocalFolderLibraryProvider(src).sync_catalog()
+        index = OnlineLibraryCatalogIndex(self.db_path)
+        index.upsert_books(src.source_id, books, prune_missing=True)
+        cbr_book = index.get_books_map(src.source_id)["Comics/Issue_01.cbr"]
+
+        cbz_book = convert_local_cbr_to_cbz_and_sync(cbr_book, catalog_index=index, root_dir=self.lib_dir)
+        self.assertEqual(cbz_book.remote_id, "Comics/Issue_01.cbz")
+        self.assertEqual(cbz_book.local_format, "cbz")
+        self.assertTrue(os.path.isfile(cbz_book.local_path))
+        self.assertEqual(cbz_book.title, "Issue One")
+
+        all_map = index.get_books_map(src.source_id)
+        self.assertIn("Comics/Issue_01.cbr", all_map)
+        self.assertIn("Comics/Issue_01.cbz", all_map)
+
 
 class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
     def __init__(self, base_dir: str, sources: list[LibrarySourceConfig]) -> None:
@@ -358,6 +600,8 @@ class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
         self.online_lib_add_conv_btn = QPushButton()
         self.online_lib_send_reader_btn = QPushButton()
         self.online_lib_clear_checks_btn = QPushButton()
+        self.online_lib_book_details = QTextBrowser()
+        self.online_lib_book_cover = QLabel()
         self._ensure_online_library_state()
 
     def save_app_settings(self) -> None:
@@ -475,7 +719,32 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             self.assertEqual(len(sel.import_entries), 1)
             self.assertEqual(sel.import_entries[0]["path"], os.path.join(self.lib_dir, "Saga_01.cbz"))
             self.assertEqual(sel.downloadable, [])
+
+            # Preview card renders details & ignores stale req_id
+            win._on_online_book_current_changed(win.online_lib_tree.topLevelItem(0))
+            book = win._online_books_by_rid["Saga_01.cbz"]
+            req_id = win._online_preview_req_id
+            win._apply_online_book_preview(
+                req_id,
+                book,
+                {"annotation": "Saga preview text", "cover_bytes": _TINY_PNG, "page_count": 2, "size_bytes": 512},
+            )
+            self.assertIn("Saga preview text", win.online_lib_book_details.toPlainText())
+            self.assertFalse(win.online_lib_book_cover.pixmap().isNull())
+
+            # Stale response must be ignored
+            win._apply_online_book_preview(
+                req_id - 1,
+                book,
+                {"annotation": "STALE SHOULD NOT SHOW", "cover_bytes": None},
+            )
+            self.assertNotIn("STALE SHOULD NOT SHOW", win.online_lib_book_details.toPlainText())
         finally:
+            for w in list(getattr(win, "_online_lib_preview_workers", ()) or ()):
+                try:
+                    w.wait(2000)
+                except RuntimeError:
+                    pass
             win._close_online_catalog_index()
             win.close()
             win.deleteLater()
