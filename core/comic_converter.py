@@ -228,6 +228,7 @@ def _build_fixed_layout_epub(
     selected_format: str,
     rtl: bool = False,
     no_cover: bool = False,
+    chapter_bookmarks: list[tuple[int, str]] | None = None,
 ) -> None:
     """Собирает валидный OCF Fixed-Layout EPUB 2/3 или KEPUB из обработанных страниц комикса."""
     is_epub2 = selected_format == "epub2"
@@ -275,6 +276,19 @@ def _build_fixed_layout_epub(
     xhtml_entries: list[tuple[str, str]] = []
     image_entries: list[tuple[str, bytes]] = []
 
+    bookmark_map: dict[int, str] = {}
+    for raw_idx, raw_lbl in (chapter_bookmarks or ()):
+        try:
+            pidx = int(raw_idx)
+        except (TypeError, ValueError):
+            continue
+        lbl = str(raw_lbl or "").strip()
+        if 0 <= pidx < len(pages) and lbl and pidx not in bookmark_map:
+            bookmark_map[pidx] = lbl
+    if not bookmark_map:
+        bookmark_map[0] = title
+
+    play_order = 0
     for idx, (img_bytes, img_mime, w, h) in enumerate(pages, start=1):
         ext = _mime_to_ext(img_mime)
         img_id = f"img_{idx:04d}"
@@ -290,11 +304,13 @@ def _build_fixed_layout_epub(
         )
         spine_items.append(f'    <itemref idref="{page_id}"/>')
 
-        if idx == 1:
-            nav_links.append(f'      <li><a href="{xhtml_rel}">{html.escape(title)}</a></li>')
+        chapter_label = bookmark_map.get(idx - 1)
+        if chapter_label:
+            play_order += 1
+            nav_links.append(f'      <li><a href="{xhtml_rel}">{html.escape(chapter_label)}</a></li>')
             ncx_points.append(
-                f'    <navPoint id="navPoint-1" playOrder="1">\n'
-                f"      <navLabel><text>{html.escape(title)}</text></navLabel>\n"
+                f'    <navPoint id="navPoint-{play_order}" playOrder="{play_order}">\n'
+                f"      <navLabel><text>{html.escape(chapter_label)}</text></navLabel>\n"
                 f'      <content src="{xhtml_rel}"/>\n'
                 f"    </navPoint>"
             )
@@ -546,6 +562,7 @@ def convert_comic_file(
     cover_modified = bool(data.get("cover_modified", False))
     cover_bytes = data.get("cover_bytes") if cover_modified else None
     front_cover_idx = 0
+    chapter_bookmarks: list[tuple[int, str]] = list(data.get("comic_bookmarks") or [])
 
     tmp_cbz_from_cbr: str | None = None
     zip_source_path = src_path
@@ -581,6 +598,8 @@ def convert_comic_file(
                     fc_idx = parsed.get("front_cover_index")
                     if isinstance(fc_idx, int) and 0 <= fc_idx < len(entries):
                         front_cover_idx = fc_idx
+                    if not chapter_bookmarks and parsed.get("bookmarks"):
+                        chapter_bookmarks = list(parsed["bookmarks"])
                 except Exception as exc:
                     logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
 
@@ -629,6 +648,7 @@ def convert_comic_file(
                 selected_format=fmt,
                 rtl=rtl,
                 no_cover=no_cover,
+                chapter_bookmarks=chapter_bookmarks,
             )
         else:
             _build_comic_pdf(

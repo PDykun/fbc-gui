@@ -9,7 +9,7 @@ import stat
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from core.fb2.metadata import _empty_meta, parse_library_author_name
@@ -127,6 +127,7 @@ def parse_comic_info_xml(xml_bytes: bytes | None) -> dict[str, Any]:
         "manga": "",
         "page_count": 0,
         "front_cover_index": None,
+        "bookmarks": [],
         "valid_xml": False,
     }
     if not xml_bytes or _has_disallowed_xml_declarations(xml_bytes):
@@ -180,15 +181,20 @@ def parse_comic_info_xml(xml_bytes: bytes | None) -> dict[str, Any]:
 
     pages_el = _find_child_ci(root, "Pages")
     if pages_el is not None:
+        bookmarks: list[tuple[int, str]] = []
         for page_el in pages_el:
             if _local_tag(page_el).lower() != "page":
                 continue
+            img_idx_raw = (page_el.attrib.get("Image") or "").strip()
+            img_idx = int(img_idx_raw) if img_idx_raw.isdigit() else None
             ptype = (page_el.attrib.get("Type") or "").strip().lower()
-            if ptype == "frontcover":
-                img_idx_raw = (page_el.attrib.get("Image") or "").strip()
-                if img_idx_raw.isdigit():
-                    extra["front_cover_index"] = int(img_idx_raw)
-                    break
+            if ptype == "frontcover" and img_idx is not None and extra["front_cover_index"] is None:
+                extra["front_cover_index"] = img_idx
+            bmark = (page_el.attrib.get("Bookmark") or "").strip()
+            if bmark and img_idx is not None:
+                bookmarks.append((img_idx, bmark))
+        bookmarks.sort(key=lambda item: item[0])
+        extra["bookmarks"] = bookmarks
 
     return {"meta": meta, **extra}
 
@@ -281,6 +287,7 @@ def inspect_cbz(filepath: str) -> dict[str, Any]:
         "pages": [info.filename for info in image_infos],
         "comic_info_entry": comic_info_entry.filename if comic_info_entry is not None else None,
         "manga": parsed.get("manga") or "",
+        "bookmarks": list(parsed.get("bookmarks") or []),
         "warnings": warnings,
     }
 
@@ -365,6 +372,7 @@ def inspect_cbr(filepath: str) -> dict[str, Any]:
             "pages": image_rels,
             "comic_info_entry": comic_info_rel,
             "manga": parsed.get("manga") or "",
+            "bookmarks": list(parsed.get("bookmarks") or []),
             "warnings": warnings,
         }
     finally:
@@ -438,6 +446,8 @@ def build_comic_info_xml(
     existing_xml_bytes: bytes | None = None,
     *,
     page_count: int | None = None,
+    manga: str | None = None,
+    page_bookmarks: Sequence[tuple[int, str]] | None = None,
 ) -> bytes:
     """Формирует ComicInfo.xml из метаданных FBC GUI, сохраняя дополнительные теги исходного файла."""
     root: ET.Element | None = None
@@ -474,6 +484,37 @@ def build_comic_info_xml(
 
     if page_count is not None and int(page_count) > 0:
         _set_or_remove_ci_tag(root, "PageCount", str(int(page_count)))
+
+    if manga is not None:
+        _set_or_remove_ci_tag(root, "Manga", str(manga or ""))
+
+    if page_bookmarks is not None:
+        existing_pages = _find_child_ci(root, "Pages")
+        if existing_pages is not None:
+            root.remove(existing_pages)
+        cleaned_bmarks: list[tuple[int, str]] = []
+        seen_idx: set[int] = set()
+        for raw_idx, raw_title in page_bookmarks:
+            try:
+                idx = int(raw_idx)
+            except (TypeError, ValueError):
+                continue
+            title = str(raw_title or "").strip()
+            if idx < 0 or not title or idx in seen_idx:
+                continue
+            seen_idx.add(idx)
+            cleaned_bmarks.append((idx, title))
+        cleaned_bmarks.sort(key=lambda item: item[0])
+        if cleaned_bmarks:
+            pages_el = ET.SubElement(root, "Pages")
+            has_zero = any(idx == 0 for idx, _ in cleaned_bmarks)
+            if not has_zero:
+                ET.SubElement(pages_el, "Page", {"Image": "0", "Type": "FrontCover"})
+            for idx, title in cleaned_bmarks:
+                attrs = {"Image": str(idx), "Bookmark": title}
+                if idx == 0:
+                    attrs["Type"] = "FrontCover"
+                ET.SubElement(pages_el, "Page", attrs)
 
     ET.indent(root, space="  ")
     return serialize_xml_with_namespaces(root)

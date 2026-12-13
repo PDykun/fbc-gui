@@ -218,7 +218,7 @@ class QueueController(QueueTableViewMixin, QueueAiControllerMixin):
             )
 
     def merge_omnibus_rows(self, rows):
-        """Объединяет выбранные книги (в порядке таблицы) в один том FB2 (Омнибус) и добавляет его в очередь."""
+        """Объединяет выбранные книги (FB2) или комиксы (CBZ/CBR) в один том (Омнибус)."""
         if not rows or len(rows) < 2:
             return
         items = [
@@ -228,7 +228,69 @@ class QueueController(QueueTableViewMixin, QueueAiControllerMixin):
         ]
         if len(items) < 2:
             return
+
+        from core.comic_importer import is_comic_book_data
+
+        all_comics = all(is_comic_book_data(it) for it in items)
         omnibus_suffix = tr("converter.omnibus_suffix")
+
+        if all_comics:
+            default_path = build_omnibus_default_path(items, omnibus_suffix, ext=".cbz")
+            out_path, selected_filter = QFileDialog.getSaveFileName(
+                self,
+                tr("converter.dlg_merge_comic_omnibus"),
+                default_path,
+                "Comic Book ZIP (*.cbz);;EPUB 3 (*.epub);;KEPUB 3 (*.kepub.epub);;PDF (*.pdf)",
+            )
+            if not out_path:
+                return
+            low = out_path.lower()
+            if not low.endswith((".cbz", ".epub", ".pdf")):
+                if "kepub" in (selected_filter or "").lower():
+                    out_path += ".kepub.epub"
+                elif "epub" in (selected_filter or "").lower():
+                    out_path += ".epub"
+                elif "pdf" in (selected_filter or "").lower():
+                    out_path += ".pdf"
+                else:
+                    out_path += ".cbz"
+
+            settings_snap = dict(getattr(self, "app_settings", None) or {})
+            try:
+                jpeg_q = int(settings_snap.get("jpeg_quality_level", "95") or 95)
+            except (TypeError, ValueError):
+                jpeg_q = 95
+
+            def _comic_work():
+                from core.comic_omnibus import merge_comics_to_omnibus
+
+                return merge_comics_to_omnibus(
+                    items,
+                    out_path,
+                    app_settings=settings_snap,
+                    default_omnibus_suffix=omnibus_suffix,
+                    default_collection_title=tr("converter.omnibus_default_title"),
+                    default_book_prefix=tr("converter.omnibus_issue_prefix"),
+                    image_color_profile=settings_snap.get("image_color_profile", "none"),
+                    jpeg_quality=jpeg_q,
+                    image_color_profile_custom=settings_snap.get("image_color_profile_custom"),
+                )
+
+            def _comic_done(res, err):
+                if err is not None:
+                    logger.error("Ошибка объединения комиксов в омнибус: %s", err)
+                    show_themed_message(self, tr("common.error"), tr("converter.err_merge_omnibus", e=err), "error")
+                    return
+                if res.get("format") == "cbz":
+                    self.process_files([res["path"]])
+                self._notify_success(
+                    tr("common.success"),
+                    tr("converter.msg_merge_omnibus_ok", count=res["books_count"], path=os.path.basename(res["path"])),
+                )
+
+            self._run_queue_bg_task(_comic_work, _comic_done)
+            return
+
         default_path = build_omnibus_default_path(items, omnibus_suffix)
         out_path, _ = QFileDialog.getSaveFileName(
             self, tr("converter.dlg_merge_omnibus"), default_path, "FictionBook 2 (*.fb2)"

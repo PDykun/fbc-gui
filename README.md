@@ -267,7 +267,7 @@ flowchart LR
 | **Word Document** | `.docx` | ✅ `docProps/core.xml` | Heading styles, formatting, lists, tables, embedded images, footnotes/endnotes |
 | **Markdown** | `.md` | ✅ YAML frontmatter | YAML frontmatter, headings, code blocks, tables, footnotes (`[^1]`), path-traversal-guarded local images |
 | **Plain Text** | `.txt` | ❌ Read-only | Auto-detects `UTF-8`, `UTF-16`, `Windows-1251`, `KOI8-R`, infers author/title from filename, chapter splitting |
-| **Comic Book ZIP / RAR** | `.cbz`, `.cbr` | ✅ `.cbz` (`ComicInfo.xml` + cover) / ❌ `.cbr` read-only | Natural page sorting, one-click `.cbr` → `.cbz`, direct reader/Kobo DB/KOReader/LAN/OPDS delivery, Watch Folder & CLI support, opt-in LitRes/OPDS comics, and Fixed-Layout EPUB/KEPUB & PDF conversion with E Ink optimization, margin trimming, and Manga RTL |
+| **Comic Book ZIP / RAR** | `.cbz`, `.cbr` | ✅ `.cbz` (`ComicInfo.xml` + cover) / ❌ `.cbr` read-only | Natural page sorting, one-click `.cbr` → `.cbz`, **Comic Omnibus** (`.cbz`/`.epub`/`.kepub.epub`/`.pdf` with per-issue TOC), local INPX & Cover Studio support, direct reader/Kobo DB/KOReader/LAN/OPDS delivery, Watch Folder & CLI support, opt-in LitRes/OPDS comics, and Fixed-Layout EPUB/KEPUB & PDF conversion with E Ink optimization, margin trimming, and Manga RTL |
 
 </details>
 

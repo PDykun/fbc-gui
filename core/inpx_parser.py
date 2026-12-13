@@ -316,14 +316,51 @@ def load_book_preview_details(inpx_path, book_row):
     except OSError:
         result["archive_size"] = 0
 
+    ext = str(book_row.get("ext") or "").strip().lstrip(".").lower()
+    src_name = str(src.get("archive_entry") or src.get("path") or "").lower()
+    is_comic = ext in ("cbz", "cbr") or src_name.endswith((".cbz", ".cbr"))
+
     try:
-        xml_bytes = load_book_xml(src["path"], src["archive_entry"])
-        if xml_bytes:
-            meta = parse_metadata(xml_bytes)
+        if is_comic:
+            from core.comic_importer import MAX_COMIC_ARCHIVE_TOTAL_BYTES, inspect_comic
+
+            if src["archive_entry"] is None:
+                info = inspect_comic(src["path"])
+            else:
+                import tempfile
+
+                comic_ext = ".cbr" if src_name.endswith(".cbr") else ".cbz"
+                tmp_path = None
+                try:
+                    with zipfile.ZipFile(src["path"], "r") as zf:
+                        raw_comic = read_zip_entry_streaming(
+                            zf,
+                            zf.getinfo(src["archive_entry"]),
+                            max_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
+                        )
+                    fd, tmp_path = tempfile.mkstemp(prefix="fbc_inpx_comic_", suffix=comic_ext)
+                    os.close(fd)
+                    with open(tmp_path, "wb") as fh:
+                        fh.write(raw_comic)
+                    info = inspect_comic(tmp_path)
+                finally:
+                    if tmp_path and os.path.exists(tmp_path):
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+            meta = info.get("meta") or {}
             result["annotation"] = (meta.get("annotation") or "").strip()
-            cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes)
-            result["cover_bytes"] = cover_bytes
-            result["cover_mime"] = cover_mime
+            result["cover_bytes"] = info.get("cover_bytes")
+            result["cover_mime"] = info.get("cover_mime")
+        else:
+            xml_bytes = load_book_xml(src["path"], src["archive_entry"])
+            if xml_bytes:
+                meta = parse_metadata(xml_bytes)
+                result["annotation"] = (meta.get("annotation") or "").strip()
+                cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes)
+                result["cover_bytes"] = cover_bytes
+                result["cover_mime"] = cover_mime
     except Exception as e:
         logger.debug("Не удалось извлечь аннотацию/обложку для %s: %s", src.get("display_name"), e)
     return result

@@ -154,6 +154,21 @@ class QueueTableMenusMixin:
                 return True
         return False
 
+    def _selection_all_comics(self, rows) -> bool:
+        if not rows or not hasattr(self, "table") or not hasattr(self, "files_data"):
+            return False
+        found = 0
+        for r in rows:
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if not data or not is_comic_book_data(data):
+                return False
+            found += 1
+        return found > 0
+
     def _selection_cbr_rows(self, rows) -> list[int]:
         if not rows or not hasattr(self, "table") or not hasattr(self, "files_data"):
             return []
@@ -177,6 +192,7 @@ class QueueTableMenusMixin:
         if cnt <= 0:
             return
         has_comic = self._selection_has_comic(rows)
+        all_comics = self._selection_all_comics(rows)
         if hasattr(self, "lbl_sel_count"):
             self.lbl_sel_count.setText(tr("converter.sel_count", count=cnt))
         if hasattr(self, "btn_sel_edit"):
@@ -191,7 +207,7 @@ class QueueTableMenusMixin:
         if hasattr(self, "btn_sel_ai"):
             self.btn_sel_ai.setVisible(cnt == 1 and not has_comic)
         if hasattr(self, "btn_sel_omnibus"):
-            self.btn_sel_omnibus.setVisible(cnt >= 2 and not has_comic)
+            self.btn_sel_omnibus.setVisible(cnt >= 2 and (not has_comic or all_comics))
             if hasattr(self.btn_sel_omnibus, "set_badge_count"):
                 self.btn_sel_omnibus.set_badge_count(cnt if cnt >= 2 else 0)
 
@@ -597,7 +613,7 @@ class QueueTableMenusMixin:
                     lambda r=target_rows: self.organize_fb2_rows(r),
                 )
             )
-        if not is_single and not has_comic:
+        if not is_single and (not has_comic or self._selection_all_comics(target_rows)):
             specs.append(
                 ContextMenuActionSpec(
                     tr("converter.ctx_merge_omnibus", count=cnt),

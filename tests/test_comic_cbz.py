@@ -973,5 +973,289 @@ class ComicCbrAndEcosystemStage3Test(unittest.TestCase):
         self.assertNotIn(tr("converter.ctx_save_source"), labels)
 
 
+class ComicOmnibusAndLibraryStage4Test(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_comic_info_bookmarks_and_manga_roundtrip(self):
+        xml_bytes = build_comic_info_xml(
+            {"title": "Omnibus Vol 1", "series": "Saga", "lang": "en"},
+            page_count=6,
+            manga="YesAndRightToLeft",
+            page_bookmarks=[(0, "Issue 1"), (3, "Issue 2")],
+        )
+        parsed = parse_comic_info_xml(xml_bytes)
+        self.assertEqual(parsed["manga"], "YesAndRightToLeft")
+        self.assertEqual(parsed["page_count"], 6)
+        self.assertEqual(parsed["front_cover_index"], 0)
+        self.assertEqual(parsed["bookmarks"], [(0, "Issue 1"), (3, "Issue 2")])
+
+    def test_merge_comics_to_omnibus_cbz_epub_kepub_pdf(self):
+        from core.comic_omnibus import merge_comics_to_omnibus
+
+        cbz1 = _create_cbz(
+            os.path.join(self.tmp_dir, "issue1.cbz"),
+            pages={
+                "01.png": _make_png_bytes((200, 40, 40), (120, 180)),
+                "02.png": _make_png_bytes((40, 200, 40), (120, 180)),
+            },
+            comic_info_xml=b"<ComicInfo><Title>Dawn</Title><Series>Chronicles</Series><Number>1</Number><Manga>YesAndRightToLeft</Manga></ComicInfo>",
+        )
+        cbr2 = _create_cbz(
+            os.path.join(self.tmp_dir, "issue2.cbr"),
+            pages={
+                "01.png": _make_png_bytes((40, 40, 200), (120, 180)),
+                "02.png": _make_png_bytes((200, 200, 40), (120, 180)),
+                "03.png": _make_png_bytes((200, 40, 200), (120, 180)),
+            },
+            comic_info_xml=b"<ComicInfo><Title>Dusk</Title><Series>Chronicles</Series><Number>2</Number></ComicInfo>",
+        )
+        items = [
+            {
+                "path": cbz1,
+                "source_format": "CBZ",
+                "is_comic": True,
+                "meta": {"title": "Dawn", "series": "Chronicles", "num": "1", "first": "Jane", "last": "Doe", "lang": "en"},
+            },
+            {
+                "path": cbr2,
+                "source_format": "CBR",
+                "is_comic": True,
+                "meta": {"title": "Dusk", "series": "Chronicles", "num": "2", "first": "Jane", "last": "Doe", "lang": "en"},
+            },
+        ]
+
+        # 1. Merge into .cbz
+        out_cbz = os.path.join(self.tmp_dir, "chronicles_omnibus.cbz")
+        res_cbz = merge_comics_to_omnibus(items, out_cbz, default_omnibus_suffix="Omnibus")
+        self.assertEqual(res_cbz["format"], "cbz")
+        self.assertEqual(res_cbz["books_count"], 2)
+        self.assertEqual(res_cbz["page_count"], 5)
+        self.assertEqual(res_cbz["chapters"], [(0, "#1 — Dawn"), (2, "#2 — Dusk")])
+        with zipfile.ZipFile(out_cbz, "r") as zf:
+            self.assertIsNone(zf.testzip())
+            info = inspect_cbz(out_cbz)
+            self.assertEqual(info["page_count"], 5)
+            self.assertEqual(info["manga"], "YesAndRightToLeft")
+            self.assertEqual(info["bookmarks"], [(0, "#1 — Dawn"), (2, "#2 — Dusk")])
+
+        # 2. Merge into Fixed-Layout .epub with multi-chapter TOC
+        out_epub = os.path.join(self.tmp_dir, "chronicles_omnibus.epub")
+        res_epub = merge_comics_to_omnibus(items, out_epub, default_omnibus_suffix="Omnibus")
+        self.assertEqual(res_epub["format"], "epub3")
+        with zipfile.ZipFile(out_epub, "r") as zf:
+            self.assertIsNone(zf.testzip())
+            nav = zf.read("OEBPS/nav.xhtml").decode("utf-8")
+            ncx = zf.read("OEBPS/toc.ncx").decode("utf-8")
+            opf = zf.read("OEBPS/content.opf").decode("utf-8")
+            self.assertIn("#1 — Dawn", nav)
+            self.assertIn("#2 — Dusk", nav)
+            self.assertIn("xhtml/page_0001.xhtml", nav)
+            self.assertIn("xhtml/page_0003.xhtml", nav)
+            self.assertIn("#1 — Dawn", ncx)
+            self.assertIn("#2 — Dusk", ncx)
+            self.assertIn('page-progression-direction="rtl"', opf)
+
+        # 3. Merge into .kepub.epub and .pdf
+        out_kepub = os.path.join(self.tmp_dir, "chronicles_omnibus.kepub.epub")
+        res_kepub = merge_comics_to_omnibus(items, out_kepub)
+        self.assertEqual(res_kepub["format"], "kepub3")
+        self.assertTrue(os.path.isfile(out_kepub))
+
+        out_pdf = os.path.join(self.tmp_dir, "chronicles_omnibus.pdf")
+        res_pdf = merge_comics_to_omnibus(items, out_pdf)
+        self.assertEqual(res_pdf["format"], "pdf")
+        with open(out_pdf, "rb") as fh:
+            self.assertEqual(fh.read(5), b"%PDF-")
+
+    def test_inpx_library_indexes_cbz_and_loads_preview(self):
+        from core.inpx_library import InpxLibraryIndex
+        from core.inpx_parser import load_book_preview_details, resolve_book_source
+        from core.workers.import_workers import FileImportWorker
+
+        lib_dir = os.path.join(self.tmp_dir, "inpx_lib")
+        os.makedirs(lib_dir, exist_ok=True)
+        xml = b"<ComicInfo><Title>Local Comic</Title><Summary>Comic summary text.</Summary></ComicInfo>"
+        _create_cbz(os.path.join(lib_dir, "101.cbz"), comic_info_xml=xml)
+
+        inpx_path = os.path.join(lib_dir, "comics.inpx")
+        sep = "\x04"
+        inp_line = (
+            sep.join(
+                [
+                    "Moore,Alan:",
+                    "sf_fantasy:",
+                    "Local Comic",
+                    "Watchmen",
+                    "1",
+                    "101",
+                    "2048",
+                    "101",
+                    "0",
+                    "cbz",
+                    "2026-01-01",
+                    "en",
+                    "5",
+                    "",
+                ]
+            )
+            + "\n"
+        )
+        with zipfile.ZipFile(inpx_path, "w") as zf:
+            zf.writestr("collection.info", "Comics Collection\n")
+            zf.writestr("version.info", "1.0\n")
+            zf.writestr("comics.inp", inp_line.encode("utf-8"))
+
+        cache_db = os.path.join(self.tmp_dir, "inpx_cache.sqlite")
+        idx = InpxLibraryIndex(cache_db)
+        idx.build_index(inpx_path)
+        res = idx.search_advanced(title="Local Comic")
+        books = res["books"] if "books" in res else res["items"]
+        self.assertEqual(res["total"], 1)
+        self.assertEqual(books[0]["ext"], "cbz")
+
+        src = resolve_book_source(inpx_path, books[0])
+        self.assertIsNotNone(src)
+        self.assertTrue(src["path"].endswith("101.cbz"))
+
+        preview = load_book_preview_details(inpx_path, books[0])
+        self.assertTrue(preview["found"])
+        self.assertEqual(preview["annotation"], "Comic summary text.")
+        self.assertIsNotNone(preview["cover_bytes"])
+
+        worker = FileImportWorker([], explicit_entries=[src])
+        captured = []
+        worker.finished_import.connect(lambda imp, canc, skp: captured.append((imp, canc, skp)))
+        worker.run()
+        self.assertEqual(len(captured), 1)
+        imported, cancelled, skipped = captured[0]
+        self.assertFalse(cancelled)
+        self.assertEqual(skipped, [])
+        self.assertEqual(len(imported), 1)
+        self.assertTrue(imported[0]["is_comic"])
+        self.assertTrue(imported[0]["from_library"])
+
+    def test_cover_studio_generates_missing_cover_for_comic_and_saves_to_cbz(self):
+        from core.cover_studio import CoverSpec
+        from ui.dialogs.cover_studio_workers import apply_cover_studio_to_books
+
+        cbz_no_cov = _create_cbz(os.path.join(self.tmp_dir, "no_cover.cbz"))
+        cbz_has_cov = _create_cbz(os.path.join(self.tmp_dir, "has_cover.cbz"))
+
+        class _DummyUndoStack:
+            def push(self, cmd):
+                cmd.redo()
+
+        class _DummyCoverTarget:
+            app_settings = {"language": "ru", "device_profile": "kindle_paperwhite"}
+            undo_stack = _DummyUndoStack()
+            files_data = {
+                "c1": {
+                    "path": cbz_no_cov,
+                    "source_format": "CBZ",
+                    "is_comic": True,
+                    "meta": {"title": "No Cover Issue", "last": "Author", "series": "Saga", "num": "1"},
+                    "cover_bytes": None,
+                    "cover_mime": None,
+                    "cover_modified": False,
+                },
+                "c2": {
+                    "path": cbz_has_cov,
+                    "source_format": "CBZ",
+                    "is_comic": True,
+                    "meta": {"title": "Has Cover Issue", "last": "Author"},
+                    "cover_bytes": _make_png_bytes(),
+                    "cover_mime": "image/png",
+                    "cover_modified": False,
+                },
+            }
+
+            def _apply_book_snapshots(self, pairs):
+                for iid, st in pairs:
+                    self.files_data[iid].update(st)
+
+            def refresh_cover_preview(self):
+                pass
+
+        target = _DummyCoverTarget()
+        applied = apply_cover_studio_to_books(
+            target,
+            ["c1", "c2"],
+            CoverSpec(),
+            only_missing=True,
+            background=False,
+        )
+        self.assertEqual(applied, 1)
+        self.assertIsNotNone(target.files_data["c1"]["cover_bytes"])
+        self.assertTrue(target.files_data["c1"]["cover_modified"])
+        self.assertFalse(target.files_data["c2"]["cover_modified"])
+
+        # Saving generated cover back into source .cbz succeeds
+        save_book_changes_to_source(target.files_data["c1"])
+        reloaded = inspect_cbz(cbz_no_cov)
+        self.assertEqual(reloaded["cover_bytes"], target.files_data["c1"]["cover_bytes"])
+
+    def test_queue_menu_enables_omnibus_for_multiple_comics_and_hides_for_mixed(self):
+        from PyQt6.QtCore import Qt
+
+        from core.i18n import tr
+        from ui.controllers.queue_table_menus import QueueTableMenusMixin
+
+        row_map = {0: "c1", 1: "c2", 2: "fb1"}
+
+        class _FakeItem:
+            def __init__(self, iid):
+                self._iid = iid
+
+            def data(self, role):
+                return self._iid if role == Qt.ItemDataRole.UserRole else None
+
+        class _FakeTable:
+            def item(self, row, col):
+                return _FakeItem(row_map[row]) if (row in row_map and col == 0) else None
+
+        class _DummyHost(QueueTableMenusMixin):
+            table = _FakeTable()
+            files_data = {
+                "c1": {"path": "/tmp/a.cbz", "source_format": "CBZ", "is_comic": True},
+                "c2": {"path": "/tmp/b.cbr", "source_format": "CBR", "is_comic": True},
+                "fb1": {"path": "/tmp/book.fb2", "source_format": "FB2", "is_comic": False},
+            }
+            app_settings = {"output_format": "epub3"}
+
+            def _rows_can_reload_meta_from_file(self, _rows):
+                return False
+
+            def _rows_can_apply_library_meta(self, _rows):
+                return False
+
+            convert_selected = MagicMock()
+            convert_cbr_rows_to_cbz = MagicMock()
+            edit_book_row = MagicMock()
+            batch_edit_rows = MagicMock()
+            lookup_book_metadata_row = MagicMock()
+            open_cover_studio_rows = MagicMock()
+            save_rows_to_source = MagicMock()
+            merge_omnibus_rows = MagicMock()
+            autonumber_series_rows = MagicMock()
+            move_selected_rows = MagicMock()
+            remove_book_rows = MagicMock()
+
+        host = _DummyHost()
+        # 2 comics -> omnibus IS available
+        specs_comics = host._build_table_context_menu_spec([0, 1], 0, "c1")
+        labels_comics = [s.label for s in specs_comics if not s.separator]
+        self.assertIn(tr("converter.ctx_merge_omnibus", count=2), labels_comics)
+
+        # Mixed comic + FB2 -> omnibus is NOT available
+        specs_mixed = host._build_table_context_menu_spec([0, 2], 0, "c1")
+        labels_mixed = [s.label for s in specs_mixed if not s.separator]
+        self.assertNotIn(tr("converter.ctx_merge_omnibus", count=2), labels_mixed)
+
+
 if __name__ == "__main__":
     unittest.main()

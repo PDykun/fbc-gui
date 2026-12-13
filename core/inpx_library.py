@@ -40,6 +40,7 @@ from core.zip_security import ZipReadBudget, validate_zip_entries_count
 logger = get_logger("inpx_library")
 
 INPX_CACHE_SCHEMA_VERSION = "5"
+INPX_SUPPORTED_EXTS = frozenset({"fb2", "cbz", "cbr"})
 
 __all__ = [
     "DEFAULT_INP_FIELDS",
@@ -472,7 +473,7 @@ class InpxLibraryIndex(_InpxQueryMixin):
                                 continue
                             parts = raw_line.split("\x04")
                             ext = (_get_col(parts, idx_ext) or "fb2").strip().lower().lstrip(".")
-                            if ext != "fb2":
+                            if ext not in INPX_SUPPORTED_EXTS:
                                 continue
                             file_stem = _get_col(parts, idx_file).strip()
                             if not file_stem:

@@ -292,14 +292,17 @@ def build_reload_meta_changes_from_parsed(
 def build_omnibus_default_path(
     items: Sequence[Mapping[str, Any]],
     omnibus_suffix: str,
+    *,
+    ext: str = ".fb2",
 ) -> str:
-    """Формирует путь по умолчанию для сохранения объединённого тома FB2 (Омнибуса)."""
+    """Формирует путь по умолчанию для сохранения объединённого тома (FB2 или CBZ Омнибуса)."""
     first = items[0]
     first_meta = first.get("meta") or {}
     base_dir = os.path.dirname(os.path.abspath(str(first.get("path") or "")))
     default_stem = str(first_meta.get("series") or first_meta.get("title") or "omnibus").strip()
     safe_stem = "".join(ch for ch in default_stem if ch not in '<>:"/\\|?*').strip() or "omnibus"
-    return os.path.join(base_dir, f"{safe_stem} ({omnibus_suffix}).fb2")
+    clean_ext = ext if str(ext).startswith(".") else f".{ext}"
+    return os.path.join(base_dir, f"{safe_stem} ({omnibus_suffix}){clean_ext}")
 
 
 def build_reset_clean_change(
