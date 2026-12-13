@@ -23,6 +23,7 @@ from core.online_libraries.models import (
     DEFAULT_PATH_TEMPLATE,
     DEFAULT_STORAGE_SUBDIR,
     FILENAME_MODE_SETTINGS,
+    MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
     STORAGE_MODE_CUSTOM,
     LibrarySourceConfig,
@@ -524,6 +525,16 @@ class OnlineLibraryCatalogIndex:
             ).fetchone()
             return _row_to_remote_book(row) if row is not None else None
 
+    def get_books_map(self, source_id: str) -> dict[str, RemoteBook]:
+        """Возвращает словарь ``{remote_id: RemoteBook}`` для инкрементального пересканирования."""
+        sid = sanitize_source_id(source_id)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM remote_books WHERE source_id = ?",
+                (sid,),
+            ).fetchall()
+            return {row["remote_id"]: _row_to_remote_book(row) for row in rows}
+
     def mark_downloaded(
         self,
         source_id: str,
@@ -646,6 +657,36 @@ class OnlineLibraryCatalogIndex:
                 "cloud": int(row["cloud"] or 0),
                 "drm": int(row["drm"] or 0),
                 "skipped_media": max(0, int(all_total) - total),
+            }
+
+    def get_media_counts(
+        self,
+        source_id: str,
+        *,
+        media_types: Sequence[str] = (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+    ) -> dict[str, int]:
+        """Возвращает разбивку числа записей по типам контента (total, books, comics)."""
+        sid = sanitize_source_id(source_id)
+        mtypes = tuple(m for m in (media_types or ()) if m)
+        if not mtypes:
+            return {"total": 0, "books": 0, "comics": 0}
+        placeholders = ",".join("?" for _ in mtypes)
+        with self._connect() as conn:
+            row = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN media_type = ? THEN 1 ELSE 0 END) AS books,
+                    SUM(CASE WHEN media_type = ? THEN 1 ELSE 0 END) AS comics
+                FROM remote_books
+                WHERE source_id = ? AND media_type IN ({placeholders})
+                """,
+                [MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC, sid] + list(mtypes),
+            ).fetchone()
+            return {
+                "total": int(row["total"] or 0),
+                "books": int(row["books"] or 0),
+                "comics": int(row["comics"] or 0),
             }
 
     def search(

@@ -16,6 +16,7 @@ from core.online_libraries import (
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
+    PROVIDER_LOCAL_FOLDER,
     RemoteBook,
 )
 from core.online_libraries.services import (
@@ -25,6 +26,7 @@ from core.online_libraries.services import (
     format_book_formats,
     format_book_series,
     get_book_web_url,
+    is_local_folder_source,
     render_undownloaded_books_html,
     summarize_selected_books,
 )
@@ -108,6 +110,9 @@ class OnlineLibraryViewMixin:
             elif src.provider_type == PROVIDER_AUTHOR_TODAY:
                 icon_name = "author_today"
                 ptype_label = "Author.Today"
+            elif src.provider_type == PROVIDER_LOCAL_FOLDER:
+                icon_name = "folder"
+                ptype_label = tr("online_lib.provider_local_folder_short")
             else:
                 icon_name = "globe"
                 ptype_label = src.provider_type.upper()
@@ -202,8 +207,49 @@ class OnlineLibraryViewMixin:
             src = self._get_online_source_by_id(self._active_library_source_id)
         return bool(src is not None and MEDIA_TYPE_COMIC in tuple(src.include_media_types or ()))
 
+    def _sync_online_toolbar_for_source(self, src) -> None:
+        is_local = is_local_folder_source(src)
+        for attr in (
+            "online_lib_download_sel_btn",
+            "online_lib_download_all_btn",
+            "online_lib_select_undownloaded_btn",
+            "online_lib_export_html_btn",
+        ):
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.setVisible(not is_local)
+
+        sync_btn = getattr(self, "online_lib_sync_btn", None)
+        if sync_btn is not None:
+            sync_btn.setText(tr("online_lib.btn_rescan") if is_local else tr("online_lib.btn_sync"))
+
+        status_combo = getattr(self, "online_lib_status_filter", None)
+        target_mode = "local" if is_local else "cloud"
+        if status_combo is not None and getattr(self, "_online_filter_mode", None) != target_mode:
+            self._online_filter_mode = target_mode
+            status_combo.blockSignals(True)
+            status_combo.clear()
+            if is_local:
+                status_combo.addItem(tr("online_lib.filter_all"), "all")
+                status_combo.addItem(tr("online_lib.filter_books"), "text")
+                status_combo.addItem(tr("online_lib.filter_comics"), "comic")
+                status_combo.addItem(tr("online_lib.filter_on_reader"), "on_reader")
+            else:
+                status_combo.addItem(tr("online_lib.filter_all"), "all")
+                status_combo.addItem(tr("online_lib.filter_downloaded"), "downloaded")
+                status_combo.addItem(tr("online_lib.filter_cloud"), "cloud")
+                status_combo.addItem(tr("online_lib.filter_drm"), "drm")
+                status_combo.addItem(tr("online_lib.filter_on_reader"), "on_reader")
+            status_combo.setCurrentIndex(0)
+            status_combo.blockSignals(False)
+
     def _format_online_book_status(self, book: RemoteBook) -> str:
-        key, params = describe_book_status(book, allow_comics=self._active_online_allow_comics())
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        key, params = describe_book_status(
+            book,
+            allow_comics=self._active_online_allow_comics(src),
+            local_folder=is_local_folder_source(src),
+        )
         return tr(key, **params)
 
     def _refresh_online_books_view(self) -> None:
@@ -212,12 +258,17 @@ class OnlineLibraryViewMixin:
         if src is None:
             return
 
+        is_local = is_local_folder_source(src)
+        self._sync_online_toolbar_for_source(src)
+
         title_lbl = getattr(self, "online_lib_title_lbl", None)
         if title_lbl is not None:
             if src.provider_type == PROVIDER_AUTHOR_TODAY:
                 ptype_label = "Author.Today"
             elif src.provider_type == PROVIDER_LITRES:
                 ptype_label = "LitRes"
+            elif is_local:
+                ptype_label = tr("online_lib.provider_local_folder_short")
             else:
                 ptype_label = src.provider_type.upper()
             title_lbl.setText(f"{src.name}  ({ptype_label})")
@@ -230,7 +281,19 @@ class OnlineLibraryViewMixin:
         status_lbl = getattr(self, "online_lib_status_lbl", None)
         if status_lbl is not None and not self._is_online_library_busy():
             if counts["total"] == 0 and src.last_sync_ts <= 0:
-                status_lbl.setText(tr("online_lib.status_not_synced"))
+                status_lbl.setText(
+                    tr("online_lib.status_not_scanned") if is_local else tr("online_lib.status_not_synced")
+                )
+            elif is_local:
+                media_counts = index.get_media_counts(src.source_id, media_types=media_types)
+                status_lbl.setText(
+                    tr(
+                        "online_lib.status_summary_local",
+                        total=media_counts["total"],
+                        books=media_counts["books"],
+                        comics=media_counts["comics"],
+                    )
+                )
             else:
                 status_lbl.setText(
                     tr(
@@ -247,12 +310,20 @@ class OnlineLibraryViewMixin:
 
         status_combo = getattr(self, "online_lib_status_filter", None)
         status_filter = str(status_combo.currentData() or "all") if status_combo is not None else "all"
-        query_status_filter = "all" if status_filter == "on_reader" else status_filter
+        query_media_types = media_types
+        if is_local and status_filter == "text":
+            query_media_types = (MEDIA_TYPE_TEXT,)
+            query_status_filter = "all"
+        elif is_local and status_filter == "comic":
+            query_media_types = (MEDIA_TYPE_COMIC,)
+            query_status_filter = "all"
+        else:
+            query_status_filter = "all" if status_filter == "on_reader" else status_filter
 
         res = index.search(
             src.source_id,
             query,
-            media_types=media_types,
+            media_types=query_media_types,
             status_filter=query_status_filter,
             limit=500,
         )

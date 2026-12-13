@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 PROVIDER_LITRES = "litres"
 PROVIDER_AUTHOR_TODAY = "author_today"
 PROVIDER_OPDS = "opds"
-VALID_PROVIDER_TYPES = (PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS)
+PROVIDER_LOCAL_FOLDER = "local_folder"
+VALID_PROVIDER_TYPES = (PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS, PROVIDER_LOCAL_FOLDER)
 
 MEDIA_TYPE_TEXT = "text"
 MEDIA_TYPE_AUDIO = "audio"
@@ -152,12 +153,14 @@ class LibrarySourceConfig:
                 self.name = "Литрес"
             elif self.provider_type == PROVIDER_AUTHOR_TODAY:
                 self.name = "Author.Today"
+            elif self.provider_type == PROVIDER_LOCAL_FOLDER:
+                self.name = "Локальная папка"
             else:
                 self.name = self.source_id
         else:
             self.name = str(self.name).strip()
         self.enabled = bool(self.enabled)
-        self.url = str(self.url or "").strip()
+        self.url = "" if self.provider_type == PROVIDER_LOCAL_FOLDER else str(self.url or "").strip()
         if not self.url:
             if self.provider_type == PROVIDER_LITRES:
                 self.url = DEFAULT_LITRES_URL
@@ -167,10 +170,14 @@ class LibrarySourceConfig:
             self.auth_type = AUTH_WEB_SESSION
         elif self.provider_type == PROVIDER_AUTHOR_TODAY:
             self.auth_type = AUTH_BEARER
+        elif self.provider_type == PROVIDER_LOCAL_FOLDER:
+            self.auth_type = AUTH_NONE
         elif self.auth_type not in VALID_AUTH_TYPES:
             self.auth_type = AUTH_NONE
         self.username = str(self.username or "").strip()
-        if self.storage_mode not in VALID_STORAGE_MODES:
+        if self.provider_type == PROVIDER_LOCAL_FOLDER:
+            self.storage_mode = STORAGE_MODE_CUSTOM
+        elif self.storage_mode not in VALID_STORAGE_MODES:
             self.storage_mode = STORAGE_MODE_APP
         self.custom_dir = str(self.custom_dir or "").strip()
         tpl = str(self.path_template or "").strip()
@@ -258,12 +265,20 @@ class LibrarySourceConfig:
             )
         else:
             fmts = DEFAULT_FORMAT_PRIORITY
+        default_mtypes = (
+            (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC)
+            if provider_type == PROVIDER_LOCAL_FOLDER
+            else (MEDIA_TYPE_TEXT,)
+        )
         raw_mtypes = clean.get("include_media_types")
-        mtypes = tuple(raw_mtypes) if isinstance(raw_mtypes, (list, tuple)) else (MEDIA_TYPE_TEXT,)
+        mtypes = tuple(raw_mtypes) if isinstance(raw_mtypes, (list, tuple)) else default_mtypes
         default_auth = (
             AUTH_WEB_SESSION
             if provider_type == PROVIDER_LITRES
             else (AUTH_BEARER if provider_type == PROVIDER_AUTHOR_TODAY else AUTH_NONE)
+        )
+        default_storage = (
+            STORAGE_MODE_CUSTOM if provider_type == PROVIDER_LOCAL_FOLDER else STORAGE_MODE_APP
         )
         return cls(
             source_id=str(clean.get("source_id") or provider_type),
@@ -273,7 +288,7 @@ class LibrarySourceConfig:
             url=str(clean.get("url") or ""),
             auth_type=str(clean.get("auth_type") or default_auth),
             username=str(clean.get("username") or ""),
-            storage_mode=str(clean.get("storage_mode") or STORAGE_MODE_APP),
+            storage_mode=str(clean.get("storage_mode") or default_storage),
             custom_dir=str(clean.get("custom_dir") or ""),
             path_template=str(clean.get("path_template") or DEFAULT_PATH_TEMPLATE),
             filename_mode=str(clean.get("filename_mode") or FILENAME_MODE_TEMPLATE),

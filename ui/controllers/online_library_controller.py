@@ -24,6 +24,7 @@ from core.online_libraries.services import (
     build_online_import_entry,
     describe_download_summary,
     find_online_source_by_id,
+    is_local_folder_source,
     load_online_library_sources,
     mark_source_synced,
     remove_online_source,
@@ -289,7 +290,8 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if src is None:
             return
 
-        self._set_online_busy_ui(True, tr("online_lib.status_syncing", name=src.name))
+        status_key = "online_lib.status_scanning" if is_local_folder_source(src) else "online_lib.status_syncing"
+        self._set_online_busy_ui(True, tr(status_key, name=src.name))
         prog = getattr(self, "online_lib_progress_bar", None)
         if prog is not None:
             prog.setRange(0, 0)
@@ -297,6 +299,7 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         self._get_online_library_task_runner().start_sync(
             src,
             self._online_credentials,
+            db_path=self._online_catalog_db_path() if is_local_folder_source(src) else "",
             on_progress=self._on_online_sync_progress,
             on_done=self._on_online_sync_done,
             on_error=self._on_online_sync_error,

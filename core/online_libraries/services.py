@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from core.fs_utils import format_bytes_human
 from core.logger import get_logger
 from core.online_libraries.base import create_provider
 from core.online_libraries.credentials import OnlineLibraryCredentials
@@ -25,6 +26,7 @@ from core.online_libraries.models import (
     MEDIA_TYPE_COMIC,
     PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
+    PROVIDER_LOCAL_FOLDER,
     LibrarySourceConfig,
     RemoteBook,
 )
@@ -166,6 +168,11 @@ def apply_source_credentials(
     return bool(credentials.save_secret(source.source_id, secret or "", kind="secret"))
 
 
+def is_local_folder_source(source: LibrarySourceConfig | None) -> bool:
+    """Возвращает True, если источник является локальной папкой-библиотекой."""
+    return bool(source is not None and source.provider_type == PROVIDER_LOCAL_FOLDER)
+
+
 def is_book_downloadable(book: RemoteBook, *, allow_comics: bool = False) -> bool:
     """Возвращает True, если книгу (или комикс при allow_comics=True) можно скачать из облака."""
     media_ok = book.is_text or (allow_comics and book.media_type == MEDIA_TYPE_COMIC)
@@ -215,6 +222,7 @@ def describe_book_status(
     *,
     file_exists: Callable[[str], bool] | None = None,
     allow_comics: bool = False,
+    local_folder: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Возвращает ключ локализации и параметры статуса книги."""
     if book.media_type == MEDIA_TYPE_AUDIO:
@@ -223,6 +231,13 @@ def describe_book_status(
         return ("online_lib.status_comic_skipped", {})
     if is_book_ready_local(book, file_exists=file_exists):
         fmt = (book.local_format or "").upper()
+        if local_folder:
+            size_str = format_bytes_human(book.local_size or book.size_bytes)
+            if fmt and (book.local_size or book.size_bytes):
+                return ("online_lib.status_local_fmt_size", {"fmt": fmt, "size": size_str})
+            if fmt:
+                return ("online_lib.status_local_fmt", {"fmt": fmt})
+            return ("online_lib.status_local_file", {})
         if fmt:
             return ("online_lib.status_downloaded_fmt", {"fmt": fmt})
         return ("online_lib.status_downloaded", {})

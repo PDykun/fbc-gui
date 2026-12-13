@@ -44,6 +44,7 @@ from core.online_libraries import (
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
+    PROVIDER_LOCAL_FOLDER,
     PROVIDER_OPDS,
     STORAGE_MODE_APP,
     STORAGE_MODE_CUSTOM,
@@ -224,6 +225,7 @@ class OnlineLibrarySourceDialog(QDialog):
         self.provider_combo.addItem(tr("online_lib.provider_litres"), PROVIDER_LITRES)
         self.provider_combo.addItem(tr("online_lib.provider_author_today"), PROVIDER_AUTHOR_TODAY)
         self.provider_combo.addItem(tr("online_lib.provider_opds"), PROVIDER_OPDS)
+        self.provider_combo.addItem(tr("online_lib.provider_local_folder"), PROVIDER_LOCAL_FOLDER)
         self.provider_combo.setEnabled(not self._editing)
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         conn_form.addRow(tr("online_lib.lbl_provider"), self.provider_combo)
@@ -237,9 +239,10 @@ class OnlineLibrarySourceDialog(QDialog):
         self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
         conn_form.addRow(self.url_lbl, self.url_edit)
 
+        self.auth_lbl = QLabel(tr("online_lib.lbl_auth_type"))
         self.auth_combo = QComboBox()
         self.auth_combo.currentIndexChanged.connect(self._on_auth_changed)
-        conn_form.addRow(tr("online_lib.lbl_auth_type"), self.auth_combo)
+        conn_form.addRow(self.auth_lbl, self.auth_combo)
 
         self.user_lbl = QLabel(tr("online_lib.lbl_username"))
         self.user_edit = QLineEdit()
@@ -281,6 +284,11 @@ class OnlineLibrarySourceDialog(QDialog):
         self.auto_clean_fb2_chk.setToolTip(tr("online_lib.tip_auto_clean_fb2"))
         self.auto_clean_fb2_chk.setChecked(True)
         conn_form.addRow("", self.auto_clean_fb2_chk)
+
+        self.include_books_chk = QCheckBox(tr("online_lib.chk_include_books"))
+        self.include_books_chk.setToolTip(tr("online_lib.tip_include_books"))
+        self.include_books_chk.setChecked(True)
+        conn_form.addRow("", self.include_books_chk)
 
         self.include_comics_chk = QCheckBox(tr("online_lib.chk_include_comics"))
         self.include_comics_chk.setToolTip(tr("online_lib.tip_include_comics"))
@@ -338,11 +346,12 @@ class OnlineLibrarySourceDialog(QDialog):
         self.format_priority_hint_lbl.setObjectName("RowDesc")
         storage_form.addRow("", self.format_priority_hint_lbl)
 
+        self.storage_mode_lbl = QLabel(tr("online_lib.lbl_storage_mode"))
         self.storage_mode_combo = QComboBox()
         self.storage_mode_combo.addItem(tr("online_lib.storage_app"), STORAGE_MODE_APP)
         self.storage_mode_combo.addItem(tr("online_lib.storage_custom"), STORAGE_MODE_CUSTOM)
         self.storage_mode_combo.currentIndexChanged.connect(self._on_storage_mode_changed)
-        storage_form.addRow(tr("online_lib.lbl_storage_mode"), self.storage_mode_combo)
+        storage_form.addRow(self.storage_mode_lbl, self.storage_mode_combo)
 
         self.storage_dir_lbl = QLabel(tr("online_lib.lbl_storage_dir"))
         self.storage_dir_row = QFrame()
@@ -357,11 +366,12 @@ class OnlineLibrarySourceDialog(QDialog):
         storage_dir_lay.addWidget(self.btn_choose_dir)
         storage_form.addRow(self.storage_dir_lbl, self.storage_dir_row)
 
+        self.filename_mode_lbl = QLabel(tr("online_lib.lbl_filename_mode"))
         self.filename_mode_combo = QComboBox()
         self.filename_mode_combo.addItem(tr("online_lib.fn_mode_template"), FILENAME_MODE_TEMPLATE)
         self.filename_mode_combo.addItem(tr("online_lib.fn_mode_settings"), FILENAME_MODE_SETTINGS)
         self.filename_mode_combo.currentIndexChanged.connect(self._on_filename_mode_changed)
-        storage_form.addRow(tr("online_lib.lbl_filename_mode"), self.filename_mode_combo)
+        storage_form.addRow(self.filename_mode_lbl, self.filename_mode_combo)
 
         self.template_lbl = QLabel(tr("online_lib.lbl_path_template"))
         self.template_edit = QLineEdit()
@@ -418,6 +428,7 @@ class OnlineLibrarySourceDialog(QDialog):
             self.user_edit.setText(src.username)
             self.allow_private_chk.setChecked(bool(src.allow_private_ips))
             self.auto_clean_fb2_chk.setChecked(bool(src.auto_clean_fb2))
+            self.include_books_chk.setChecked(MEDIA_TYPE_TEXT in (src.include_media_types or (MEDIA_TYPE_TEXT,)))
             self.include_comics_chk.setChecked(MEDIA_TYPE_COMIC in (src.include_media_types or ()))
             self.litres_page_size_spin.setValue(int(getattr(src, "litres_page_size", DEFAULT_LITRES_PAGE_SIZE)))
             self.litres_max_pages_spin.setValue(int(getattr(src, "litres_max_pages", DEFAULT_MAX_LITRES_PAGES)))
@@ -469,6 +480,8 @@ class OnlineLibrarySourceDialog(QDialog):
             self.auth_combo.addItem(tr("online_lib.auth_web_session"), AUTH_WEB_SESSION)
         elif provider_type == PROVIDER_AUTHOR_TODAY:
             self.auth_combo.addItem(tr("online_lib.auth_bearer"), AUTH_BEARER)
+        elif provider_type == PROVIDER_LOCAL_FOLDER:
+            self.auth_combo.addItem(tr("online_lib.auth_none"), AUTH_NONE)
         else:
             self.auth_combo.addItem(tr("online_lib.auth_none"), AUTH_NONE)
             self.auth_combo.addItem(tr("online_lib.auth_basic"), AUTH_BASIC)
@@ -479,9 +492,16 @@ class OnlineLibrarySourceDialog(QDialog):
         is_opds = provider_type == PROVIDER_OPDS
         is_at = provider_type == PROVIDER_AUTHOR_TODAY
         is_litres = provider_type == PROVIDER_LITRES
+        is_local = provider_type == PROVIDER_LOCAL_FOLDER
+
+        self.url_lbl.setVisible(not is_local)
+        self.url_edit.setVisible(not is_local)
+        self.auth_lbl.setVisible(not is_local)
+        self.auth_combo.setVisible(not is_local)
         self.allow_private_chk.setVisible(is_opds)
         self.auto_clean_fb2_chk.setVisible(is_at)
-        self.include_comics_chk.setVisible(is_opds or is_litres)
+        self.include_books_chk.setVisible(is_local)
+        self.include_comics_chk.setVisible(is_opds or is_litres or is_local)
         self.litres_page_size_lbl.setVisible(is_litres)
         self.litres_page_size_spin.setVisible(is_litres)
         self.litres_max_pages_lbl.setVisible(is_litres)
@@ -491,13 +511,23 @@ class OnlineLibrarySourceDialog(QDialog):
         self.format_priority_lbl.setVisible(show_fmt_pref)
         self.format_priority_combo.setVisible(show_fmt_pref)
         self.format_priority_hint_lbl.setVisible(show_fmt_pref)
+        self.storage_mode_lbl.setVisible(not is_local)
+        self.storage_mode_combo.setVisible(not is_local)
+        self.filename_mode_lbl.setVisible(not is_local)
+        self.filename_mode_combo.setVisible(not is_local)
+        self.storage_dir_lbl.setText(
+            tr("online_lib.lbl_local_folder_dir") if is_local else tr("online_lib.lbl_storage_dir")
+        )
+        self.btn_test.setText(
+            tr("online_lib.btn_check_folder") if is_local else tr("online_lib.btn_test_conn")
+        )
         if is_opds:
             self.url_lbl.setText(tr("online_lib.lbl_opds_url"))
             self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
         elif is_at:
             self.url_lbl.setText(tr("online_lib.lbl_at_url"))
             self.url_edit.setPlaceholderText(DEFAULT_AUTHOR_TODAY_URL)
-        else:
+        elif is_litres:
             self.url_lbl.setText(tr("online_lib.lbl_litres_url"))
             self.url_edit.setPlaceholderText(DEFAULT_LITRES_URL)
 
@@ -511,6 +541,7 @@ class OnlineLibrarySourceDialog(QDialog):
                 tr("online_lib.default_name_litres"),
                 tr("online_lib.default_name_at"),
                 tr("online_lib.default_name_opds"),
+                tr("online_lib.default_name_local_folder"),
             }
             if ptype == PROVIDER_LITRES:
                 if cur_name in default_names:
@@ -520,18 +551,27 @@ class OnlineLibrarySourceDialog(QDialog):
                 if cur_name in default_names:
                     self.name_edit.setText(tr("online_lib.default_name_at"))
                 self.url_edit.setText(DEFAULT_AUTHOR_TODAY_URL)
+            elif ptype == PROVIDER_LOCAL_FOLDER:
+                if cur_name in default_names:
+                    self.name_edit.setText(tr("online_lib.default_name_local_folder"))
+                self.url_edit.clear()
+                self.include_books_chk.setChecked(True)
+                self.include_comics_chk.setChecked(True)
             else:
                 if cur_name in default_names:
                     self.name_edit.setText(tr("online_lib.default_name_opds"))
                 if self.url_edit.text().strip() in (DEFAULT_LITRES_URL, DEFAULT_AUTHOR_TODAY_URL):
                     self.url_edit.clear()
         self._on_auth_changed()
+        self._on_storage_mode_changed()
+        self._on_filename_mode_changed()
 
     def _on_auth_changed(self) -> None:
         ptype = self._current_provider_type()
-        auth_type = str(self.auth_combo.currentData() or AUTH_NONE)
-        show_user = auth_type == AUTH_BASIC
-        show_secret = auth_type != AUTH_NONE
+        is_local = ptype == PROVIDER_LOCAL_FOLDER
+        auth_type = AUTH_NONE if is_local else str(self.auth_combo.currentData() or AUTH_NONE)
+        show_user = (not is_local) and auth_type == AUTH_BASIC
+        show_secret = (not is_local) and auth_type != AUTH_NONE
         show_browser_login = ptype == PROVIDER_LITRES and auth_type == AUTH_WEB_SESSION
         show_at_login = ptype == PROVIDER_AUTHOR_TODAY and auth_type == AUTH_BEARER
 
@@ -542,7 +582,10 @@ class OnlineLibrarySourceDialog(QDialog):
         self.btn_litres_browser_login.setVisible(show_browser_login)
         self.btn_author_today_login.setVisible(show_at_login)
 
-        if auth_type == AUTH_WEB_SESSION:
+        if is_local:
+            self.auth_hint_lbl.setText(tr("online_lib.hint_local_folder"))
+            self.auth_hint_lbl.setVisible(True)
+        elif auth_type == AUTH_WEB_SESSION:
             self.secret_lbl.setText(tr("online_lib.lbl_sid_cookie"))
             self.secret_edit.setPlaceholderText(
                 tr("online_lib.ph_secret_keep") if self._editing else tr("online_lib.ph_sid_cookie")
@@ -570,13 +613,16 @@ class OnlineLibrarySourceDialog(QDialog):
             self.auth_hint_lbl.setVisible(False)
 
     def _on_storage_mode_changed(self) -> None:
-        is_custom = str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP) == STORAGE_MODE_CUSTOM
+        is_local = self._current_provider_type() == PROVIDER_LOCAL_FOLDER
+        is_custom = is_local or str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP) == STORAGE_MODE_CUSTOM
         self.storage_dir_lbl.setVisible(is_custom)
         self.storage_dir_row.setVisible(is_custom)
 
     def _on_filename_mode_changed(self) -> None:
+        is_local = self._current_provider_type() == PROVIDER_LOCAL_FOLDER
         is_template = (
-            str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE) == FILENAME_MODE_TEMPLATE
+            (not is_local)
+            and str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE) == FILENAME_MODE_TEMPLATE
         )
         self.template_lbl.setVisible(is_template)
         self.template_edit.setVisible(is_template)
@@ -663,25 +709,26 @@ class OnlineLibrarySourceDialog(QDialog):
 
     def _collect_and_validate(self) -> tuple[LibrarySourceConfig | None, str | None]:
         ptype = self._current_provider_type()
+        is_local = ptype == PROVIDER_LOCAL_FOLDER
         name = self.name_edit.text().strip()
         if not name:
             self._set_status(tr("online_lib.err_empty_name"), "err")
             self.name_edit.setFocus()
             return None, None
 
-        url = self.url_edit.text().strip()
+        url = "" if is_local else self.url_edit.text().strip()
         if ptype == PROVIDER_LITRES and not url:
             url = DEFAULT_LITRES_URL
         elif ptype == PROVIDER_AUTHOR_TODAY and not url:
             url = DEFAULT_AUTHOR_TODAY_URL
-        if not url:
+        if not is_local and not url:
             self._set_status(tr("online_lib.err_empty_url"), "err")
             self.url_edit.setFocus()
             return None, None
 
-        auth_type = str(self.auth_combo.currentData() or AUTH_NONE)
+        auth_type = AUTH_NONE if is_local else str(self.auth_combo.currentData() or AUTH_NONE)
         username = self.user_edit.text().strip() if auth_type == AUTH_BASIC else ""
-        raw_secret = self.secret_edit.text().strip()
+        raw_secret = "" if is_local else self.secret_edit.text().strip()
 
         if auth_type == AUTH_WEB_SESSION and raw_secret:
             cookies = parse_cookie_header(raw_secret)
@@ -690,16 +737,30 @@ class OnlineLibrarySourceDialog(QDialog):
                 self.secret_edit.setFocus()
                 return None, None
 
-        storage_mode = str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP)
+        storage_mode = STORAGE_MODE_CUSTOM if is_local else str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP)
         custom_dir = self.storage_dir_edit.text().strip()
         if storage_mode == STORAGE_MODE_CUSTOM and not custom_dir:
             self._set_status(tr("online_lib.err_empty_storage_dir"), "err")
             self.storage_dir_edit.setFocus()
             return None, None
+        if is_local and not os.path.isdir(os.path.expanduser(custom_dir)):
+            self._set_status(tr("online_lib.err_folder_not_found"), "err")
+            self.storage_dir_edit.setFocus()
+            return None, None
+
+        local_media_types: list[str] = []
+        if is_local:
+            if self.include_books_chk.isChecked():
+                local_media_types.append(MEDIA_TYPE_TEXT)
+            if self.include_comics_chk.isChecked():
+                local_media_types.append(MEDIA_TYPE_COMIC)
+            if not local_media_types:
+                self._set_status(tr("online_lib.err_empty_media_types"), "err")
+                return None, None
 
         filename_mode = str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE)
         path_template = self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE
-        if filename_mode == FILENAME_MODE_TEMPLATE:
+        if not is_local and filename_mode == FILENAME_MODE_TEMPLATE:
             ok_tpl, tpl_err = validate_path_template(path_template)
             if not ok_tpl:
                 self._set_status(tr("online_lib.err_template", error=tpl_err), "err")
@@ -732,6 +793,13 @@ class OnlineLibrarySourceDialog(QDialog):
         else:
             format_priority = base_format_priority
 
+        if is_local:
+            inc_media = tuple(local_media_types)
+        elif ptype in (PROVIDER_OPDS, PROVIDER_LITRES) and self.include_comics_chk.isChecked():
+            inc_media = (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC)
+        else:
+            inc_media = (MEDIA_TYPE_TEXT,)
+
         src = LibrarySourceConfig(
             source_id=source_id,
             provider_type=ptype,
@@ -747,11 +815,7 @@ class OnlineLibrarySourceDialog(QDialog):
             format_priority=format_priority,
             allow_private_ips=bool(self.allow_private_chk.isChecked()) if ptype == PROVIDER_OPDS else False,
             auto_clean_fb2=(bool(self.auto_clean_fb2_chk.isChecked()) if ptype == PROVIDER_AUTHOR_TODAY else True),
-            include_media_types=(
-                (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC)
-                if (ptype in (PROVIDER_OPDS, PROVIDER_LITRES) and self.include_comics_chk.isChecked())
-                else (MEDIA_TYPE_TEXT,)
-            ),
+            include_media_types=inc_media,
             litres_page_size=(
                 int(self.litres_page_size_spin.value())
                 if ptype == PROVIDER_LITRES

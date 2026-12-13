@@ -10,6 +10,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from core.online_libraries import (
     LibrarySourceConfig,
+    LocalFolderLibraryProvider,
     OnlineLibraryCatalogIndex,
     OnlineLibraryCredentials,
     OnlineLibraryDownloadManager,
@@ -31,10 +32,13 @@ class OnlineLibrarySyncWorker(QThread):
         source: LibrarySourceConfig,
         credentials: OnlineLibraryCredentials,
         parent=None,
+        *,
+        db_path: str = "",
     ):
         super().__init__(parent)
         self.source = source
         self.credentials = credentials
+        self.db_path = str(db_path or "")
         self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -46,6 +50,12 @@ class OnlineLibrarySyncWorker(QThread):
     def run(self) -> None:
         try:
             provider = create_provider(self.source, credentials=self.credentials)
+            if isinstance(provider, LocalFolderLibraryProvider) and self.db_path:
+                try:
+                    index = OnlineLibraryCatalogIndex(self.db_path)
+                    provider.set_cached_books(index.get_books_map(self.source.source_id))
+                except Exception:
+                    pass
             books, sync_result = provider.sync_catalog(
                 progress_callback=lambda cur, tot, msg: self.progress.emit(int(cur), int(tot), str(msg or "")),
                 cancel_event=self._cancel_event,
@@ -152,6 +162,7 @@ class OnlineLibraryTaskRunner:
         source: LibrarySourceConfig,
         credentials: OnlineLibraryCredentials,
         *,
+        db_path: str = "",
         on_progress: Callable[[int, int, str], None],
         on_done: Callable[[str, list[RemoteBook], Any, bool], None],
         on_error: Callable[[str], None],
@@ -160,7 +171,12 @@ class OnlineLibraryTaskRunner:
         if self.is_closing() or self.is_busy():
             return False
 
-        worker = self._sync_worker_factory(source, credentials, parent=self._parent_qobject())
+        if db_path and self._sync_worker_factory is OnlineLibrarySyncWorker:
+            worker = self._sync_worker_factory(
+                source, credentials, parent=self._parent_qobject(), db_path=db_path
+            )
+        else:
+            worker = self._sync_worker_factory(source, credentials, parent=self._parent_qobject())
         self._host._online_lib_sync_worker = worker
 
         def _handle_ok(books: list[RemoteBook], sync_result: Any, w: Any = worker, sid: str = source.source_id) -> None:
