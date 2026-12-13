@@ -154,8 +154,11 @@ def render_root_feed(
     total_inpx_books: int = 0,
     queue_count: int = 0,
     has_user_state: bool = False,
+    has_local_folders: bool = False,
+    local_folder_count: int = 0,
+    total_local_folder_books: int = 0,
 ) -> bytes:
-    """Корневой навигационный OPDS-каталог (очередь конвертера + разделы INPX + полки)."""
+    """Корневой навигационный OPDS-каталог (очередь конвертера + INPX + локальные папки + полки)."""
     title = f"{app_name} — {collection_name}" if (has_inpx and collection_name) else f"{app_name} OPDS"
     now = _utc_now_iso()
     feed = _new_feed(
@@ -165,7 +168,7 @@ def render_root_feed(
         self_href=f"{prefix}/opds",
         kind_mime=MIME_NAV,
         app_name=app_name,
-        include_search=has_inpx,
+        include_search=bool(has_inpx or has_local_folders),
     )
 
     _add_nav_entry(
@@ -177,6 +180,21 @@ def render_root_feed(
         summary=tr("lan_server.web_books_count", count=queue_count),
         updated=now,
     )
+
+    if has_local_folders:
+        _add_nav_entry(
+            feed,
+            entry_id="urn:fbc-gui:opds:local",
+            title=tr("lan_server.opds_section_local_folders"),
+            href=f"{prefix}/opds/local",
+            link_type=MIME_NAV,
+            summary=tr(
+                "lan_server.opds_section_local_folders_desc",
+                folders=local_folder_count,
+                count=total_local_folder_books,
+            ),
+            updated=now,
+        )
 
     if has_inpx:
         _add_nav_entry(
@@ -206,16 +224,17 @@ def render_root_feed(
             summary=tr("lan_server.opds_section_genres_desc"),
             updated=now,
         )
-        if has_user_state:
-            _add_nav_entry(
-                feed,
-                entry_id="urn:fbc-gui:opds:shelves",
-                title=tr("lan_server.opds_section_shelves"),
-                href=f"{prefix}/opds/shelves",
-                link_type=MIME_NAV,
-                summary=tr("lan_server.opds_section_shelves_desc"),
-                updated=now,
-            )
+
+    if has_user_state and (has_inpx or has_local_folders):
+        _add_nav_entry(
+            feed,
+            entry_id="urn:fbc-gui:opds:shelves",
+            title=tr("lan_server.opds_section_shelves"),
+            href=f"{prefix}/opds/shelves",
+            link_type=MIME_NAV,
+            summary=tr("lan_server.opds_section_shelves_desc"),
+            updated=now,
+        )
 
     return _serialize_xml(feed)
 
@@ -372,6 +391,92 @@ def render_queue_acquisition_feed(
     return _serialize_xml(feed)
 
 
+def _add_local_book_entry(
+    feed: ET.Element,
+    prefix: str,
+    rowid: int,
+    book,
+    *,
+    now: str,
+    conv_fmt: str,
+    offer_convert: bool,
+) -> None:
+    if rowid <= 0 or book is None:
+        return
+    entry = ET.SubElement(feed, _atom_tag("entry"))
+    ET.SubElement(entry, _atom_tag("id")).text = f"urn:fbc-gui:local:{rowid}"
+    title_str = (
+        str(getattr(book, "title", "") or "").strip()
+        or os.path.basename(str(getattr(book, "local_path", "") or getattr(book, "remote_id", "") or ""))
+        or f"Book #{rowid}"
+    )
+    ET.SubElement(entry, _atom_tag("title")).text = title_str
+    pub_val = str(getattr(book, "purchased_at", "") or getattr(book, "year", "") or "").strip()
+    ET.SubElement(entry, _atom_tag("updated")).text = f"{pub_val[:10]}T00:00:00Z" if len(pub_val) >= 10 else now
+
+    authors_seq = getattr(book, "authors", ()) or ()
+    author_names = [str(a).strip() for a in authors_seq if str(a).strip()]
+    if not author_names:
+        author_str = str(getattr(book, "author_display", "") or "").strip()
+        if author_str:
+            author_names = [p.strip() for p in author_str.split(",") if p.strip()]
+    for a_name in author_names:
+        au = ET.SubElement(entry, _atom_tag("author"))
+        ET.SubElement(au, _atom_tag("name")).text = a_name
+
+    lang = str(getattr(book, "lang", "") or "").strip()
+    if lang:
+        ET.SubElement(entry, _dc_tag("language")).text = lang
+
+    genres = getattr(book, "genres", ()) or ()
+    for gcode in genres:
+        code_s = str(gcode or "").strip()
+        if not code_s:
+            continue
+        g_key = f"genres.{code_s}"
+        g_lbl = tr(g_key)
+        if g_lbl == g_key:
+            g_lbl = code_s
+        ET.SubElement(entry, _atom_tag("category"), {"term": code_s, "label": g_lbl})
+
+    summary_parts: list[str] = []
+    series = str(getattr(book, "series", "") or "").strip()
+    serno = str(getattr(book, "series_index", "") or "").strip()
+    if series:
+        summary_parts.append(f"{series} #{serno}" if serno else series)
+    native_ext = str(getattr(book, "local_format", "") or "").strip().lstrip(".").lower()
+    if not native_ext:
+        local_p = str(getattr(book, "local_path", "") or "")
+        _, ext_raw = os.path.splitext(local_p)
+        native_ext = ext_raw.lstrip(".").lower() or "fb2"
+    summary_parts.append(native_ext.upper())
+    size_b = int(getattr(book, "local_size", 0) or getattr(book, "size_bytes", 0) or 0)
+    if size_b > 0:
+        kb = max(1, size_b // 1024)
+        summary_parts.append(f"{kb} KB")
+    if summary_parts:
+        ET.SubElement(entry, _atom_tag("summary"), {"type": "text"}).text = " • ".join(summary_parts)
+
+    cov_href = f"{prefix}/opds/local/cover/{rowid}"
+    ET.SubElement(entry, _atom_tag("link"), {"rel": REL_IMAGE, "href": cov_href, "type": "image/jpeg"})
+    ET.SubElement(entry, _atom_tag("link"), {"rel": REL_THUMBNAIL, "href": cov_href, "type": "image/jpeg"})
+
+    ET.SubElement(entry, _atom_tag("link"), {
+        "rel": REL_ACQ,
+        "href": f"{prefix}/opds/local/book/{rowid}/{urllib.parse.quote(native_ext, safe='')}",
+        "type": _format_mime_for_convert_format(native_ext),
+        "title": native_ext.upper(),
+    })
+
+    if offer_convert and conv_fmt != native_ext and native_ext not in ("cbz", "cbr", "pdf"):
+        ET.SubElement(entry, _atom_tag("link"), {
+            "rel": REL_ACQ,
+            "href": f"{prefix}/opds/local/book/{rowid}/{conv_fmt}",
+            "type": _format_mime_for_convert_format(conv_fmt),
+            "title": conv_fmt.upper(),
+        })
+
+
 def render_inpx_acquisition_feed(
     prefix: str,
     *,
@@ -385,7 +490,7 @@ def render_inpx_acquisition_feed(
     can_convert: bool = False,
     app_name: str = "FBC GUI",
 ) -> bytes:
-    """Acquisition-фид OPDS для книг из локального SQLite-кэша INPX."""
+    """Acquisition-фид OPDS для книг из INPX-кэша и локальных папок."""
     now = _utc_now_iso()
     feed = _new_feed(
         feed_id=feed_id,
@@ -402,6 +507,17 @@ def render_inpx_acquisition_feed(
     offer_convert = bool(can_convert and conv_fmt and conv_fmt not in ("fb2", "txt", "md"))
 
     for row in books:
+        if "_local_rowid" in row and row.get("_remote_book") is not None:
+            _add_local_book_entry(
+                feed,
+                prefix,
+                int(row.get("_local_rowid") or 0),
+                row.get("_remote_book"),
+                now=now,
+                conv_fmt=conv_fmt,
+                offer_convert=offer_convert,
+            )
+            continue
         bid = int(row.get("id") or 0)
         if bid <= 0:
             continue

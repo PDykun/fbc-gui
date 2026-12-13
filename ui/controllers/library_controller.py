@@ -115,7 +115,11 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
     def _get_library_backup_service(self) -> LibraryBackupService:
         svc = getattr(self, "_lib_backup_service", None)
         if svc is None:
-            svc = LibraryBackupService(self._get_user_state_store, self._get_library_index)
+            svc = LibraryBackupService(
+                self._get_user_state_store,
+                self._get_library_index,
+                get_online_catalog_index=getattr(self, "_get_online_catalog_index", None),
+            )
             self._lib_backup_service = svc
         return svc
 
@@ -504,6 +508,11 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         cur_book = getattr(self, "_lib_current_book", None)
         if cur_book is not None:
             self._sync_library_card_tracker(cur_book)
+        if (
+            getattr(self, "_active_library_source_id", "local") != "local"
+            and hasattr(self, "_after_online_tracker_mutated")
+        ):
+            self._after_online_tracker_mutated(recheck_filter=recheck_filter)
 
     def on_library_card_status_changed(self):
         if getattr(self, "_lib_syncing_card", False):

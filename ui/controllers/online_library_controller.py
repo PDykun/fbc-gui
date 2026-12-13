@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import QUrl
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtCore import QObject, QTimer, QUrl
+from PyQt6.QtGui import QAction, QDesktopServices
+from PyQt6.QtWidgets import QMenu, QWidget
 
 from core.i18n import tr
+from core.library_services import build_shelf_membership_list
 from core.logger import get_logger
 from core.online_libraries import (
     DEFAULT_PATH_TEMPLATE,
@@ -31,6 +33,7 @@ from core.online_libraries.services import (
     is_local_cbr_book,
     is_local_folder_source,
     load_online_library_sources,
+    make_online_book_tracker_row,
     mark_source_synced,
     remove_online_source,
     serialize_online_library_sources,
@@ -67,6 +70,7 @@ from ui.dialogs import (
     show_themed_confirm,
     show_themed_message,
 )
+from ui.dialogs.library_dialogs import make_color_dot_icon
 from ui.pages.library_page import (
     LIB_SOURCE_VIEW_LOCAL,
     LIB_SOURCE_VIEW_ONLINE,
@@ -142,6 +146,7 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
 
     def _select_library_source(self, source_id: str, *, preserve_checks: bool = False) -> None:
         self._ensure_online_library_state()
+        self._flush_online_card_note_save()
         sid = str(source_id or "local").strip() or "local"
         if sid != "local" and self._get_online_source_by_id(sid) is None:
             sid = "local"
@@ -636,3 +641,118 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             on_done=_on_done,
             on_error=_on_err,
         )
+
+    # --- Трекер чтения и пользовательские полки для сетевых библиотек и локальных папок ---
+
+    def _after_online_tracker_mutated(self, *, recheck_filter: bool = True) -> None:
+        st_flt, sh_flt = self._get_online_tracker_filters()
+        if recheck_filter and (st_flt != "all" or sh_flt is not None):
+            self._refresh_online_books_view()
+        else:
+            self._refresh_online_library_reader_highlights()
+        cur_book = getattr(self, "_online_current_book", None)
+        if cur_book is not None:
+            self._sync_online_card_tracker(cur_book)
+
+    def _on_online_card_status_changed(self) -> None:
+        if getattr(self, "_online_syncing_card", False):
+            return
+        book = getattr(self, "_online_current_book", None)
+        st_cb = getattr(self, "online_lib_tracker_status_combo", None)
+        if book is None or st_cb is None or not hasattr(self, "_get_user_state_store"):
+            return
+        val = str(st_cb.currentData() or "")
+        row = make_online_book_tracker_row(book)
+        store = self._get_user_state_store()
+        if val:
+            store.set_status(row, val)
+        else:
+            store.clear_status(row)
+        self._after_online_tracker_mutated(recheck_filter=True)
+
+    def _on_online_card_rating_changed(self, rating) -> None:
+        if getattr(self, "_online_syncing_card", False):
+            return
+        book = getattr(self, "_online_current_book", None)
+        if book is None or not hasattr(self, "_get_user_state_store"):
+            return
+        self._get_user_state_store().set_rating(make_online_book_tracker_row(book), rating)
+        self._after_online_tracker_mutated(recheck_filter=True)
+
+    def _on_online_card_note_edited(self, _text=None) -> None:
+        if getattr(self, "_online_syncing_card", False):
+            return
+        book = getattr(self, "_online_current_book", None)
+        if book is None:
+            return
+        self._online_dirty_note_book = book
+        timer = getattr(self, "_online_note_timer", None)
+        if timer is None:
+            parent = self if isinstance(self, QObject) else None
+            timer = QTimer(parent)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._flush_online_card_note_save)
+            self._online_note_timer = timer
+        timer.start(450)
+
+    def _flush_online_card_note_save(self) -> None:
+        timer = getattr(self, "_online_note_timer", None)
+        if timer is not None and timer.isActive():
+            timer.stop()
+        book = getattr(self, "_online_dirty_note_book", None)
+        note_ed = getattr(self, "online_lib_tracker_note_edit", None)
+        if book is None or note_ed is None or not hasattr(self, "_get_user_state_store"):
+            return
+        self._online_dirty_note_book = None
+        self._get_user_state_store().set_note(make_online_book_tracker_row(book), note_ed.text())
+        self._after_online_tracker_mutated(recheck_filter=False)
+
+    def _apply_online_books_status(self, books: list[RemoteBook], status: str) -> None:
+        if not books or not hasattr(self, "_get_user_state_store"):
+            return
+        rows = [make_online_book_tracker_row(b) for b in books]
+        self._get_user_state_store().set_status_bulk(rows, status or None)
+        self._after_online_tracker_mutated(recheck_filter=True)
+
+    def _apply_online_books_shelf(self, books: list[RemoteBook], shelf_id: int, present: bool) -> None:
+        if not books or not hasattr(self, "_get_user_state_store"):
+            return
+        store = self._get_user_state_store()
+        for bk in books:
+            store.set_book_shelf(make_online_book_tracker_row(bk), shelf_id, present)
+        self._after_online_tracker_mutated(recheck_filter=True)
+
+    def _create_shelf_and_assign_online_books(self, books: list[RemoteBook]) -> None:
+        if not hasattr(self, "_prompt_create_new_shelf"):
+            return
+        new_sh = self._prompt_create_new_shelf()
+        if new_sh is not None:
+            self._apply_online_books_shelf(books, new_sh.id, True)
+
+    def _on_online_card_shelves_clicked(self) -> None:
+        book = getattr(self, "_online_current_book", None)
+        btn = getattr(self, "online_lib_tracker_shelves_btn", None)
+        if book is None or btn is None or not hasattr(self, "_get_user_state_store"):
+            return
+        store = self._get_user_state_store()
+        rows = [make_online_book_tracker_row(book)]
+        parent = self if isinstance(self, QWidget) else None
+        menu = QMenu(parent)
+        memberships = build_shelf_membership_list(store, rows)
+        for m in memberships:
+            act = QAction(make_color_dot_icon(m.color_hex), m.name, menu)
+            act.setCheckable(True)
+            act.setChecked(m.checked)
+            target_present = not m.checked
+            act.triggered.connect(
+                lambda _=False, sid=m.shelf_id, p=target_present, b=book: self._apply_online_books_shelf(
+                    [b], sid, p
+                )
+            )
+            menu.addAction(act)
+        if memberships:
+            menu.addSeparator()
+        act_new = menu.addAction(tr("library.menu_new_shelf"))
+        act_new.triggered.connect(lambda _=False, b=book: self._create_shelf_and_assign_online_books([b]))
+        anchor = btn.mapToGlobal(btn.rect().bottomLeft())
+        menu.exec(anchor)

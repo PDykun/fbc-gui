@@ -773,6 +773,176 @@ class OnlineLibraryCatalogIndex:
                 "truncated": int(total) > (off + len(rows)),
             }
 
+    def get_book_by_rowid(self, rowid: int) -> RemoteBook | None:
+        """Возвращает книгу по целочисленному rowid таблицы remote_books (для OPDS-ссылок)."""
+        try:
+            rid_int = int(rowid)
+        except (TypeError, ValueError):
+            return None
+        if rid_int <= 0:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM remote_books WHERE id = ?",
+                (rid_int,),
+            ).fetchone()
+            return _row_to_remote_book(row) if row is not None else None
+
+    def search_with_rowids(
+        self,
+        source_id: str,
+        query: str = "",
+        *,
+        media_types: Sequence[str] = (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        status_filter: str = "all",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict:
+        """Ищет книги источника и возвращает пары ``(rowid, RemoteBook)`` (для OPDS)."""
+        sid = sanitize_source_id(source_id)
+        return self.search_across_sources_with_rowids(
+            [sid],
+            query,
+            media_types=media_types,
+            status_filter=status_filter,
+            limit=limit,
+            offset=offset,
+        )
+
+    def search_across_sources_with_rowids(
+        self,
+        source_ids: Sequence[str],
+        query: str = "",
+        *,
+        media_types: Sequence[str] = (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        status_filter: str = "all",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict:
+        """Ищет книги по одному или нескольким source_id и возвращает пары ``(rowid, RemoteBook)``."""
+        sids = [sanitize_source_id(s) for s in (source_ids or ()) if str(s or "").strip()]
+        if not sids:
+            return {"items": [], "total": 0, "truncated": False}
+        lim = max(1, min(MAX_ONLINE_SEARCH_LIMIT, int(limit or 50)))
+        off = max(0, int(offset or 0))
+        q = str(query or "").strip()
+
+        src_ph = ",".join("?" for _ in sids)
+        where = [f"b.source_id IN ({src_ph})"]
+        params: list = list(sids)
+
+        mtypes = tuple(m for m in (media_types or ()) if m)
+        if mtypes:
+            placeholders = ",".join("?" for _ in mtypes)
+            where.append(f"b.media_type IN ({placeholders})")
+            params.extend(mtypes)
+
+        st_f = str(status_filter or "all").strip().lower()
+        if st_f == "downloaded":
+            where.append("b.local_path != ''")
+        elif st_f == "cloud":
+            where.append("b.local_path = '' AND b.is_drm_only = 0")
+        elif st_f == "drm":
+            where.append("b.is_drm_only = 1")
+
+        has_wildcards = _has_like_wildcards(q)
+        with self._connect() as conn:
+            if q and self._has_fts5 and not has_wildcards:
+                fts_expr = _build_fts_match_expr(q)
+                if fts_expr:
+                    where_sql = " AND ".join(where)
+                    total = conn.execute(
+                        f"SELECT COUNT(*) AS cnt FROM remote_books_fts f "
+                        f"JOIN remote_books b ON b.id = f.rowid "
+                        f"WHERE remote_books_fts MATCH ? AND {where_sql}",
+                        [fts_expr] + params,
+                    ).fetchone()["cnt"]
+                    rows = conn.execute(
+                        f"SELECT b.* FROM remote_books_fts f "
+                        f"JOIN remote_books b ON b.id = f.rowid "
+                        f"WHERE remote_books_fts MATCH ? AND {where_sql} "
+                        f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
+                        f"LIMIT ? OFFSET ?",
+                        [fts_expr] + params + [lim, off],
+                    ).fetchall()
+                    return {
+                        "items": [(int(r["id"]), _row_to_remote_book(r)) for r in rows],
+                        "total": int(total),
+                        "truncated": int(total) > (off + len(rows)),
+                    }
+
+            if q:
+                like_val = f"%{_escape_like_pattern(q.lower())}%"
+                where.append(
+                    "(b.author_low LIKE ? ESCAPE '\\' OR b.title_low LIKE ? ESCAPE '\\' "
+                    "OR b.series_low LIKE ? ESCAPE '\\' OR b.genres_text LIKE ? ESCAPE '\\')"
+                )
+                params.extend([like_val, like_val, like_val, like_val])
+
+            where_sql = " AND ".join(where)
+            total = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM remote_books b WHERE {where_sql}",
+                params,
+            ).fetchone()["cnt"]
+            rows = conn.execute(
+                f"SELECT b.* FROM remote_books b WHERE {where_sql} "
+                f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
+                f"LIMIT ? OFFSET ?",
+                params + [lim, off],
+            ).fetchall()
+            return {
+                "items": [(int(r["id"]), _row_to_remote_book(r)) for r in rows],
+                "total": int(total),
+                "truncated": int(total) > (off + len(rows)),
+            }
+
+    def get_books_by_tracker_keys(
+        self,
+        book_keys: Sequence[str],
+        *,
+        allowed_source_ids: Sequence[str] | None = None,
+    ) -> list[tuple[int, RemoteBook]]:
+        """Возвращает пары ``(rowid, RemoteBook)`` по ключам трекера вида ``lib:{source_id}:{remote_id}``."""
+        by_src: dict[str, list[str]] = {}
+        allowed = (
+            {sanitize_source_id(s) for s in allowed_source_ids if str(s or "").strip()}
+            if allowed_source_ids is not None
+            else None
+        )
+        for raw_key in book_keys or ():
+            s = str(raw_key or "").strip()
+            if not s.startswith("lib:"):
+                continue
+            rest = s[4:]
+            if ":" not in rest:
+                continue
+            sid_raw, rid = rest.split(":", 1)
+            sid = sanitize_source_id(sid_raw)
+            rid = rid.strip()
+            if not sid or not rid:
+                continue
+            if allowed is not None and sid not in allowed:
+                continue
+            by_src.setdefault(sid, []).append(rid)
+
+        if not by_src:
+            return []
+
+        found: list[tuple[int, RemoteBook]] = []
+        with self._connect() as conn:
+            for sid, rids in by_src.items():
+                for start in range(0, len(rids), 400):
+                    chunk = rids[start : start + 400]
+                    ph = ",".join("?" for _ in chunk)
+                    rows = conn.execute(
+                        f"SELECT * FROM remote_books WHERE source_id = ? AND remote_id IN ({ph})",
+                        [sid] + chunk,
+                    ).fetchall()
+                    for r in rows:
+                        found.append((int(r["id"]), _row_to_remote_book(r)))
+        found.sort(key=lambda pair: (pair[1].author_display.lower(), pair[1].title.lower()))
+        return found
+
     def delete_source(self, source_id: str) -> int:
         sid = sanitize_source_id(source_id)
         with self._connect() as conn:

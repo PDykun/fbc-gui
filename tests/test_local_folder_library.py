@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 from unittest import mock
 
@@ -24,6 +26,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.lan_server import LanDeliveryServer
+from core.library_services import LibraryBackupService
 from core.online_libraries import (
     AUTH_NONE,
     MEDIA_TYPE_COMIC,
@@ -48,10 +52,16 @@ from core.online_libraries.services import (
     describe_book_status,
     is_local_cbr_book,
     is_local_folder_source,
+    make_online_book_key,
+    make_online_book_tracker_row,
+    parse_online_book_key,
     summarize_selected_books,
 )
+from core.user_state import UserStateStore
+from tests.test_lan_server import _dispatch_http
 from ui.controllers.online_library_controller import OnlineLibraryControllerMixin
 from ui.dialogs.online_library_dialog import OnlineLibrarySourceDialog
+from ui.pages.library_page import StarRatingWidget
 
 
 def _make_valid_png_bytes() -> bytes:
@@ -566,12 +576,205 @@ class TestLocalFolderLibraryCore(unittest.TestCase):
         self.assertIn("Comics/Issue_01.cbr", all_map)
         self.assertIn("Comics/Issue_01.cbz", all_map)
 
+    def test_tracker_keys_user_state_and_backup_csv_export(self) -> None:
+        cbz_path = os.path.join(self.lib_dir, "Saga_01.cbz")
+        _make_cbz(
+            cbz_path,
+            comic_info_xml="<ComicInfo><Title>Chapter One</Title><Series>Saga</Series><Number>1</Number><Writer>Brian K. Vaughan</Writer></ComicInfo>",
+        )
+        src = LibrarySourceConfig(
+            source_id="local_tr",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Комиксы",
+            custom_dir=self.lib_dir,
+            include_media_types=(MEDIA_TYPE_COMIC,),
+        )
+        books, _ = LocalFolderLibraryProvider(src).sync_catalog()
+        index = OnlineLibraryCatalogIndex(self.db_path)
+        index.upsert_books(src.source_id, books, prune_missing=True)
+        book = index.get_books_map(src.source_id)["Saga_01.cbz"]
+
+        key = make_online_book_key(book)
+        self.assertEqual(key, "lib:local_tr:Saga_01.cbz")
+        self.assertEqual(parse_online_book_key(key), ("local_tr", "Saga_01.cbz"))
+        self.assertIsNone(parse_online_book_key("inpx:12345"))
+
+        row = make_online_book_tracker_row(book)
+        self.assertEqual(row["book_key"], key)
+        self.assertEqual(row["title"], "Chapter One")
+
+        store = UserStateStore(os.path.join(self.root, "user_state.db"))
+        try:
+            store.set_status(row, "reading")
+            store.set_rating(row, 5)
+            store.set_note(row, "Great issue")
+            shelf = store.create_shelf("Избранные комиксы")
+            store.set_book_shelf(row, shelf.id, True)
+
+            st = store.get_item(book_row=row)
+            self.assertIsNotNone(st)
+            assert st is not None
+            self.assertEqual(st.book_key, key)
+            self.assertEqual(st.status, "reading")
+            self.assertEqual(st.rating, 5)
+            self.assertEqual(st.user_note, "Great issue")
+            self.assertIn(shelf.id, store.get_book_shelf_ids(book_row=row))
+
+            csv_path = os.path.join(self.root, "tracker_export.csv")
+            svc = LibraryBackupService(
+                get_user_state=lambda: store,
+                get_library_index=lambda: None,
+                get_online_catalog_index=lambda: index,
+            )
+            exported_cnt = svc.export_csv(csv_path)
+            self.assertEqual(exported_cnt, 1)
+            with open(csv_path, encoding="utf-8-sig", newline="") as fh:
+                rows_csv = list(csv.DictReader(fh))
+            self.assertEqual(len(rows_csv), 1)
+            self.assertEqual(rows_csv[0]["Title"], "Chapter One")
+            self.assertEqual(rows_csv[0]["Author"], "Brian K Vaughan")
+            self.assertEqual(rows_csv[0]["Series"], "Saga")
+            self.assertEqual(rows_csv[0]["SeriesNum"], "1")
+            self.assertEqual(rows_csv[0]["Status"], "reading")
+            self.assertEqual(rows_csv[0]["Rating"], "5")
+            self.assertEqual(rows_csv[0]["Note"], "Great issue")
+            self.assertIn("Избранные комиксы", rows_csv[0]["Shelves"])
+        finally:
+            store.close()
+
+
+class TestLocalFolderOpdsServer(unittest.TestCase):
+    """OPDS 1.2 integration tests for Local Folder sources without INPX."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="fbc_test_local_opds_")
+        self.root = self._tmp.name
+        self.lib_dir = os.path.join(self.root, "ComicsAndBooks")
+        os.makedirs(self.lib_dir, exist_ok=True)
+        _make_cbz(
+            os.path.join(self.lib_dir, "Saga_01.cbz"),
+            comic_info_xml="<ComicInfo><Title>Chapter One</Title><Series>Saga</Series><Number>1</Number><Writer>Brian K. Vaughan</Writer></ComicInfo>",
+            pages=2,
+        )
+        with open(os.path.join(self.lib_dir, "dune.fb2"), "wb") as fh:
+            fh.write(_make_fb2_bytes("Дюна", "Фрэнк", "Герберт", "Хроники Дюны", "1"))
+
+        self.src = LibrarySourceConfig(
+            source_id="local_opds",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Комиксы и книги",
+            custom_dir=self.lib_dir,
+            include_media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        )
+        books, _ = LocalFolderLibraryProvider(self.src).sync_catalog()
+        self.index = OnlineLibraryCatalogIndex(os.path.join(self.root, "online_cache.sqlite"))
+        self.index.upsert_books(self.src.source_id, books, prune_missing=True)
+
+        self.store = UserStateStore(os.path.join(self.root, "user_state.db"))
+        saga_book = self.index.get_books_map(self.src.source_id)["Saga_01.cbz"]
+        saga_row = make_online_book_tracker_row(saga_book)
+        self.store.set_status(saga_row, "reading")
+        shelf = self.store.create_shelf("В планшет")
+        self.shelf_id = shelf.id
+        self.store.set_book_shelf(saga_row, shelf.id, True)
+
+        self.srv = LanDeliveryServer(
+            auth_mode="none",
+            lan_only=True,
+            inpx_index=None,
+            user_state_store=self.store,
+            online_catalog_index=self.index,
+            local_folder_sources=[self.src],
+            opds_enabled=True,
+            opds_page_size=20,
+        )
+
+    def tearDown(self) -> None:
+        self.srv.stop()
+        self.store.close()
+        self._tmp.cleanup()
+
+    def test_opds_local_folders_browse_cover_download_search_and_shelves(self) -> None:
+        ns = {"a": "http://www.w3.org/2005/Atom"}
+
+        # Root feed includes /opds/local, /opds/shelves, /opds/queue, OpenSearch (no INPX authors)
+        st, hdrs, body = _dispatch_http(self.srv, "GET", "/opds")
+        self.assertEqual(st, 200)
+        self.assertIn("kind=navigation", hdrs.get("Content-Type", ""))
+        root = ET.fromstring(body)
+        hrefs = [el.attrib.get("href", "") for el in root.findall("a:entry/a:link", ns)]
+        self.assertIn("/opds/local", hrefs)
+        self.assertIn("/opds/shelves", hrefs)
+        self.assertIn("/opds/queue", hrefs)
+        self.assertNotIn("/opds/authors", hrefs)
+        search_links = [el.attrib.get("href", "") for el in root.findall("a:link", ns) if el.attrib.get("rel") == "search"]
+        self.assertIn("/opds/opensearch.xml", search_links)
+
+        # /opds/local lists connected folders
+        st, _h, loc_xml = _dispatch_http(self.srv, "GET", "/opds/local")
+        self.assertEqual(st, 200)
+        self.assertIn("/opds/local/local_opds", loc_xml.decode("utf-8"))
+        self.assertIn("Комиксы и книги", loc_xml.decode("utf-8"))
+
+        # /opds/local/<source_id> lists CBZ and FB2 entries with proper MIME types
+        st, _h, src_xml = _dispatch_http(self.srv, "GET", "/opds/local/local_opds")
+        self.assertEqual(st, 200)
+        src_feed = ET.fromstring(src_xml)
+        entries = src_feed.findall("a:entry", ns)
+        self.assertEqual(len(entries), 2)
+        src_text = src_xml.decode("utf-8")
+        self.assertIn("Chapter One", src_text)
+        self.assertIn("Дюна", src_text)
+        self.assertIn("application/vnd.comicbook+zip", src_text)
+
+        # Find rowid for Saga_01.cbz
+        res = self.index.search_with_rowids(self.src.source_id, "Saga")
+        self.assertEqual(res["total"], 1)
+        saga_rowid, _saga_book = res["items"][0]
+
+        # Cover endpoint returns tiny PNG from CBZ
+        st, hdrs, cov_bytes = _dispatch_http(self.srv, "GET", f"/opds/local/cover/{saga_rowid}")
+        self.assertEqual(st, 200)
+        self.assertIn("image/", hdrs.get("Content-Type", ""))
+        self.assertEqual(cov_bytes, _TINY_PNG)
+
+        # Native CBZ download & HTTP Range 206
+        st, hdrs, cbz_bytes = _dispatch_http(self.srv, "GET", f"/opds/local/book/{saga_rowid}/cbz")
+        self.assertEqual(st, 200)
+        self.assertTrue(cbz_bytes.startswith(b"PK\x03\x04"))
+        self.assertIn("filename*=UTF-8''", hdrs.get("Content-Disposition", ""))
+
+        st, _h, part = _dispatch_http(
+            self.srv, "GET", f"/opds/local/book/{saga_rowid}/cbz", headers={"Range": "bytes=0-3"}
+        )
+        self.assertEqual(st, 206)
+        self.assertEqual(part, b"PK\x03\x04")
+
+        # /opds/search?q=Saga works without INPX
+        st, _h, srch_xml = _dispatch_http(self.srv, "GET", "/opds/search?q=Saga")
+        self.assertEqual(st, 200)
+        self.assertIn("Chapter One", srch_xml.decode("utf-8"))
+
+        # /opds/shelves + status/reading + custom shelf include tracked local comic
+        st, _h, sh_xml = _dispatch_http(self.srv, "GET", "/opds/shelves")
+        self.assertEqual(st, 200)
+        self.assertIn("В планшет", sh_xml.decode("utf-8"))
+
+        st, _h, st_xml = _dispatch_http(self.srv, "GET", "/opds/shelves/status/reading")
+        self.assertEqual(st, 200)
+        self.assertIn("Chapter One", st_xml.decode("utf-8"))
+
+        st, _h, cs_xml = _dispatch_http(self.srv, "GET", f"/opds/shelves/shelf/{self.shelf_id}")
+        self.assertEqual(st, 200)
+        self.assertIn("Chapter One", cs_xml.decode("utf-8"))
+
 
 class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
     def __init__(self, base_dir: str, sources: list[LibrarySourceConfig]) -> None:
         super().__init__()
         self.base_dir = base_dir
         self._closing = False
+        self._user_state_store: UserStateStore | None = None
         self.app_settings = {
             "online_libraries": [s.to_dict() for s in sources],
             "online_libraries_sidebar_collapsed": "false",
@@ -590,6 +793,11 @@ class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
         self.online_lib_count_lbl = QLabel()
         self.online_lib_search_edit = QLineEdit()
         self.online_lib_status_filter = QComboBox()
+        self.online_lib_reading_filter = QComboBox()
+        for val in ("all", "unread", "want", "reading", "read", "dropped"):
+            self.online_lib_reading_filter.addItem(val, val)
+        self.online_lib_shelf_filter = QComboBox()
+        self.online_lib_shelf_filter.addItem("all", None)
         self.online_lib_tree = QTreeWidget()
         self.online_lib_tree.setColumnCount(5)
         self.online_lib_sync_btn = QPushButton()
@@ -602,7 +810,19 @@ class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
         self.online_lib_clear_checks_btn = QPushButton()
         self.online_lib_book_details = QTextBrowser()
         self.online_lib_book_cover = QLabel()
+        self.online_lib_tracker_bar = QWidget()
+        self.online_lib_tracker_status_combo = QComboBox()
+        for val in ("", "want", "reading", "read", "dropped"):
+            self.online_lib_tracker_status_combo.addItem(val or "none", val)
+        self.online_lib_tracker_rating = StarRatingWidget()
+        self.online_lib_tracker_shelves_btn = QPushButton()
+        self.online_lib_tracker_note_edit = QLineEdit()
         self._ensure_online_library_state()
+
+    def _get_user_state_store(self) -> UserStateStore:
+        if self._user_state_store is None:
+            self._user_state_store = UserStateStore(os.path.join(self.base_dir, "user_state.db"))
+        return self._user_state_store
 
     def save_app_settings(self) -> None:
         self.saved_count += 1
@@ -745,6 +965,92 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
                     w.wait(2000)
                 except RuntimeError:
                     pass
+            if win._user_state_store is not None:
+                win._user_state_store.close()
+            win._close_online_catalog_index()
+            win.close()
+            win.deleteLater()
+            self._app.processEvents()
+
+    def test_tracker_bar_filters_shelves_and_glyphs(self) -> None:
+        src = LibrarySourceConfig(
+            source_id="local_comics",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Мои комиксы",
+            custom_dir=self.lib_dir,
+            include_media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        )
+        win = _DummyLocalFolderWindow(self.root, [src])
+        try:
+            books, _ = LocalFolderLibraryProvider(src).sync_catalog()
+            win._get_online_catalog_index().upsert_books(src.source_id, books, prune_missing=True)
+            win._active_library_source_id = src.source_id
+            win._refresh_online_books_view()
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 2)
+
+            # Select Saga_01.cbz -> tracker bar becomes enabled
+            saga_item = None
+            for i in range(win.online_lib_tree.topLevelItemCount()):
+                it = win.online_lib_tree.topLevelItem(i)
+                if it.text(0) == "Chapter One":
+                    saga_item = it
+                    break
+            self.assertIsNotNone(saga_item)
+            win._on_online_book_current_changed(saga_item)
+            self.assertTrue(win.online_lib_tracker_bar.isEnabled())
+
+            # Update status -> reading, rating -> 5, note -> "Top pick"
+            idx_reading = win.online_lib_tracker_status_combo.findData("reading")
+            win.online_lib_tracker_status_combo.setCurrentIndex(idx_reading)
+            win._on_online_card_status_changed()
+            win._on_online_card_rating_changed(5)
+            win.online_lib_tracker_note_edit.setText("Top pick")
+            win._on_online_card_note_edited("Top pick")
+            win._flush_online_card_note_save()
+
+            store = win._get_user_state_store()
+            saga_book = win._online_books_by_rid["Saga_01.cbz"]
+            st = store.get_item(book_row=make_online_book_tracker_row(saga_book))
+            self.assertIsNotNone(st)
+            assert st is not None
+            self.assertEqual(st.status, "reading")
+            self.assertEqual(st.rating, 5)
+            self.assertEqual(st.user_note, "Top pick")
+
+            # Status glyph ◉ appears in tree
+            win._refresh_online_library_reader_highlights()
+            titles = [win.online_lib_tree.topLevelItem(i).text(0) for i in range(win.online_lib_tree.topLevelItemCount())]
+            self.assertTrue(any("◉" in t and "Chapter One" in t for t in titles))
+
+            # Reading status filter: reading -> 1 item; after marking read, unread -> 1 item
+            win.online_lib_reading_filter.setCurrentIndex(win.online_lib_reading_filter.findData("reading"))
+            win._refresh_online_books_view()
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
+            self.assertIn("Chapter One", win.online_lib_tree.topLevelItem(0).text(0))
+
+            win._apply_online_books_status([saga_book], "read")
+            win.online_lib_reading_filter.setCurrentIndex(win.online_lib_reading_filter.findData("unread"))
+            win._refresh_online_books_view()
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
+            self.assertIn("Книга", win.online_lib_tree.topLevelItem(0).text(0))
+
+            # Reset reading filter & test shelf filter
+            win.online_lib_reading_filter.setCurrentIndex(0)
+            shelf = store.create_shelf("Маст-рид")
+            win._apply_online_books_shelf([saga_book], shelf.id, True)
+            win.online_lib_shelf_filter.addItem(shelf.name, shelf.id)
+            win.online_lib_shelf_filter.setCurrentIndex(win.online_lib_shelf_filter.findData(shelf.id))
+            win._refresh_online_books_view()
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
+            self.assertIn("Chapter One", win.online_lib_tree.topLevelItem(0).text(0))
+        finally:
+            for w in list(getattr(win, "_online_lib_preview_workers", ()) or ()):
+                try:
+                    w.wait(2000)
+                except RuntimeError:
+                    pass
+            if win._user_state_store is not None:
+                win._user_state_store.close()
             win._close_online_catalog_index()
             win.close()
             win.deleteLater()

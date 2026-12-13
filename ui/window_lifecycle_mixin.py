@@ -342,6 +342,8 @@ class MainWindowLifecycleMixin:
         self._stop_background_workers()
         if hasattr(self, "flush_library_card_note_save"):
             self.flush_library_card_note_save()
+        if hasattr(self, "_flush_online_card_note_save"):
+            self._flush_online_card_note_save()
         if hasattr(self, "_close_library_index"):
             self._close_library_index()
         if hasattr(self, "_close_online_catalog_index"):

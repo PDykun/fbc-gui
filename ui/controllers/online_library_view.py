@@ -6,11 +6,12 @@ import os
 import re
 
 from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QDesktopServices, QPixmap
+from PyQt6.QtGui import QAction, QDesktopServices, QPixmap
 from PyQt6.QtWidgets import QFileDialog, QMenu, QTreeWidgetItem
 
 from core.fbc_yaml_config import atomic_write_text
 from core.i18n import LOCALE, tr
+from core.library_services import build_shelf_membership_list
 from core.online_libraries import (
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
@@ -30,10 +31,13 @@ from core.online_libraries.services import (
     get_book_web_url,
     is_local_cbr_book,
     is_local_folder_source,
+    make_online_book_key,
+    make_online_book_tracker_row,
     render_undownloaded_books_html,
     summarize_selected_books,
 )
 from ui.dialogs import show_themed_message
+from ui.dialogs.library_dialogs import make_color_dot_icon
 from ui.svg_icons import SvgTextButton
 
 ONLINE_RAIL_WIDTH_EXPANDED = 192
@@ -255,10 +259,71 @@ class OnlineLibraryViewMixin:
         )
         return tr(key, **params)
 
+    def _get_online_tracker_filters(self) -> tuple[str, int | None]:
+        st_cb = getattr(self, "online_lib_reading_filter", None)
+        sh_cb = getattr(self, "online_lib_shelf_filter", None)
+        st = str(st_cb.currentData() or "all") if st_cb is not None else "all"
+        sh_raw = sh_cb.currentData() if sh_cb is not None else None
+        sh = int(sh_raw) if sh_raw else None
+        return st, sh
+
+    def _sync_online_card_tracker(self, book: RemoteBook | None) -> None:
+        bar = getattr(self, "online_lib_tracker_bar", None)
+        if bar is None:
+            return
+        self._online_syncing_card = True
+        try:
+            if book is None or not hasattr(self, "_get_user_state_store"):
+                bar.setEnabled(False)
+                st_cb = getattr(self, "online_lib_tracker_status_combo", None)
+                if st_cb is not None:
+                    st_cb.setCurrentIndex(0)
+                rat = getattr(self, "online_lib_tracker_rating", None)
+                if rat is not None:
+                    rat.set_rating(None, emit=False)
+                sh_btn = getattr(self, "online_lib_tracker_shelves_btn", None)
+                if sh_btn is not None:
+                    sh_btn.setText(tr("library.btn_shelves"))
+                    if hasattr(sh_btn, "set_badge_count"):
+                        sh_btn.set_badge_count(0)
+                note_ed = getattr(self, "online_lib_tracker_note_edit", None)
+                if note_ed is not None:
+                    note_ed.clear()
+                return
+
+            bar.setEnabled(True)
+            store = self._get_user_state_store()
+            row = make_online_book_tracker_row(book)
+            item = store.get_item(book_row=row)
+            bk_key = item.book_key if item is not None else make_online_book_key(book)
+            shelf_ids = store.get_book_shelf_ids(bk_key)
+
+            st_cb = getattr(self, "online_lib_tracker_status_combo", None)
+            if st_cb is not None:
+                st_val = item.status if item is not None else ""
+                idx = st_cb.findData(st_val)
+                st_cb.setCurrentIndex(idx if idx >= 0 else 0)
+            rat = getattr(self, "online_lib_tracker_rating", None)
+            if rat is not None:
+                rat.set_rating(item.rating if item is not None else None, emit=False)
+            sh_btn = getattr(self, "online_lib_tracker_shelves_btn", None)
+            if sh_btn is not None:
+                sh_btn.setText(tr("library.btn_shelves"))
+                if hasattr(sh_btn, "set_badge_count"):
+                    sh_btn.set_badge_count(len(shelf_ids))
+            note_ed = getattr(self, "online_lib_tracker_note_edit", None)
+            if note_ed is not None:
+                note_ed.setText(item.user_note if item is not None else "")
+        finally:
+            self._online_syncing_card = False
+
     def _clear_online_book_details(self) -> None:
         self._ensure_online_library_state()
+        if hasattr(self, "_flush_online_card_note_save"):
+            self._flush_online_card_note_save()
         self._online_preview_req_id = int(getattr(self, "_online_preview_req_id", 0)) + 1
         self._online_current_book = None
+        self._sync_online_card_tracker(None)
         det = getattr(self, "online_lib_book_details", None)
         if det is not None:
             det.clear()
@@ -305,6 +370,8 @@ class OnlineLibraryViewMixin:
 
     def _on_online_book_current_changed(self, current: QTreeWidgetItem | None, _previous=None) -> None:
         self._ensure_online_library_state()
+        if hasattr(self, "_flush_online_card_note_save"):
+            self._flush_online_card_note_save()
         if current is None:
             self._clear_online_book_details()
             return
@@ -314,6 +381,7 @@ class OnlineLibraryViewMixin:
             self._clear_online_book_details()
             return
         self._online_current_book = book
+        self._sync_online_card_tracker(book)
         self._online_preview_req_id = int(getattr(self, "_online_preview_req_id", 0)) + 1
         req_id = self._online_preview_req_id
         if book.local_path and os.path.isfile(book.local_path):
@@ -422,6 +490,24 @@ class OnlineLibraryViewMixin:
             total = len(items)
             truncated = False
 
+        reading_flt, shelf_flt = self._get_online_tracker_filters()
+        if (reading_flt != "all" or shelf_flt is not None) and hasattr(self, "_get_user_state_store"):
+            try:
+                store = self._get_user_state_store()
+                items = [
+                    b
+                    for b in items
+                    if store.matches_filter(
+                        make_online_book_tracker_row(b),
+                        status_filter=reading_flt,
+                        shelf_id=shelf_flt,
+                    )
+                ]
+                total = len(items)
+                truncated = False
+            except Exception:
+                pass
+
         tree = getattr(self, "online_lib_tree", None)
         if tree is None:
             return
@@ -496,6 +582,25 @@ class OnlineLibraryViewMixin:
 
         reader_color = self._get_reader_highlight_color() if hasattr(self, "_get_reader_highlight_color") else None
         reader_tip = tr("reader.tooltip_on_reader")
+        status_colors = self._get_tracker_status_colors() if hasattr(self, "_get_tracker_status_colors") else {}
+        store = None
+        if hasattr(self, "_get_user_state_store"):
+            try:
+                store = self._get_user_state_store()
+            except Exception:
+                store = None
+        status_glyphs = {
+            "read": "✔",
+            "reading": "◉",
+            "want": "★",
+            "dropped": "⊘",
+        }
+        status_labels = {
+            "read": tr("library.status_read"),
+            "reading": tr("library.status_reading"),
+            "want": tr("library.status_want"),
+            "dropped": tr("library.status_dropped"),
+        }
 
         tree.blockSignals(True)
         try:
@@ -514,15 +619,52 @@ class OnlineLibraryViewMixin:
                     and hasattr(self, "is_online_book_on_reader")
                     and self.is_online_book_on_reader(book)
                 )
+                tr_item = (
+                    store.get_item(book_row=make_online_book_tracker_row(book))
+                    if (store is not None and book is not None)
+                    else None
+                )
+
+                prefixes: list[str] = []
+                tips: list[str] = []
                 if on_r:
-                    item.setText(0, f"✓ {raw_title}")
-                    item.setToolTip(0, reader_tip)
+                    prefixes.append("✓")
+                    tips.append(reader_tip)
+                if tr_item is not None:
+                    glyph = status_glyphs.get(tr_item.status, "")
+                    if tr_item.status == "reading" and tr_item.progress_pct > 0:
+                        prefixes.append(f"{glyph} {tr_item.progress_pct}%")
+                        tips.append(f"{status_labels.get(tr_item.status, tr_item.status)} ({tr_item.progress_pct}%)")
+                    elif glyph:
+                        prefixes.append(glyph)
+                        tips.append(status_labels.get(tr_item.status, tr_item.status))
+
+                display_title = f"{' '.join(prefixes)} {raw_title}" if prefixes else str(raw_title)
+                item.setText(0, display_title)
+                item.setToolTip(0, "  •  ".join(tips))
+
+                if on_r and tr_item is None:
                     if reader_color is not None:
                         item.setForeground(0, reader_color)
+                    for col in range(1, tree.columnCount()):
+                        item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
+                elif tr_item is not None:
+                    st_col = status_colors.get(tr_item.status)
+                    if on_r and reader_color is not None and tr_item.status != "read":
+                        item.setForeground(0, reader_color)
+                    elif st_col is not None:
+                        item.setForeground(0, st_col)
+                    else:
+                        item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+                    if tr_item.status == "read" and st_col is not None:
+                        for col in range(1, tree.columnCount()):
+                            item.setForeground(col, st_col)
+                    else:
+                        for col in range(1, tree.columnCount()):
+                            item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
                 else:
-                    item.setText(0, str(raw_title))
-                    item.setToolTip(0, "")
-                    item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+                    for col in range(tree.columnCount()):
+                        item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
         finally:
             tree.blockSignals(False)
 
@@ -760,6 +902,52 @@ class OnlineLibraryViewMixin:
                 act_open = menu.addAction(tr("online_lib.ctx_show_in_folder"))
                 folder = os.path.dirname(single_book.local_path)
                 act_open.triggered.connect(lambda _=False, d=folder: QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
+
+        if hasattr(self, "_get_user_state_store"):
+            if not menu.isEmpty():
+                menu.addSeparator()
+            store = self._get_user_state_store()
+            tracker_rows = [make_online_book_tracker_row(b) for b in books]
+            cur_status: str | None = None
+            if len(books) == 1:
+                cur_it = store.get_item(book_row=tracker_rows[0])
+                cur_status = cur_it.status if cur_it is not None else ""
+
+            st_menu = menu.addMenu(tr("library.ctx_status_menu"))
+            for label_key, st_val in (
+                ("library.status_want", "want"),
+                ("library.status_reading", "reading"),
+                ("library.status_read", "read"),
+                ("library.status_dropped", "dropped"),
+                ("library.status_none", ""),
+            ):
+                act_st = st_menu.addAction(tr(label_key))
+                if cur_status is not None:
+                    act_st.setCheckable(True)
+                    act_st.setChecked(cur_status == st_val)
+                act_st.triggered.connect(
+                    lambda _=False, bks=books, st=st_val: self._apply_online_books_status(bks, st)
+                )
+
+            sh_menu = menu.addMenu(tr("library.ctx_shelves_menu"))
+            memberships = build_shelf_membership_list(store, tracker_rows)
+            for m in memberships:
+                act_sh = QAction(make_color_dot_icon(m.color_hex), m.name, sh_menu)
+                act_sh.setCheckable(True)
+                act_sh.setChecked(m.checked)
+                target_present = not m.checked
+                act_sh.triggered.connect(
+                    lambda _=False, bks=books, sid=m.shelf_id, p=target_present: self._apply_online_books_shelf(
+                        bks, sid, p
+                    )
+                )
+                sh_menu.addAction(act_sh)
+            if memberships:
+                sh_menu.addSeparator()
+            act_new_sh = sh_menu.addAction(tr("library.menu_new_shelf"))
+            act_new_sh.triggered.connect(
+                lambda _=False, bks=books: self._create_shelf_and_assign_online_books(bks)
+            )
 
         if len(books) == 1:
             web_url = get_book_web_url(books[0], src)

@@ -14,6 +14,7 @@ from core.fb2_processor import copy_meta_dict
 from core.i18n import tr
 from core.lan_server import DEFAULT_LAN_PORT, LanDeliveryServer, LanQueueBook, get_lan_ipv4_addresses
 from core.logger import get_logger
+from core.online_libraries.models import PROVIDER_LOCAL_FOLDER
 from ui.dialogs import LanServerDialog, show_themed_message
 
 logger = get_logger("lan_server")
@@ -207,8 +208,22 @@ class LanServerController:
                 except Exception as e:
                     logger.debug("Не удалось подключить INPX-индекс к OPDS: %s", e)
 
+        local_folder_sources: list = []
+        online_catalog_index = None
+        if opds_enabled and hasattr(self, "_get_online_library_sources") and hasattr(self, "_get_online_catalog_index"):
+            try:
+                local_folder_sources = [
+                    src
+                    for src in (self._get_online_library_sources() or [])
+                    if getattr(src, "provider_type", "") == PROVIDER_LOCAL_FOLDER and getattr(src, "enabled", True)
+                ]
+                if local_folder_sources:
+                    online_catalog_index = self._get_online_catalog_index()
+            except Exception as e:
+                logger.debug("Не удалось подключить локальные папки к OPDS: %s", e)
+
         user_state_store = None
-        if inpx_index is not None and hasattr(self, "_get_user_state_store"):
+        if (inpx_index is not None or local_folder_sources) and hasattr(self, "_get_user_state_store"):
             try:
                 user_state_store = self._get_user_state_store()
             except Exception as e:
@@ -225,6 +240,8 @@ class LanServerController:
             inpx_index=inpx_index,
             inpx_path=inpx_path,
             user_state_store=user_state_store,
+            online_catalog_index=online_catalog_index,
+            local_folder_sources=local_folder_sources,
             opds_enabled=opds_enabled,
             on_transfer=self._on_lan_transfer_event,
         )
@@ -236,9 +253,15 @@ class LanServerController:
 
     @staticmethod
     def _format_opds_badge(srv: LanDeliveryServer, queue_count: int) -> str:
+        parts: list[str] = []
         if srv.has_inpx:
             col_name, total_books = srv.get_inpx_summary()
-            return tr("lan_server.opds_badge_inpx", name=col_name, count=total_books)
+            parts.append(tr("lan_server.opds_badge_inpx", name=col_name, count=total_books))
+        if srv.has_local_folders:
+            f_cnt, b_cnt = srv.get_local_folders_summary()
+            parts.append(tr("lan_server.opds_badge_local_folders", folders=f_cnt, count=b_cnt))
+        if parts:
+            return " • ".join(parts)
         return tr("lan_server.opds_badge_queue_only", count=queue_count)
 
     def refresh_lan_server_ui_state(self) -> None:

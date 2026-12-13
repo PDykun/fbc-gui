@@ -61,9 +61,12 @@ def make_fallback_fp(author: str | None, title: str | None) -> str:
 
 
 def make_book_key(book_row: dict | None) -> str:
-    """Возвращает устойчивый ключ книги: ``inpx:{libid}`` или фолбэк ``fp:{sha1_hex_16}``."""
+    """Возвращает устойчивый ключ книги: явный ``book_key``, ``inpx:{libid}`` или фолбэк ``fp:{sha1_hex_16}``."""
     if not isinstance(book_row, dict):
         return make_fallback_fp("", "")
+    explicit_key = str(book_row.get("book_key") or "").strip()
+    if explicit_key:
+        return explicit_key
     raw_libid = book_row.get("libid")
     if raw_libid is None:
         raw_libid = book_row.get("LIBID")

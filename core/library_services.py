@@ -311,9 +311,11 @@ class LibraryBackupService:
         self,
         get_user_state: Callable[[], UserStatePort],
         get_library_index: Callable[[], LibraryIndexPort],
+        get_online_catalog_index: Callable[[], Any] | None = None,
     ) -> None:
         self._get_user_state = get_user_state
         self._get_library_index = get_library_index
+        self._get_online_catalog_index = get_online_catalog_index
 
     def export_json(self, path: str) -> BackupStats:
         stats = self._get_user_state().export_json(path)
@@ -325,10 +327,25 @@ class LibraryBackupService:
 
     def export_csv(self, path: str) -> int:
         def _resolve_meta(book_keys: Sequence[str]) -> dict[str, Any]:
+            result: dict[str, Any] = {}
             libids = [k[5:] for k in book_keys if k.startswith("inpx:")]
-            if not libids:
-                return {}
-            by_lid = self._get_library_index().get_books_by_libids(libids)
-            return {f"inpx:{lid}": row for lid, row in by_lid.items()}
+            if libids:
+                by_lid = self._get_library_index().get_books_by_libids(libids)
+                for lid, row in by_lid.items():
+                    result[f"inpx:{lid}"] = row
+            lib_keys = [k for k in book_keys if k.startswith("lib:")]
+            if lib_keys and self._get_online_catalog_index is not None:
+                try:
+                    online_idx = self._get_online_catalog_index()
+                    for _rowid, book in online_idx.get_books_by_tracker_keys(lib_keys):
+                        result[f"lib:{book.source_id}:{book.remote_id}"] = {
+                            "title": book.title,
+                            "author": book.author_display,
+                            "series": book.series,
+                            "serno": book.series_index,
+                        }
+                except Exception:
+                    pass
+            return result
 
         return self._get_user_state().export_csv(path, metadata_resolver=_resolve_meta)

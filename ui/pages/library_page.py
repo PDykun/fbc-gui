@@ -127,6 +127,14 @@ def _build_online_library_view(win):
     win.online_lib_folder_btn.clicked.connect(win._open_active_online_folder)
     top_row.addWidget(win.online_lib_folder_btn)
 
+    win.online_lib_lan_opds_btn = QPushButton(tr("library.btn_lan_opds"))
+    win.online_lib_lan_opds_btn.setObjectName("SecondaryButton")
+    win.online_lib_lan_opds_btn.setProperty("variant", "secondary")
+    win.online_lib_lan_opds_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_lan_opds_btn.setToolTip(tr("library.btn_lan_opds_tip"))
+    win.online_lib_lan_opds_btn.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="opds"))
+    top_row.addWidget(win.online_lib_lan_opds_btn)
+
     win.online_lib_edit_btn = QPushButton(tr("online_lib.btn_edit"))
     win.online_lib_edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     win.online_lib_edit_btn.clicked.connect(win._edit_active_online_source)
@@ -190,6 +198,28 @@ def _build_online_library_view(win):
     win.online_lib_status_filter.currentIndexChanged.connect(lambda _idx: win._refresh_online_books_view())
     flt_row.addWidget(win.online_lib_status_filter)
 
+    win.online_lib_reading_filter = FormatComboBox()
+    win.online_lib_reading_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    for label_key, val in (
+        ("library.filter_status_all", "all"),
+        ("library.filter_status_unread", "unread"),
+        ("library.filter_status_want", "want"),
+        ("library.filter_status_reading", "reading"),
+        ("library.filter_status_read", "read"),
+        ("library.filter_status_dropped", "dropped"),
+    ):
+        win.online_lib_reading_filter.addItem(tr(label_key), val)
+    win.online_lib_reading_filter.currentIndexChanged.connect(lambda _idx: win._refresh_online_books_view())
+    flt_row.addWidget(win.online_lib_reading_filter)
+
+    win.online_lib_shelf_filter = FormatComboBox()
+    win.online_lib_shelf_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    win.online_lib_shelf_filter.setMaximumWidth(180)
+    win.online_lib_shelf_filter.addItem(tr("library.filter_shelf_all"), None)
+    win.online_lib_shelf_filter.currentIndexChanged.connect(lambda _idx: win._refresh_online_books_view())
+    win.online_lib_shelf_filter.setVisible(False)
+    flt_row.addWidget(win.online_lib_shelf_filter)
+
     win.online_lib_count_lbl = QLabel("")
     win.online_lib_count_lbl.setObjectName("RowDesc")
     flt_row.addWidget(win.online_lib_count_lbl)
@@ -229,18 +259,69 @@ def _build_online_library_view(win):
     win.online_lib_tree.setColumnWidth(2, 170)
     win.online_lib_splitter.addWidget(win.online_lib_tree)
 
-    # Нижняя карточка превью: описание/аннотация (слева) + обложка (справа)
+    # Нижняя карточка превью: трекер + описание/аннотация (слева) + обложка (справа)
     win.online_lib_details_frame = QFrame()
     win.online_lib_details_frame.setObjectName("SectionCard")
     odet_lay = QHBoxLayout(win.online_lib_details_frame)
     odet_lay.setContentsMargins(12, 10, 12, 10)
     odet_lay.setSpacing(12)
 
+    odet_left = QVBoxLayout()
+    odet_left.setContentsMargins(0, 0, 0, 0)
+    odet_left.setSpacing(8)
+
+    win.online_lib_tracker_bar = QWidget()
+    otbar_lay = QHBoxLayout(win.online_lib_tracker_bar)
+    otbar_lay.setContentsMargins(0, 0, 0, 0)
+    otbar_lay.setSpacing(8)
+
+    lbl_otr_st = QLabel(tr("library.lbl_tracker_status"))
+    lbl_otr_st.setObjectName("RowDesc")
+    otbar_lay.addWidget(lbl_otr_st)
+
+    win.online_lib_tracker_status_combo = FormatComboBox()
+    win.online_lib_tracker_status_combo.setMinimumWidth(140)
+    for label_key, val in (
+        ("library.status_none", ""),
+        ("library.status_want", "want"),
+        ("library.status_reading", "reading"),
+        ("library.status_read", "read"),
+        ("library.status_dropped", "dropped"),
+    ):
+        win.online_lib_tracker_status_combo.addItem(tr(label_key), val)
+    win.online_lib_tracker_status_combo.currentIndexChanged.connect(
+        lambda _idx: win._on_online_card_status_changed()
+    )
+    otbar_lay.addWidget(win.online_lib_tracker_status_combo)
+
+    win.online_lib_tracker_rating = StarRatingWidget()
+    win.online_lib_tracker_rating.rating_changed.connect(win._on_online_card_rating_changed)
+    otbar_lay.addWidget(win.online_lib_tracker_rating)
+
+    win.online_lib_tracker_shelves_btn = BadgeButton(tr("library.btn_shelves"))
+    win.online_lib_tracker_shelves_btn.setObjectName("SecondaryButton")
+    win.online_lib_tracker_shelves_btn.setProperty("variant", "secondary")
+    win.online_lib_tracker_shelves_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_tracker_shelves_btn.clicked.connect(win._on_online_card_shelves_clicked)
+    otbar_lay.addWidget(win.online_lib_tracker_shelves_btn)
+
+    win.online_lib_tracker_note_edit = QLineEdit()
+    win.online_lib_tracker_note_edit.setPlaceholderText(tr("library.ph_user_note"))
+    win.online_lib_tracker_note_edit.setClearButtonEnabled(True)
+    win.online_lib_tracker_note_edit.textEdited.connect(win._on_online_card_note_edited)
+    win.online_lib_tracker_note_edit.editingFinished.connect(win._flush_online_card_note_save)
+    otbar_lay.addWidget(win.online_lib_tracker_note_edit, 1)
+
+    win.online_lib_tracker_bar.setEnabled(False)
+    odet_left.addWidget(win.online_lib_tracker_bar)
+
     win.online_lib_book_details = QTextBrowser()
     win.online_lib_book_details.setOpenLinks(False)
     win.online_lib_book_details.setReadOnly(True)
     win.online_lib_book_details.setFrameShape(QFrame.Shape.NoFrame)
-    odet_lay.addWidget(win.online_lib_book_details, 1)
+    odet_left.addWidget(win.online_lib_book_details, 1)
+
+    odet_lay.addLayout(odet_left, 1)
 
     win.online_lib_book_cover = QLabel(tr("library.cover_placeholder"))
     win.online_lib_book_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)

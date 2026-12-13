@@ -125,6 +125,8 @@ class LanDeliveryServer:
         inpx_index=None,
         inpx_path: str = "",
         user_state_store=None,
+        online_catalog_index=None,
+        local_folder_sources: list | None = None,
         opds_enabled: bool = True,
         opds_page_size: int = OPDS_PAGE_SIZE,
         on_transfer=None,
@@ -141,6 +143,13 @@ class LanDeliveryServer:
         self.inpx_index = inpx_index
         self.inpx_path = str(inpx_path or "").strip()
         self.user_state_store = user_state_store
+        self.online_catalog_index = online_catalog_index
+        self._local_folder_sources: list = list(local_folder_sources or [])
+        self._local_sources_by_id: dict[str, object] = {
+            str(getattr(src, "source_id", "")): src
+            for src in self._local_folder_sources
+            if str(getattr(src, "source_id", "")).strip()
+        }
         self.opds_enabled = bool(opds_enabled)
         self.opds_page_size = max(5, min(200, int(opds_page_size or OPDS_PAGE_SIZE)))
         self._on_transfer = on_transfer
@@ -152,6 +161,7 @@ class LanDeliveryServer:
         self._thread: threading.Thread | None = None
         self._cache: _LanConversionCache | None = None
         self._cover_cache = _OpdsCoverCache()
+        self._local_cover_cache: dict[int, tuple[bytes | None, str | None]] = {}
         self._port: int = 0
         self._bind_host: str = "0.0.0.0"
 
@@ -171,6 +181,37 @@ class LanDeliveryServer:
             and self.inpx_path
             and os.path.isfile(self.inpx_index.db_path)
         )
+
+    @property
+    def has_local_folders(self) -> bool:
+        return bool(
+            self.opds_enabled
+            and self.online_catalog_index is not None
+            and self._local_sources_by_id
+            and os.path.isfile(self.online_catalog_index.db_path)
+        )
+
+    def get_local_folder_sources(self) -> list:
+        return list(self._local_folder_sources)
+
+    def get_local_folder_source(self, source_id: str):
+        return self._local_sources_by_id.get(str(source_id or ""))
+
+    def get_local_folders_summary(self) -> tuple[int, int]:
+        if not self.has_local_folders:
+            return 0, 0
+        from core.online_libraries.models import MEDIA_TYPE_COMIC, MEDIA_TYPE_TEXT
+
+        total = 0
+        for src in self._local_folder_sources:
+            sid = str(getattr(src, "source_id", "") or "")
+            if sid:
+                try:
+                    mtypes = tuple(getattr(src, "include_media_types", ()) or (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC))
+                    total += int(self.online_catalog_index.get_counts(sid, media_types=mtypes).get("total", 0))
+                except Exception:
+                    pass
+        return len(self._local_folder_sources), total
 
     def get_inpx_summary(self) -> tuple[str, int]:
         if not self.has_inpx:
@@ -281,6 +322,8 @@ class LanDeliveryServer:
         if cache is not None:
             cache.cleanup()
         self._cover_cache.clear()
+        with self._lock:
+            self._local_cover_cache.clear()
         logger.info("LAN-сервер остановлен")
 
     def _check_basic_auth(self, auth_header: str) -> bool:
@@ -458,14 +501,113 @@ class LanDeliveryServer:
 
         return self._cache.get_or_convert(cache_key, _do_convert)
 
+    def _get_local_book_cover(self, rowid: int, book) -> tuple[bytes | None, str | None]:
+        with self._lock:
+            if rowid in self._local_cover_cache:
+                return self._local_cover_cache[rowid]
+        local_path = str(getattr(book, "local_path", "") or "")
+        if not local_path or not os.path.isfile(local_path):
+            return None, None
+        try:
+            from core.online_libraries import extract_local_file_preview
+
+            preview = extract_local_file_preview(local_path, str(getattr(book, "local_format", "") or ""))
+            cov_bytes = preview.get("cover_bytes")
+            cov_mime = preview.get("cover_mime") or ("image/jpeg" if cov_bytes else None)
+        except Exception as e:
+            logger.debug("Ошибка извлечения обложки локальной книги %s: %s", rowid, e)
+            cov_bytes, cov_mime = None, None
+        with self._lock:
+            if len(self._local_cover_cache) >= MAX_OPDS_COVER_CACHE:
+                oldest = next(iter(self._local_cover_cache))
+                self._local_cover_cache.pop(oldest, None)
+            self._local_cover_cache[rowid] = (cov_bytes, cov_mime)
+        return cov_bytes, cov_mime
+
+    def _convert_local_book_on_the_fly(self, rowid: int, book, fmt: str) -> str:
+        if self._cache is None or self._convert_context_provider is None:
+            raise RuntimeError("Конвертация на лету недоступна.")
+        local_path = str(getattr(book, "local_path", "") or "")
+        if not local_path or not os.path.isfile(local_path):
+            raise FileNotFoundError("Исходный файл книги не найден.")
+
+        ctx = self._convert_context_provider() or {}
+        fbc_cmd = str(ctx.get("fbc_cmd") or "")
+        fbc_config = str(ctx.get("fbc_config") or "")
+        base_dir = str(ctx.get("base_dir") or "")
+        title_style_params = dict(ctx.get("title_style_params") or {})
+        compression = ctx.get("compression")
+        no_cover = bool(ctx.get("no_cover", False))
+        image_color_profile = str(ctx.get("image_color_profile") or "none")
+        jpeg_quality = int(ctx.get("jpeg_quality", 95) or 95)
+        image_color_profile_custom = ctx.get("image_color_profile_custom")
+        if not fbc_cmd or not os.path.isfile(fbc_cmd):
+            raise RuntimeError("Бинарник fb2cng не найден.")
+
+        xml_bytes = load_book_xml(local_path, None)
+        file_meta = parse_metadata(xml_bytes) if xml_bytes else {}
+        book_snapshot = {
+            "path": local_path,
+            "archive_entry": None,
+            "display_name": str(file_meta.get("title") or getattr(book, "title", "") or os.path.basename(local_path)),
+            "source_format": str(getattr(book, "local_format", "") or "fb2").lower(),
+            "meta": file_meta,
+            "orig_meta": copy_meta_dict(file_meta) if file_meta else None,
+            "cover_bytes": None,
+            "cover_mime": None,
+            "cover_modified": False,
+        }
+        try:
+            st = os.stat(local_path)
+            sig = f"{st.st_mtime_ns}:{st.st_size}"
+        except OSError:
+            sig = ""
+        cache_key = f"local:{rowid}:{fmt}:{int(bool(no_cover))}:{image_color_profile}:{sig}"
+
+        def _do_convert(dest_dir: str, cancel_event: threading.Event) -> str:
+            created = convert_book_file(
+                fbc_cmd,
+                fbc_config,
+                base_dir,
+                book_snapshot,
+                dest_dir,
+                fmt,
+                title_style_params,
+                compression=compression,
+                cancel_event=cancel_event,
+                debug=False,
+                no_cover=no_cover,
+                image_color_profile=image_color_profile,
+                jpeg_quality=jpeg_quality,
+                image_color_profile_custom=image_color_profile_custom,
+            )
+            if not created:
+                raise RuntimeError("Конвертер не вернул выходной файл.")
+            return created[0]
+
+        return self._cache.get_or_convert(cache_key, _do_convert)
+
     def _get_user_state_books_by_libid_keys(self, book_keys) -> list[dict]:
-        if not self.has_inpx:
-            return []
-        libids = [k[5:] for k in book_keys if isinstance(k, str) and k.startswith("inpx:") and len(k) > 5]
-        if not libids:
-            return []
-        by_lid = self.inpx_index.get_books_by_libids(libids)
-        rows = list(by_lid.values())
+        rows: list[dict] = []
+        if self.has_inpx:
+            libids = [k[5:] for k in book_keys if isinstance(k, str) and k.startswith("inpx:") and len(k) > 5]
+            if libids:
+                by_lid = self.inpx_index.get_books_by_libids(libids)
+                rows.extend(by_lid.values())
+        if self.has_local_folders:
+            lib_keys = [k for k in book_keys if isinstance(k, str) and k.startswith("lib:")]
+            if lib_keys:
+                pairs = self.online_catalog_index.get_books_by_tracker_keys(
+                    lib_keys,
+                    allowed_source_ids=list(self._local_sources_by_id.keys()),
+                )
+                for rowid, book in pairs:
+                    rows.append({
+                        "_local_rowid": rowid,
+                        "_remote_book": book,
+                        "author": book.author_display,
+                        "title": book.title,
+                    })
         rows.sort(key=lambda r: (str(r.get("author") or "").lower(), str(r.get("title") or "").lower()))
         return rows
 

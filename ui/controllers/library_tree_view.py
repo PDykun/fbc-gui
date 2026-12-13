@@ -98,28 +98,44 @@ class LibraryTreeViewMixin:
         return (st or "all"), sh
 
     def _refresh_library_shelves_filter(self) -> None:
-        if not hasattr(self, "lib_shelf_filter_combo"):
+        has_local_combo = hasattr(self, "lib_shelf_filter_combo")
+        online_combo = getattr(self, "online_lib_shelf_filter", None)
+        if not has_local_combo and online_combo is None:
             return
         try:
             shelves = self._get_user_state_store().list_shelves()
         except Exception as e:
             logger.warning("Не удалось загрузить список полок: %s", e)
             shelves = []
-        cur_id = self.lib_shelf_filter_combo.currentData()
-        self.lib_shelf_filter_combo.blockSignals(True)
-        try:
-            self.lib_shelf_filter_combo.clear()
-            self.lib_shelf_filter_combo.addItem(tr("library.filter_shelf_all"), None)
-            for sh in shelves:
-                self.lib_shelf_filter_combo.addItem(make_color_dot_icon(sh.color_hex), sh.name, sh.id)
-            idx = self.lib_shelf_filter_combo.findData(cur_id)
-            self.lib_shelf_filter_combo.setCurrentIndex(idx if idx >= 0 else 0)
-            has_shelves = len(shelves) > 0
-            self.lib_shelf_filter_combo.setVisible(has_shelves)
-            if hasattr(self, "lbl_lib_shelf_filter"):
-                self.lbl_lib_shelf_filter.setVisible(has_shelves)
-        finally:
-            self.lib_shelf_filter_combo.blockSignals(False)
+        has_shelves = len(shelves) > 0
+        if has_local_combo:
+            cur_id = self.lib_shelf_filter_combo.currentData()
+            self.lib_shelf_filter_combo.blockSignals(True)
+            try:
+                self.lib_shelf_filter_combo.clear()
+                self.lib_shelf_filter_combo.addItem(tr("library.filter_shelf_all"), None)
+                for sh in shelves:
+                    self.lib_shelf_filter_combo.addItem(make_color_dot_icon(sh.color_hex), sh.name, sh.id)
+                idx = self.lib_shelf_filter_combo.findData(cur_id)
+                self.lib_shelf_filter_combo.setCurrentIndex(idx if idx >= 0 else 0)
+                self.lib_shelf_filter_combo.setVisible(has_shelves)
+                if hasattr(self, "lbl_lib_shelf_filter"):
+                    self.lbl_lib_shelf_filter.setVisible(has_shelves)
+            finally:
+                self.lib_shelf_filter_combo.blockSignals(False)
+        if online_combo is not None:
+            cur_oid = online_combo.currentData()
+            online_combo.blockSignals(True)
+            try:
+                online_combo.clear()
+                online_combo.addItem(tr("library.filter_shelf_all"), None)
+                for sh in shelves:
+                    online_combo.addItem(make_color_dot_icon(sh.color_hex), sh.name, sh.id)
+                oidx = online_combo.findData(cur_oid)
+                online_combo.setCurrentIndex(oidx if oidx >= 0 else 0)
+                online_combo.setVisible(has_shelves)
+            finally:
+                online_combo.blockSignals(False)
 
     def _apply_library_left_rows(self, mode: str, rows: Sequence[Mapping[str, Any]], filter_txt: str) -> None:
         if not hasattr(self, "lib_entity_list"):

@@ -60,13 +60,28 @@ class _LanOpdsHandlerMixin:
         head_only: bool,
     ) -> None:
         q_text = str((qs.get("q") or [""])[0]).strip()
+        items: list[dict] = []
+        has_next = False
         if q_text:
-            res = owner.inpx_index.search(q_text, limit=page_size, offset=offset)
-            items = res["items"]
-            has_next = (offset + len(items)) < int(res.get("total") or 0)
-        else:
-            items = []
-            has_next = False
+            if owner.has_inpx:
+                res = owner.inpx_index.search(q_text, limit=page_size, offset=offset)
+                items = list(res["items"])
+                has_next = (offset + len(items)) < int(res.get("total") or 0)
+            if not items and owner.has_local_folders:
+                local_sids = [str(getattr(s, "source_id", "")) for s in owner.get_local_folder_sources()]
+                local_res = owner.online_catalog_index.search_across_sources_with_rowids(
+                    local_sids,
+                    q_text,
+                    limit=page_size,
+                    offset=offset,
+                )
+                local_rows = list(local_res.get("items") or [])
+                local_total = int(local_res.get("total") or 0)
+                items = [
+                    {"_local_rowid": rid, "_remote_book": bk, "author": bk.author_display, "title": bk.title}
+                    for rid, bk in local_rows
+                ]
+                has_next = (offset + len(items)) < local_total
         base = f"{prefix}/opds/search"
         extra = {"q": q_text} if q_text else {}
         body = render_inpx_acquisition_feed(
@@ -500,6 +515,143 @@ class _LanOpdsHandlerMixin:
 
         self._send_error_text(HTTPStatus.BAD_REQUEST, "Unsupported OPDS format", head_only=head_only)
 
+    def _opds_handle_local_folders(
+        self,
+        owner: LanDeliveryServer,
+        opds_segments: list[str],
+        prefix: str,
+        page: int,
+        page_size: int,
+        offset: int,
+        conv_fmt: str,
+        can_convert: bool,
+        head_only: bool,
+    ) -> bool:
+        if not owner.has_local_folders:
+            self._send_error_text(HTTPStatus.NOT_FOUND, "Local folder libraries not configured", head_only=head_only)
+            return True
+
+        if opds_segments == ["local"]:
+            from core.online_libraries.models import MEDIA_TYPE_COMIC, MEDIA_TYPE_TEXT
+
+            nav_items = []
+            for src in owner.get_local_folder_sources():
+                sid = str(getattr(src, "source_id", "") or "")
+                if not sid:
+                    continue
+                mtypes = tuple(getattr(src, "include_media_types", ()) or (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC))
+                cnt = int(owner.online_catalog_index.get_counts(sid, media_types=mtypes).get("total", 0))
+                nav_items.append({
+                    "id": f"urn:fbc-gui:opds:local:{sid}",
+                    "title": str(getattr(src, "name", "") or sid),
+                    "href": f"{prefix}/opds/local/{urllib.parse.quote(sid, safe='')}",
+                    "link_type": MIME_ACQ,
+                    "summary": tr("lan_server.web_books_count", count=cnt),
+                })
+            body = render_navigation_feed(
+                prefix,
+                feed_id="urn:fbc-gui:opds:local",
+                title=tr("lan_server.opds_section_local_folders"),
+                items=nav_items,
+                self_href=f"{prefix}/opds/local",
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return True
+
+        if len(opds_segments) == 3 and opds_segments[1] == "cover" and opds_segments[2].isdigit():
+            rowid = int(opds_segments[2])
+            book = owner.online_catalog_index.get_book_by_rowid(rowid)
+            if book is None or owner.get_local_folder_source(book.source_id) is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
+                return True
+            cov_bytes, cov_mime = owner._get_local_book_cover(rowid, book)
+            if not cov_bytes:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "No cover", head_only=head_only)
+                return True
+            self._send_bytes(
+                HTTPStatus.OK,
+                cov_bytes,
+                cov_mime or "image/jpeg",
+                extra_headers={"Cache-Control": "private, max-age=3600"},
+                head_only=head_only,
+            )
+            return True
+
+        if len(opds_segments) == 4 and opds_segments[1] == "book" and opds_segments[2].isdigit():
+            rowid = int(opds_segments[2])
+            fmt = opds_segments[3].strip().lower()
+            book = owner.online_catalog_index.get_book_by_rowid(rowid)
+            if book is None or owner.get_local_folder_source(book.source_id) is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
+                return True
+            local_path = str(getattr(book, "local_path", "") or "")
+            if not local_path or not os.path.isfile(local_path):
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
+                return True
+            native_ext = str(getattr(book, "local_format", "") or "").strip().lstrip(".").lower()
+            if not native_ext:
+                _, ext_raw = os.path.splitext(local_path)
+                native_ext = ext_raw.lstrip(".").lower() or "fb2"
+            if fmt in (native_ext, "source"):
+                dl_name = os.path.basename(local_path)
+                self._stream_file(local_path, dl_name, head_only=head_only, mode="opds")
+                return True
+            if fmt in _OPDS_CONVERT_FORMATS and native_ext not in ("cbz", "cbr", "pdf"):
+                try:
+                    out_path = owner._convert_local_book_on_the_fly(rowid, book, fmt)
+                except FileNotFoundError:
+                    self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
+                    return True
+                except ConversionCancelledError:
+                    self._send_error_text(HTTPStatus.SERVICE_UNAVAILABLE, "Server is stopping", head_only=head_only)
+                    return True
+                except Exception as e:
+                    logger.warning("Ошибка on-the-fly конвертации OPDS для локальной книги %s: %s", rowid, e)
+                    self._send_error_text(HTTPStatus.INTERNAL_SERVER_ERROR, "Conversion failed", head_only=head_only)
+                    return True
+                self._stream_file(out_path, os.path.basename(out_path), head_only=head_only, mode="opds_convert")
+                return True
+            self._send_error_text(HTTPStatus.BAD_REQUEST, "Unsupported OPDS format", head_only=head_only)
+            return True
+
+        if len(opds_segments) == 2:
+            source_id = opds_segments[1]
+            src = owner.get_local_folder_source(source_id)
+            if src is None:
+                self._send_error_text(HTTPStatus.NOT_FOUND, "Local folder not found", head_only=head_only)
+                return True
+            local_res = owner.online_catalog_index.search_with_rowids(
+                source_id,
+                limit=page_size,
+                offset=offset,
+            )
+            local_rows = list(local_res.get("items") or [])
+            total = int(local_res.get("total") or 0)
+            items = [
+                {"_local_rowid": rid, "_remote_book": bk, "author": bk.author_display, "title": bk.title}
+                for rid, bk in local_rows
+            ]
+            has_next = (offset + len(items)) < total
+            qsid = urllib.parse.quote(source_id, safe="")
+            base = f"{prefix}/opds/local/{qsid}"
+            body = render_inpx_acquisition_feed(
+                prefix,
+                feed_id=f"urn:fbc-gui:opds:local:{qsid}:p{page}",
+                title=str(getattr(src, "name", "") or source_id),
+                books=items,
+                self_href=self._opds_page_href(base, page),
+                prev_href=self._opds_page_href(base, page - 1) if page > 1 else "",
+                next_href=self._opds_page_href(base, page + 1) if has_next else "",
+                convert_format=conv_fmt,
+                can_convert=can_convert,
+                app_name=owner.app_name,
+            )
+            self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
+            return True
+
+        return False
+
     def _handle_opds_request(self, opds_segments: list[str], query_str: str, *, head_only: bool = False) -> None:
         owner = self._owner()
         prefix = owner.url_prefix()
@@ -513,7 +665,8 @@ class _LanOpdsHandlerMixin:
 
         if not opds_segments:
             col_name, total_books = owner.get_inpx_summary()
-            has_user_state = bool(owner.has_inpx and owner.user_state_store is not None)
+            local_folders_cnt, local_books_cnt = owner.get_local_folders_summary()
+            has_user_state = bool((owner.has_inpx or owner.has_local_folders) and owner.user_state_store is not None)
             body = render_root_feed(
                 prefix,
                 app_name=owner.app_name,
@@ -522,6 +675,9 @@ class _LanOpdsHandlerMixin:
                 total_inpx_books=total_books,
                 queue_count=len(owner.get_queue_snapshot()),
                 has_user_state=has_user_state,
+                has_local_folders=owner.has_local_folders,
+                local_folder_count=local_folders_cnt,
+                total_local_folder_books=local_books_cnt,
             )
             self._send_bytes(HTTPStatus.OK, body, MIME_NAV, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
             return
@@ -548,14 +704,23 @@ class _LanOpdsHandlerMixin:
             self._send_bytes(HTTPStatus.OK, body, MIME_ACQ, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
             return
 
+        head = opds_segments[0]
+        if head == "local" and self._opds_handle_local_folders(
+            owner, opds_segments, prefix, page, page_size, offset, conv_fmt, can_convert, head_only
+        ):
+            return
+        if opds_segments == ["search"] and (owner.has_inpx or owner.has_local_folders):
+            self._opds_handle_search(owner, prefix, qs, page, page_size, offset, conv_fmt, can_convert, head_only)
+            return
+        if head == "shelves" and (owner.has_inpx or owner.has_local_folders) and self._opds_handle_shelves(
+            owner, opds_segments, prefix, page, page_size, offset, conv_fmt, can_convert, head_only
+        ):
+            return
+
         if not owner.has_inpx:
             self._send_error_text(HTTPStatus.NOT_FOUND, "INPX library not configured", head_only=head_only)
             return
 
-        head = opds_segments[0]
-        if opds_segments == ["search"]:
-            self._opds_handle_search(owner, prefix, qs, page, page_size, offset, conv_fmt, can_convert, head_only)
-            return
         if head == "authors" and self._opds_handle_authors(
             owner, opds_segments, prefix, page, page_size, offset, conv_fmt, can_convert, head_only
         ):
@@ -565,10 +730,6 @@ class _LanOpdsHandlerMixin:
         ):
             return
         if head == "genres" and self._opds_handle_genres(
-            owner, opds_segments, prefix, page, page_size, offset, conv_fmt, can_convert, head_only
-        ):
-            return
-        if head == "shelves" and self._opds_handle_shelves(
             owner, opds_segments, prefix, page, page_size, offset, conv_fmt, can_convert, head_only
         ):
             return

@@ -175,6 +175,42 @@ def is_local_folder_source(source: LibrarySourceConfig | None) -> bool:
     return bool(source is not None and source.provider_type == PROVIDER_LOCAL_FOLDER)
 
 
+def make_online_book_key(book: RemoteBook) -> str:
+    """Возвращает стабильный ключ книги из локальной папки или сетевой библиотеки для user_state.db."""
+    sid = str(book.source_id or "").strip()
+    rid = str(book.remote_id or "").strip()
+    if sid and rid:
+        return f"lib:{sid}:{rid}"
+    return ""
+
+
+def parse_online_book_key(book_key: str) -> tuple[str, str] | None:
+    """Разбирает ключ формата ``lib:{source_id}:{remote_id}`` на пару ``(source_id, remote_id)``."""
+    raw = str(book_key or "").strip()
+    if not raw.startswith("lib:"):
+        return None
+    rest = raw[4:]
+    if ":" not in rest:
+        return None
+    sid, rid = rest.split(":", 1)
+    sid = sid.strip()
+    rid = rid.strip()
+    if not sid or not rid:
+        return None
+    return sid, rid
+
+
+def make_online_book_tracker_row(book: RemoteBook) -> dict[str, Any]:
+    """Адаптирует RemoteBook к словарю, совместимому с UserStateStore (book_key + fallback_fp)."""
+    return {
+        "book_key": make_online_book_key(book),
+        "author": str(book.author_display or "").strip(),
+        "title": str(book.title or "").strip(),
+        "series": str(book.series or "").strip(),
+        "serno": str(book.series_index or "").strip(),
+    }
+
+
 def is_book_downloadable(book: RemoteBook, *, allow_comics: bool = False) -> bool:
     """Возвращает True, если книгу (или комикс при allow_comics=True) можно скачать из облака."""
     media_ok = book.is_text or (allow_comics and book.media_type == MEDIA_TYPE_COMIC)
