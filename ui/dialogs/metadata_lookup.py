@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -20,6 +21,27 @@ from PyQt6.QtWidgets import (
 from core.i18n import tr
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER, PROVIDER_LABELS
 from ui.dialogs.common import apply_themed_dialog_style
+
+
+class _HorizontalCoverScrollArea(QScrollArea):
+    """QScrollArea, прокручивающий обложки по горизонтали при вращении вертикального колеса мыши."""
+
+    def wheelEvent(self, event):
+        hbar = self.horizontalScrollBar()
+        if hbar is not None and hbar.maximum() > 0:
+            delta_x = event.angleDelta().x()
+            delta_y = event.angleDelta().y()
+            pixel_x = event.pixelDelta().x()
+            pixel_y = event.pixelDelta().y()
+            if delta_x == 0 and delta_y != 0:
+                hbar.setValue(hbar.value() - delta_y)
+                event.accept()
+                return
+            if pixel_x == 0 and pixel_y != 0:
+                hbar.setValue(hbar.value() - pixel_y)
+                event.accept()
+                return
+        super().wheelEvent(event)
 
 
 class MetadataLookupDialog(QDialog):
@@ -47,7 +69,8 @@ class MetadataLookupDialog(QDialog):
         self.setWindowTitle(tr("lookup.title"))
         apply_themed_dialog_style(self, parent)
         self.setModal(True)
-        self.setMinimumSize(860, 640)
+        self.setMinimumSize(860, 700)
+        self.resize(940, 780)
 
         self._current_meta = dict(current_meta or {})
         self._app_settings = dict(app_settings or {})
@@ -148,9 +171,17 @@ class MetadataLookupDialog(QDialog):
         b_layout.setContentsMargins(16, 14, 16, 14)
         b_layout.setSpacing(10)
 
+        tables_splitter = QSplitter(Qt.Orientation.Vertical)
+        tables_splitter.setChildrenCollapsible(False)
+        tables_splitter.setHandleWidth(6)
+
+        cand_pane = QWidget()
+        cand_layout = QVBoxLayout(cand_pane)
+        cand_layout.setContentsMargins(0, 0, 0, 0)
+        cand_layout.setSpacing(6)
         cand_hdr = QLabel(tr("lookup.sec_candidates"))
         cand_hdr.setObjectName("SectionHeader")
-        b_layout.addWidget(cand_hdr)
+        cand_layout.addWidget(cand_hdr)
 
         self.candidates_table = QTableWidget(0, 5)
         self.candidates_table.setHorizontalHeaderLabels([
@@ -163,16 +194,23 @@ class MetadataLookupDialog(QDialog):
         self.candidates_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.candidates_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.candidates_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.candidates_table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.candidates_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.candidates_table.verticalHeader().setVisible(False)
-        self.candidates_table.setMaximumHeight(135)
+        self.candidates_table.setMinimumHeight(135)
         self.candidates_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.candidates_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.candidates_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.candidates_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.candidates_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.candidates_table.itemSelectionChanged.connect(self._on_candidate_selected)
-        b_layout.addWidget(self.candidates_table)
+        cand_layout.addWidget(self.candidates_table, 1)
+        tables_splitter.addWidget(cand_pane)
 
+        cmp_pane = QWidget()
+        cmp_layout = QVBoxLayout(cmp_pane)
+        cmp_layout.setContentsMargins(0, 4, 0, 0)
+        cmp_layout.setSpacing(6)
         cmp_hdr_row = QHBoxLayout()
         cmp_hdr = QLabel(tr("lookup.sec_compare"))
         cmp_hdr.setObjectName("SectionHeader")
@@ -189,7 +227,7 @@ class MetadataLookupDialog(QDialog):
             btn.setStyleSheet("padding: 3px 10px; font-size: 11px;")
             btn.clicked.connect(lambda _chk=False, m=mode: self._apply_selection_preset(m))
             cmp_hdr_row.addWidget(btn)
-        b_layout.addLayout(cmp_hdr_row)
+        cmp_layout.addLayout(cmp_hdr_row)
 
         self.compare_table = QTableWidget(0, 4)
         self.compare_table.setHorizontalHeaderLabels([
@@ -199,12 +237,21 @@ class MetadataLookupDialog(QDialog):
             tr("lookup.col_found"),
         ])
         self.compare_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.compare_table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.compare_table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.compare_table.verticalHeader().setVisible(False)
+        self.compare_table.setMinimumHeight(175)
         self.compare_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.compare_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.compare_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.compare_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        b_layout.addWidget(self.compare_table, 1)
+        cmp_layout.addWidget(self.compare_table, 1)
+        tables_splitter.addWidget(cmp_pane)
+
+        tables_splitter.setStretchFactor(0, 1)
+        tables_splitter.setStretchFactor(1, 2)
+        tables_splitter.setSizes([185, 255])
+        b_layout.addWidget(tables_splitter, 1)
 
         cov_hdr_row = QHBoxLayout()
         cov_hdr = QLabel(tr("lookup.sec_covers"))
@@ -221,17 +268,42 @@ class MetadataLookupDialog(QDialog):
         cov_hdr_row.addWidget(btn_keep_cov)
         b_layout.addLayout(cov_hdr_row)
 
-        self.covers_scroll = QScrollArea()
+        cov_strip_row = QHBoxLayout()
+        cov_strip_row.setContentsMargins(0, 0, 0, 0)
+        cov_strip_row.setSpacing(6)
+
+        self.btn_covers_prev = QPushButton("‹")
+        self.btn_covers_prev.setFixedSize(26, 44)
+        self.btn_covers_prev.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_covers_prev.setStyleSheet("padding: 0px; font-size: 16px;")
+        self.btn_covers_prev.clicked.connect(lambda: self._scroll_covers_by(-220))
+        self.btn_covers_prev.setVisible(False)
+        cov_strip_row.addWidget(self.btn_covers_prev, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.covers_scroll = _HorizontalCoverScrollArea()
         self.covers_scroll.setWidgetResizable(True)
         self.covers_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.covers_scroll.setFixedHeight(148)
+        self.covers_scroll.setFixedHeight(164)
         self.covers_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.covers_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.covers_scroll.horizontalScrollBar().rangeChanged.connect(lambda _min, _max: self._update_cover_scroll_buttons())
+        self.covers_scroll.horizontalScrollBar().valueChanged.connect(lambda _val: self._update_cover_scroll_buttons())
         self._covers_container = QWidget()
         self._covers_layout = QHBoxLayout(self._covers_container)
-        self._covers_layout.setContentsMargins(0, 2, 0, 2)
+        self._covers_layout.setContentsMargins(0, 2, 0, 6)
         self._covers_layout.setSpacing(10)
         self.covers_scroll.setWidget(self._covers_container)
-        b_layout.addWidget(self.covers_scroll)
+        cov_strip_row.addWidget(self.covers_scroll, 1)
+
+        self.btn_covers_next = QPushButton("›")
+        self.btn_covers_next.setFixedSize(26, 44)
+        self.btn_covers_next.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_covers_next.setStyleSheet("padding: 0px; font-size: 16px;")
+        self.btn_covers_next.clicked.connect(lambda: self._scroll_covers_by(220))
+        self.btn_covers_next.setVisible(False)
+        cov_strip_row.addWidget(self.btn_covers_next, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        b_layout.addLayout(cov_strip_row)
         return body_card
 
     def _build_footer_row(self):
@@ -438,6 +510,23 @@ class MetadataLookupDialog(QDialog):
             else:
                 chk.setChecked(False)
 
+    def _scroll_covers_by(self, delta_px):
+        hbar = self.covers_scroll.horizontalScrollBar()
+        if hbar is not None:
+            hbar.setValue(hbar.value() + int(delta_px))
+
+    def _update_cover_scroll_buttons(self):
+        hbar = self.covers_scroll.horizontalScrollBar()
+        if hbar is None:
+            return
+        max_val = hbar.maximum()
+        has_overflow = max_val > 0
+        self.btn_covers_prev.setVisible(has_overflow)
+        self.btn_covers_next.setVisible(has_overflow)
+        if has_overflow:
+            self.btn_covers_prev.setEnabled(hbar.value() > 0)
+            self.btn_covers_next.setEnabled(hbar.value() < max_val)
+
     def _clear_covers_ui(self, message=""):
         self._loaded_covers = []
         self._cover_cards = []
@@ -453,6 +542,7 @@ class MetadataLookupDialog(QDialog):
             lbl.setObjectName("RowDesc")
             self._covers_layout.addWidget(lbl)
             self._covers_layout.addStretch()
+        QTimer.singleShot(0, self._update_cover_scroll_buttons)
 
     def _on_covers_loaded(self, covers):
         if self._closing:
@@ -495,6 +585,7 @@ class MetadataLookupDialog(QDialog):
 
         self._covers_layout.addStretch()
         self._select_cover(-1)
+        QTimer.singleShot(0, self._update_cover_scroll_buttons)
 
     def _select_cover(self, idx):
         self._selected_cover_idx = idx if (0 <= idx < len(self._loaded_covers)) else -1

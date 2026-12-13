@@ -757,5 +757,87 @@ class TestMetadataLookup(unittest.TestCase):
         self.assertEqual(requested_urls, [same_origin_cover])
 
 
+    def test_metadata_lookup_dialog_tables_and_cover_horizontal_scroll(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtWidgets import QApplication
+
+        from core.metadata_lookup import LookupResult
+        from ui.dialogs import MetadataLookupDialog
+
+        app = QApplication.instance() or QApplication([])
+        cands = [
+            BookMetadataCandidate(
+                provider="openlibrary",
+                title=f"Nightwing Vol. {i + 1}",
+                first="Tim",
+                last="Seeley",
+                year=str(2016 + i),
+                score=0.9 - i * 0.05,
+            )
+            for i in range(8)
+        ]
+        png_bytes = _make_png_bytes(120, 180)
+        covers = [
+            {"provider": "openlibrary", "bytes": png_bytes, "mime": "image/png", "width": 120, "height": 180}
+            for _ in range(12)
+        ]
+
+        with patch.object(MetadataLookupDialog, "_start_search", lambda self: None):
+            dlg = MetadataLookupDialog(
+                None,
+                {"title": "Nightwing vol.4"},
+                app_settings={"metadata_providers": ["openlibrary"], "google_books_api_key": "", "opds_url": ""},
+            )
+            dlg.show()
+            app.processEvents()
+
+            with patch("core.workers.CoverFetchWorker.start", lambda self: None):
+                dlg._on_lookup_finished(LookupResult(candidates=cands, errors={}))
+            dlg._on_covers_loaded(covers)
+            for _ in range(3):
+                app.processEvents()
+
+            # Обе таблицы должны иметь достаточную высоту и не схлопываться
+            self.assertGreaterEqual(dlg.candidates_table.height(), 120)
+            self.assertGreaterEqual(dlg.compare_table.height(), 160)
+
+            # Галерея обложек при 10 карточках прокручивается горизонтально кнопками и вертикальным колесом
+            self.assertGreater(dlg._covers_container.width(), dlg.covers_scroll.viewport().width())
+            hbar = dlg.covers_scroll.horizontalScrollBar()
+            self.assertGreater(hbar.maximum(), 0)
+            self.assertTrue(dlg.btn_covers_prev.isVisible())
+            self.assertTrue(dlg.btn_covers_next.isVisible())
+            self.assertFalse(dlg.btn_covers_prev.isEnabled())
+            self.assertTrue(dlg.btn_covers_next.isEnabled())
+
+            dlg.btn_covers_next.click()
+            app.processEvents()
+            self.assertGreater(hbar.value(), 0)
+            self.assertTrue(dlg.btn_covers_prev.isEnabled())
+
+            pos_after_btn = hbar.value()
+            wheel_ev = QWheelEvent(
+                QPointF(20, 20),
+                QPointF(20, 20),
+                QPoint(0, 0),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(dlg.covers_scroll.viewport(), wheel_ev)
+            app.processEvents()
+            self.assertGreater(hbar.value(), pos_after_btn)
+
+            dlg.close()
+            dlg.deleteLater()
+            app.processEvents()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 if __name__ == "__main__":
     unittest.main()
