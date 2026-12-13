@@ -262,7 +262,7 @@ flowchart LR
 | Format | Extensions | Atomic Write-Back | Highlights |
 | :--- | :--- | :---: | :--- |
 | **FictionBook 2** | `.fb2`, `.fb2.zip`, `.zip` | ✅ `.fb2` / `.zip` | Resilient broken-XML recovery, multi-book ZIP archives, Book Inspector & Auto-Repair, Omnibus merger |
-| **FictionBook 3** | `.fb3`, `.fb3.zip` | ❌ Read-only | Built-in OPC/ZIP importer (`description.xml`, `body.xml`, notes, images, cover, DRM detection) |
+| **FictionBook 3** | `.fb3`, `.fb3.zip` | ✅ `.fb3` (metadata + cover) / ❌ `.fb3.zip` read-only | Built-in OPC/ZIP importer (`description.xml`, `body.xml`, notes, images, cover, DRM detection, fast INPX/OPDS preview & cover extraction) |
 | **EPUB 2 / EPUB 3** | `.epub` | ✅ OPF + cover (OCF) | OPF 2.0/3.0 metadata, 4-level cover discovery, `nav.xhtml`/`toc.ncx` TOC, EPUB 3 footnotes, DRM detection |
 | **MOBI / PRC / AZW / AZW3** | `.mobi`, `.prc`, `.azw`, `.azw3`, `.mobi.prc` | ❌ Read-only | PalmDB (`BOOK`/`MOBI`, `TEXt`/`REAd`), LZ77 & HUFF/CDIC, EXTH metadata, images, KF8 `FDST`, DRM detection |
 | **Word Document** | `.docx` | ✅ `docProps/core.xml` | Heading styles, formatting, lists, tables, embedded images, footnotes/endnotes |
