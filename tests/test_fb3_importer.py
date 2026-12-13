@@ -444,8 +444,14 @@ class TestFb3Integration(unittest.TestCase):
             loaded = load_book_xml(fb3_path)
             self.assertEqual(parse_metadata(loaded)["title"], "Интеграция FB3")
 
-            with self.assertRaises(RuntimeError):
-                save_book_changes_to_source({"path": fb3_path, "meta": {"title": "Новое название"}})
+            saved_path, saved_updates = save_book_changes_to_source(
+                {"path": fb3_path, "meta": {"title": "Новое название"}},
+                mutate=False,
+                return_updates=True,
+            )
+            self.assertEqual(saved_path, fb3_path)
+            self.assertEqual(saved_updates["orig_meta"]["title"], "Новое название")
+            self.assertEqual(parse_metadata(load_book_xml(fb3_path))["title"], "Новое название")
 
             zip_path = os.path.join(td, "bundle.fb3.zip")
             with open(zip_path, "wb") as fh:
@@ -517,15 +523,19 @@ class TestFb3Integration(unittest.TestCase):
             with open(generic_zip_path, "wb") as fh:
                 fh.write(fb3_zip_raw)
 
-            cases = [
-                {"path": fb3_path, "archive_entry": None, "source_format": "FB3", "meta": {"title": "New"}},
+            archive_cases = [
                 {"path": fb3_zip_path, "archive_entry": "inner/book.fb3", "source_format": "FB3", "meta": {"title": "New"}},
                 {"path": fb3_zip_path, "archive_entry": None, "meta": {"title": "New"}},
                 {"path": generic_zip_path, "archive_entry": "inner/book.fb3", "meta": {"title": "New"}},
             ]
-            for item in cases:
+            for item in archive_cases:
                 with self.assertRaises(RuntimeError):
                     save_book_changes_to_source(dict(item), mutate=False)
+            all_cases = [
+                {"path": fb3_path, "archive_entry": None, "source_format": "FB3", "meta": {"title": "New"}},
+                *archive_cases,
+            ]
+            for item in all_cases:
                 with self.assertRaises(RuntimeError):
                     repair_book_in_source(dict(item), mutate=False)
                 with self.assertRaises(RuntimeError):

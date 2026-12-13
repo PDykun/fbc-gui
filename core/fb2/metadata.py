@@ -783,8 +783,28 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
 
     entry_low = str(data.get("archive_entry") or "").lower()
     fmt_up = str(data.get("source_format") or "").strip().upper()
-    if low_src.endswith((".fb3", ".fb3.zip")) or entry_low.endswith(".fb3") or fmt_up == "FB3":
-        raise RuntimeError("Формат FB3 в текущей версии доступен только для чтения; сохранение обратно в .fb3 не поддерживается.")
+    if low_src.endswith(".fb3") and not entry_low:
+        from core.fb3_importer import fb3_file_to_fb2_bytes
+        from core.fb3_writeback import save_fb3_metadata_to_source
+
+        save_fb3_metadata_to_source(
+            src_path,
+            data["meta"],
+            cover_bytes=data.get("cover_bytes"),
+            cover_mime=data.get("cover_mime", "image/jpeg"),
+            cover_modified=bool(data.get("cover_modified", False)),
+            orig_meta=data.get("orig_meta"),
+        )
+        refreshed_xml = fb3_file_to_fb2_bytes(src_path)
+        updates = _compute_save_updates(data, refreshed_xml)
+        if mutate:
+            data.update(updates)
+        return (src_path, updates) if return_updates else src_path
+
+    if low_src.endswith(".fb3.zip") or entry_low.endswith(".fb3") or fmt_up == "FB3":
+        raise RuntimeError(
+            "Сохранение метаданных обратно в архив .fb3.zip не поддерживается; сначала распакуйте .fb3."
+        )
 
     if low_src.endswith(".txt"):
         raise RuntimeError("Формат TXT не поддерживает встроенное сохранение метаданных и обложки.")
