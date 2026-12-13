@@ -120,6 +120,8 @@ class MetadataLookupWorker(QThread):
         opds_url="",
         opds_username="",
         opds_password="",
+        series="",
+        num="",
         limit_per_provider=4,
         parent=None,
     ):
@@ -132,6 +134,8 @@ class MetadataLookupWorker(QThread):
         self.opds_url = str(opds_url or "")
         self.opds_username = str(opds_username or "")
         self.opds_password = str(opds_password or "")
+        self.series = str(series or "")
+        self.num = str(num or "")
         self.limit_per_provider = int(limit_per_provider or 4)
         self._cancel_event = threading.Event()
 
@@ -152,6 +156,8 @@ class MetadataLookupWorker(QThread):
                 opds_url=self.opds_url,
                 opds_username=self.opds_username,
                 opds_password=self.opds_password,
+                series=self.series,
+                num=self.num,
                 limit_per_provider=self.limit_per_provider,
                 cancel_event=self._cancel_event,
             )

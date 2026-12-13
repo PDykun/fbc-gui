@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.comic_importer import is_comic_book_data
 from core.cover_studio import CoverSpec
 from core.fb2_genres import (
     COMMON_LANG_CODES,
@@ -94,6 +95,7 @@ class BookEditDialog(QDialog):
         self._filename_mode = filename_mode
         self._filename_tokens = filename_tokens
         self._app_settings = dict(app_settings or {})
+        self._is_comic = is_comic_book_data(data)
         self._orig_cover_bytes = data.get("orig_cover_bytes")
         self._orig_cover_mime = data.get("orig_cover_mime")
         self._cover_bytes = data.get("cover_bytes")
@@ -535,7 +537,7 @@ class BookEditDialog(QDialog):
         self._render_cover()
 
     def _open_online_lookup(self):
-        dlg = MetadataLookupDialog(self, self.get_meta(), app_settings=self._app_settings)
+        dlg = MetadataLookupDialog(self, self.get_meta(), app_settings=self._app_settings, is_comic=self._is_comic)
         try:
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return

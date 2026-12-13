@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -19,7 +20,12 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
-from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER, PROVIDER_LABELS
+from core.metadata_lookup import (
+    DEFAULT_COMIC_ENABLED_PROVIDERS,
+    DEFAULT_ENABLED_PROVIDERS,
+    DEFAULT_PROVIDER_ORDER,
+    PROVIDER_LABELS,
+)
 from ui.dialogs.common import apply_themed_dialog_style
 
 
@@ -64,7 +70,7 @@ class MetadataLookupDialog(QDialog):
         ("annotation", "lookup.field_annotation"),
     )
 
-    def __init__(self, parent, current_meta, app_settings=None):
+    def __init__(self, parent, current_meta, app_settings=None, is_comic=False):
         super().__init__(parent)
         self.setWindowTitle(tr("lookup.title"))
         apply_themed_dialog_style(self, parent)
@@ -74,6 +80,7 @@ class MetadataLookupDialog(QDialog):
 
         self._current_meta = dict(current_meta or {})
         self._app_settings = dict(app_settings or {})
+        self._is_comic = bool(is_comic)
         self._candidates = []
         self._selected_candidate = None
         self._field_checks = {}
@@ -135,12 +142,21 @@ class MetadataLookupDialog(QDialog):
 
         prov_row = QHBoxLayout()
         prov_row.setSpacing(12)
-        prov_row.addWidget(QLabel(tr("lookup.lbl_providers")))
-        saved_provs = set(self._app_settings.get("metadata_providers") or DEFAULT_ENABLED_PROVIDERS)
+        lbl_prov = QLabel(tr("lookup.lbl_providers"))
+        prov_row.addWidget(lbl_prov, 0, Qt.AlignmentFlag.AlignTop)
+        if self._is_comic:
+            saved_provs = set(self._app_settings.get("comic_metadata_providers") or DEFAULT_COMIC_ENABLED_PROVIDERS)
+        else:
+            saved_provs = set(self._app_settings.get("metadata_providers") or DEFAULT_ENABLED_PROVIDERS)
         has_gb_key = bool(str(self._app_settings.get("google_books_api_key") or "").strip())
         has_opds_url = bool(str(self._app_settings.get("opds_url") or "").strip())
         self._prov_checks = {}
-        for pid in DEFAULT_PROVIDER_ORDER:
+        prov_grid = QGridLayout()
+        prov_grid.setContentsMargins(0, 0, 0, 0)
+        prov_grid.setHorizontalSpacing(14)
+        prov_grid.setVerticalSpacing(4)
+        cols_per_row = 5
+        for idx, pid in enumerate(DEFAULT_PROVIDER_ORDER):
             chk = QCheckBox(self._PROVIDER_LABELS[pid])
             chk.setCursor(Qt.CursorShape.PointingHandCursor)
             if pid == "googlebooks" and not has_gb_key:
@@ -153,8 +169,9 @@ class MetadataLookupDialog(QDialog):
                 chk.setToolTip(tr("lookup.provider_opds_no_url"))
             else:
                 chk.setChecked(pid in saved_provs)
-            prov_row.addWidget(chk)
+            prov_grid.addWidget(chk, idx // cols_per_row, idx % cols_per_row)
             self._prov_checks[pid] = chk
+        prov_row.addLayout(prov_grid)
         prov_row.addStretch()
         s_layout.addLayout(prov_row)
 
@@ -390,6 +407,8 @@ class MetadataLookupDialog(QDialog):
             opds_url=str(self._app_settings.get("opds_url") or ""),
             opds_username=str(self._app_settings.get("opds_username") or ""),
             opds_password=str(self._app_settings.get("opds_password") or ""),
+            series=str(self._current_meta.get("series") or "").strip(),
+            num=str(self._current_meta.get("num") or "").strip(),
             parent=self,
         )
         self._lookup_worker.finished_lookup.connect(self._on_lookup_finished)
@@ -618,13 +637,19 @@ class MetadataLookupDialog(QDialog):
                 updates["translator_last"] = patch_meta.get("translator_last", "")
             else:
                 updates[key] = patch_meta.get(key)
+        if self._is_comic and getattr(self._selected_candidate, "manga", "") and updates:
+            updates["manga"] = self._selected_candidate.manga
         return updates
 
     def get_selected_cover(self):
-        """Возвращает (cover_bytes, cover_mime) выбранной обложки (подогнанной под FB2) или None."""
+        """Возвращает (cover_bytes, cover_mime) выбранной обложки или None."""
         if not (0 <= self._selected_cover_idx < len(self._loaded_covers)):
             return None
         from core.metadata_lookup import fit_cover_bytes_to_target
         cov = self._loaded_covers[self._selected_cover_idx]
-        return fit_cover_bytes_to_target(cov["bytes"], cov.get("mime", "image/jpeg"))
+        return fit_cover_bytes_to_target(
+            cov["bytes"],
+            cov.get("mime", "image/jpeg"),
+            preserve_aspect=self._is_comic,
+        )
 

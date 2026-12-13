@@ -839,5 +839,143 @@ class TestMetadataLookup(unittest.TestCase):
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+    def test_parse_comic_query_and_comic_scoring(self):
+        from core.metadata_lookup import parse_comic_query
+
+        self.assertEqual(parse_comic_query("Nightwing vol.4"), ("Nightwing", "4", ""))
+        self.assertEqual(parse_comic_query("Berserk v03 (2004)"), ("Berserk", "3", "2004"))
+        self.assertEqual(parse_comic_query("Batman #042 [2016]"), ("Batman", "42", "2016"))
+        self.assertEqual(parse_comic_query("One Piece Том 12"), ("One Piece", "12", ""))
+        self.assertEqual(parse_comic_query("Ignored Title", series="Sandman", num="07"), ("Sandman", "7", ""))
+
+        c_exact = BookMetadataCandidate(provider="mangadex", title="Berserk (Vol. 3)", series="Berserk", num="3")
+        c_other = BookMetadataCandidate(provider="mangadex", title="Berserk (Vol. 9)", series="Berserk", num="9")
+        self.assertGreater(
+            score_candidate(c_exact, query_title="Berserk v03"),
+            score_candidate(c_other, query_title="Berserk v03"),
+        )
+
+    def test_mangadex_and_anilist_providers_and_comic_cover_aspect(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QApplication
+
+        from core.metadata_lookup import (
+            AniListProvider,
+            MangaDexProvider,
+            fit_cover_bytes_to_target,
+        )
+        from ui.dialogs import MetadataLookupDialog
+
+        md_search_payload = {
+            "data": [
+                {
+                    "id": "md-100",
+                    "attributes": {
+                        "title": {"en": "Berserk"},
+                        "altTitles": [{"ru": "Берсерк"}],
+                        "description": {"ru": "Тёмное фэнтези о Гатсе.", "en": "Dark fantasy."},
+                        "originalLanguage": "ja",
+                        "year": 1989,
+                        "tags": [{"attributes": {"name": {"en": "Fantasy"}}}],
+                    },
+                    "relationships": [
+                        {"type": "author", "attributes": {"name": "Kentaro Miura"}},
+                        {"type": "cover_art", "attributes": {"fileName": "main.jpg"}},
+                    ],
+                }
+            ]
+        }
+        md_covers_payload = {
+            "data": [
+                {"attributes": {"volume": "1", "fileName": "vol1.jpg"}},
+                {"attributes": {"volume": "3", "fileName": "vol3.jpg"}},
+            ]
+        }
+
+        def _fake_md_get(url, timeout=8.0, headers=None, max_bytes=0):
+            if "/cover" in url:
+                return md_covers_payload
+            return md_search_payload
+
+        with patch("core.metadata_lookup._http_get_json", side_effect=_fake_md_get):
+            md_res = MangaDexProvider().search(title="Berserk v03")
+
+        self.assertEqual(len(md_res), 1)
+        mc = md_res[0]
+        self.assertEqual(mc.provider, "mangadex")
+        self.assertEqual(mc.series, "Берсерк")
+        self.assertEqual(mc.num, "3")
+        self.assertEqual(mc.last, "Miura")
+        self.assertEqual(mc.manga, "YesAndRightToLeft")
+        self.assertEqual(mc.year, "1989")
+        self.assertIn("vol3.jpg", mc.cover_urls[0])
+
+        al_payload = {
+            "data": {
+                "Page": {
+                    "media": [
+                        {
+                            "id": 30002,
+                            "siteUrl": _https_url("anilist.co", "/manga/30002"),
+                            "title": {"english": "Berserk", "romaji": "Berserk", "native": "ベルセルク"},
+                            "description": "Guts battles apostles.",
+                            "startDate": {"year": 1989},
+                            "genres": ["Fantasy", "Horror"],
+                            "countryOfOrigin": "JP",
+                            "coverImage": {
+                                "extraLarge": _https_url("s4.anilist.co", "/cover/large.jpg"),
+                                "large": _https_url("s4.anilist.co", "/cover/medium.jpg"),
+                            },
+                            "staff": {
+                                "edges": [{"role": "Story & Art", "node": {"name": {"full": "Kentarou Miura"}}}]
+                            },
+                        }
+                    ]
+                }
+            }
+        }
+        with patch("core.metadata_lookup._http_post_json", return_value=al_payload) as mock_post:
+            al_res = AniListProvider().search(title="Berserk v03")
+            self.assertTrue(mock_post.called)
+
+        self.assertEqual(len(al_res), 1)
+        ac = al_res[0]
+        self.assertEqual(ac.provider, "anilist")
+        self.assertEqual(ac.series, "Berserk")
+        self.assertEqual(ac.num, "3")
+        self.assertEqual(ac.last, "Miura")
+        self.assertEqual(ac.manga, "YesAndRightToLeft")
+        self.assertTrue(ac.cover_urls[0].startswith("https://"))
+
+        self.assertEqual(
+            [p.provider_id for p in build_providers(enabled_providers=("mangadex", "anilist"))],
+            ["mangadex", "anilist"],
+        )
+
+        # Сохранение пропорций обложки комикса без обрезки под FB2
+        if HAS_PIL:
+            from PIL import Image
+
+            wide_png = _make_png_bytes(400, 300)
+            fitted_bytes, _mime = fit_cover_bytes_to_target(wide_png, "image/png", preserve_aspect=True)
+            with Image.open(io.BytesIO(fitted_bytes)) as im:
+                self.assertGreater(im.width, im.height)
+
+        # Диалог для комикса включает комикс-провайдеры по умолчанию
+        app = QApplication.instance() or QApplication([])
+        with patch.object(MetadataLookupDialog, "_start_search", lambda self: None):
+            dlg = MetadataLookupDialog(None, {"title": "Berserk v03"}, app_settings={}, is_comic=True)
+            self.assertTrue(dlg._prov_checks["mangadex"].isChecked())
+            self.assertTrue(dlg._prov_checks["anilist"].isChecked())
+            self.assertTrue(dlg._prov_checks["openlibrary"].isChecked())
+            self.assertFalse(dlg._prov_checks["fantlab"].isChecked())
+            dlg.close()
+            dlg.deleteLater()
+            app.processEvents()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 if __name__ == "__main__":
     unittest.main()

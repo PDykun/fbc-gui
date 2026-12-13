@@ -17,14 +17,19 @@ MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_COVER_IMAGE_BYTES = 12 * 1024 * 1024
 DEFAULT_TIMEOUT_SEC = 8.0
 
-DEFAULT_PROVIDER_ORDER = ("fantlab", "litres", "openlibrary", "googlebooks", "opds")
+DEFAULT_BOOK_PROVIDER_ORDER = ("fantlab", "litres", "openlibrary", "googlebooks", "opds")
+DEFAULT_PROVIDER_ORDER = ("fantlab", "litres", "openlibrary", "googlebooks", "opds", "mangadex", "anilist")
 DEFAULT_ENABLED_PROVIDERS = ("fantlab", "litres", "openlibrary")
+COMIC_PROVIDER_IDS = ("mangadex", "anilist")
+DEFAULT_COMIC_ENABLED_PROVIDERS = ("mangadex", "anilist", "openlibrary")
 PROVIDER_LABELS = {
     "fantlab": "FantLab",
     "litres": "LitRes",
     "openlibrary": "Open Library",
     "googlebooks": "Google Books",
     "opds": "OPDS",
+    "mangadex": "MangaDex",
+    "anilist": "AniList",
 }
 
 
@@ -114,6 +119,12 @@ _GENRE_KEYWORD_RULES = (
     (("религия", "religion"), "religion"),
     (("юмор", "сатира", "humor", "comedy"), "humor"),
     (("кулинария", "cooking"), "home_cooking"),
+    # Комиксы и манга
+    (("супергерои", "superhero", "superheroes"), "sf_action"),
+    (("меха", "mecha"), "sf_cyberpunk"),
+    (("исекай", "isekai"), "sf_fantasy"),
+    (("повседневность", "slice of life"), "prose_contemporary"),
+    (("сёнен", "shonen", "shounen", "сэйнэн", "seinen", "манга", "manga", "комикс", "comic", "graphic novel"), "adventure"),
 )
 
 
@@ -139,12 +150,13 @@ class BookMetadataCandidate:
     publisher: str = ""
     isbn: str = ""
     year: str = ""
+    manga: str = ""
     cover_urls: list = field(default_factory=list)
     score: float = 0.0
 
     def to_meta_patch(self):
         """Возвращает словарь полей, совместимый с форматом data['meta'] в FBC GUI."""
-        return {
+        patch = {
             "title": self.title,
             "first": self.first,
             "last": self.last,
@@ -160,6 +172,9 @@ class BookMetadataCandidate:
             "publisher": self.publisher,
             "isbn": self.isbn,
         }
+        if self.manga:
+            patch["manga"] = self.manga
+        return patch
 
 
 @dataclass
@@ -259,19 +274,79 @@ def _normalize_compare_text(text):
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def score_candidate(candidate, query_title="", query_author="", query_isbn=""):
+_COMIC_YEAR_RE = re.compile(r"[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]")
+_COMIC_NUM_RE = re.compile(
+    r"(?:^|[\s._\-])(?:vol(?:ume)?|v|том|т|book|ch(?:apter)?|вып(?:уск)?|#)\.?\s*0*(\d+(?:\.\d+)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_num_token(raw):
+    val = str(raw or "").strip().lstrip("#")
+    if not val:
+        return ""
+    if re.fullmatch(r"0+\d+", val):
+        return str(int(val))
+    return val
+
+
+def parse_comic_query(title="", series="", num=""):
+    """Извлекает (series_name, volume_or_issue_num, year) из заголовка и полей комикса."""
+    explicit_series = str(series or "").strip()
+    explicit_num = _normalize_num_token(num)
+    raw_title = str(title or "").strip()
+
+    year = ""
+    m_yr = _COMIC_YEAR_RE.search(raw_title)
+    if m_yr:
+        year = m_yr.group(1)
+        raw_title = (raw_title[: m_yr.start()] + " " + raw_title[m_yr.end() :]).strip()
+
+    parsed_num = explicit_num
+    cleaned = raw_title
+    m_num = _COMIC_NUM_RE.search(cleaned)
+    if m_num:
+        if not parsed_num:
+            parsed_num = _normalize_num_token(m_num.group(1))
+        cleaned = (cleaned[: m_num.start()] + " " + cleaned[m_num.end() :]).strip()
+    elif not parsed_num:
+        m_tail = re.search(r"\s+0*(\d{1,4})$", cleaned)
+        if m_tail and len(cleaned[: m_tail.start()].strip()) >= 3:
+            parsed_num = _normalize_num_token(m_tail.group(1))
+            cleaned = cleaned[: m_tail.start()].strip()
+
+    cleaned = re.sub(r"[\s._\-:–—]+$", "", cleaned).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    final_series = explicit_series or cleaned or str(title or "").strip()
+    return final_series, parsed_num, year
+
+
+def score_candidate(candidate, query_title="", query_author="", query_isbn="", query_series="", query_num=""):
     """Оценивает релевантность кандидата в диапазоне [0.0, 1.0]."""
     norm_q_isbn = normalize_isbn(query_isbn)
     norm_c_isbn = normalize_isbn(candidate.isbn)
 
     q_title = _normalize_compare_text(query_title)
+    parsed_series, parsed_num, _yr = parse_comic_query(query_title, query_series, query_num)
+    q_series = _normalize_compare_text(parsed_series)
     c_title = _normalize_compare_text(candidate.title)
+    c_series = _normalize_compare_text(candidate.series)
     q_author = _normalize_compare_text(query_author)
     c_author = _normalize_compare_text(" ".join(p for p in (candidate.last, candidate.first) if p))
 
-    title_sim = SequenceMatcher(None, q_title, c_title).ratio() if (q_title and c_title) else 0.0
-    if q_title and c_title and (q_title in c_title or c_title in q_title):
-        title_sim = max(title_sim, 0.85)
+    def _pair_sim(a, b):
+        if not (a and b):
+            return 0.0
+        sim = SequenceMatcher(None, a, b).ratio()
+        if a in b or b in a:
+            sim = max(sim, 0.85)
+        return sim
+
+    title_sim = max(
+        _pair_sim(q_title, c_title),
+        _pair_sim(q_series, c_title),
+        _pair_sim(q_series, c_series),
+    )
 
     author_sim = 0.0
     if q_author and c_author:
@@ -289,14 +364,18 @@ def score_candidate(candidate, query_title="", query_author="", query_isbn=""):
 
     if norm_q_isbn:
         score = (0.55 if isbn_exact else 0.0) + 0.25 * title_sim + 0.12 * author_sim
-    elif q_title and q_author:
+    elif (q_title or q_series) and q_author:
         score = 0.62 * title_sim + 0.30 * author_sim
-    elif q_title:
+    elif q_title or q_series:
         score = 0.85 * title_sim
     elif q_author:
         score = 0.80 * author_sim
     else:
         score = 0.30
+
+    c_num = _normalize_num_token(candidate.num)
+    if parsed_num and c_num and parsed_num == c_num:
+        score += 0.06
 
     completeness = 0.0
     if candidate.cover_urls:

@@ -11,12 +11,19 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from core.comic_metadata_providers import (
+    AniListProvider,
+    MangaDexProvider,
+)
 from core.fb2_processor import COVER_TARGET_SIZE, HAS_PIL, normalize_isbn
 from core.image_optimizer import open_raster_image_safely
 from core.logger import get_logger
 from core.metadata_models import (
     _GENRE_KEYWORD_RULES,
     _LANG_MAP,
+    COMIC_PROVIDER_IDS,
+    DEFAULT_BOOK_PROVIDER_ORDER,
+    DEFAULT_COMIC_ENABLED_PROVIDERS,
     DEFAULT_ENABLED_PROVIDERS,
     DEFAULT_PROVIDER_ORDER,
     DEFAULT_TIMEOUT_SEC,
@@ -39,6 +46,7 @@ from core.metadata_models import (
     clean_annotation_text,
     map_external_genres_to_fb2,
     normalize_lang_code,
+    parse_comic_query,
     score_candidate,
     split_author_name,
 )
@@ -97,8 +105,34 @@ def _http_get_json(url, timeout=DEFAULT_TIMEOUT_SEC, headers=None, max_bytes=MAX
     return json.loads(raw.decode("utf-8"))
 
 
-def fit_cover_bytes_to_target(raw_bytes, mime="image/jpeg", target_size=COVER_TARGET_SIZE):
-    """Подгоняет байты скачанной обложки под стандартный размер FB2-обложки."""
+def _http_post_json(url, payload, timeout=DEFAULT_TIMEOUT_SEC, headers=None, max_bytes=MAX_JSON_RESPONSE_BYTES):
+    if not is_safe_http_url(url, allow_relative=False, require_https=True):
+        raise ValueError(f"Unsupported URL scheme: {url}")
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req_headers = {
+        "User-Agent": LOOKUP_USER_AGENT,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
+    ctx = _build_ssl_context()
+    with safe_urlopen(
+        req,
+        timeout=timeout,
+        context=ctx,
+        require_https=True,
+        allow_private_ips=False,
+    ) as resp:
+        data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"Response exceeds size limit ({max_bytes} bytes)")
+    return json.loads(data.decode("utf-8"))
+
+
+def fit_cover_bytes_to_target(raw_bytes, mime="image/jpeg", target_size=COVER_TARGET_SIZE, preserve_aspect=False):
+    """Подгоняет байты скачанной обложки под размер FB2 или сохраняет пропорции для комиксов."""
     if not raw_bytes:
         raise ValueError("Empty image data")
     if HAS_PIL:
@@ -106,7 +140,11 @@ def fit_cover_bytes_to_target(raw_bytes, mime="image/jpeg", target_size=COVER_TA
         if im is not None:
             try:
                 rgb = im.convert("RGB")
-                fitted = ImageOps.fit(rgb, target_size, method=Image.Resampling.LANCZOS)
+                if preserve_aspect:
+                    max_box = (1200, 1800)
+                    fitted = ImageOps.contain(rgb, max_box, method=Image.Resampling.LANCZOS)
+                else:
+                    fitted = ImageOps.fit(rgb, target_size, method=Image.Resampling.LANCZOS)
                 out = io.BytesIO()
                 fitted.save(out, format="JPEG", quality=92)
                 return out.getvalue(), "image/jpeg"
@@ -247,7 +285,7 @@ def build_providers(
     opds_password="",
 ):
     """Создаёт список активных провайдеров в заданном порядке."""
-    order = tuple(enabled_providers) if enabled_providers else DEFAULT_PROVIDER_ORDER
+    order = tuple(enabled_providers) if enabled_providers else DEFAULT_BOOK_PROVIDER_ORDER
     providers = []
     for pid in order:
         key = str(pid or "").strip().lower()
@@ -261,6 +299,10 @@ def build_providers(
             providers.append(GoogleBooksProvider(api_key=google_books_api_key))
         elif key == "opds" and is_safe_http_url(str(opds_url or "").strip(), allow_relative=False, require_https=False):
             providers.append(OpdsProvider(opds_url=opds_url, username=opds_username, password=opds_password))
+        elif key == "mangadex":
+            providers.append(MangaDexProvider())
+        elif key == "anilist":
+            providers.append(AniListProvider())
     return providers
 
 
@@ -273,6 +315,8 @@ def search_book_metadata(
     opds_url="",
     opds_username="",
     opds_password="",
+    series="",
+    num="",
     limit_per_provider=4,
     min_score=0.25,
     timeout=DEFAULT_TIMEOUT_SEC,
@@ -295,16 +339,20 @@ def search_book_metadata(
     def _run_one(prov):
         if cancel_event is not None and cancel_event.is_set():
             return []
-        return prov.search(
-            title=title,
-            author=author,
-            isbn=isbn,
-            limit=limit_per_provider,
-            timeout=timeout,
-            cancel_event=cancel_event,
-        )
+        kwargs = {
+            "title": title,
+            "author": author,
+            "isbn": isbn,
+            "limit": limit_per_provider,
+            "timeout": timeout,
+            "cancel_event": cancel_event,
+        }
+        if prov.provider_id in COMIC_PROVIDER_IDS:
+            kwargs["series"] = series
+            kwargs["num"] = num
+        return prov.search(**kwargs)
 
-    max_workers = min(5, len(providers))
+    max_workers = min(6, len(providers))
     pool = ThreadPoolExecutor(max_workers=max_workers)
     cancelled = False
     try:
@@ -326,7 +374,14 @@ def search_book_metadata(
 
     scored = []
     for cand in all_candidates:
-        cand.score = score_candidate(cand, query_title=title, query_author=author, query_isbn=isbn)
+        cand.score = score_candidate(
+            cand,
+            query_title=title,
+            query_author=author,
+            query_isbn=isbn,
+            query_series=series,
+            query_num=num,
+        )
         if cand.score >= min_score:
             scored.append(cand)
 
@@ -335,7 +390,11 @@ def search_book_metadata(
 
 
 __all__ = [
+    "AniListProvider",
     "BookMetadataCandidate",
+    "COMIC_PROVIDER_IDS",
+    "DEFAULT_BOOK_PROVIDER_ORDER",
+    "DEFAULT_COMIC_ENABLED_PROVIDERS",
     "DEFAULT_ENABLED_PROVIDERS",
     "DEFAULT_PROVIDER_ORDER",
     "DEFAULT_TIMEOUT_SEC",
@@ -346,6 +405,7 @@ __all__ = [
     "LookupResult",
     "MAX_COVER_IMAGE_BYTES",
     "MAX_JSON_RESPONSE_BYTES",
+    "MangaDexProvider",
     "OpdsProvider",
     "OpenLibraryProvider",
     "PROVIDER_LABELS",
@@ -355,6 +415,7 @@ __all__ = [
     "_detect_image_mime_from_bytes",
     "_http_get_bytes",
     "_http_get_json",
+    "_http_post_json",
     "_https_url",
     "_is_private_opds_url",
     "_mask_secrets_in_text",
@@ -374,6 +435,7 @@ __all__ = [
     "map_external_genres_to_fb2",
     "normalize_isbn",
     "normalize_lang_code",
+    "parse_comic_query",
     "safe_urlopen",
     "score_candidate",
     "search_book_metadata",

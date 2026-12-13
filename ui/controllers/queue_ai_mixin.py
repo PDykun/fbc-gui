@@ -7,6 +7,7 @@ import os
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog
 
+from core.comic_importer import is_comic_book_data
 from core.cover_studio import CoverSpec
 from core.fb2_processor import copy_meta_dict, get_book_xml, write_session_cleaned_fb2
 from core.i18n import LOCALE, tr
@@ -255,7 +256,8 @@ class QueueAiControllerMixin:
         data = self.files_data.get(item_id)
         if not data:
             return
-        dlg = MetadataLookupDialog(self, data.get("meta", {}), app_settings=self.app_settings)
+        is_comic = is_comic_book_data(data)
+        dlg = MetadataLookupDialog(self, data.get("meta", {}), app_settings=self.app_settings, is_comic=is_comic)
         try:
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -265,6 +267,9 @@ class QueueAiControllerMixin:
             dlg.deleteLater()
         if not updates and cov is None:
             return
+        manga_flag = updates.pop("manga", "") if is_comic else ""
+        if manga_flag and not data.get("manga"):
+            data["manga"] = manga_flag
         before = snapshot_book_state(data)
         after_meta = copy_meta_dict(before["meta"])
         after_meta.update(updates)
