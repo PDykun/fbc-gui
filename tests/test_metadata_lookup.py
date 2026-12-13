@@ -977,5 +977,201 @@ class TestMetadataLookup(unittest.TestCase):
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+    def test_comicvine_and_metron_providers_gating_and_secret_masking(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QApplication
+
+        from core.metadata_lookup import (
+            ComicVineProvider,
+            MetronProvider,
+            _mask_secrets_in_text,
+        )
+        from ui.dialogs import MetadataLookupDialog
+
+        # 1. Без учётных данных провайдеры не делают сетевых запросов
+        with patch("core.metadata_lookup._http_get_json") as mock_get:
+            self.assertEqual(ComicVineProvider(api_key="").search(title="Nightwing #4"), [])
+            self.assertEqual(MetronProvider(username="", password="").search(title="Nightwing #4"), [])
+            self.assertEqual(MetronProvider(username="user", password="").search(title="Nightwing #4"), [])
+            mock_get.assert_not_called()
+
+        # 2. ComicVine: поиск тома + обогащение выпуска (обложка выпуска первой, автор из person_credits)
+        cv_vol_payload = {
+            "status_code": 1,
+            "results": [
+                {
+                    "id": 91808,
+                    "name": "Nightwing",
+                    "start_year": "2016",
+                    "publisher": {"name": "DC Comics"},
+                    "deck": "Dick Grayson returns to Bludhaven.",
+                    "image": {"super_url": _https_url("comicvine.gamespot.com", "/a/uploads/vol.jpg")},
+                    "site_detail_url": _https_url("comicvine.gamespot.com", "/nightwing/4050-91808/"),
+                }
+            ],
+        }
+        cv_issue_payload = {
+            "status_code": 1,
+            "results": [
+                {
+                    "id": 555004,
+                    "name": "Better Than Batman Part 4",
+                    "issue_number": "4",
+                    "cover_date": "2016-11-30",
+                    "deck": "Issue 4 summary.",
+                    "image": {"super_url": _https_url("comicvine.gamespot.com", "/a/uploads/iss4.jpg")},
+                    "site_detail_url": _https_url("comicvine.gamespot.com", "/nightwing-4/4000-555004/"),
+                    "person_credits": [
+                        {"name": "Javier Fernandez", "role": "penciler"},
+                        {"name": "Tim Seeley", "role": "writer"},
+                    ],
+                }
+            ],
+        }
+
+        def _fake_cv_get(url, timeout=8.0, headers=None, max_bytes=0):
+            if "/api/issues/" in url:
+                return cv_issue_payload
+            return cv_vol_payload
+
+        with patch("core.metadata_lookup._http_get_json", side_effect=_fake_cv_get):
+            cv_res = ComicVineProvider(api_key="CV_SECRET_KEY").search(title="Nightwing #4")
+
+        self.assertEqual(len(cv_res), 1)
+        cvc = cv_res[0]
+        self.assertEqual(cvc.provider, "comicvine")
+        self.assertEqual(cvc.series, "Nightwing")
+        self.assertEqual(cvc.num, "4")
+        self.assertEqual(cvc.title, "Nightwing #4: Better Than Batman Part 4")
+        self.assertEqual(cvc.first, "Tim")
+        self.assertEqual(cvc.last, "Seeley")
+        self.assertEqual(cvc.publisher, "DC Comics")
+        self.assertEqual(cvc.year, "2016")
+        self.assertIn("iss4.jpg", cvc.cover_urls[0])
+        self.assertIn("vol.jpg", cvc.cover_urls[1])
+
+        # Ошибка API ComicVine и маскирование api_key в тексте ошибок
+        with patch("core.metadata_lookup._http_get_json", return_value={"status_code": 100, "error": "Invalid API Key"}):
+            with self.assertRaises(RuntimeError):
+                ComicVineProvider(api_key="CV_SECRET_KEY").search(title="Nightwing")
+        cv_err_url = _https_url("comicvine.gamespot.com", "/api/search/", {"api_key": "CV_SECRET_KEY", "query": "x"})
+        masked_cv = _mask_secrets_in_text(f"HTTPError for {cv_err_url}")
+        self.assertNotIn("CV_SECRET_KEY", masked_cv)
+        self.assertIn("api_key=***", masked_cv)
+
+        # 3. Metron: поиск выпуска + детальное обогащение (Basic Auth) и фолбэк на /api/series/
+        metron_issue_list = {
+            "results": [
+                {
+                    "id": 7701,
+                    "series": {"name": "Nightwing"},
+                    "number": "4",
+                    "issue": "Nightwing #4",
+                    "cover_date": "2016-11-01",
+                    "image": _https_url("static.metron.cloud", "/media/issue/7701.jpg"),
+                }
+            ]
+        }
+        metron_issue_detail = {
+            "id": 7701,
+            "desc": "Nightwing infiltrates the Parliament of Owls.",
+            "publisher": {"name": "DC Comics"},
+            "isbn": "9781401268039",
+            "genres": [{"name": "Superhero"}],
+            "credits": [
+                {"creator": "Tim Seeley", "role": [{"name": "Writer"}]},
+                {"creator": "Javier Fernandez", "role": [{"name": "Artist"}]},
+            ],
+            "resource_url": _https_url("metron.cloud", "/issue/nightwing-2016-4/"),
+        }
+        seen_metron_headers = []
+
+        def _fake_metron_get(url, timeout=8.0, headers=None, max_bytes=0):
+            seen_metron_headers.append(dict(headers or {}))
+            if "/api/issue/7701/" in url:
+                return metron_issue_detail
+            if "/api/issue/" in url:
+                return metron_issue_list
+            return {
+                "results": [
+                    {
+                        "id": 501,
+                        "series": "Saga",
+                        "year_began": 2012,
+                        "publisher": {"name": "Image Comics"},
+                    }
+                ]
+            }
+
+        with patch("core.metadata_lookup._http_get_json", side_effect=_fake_metron_get):
+            m_res = MetronProvider(username="alice", password="pw").search(title="Nightwing #4")
+            s_res = MetronProvider(username="alice", password="pw").search(title="Saga")
+
+        self.assertTrue(all("Authorization" in h and h["Authorization"].startswith("Basic ") for h in seen_metron_headers))
+        self.assertEqual(len(m_res), 1)
+        mc = m_res[0]
+        self.assertEqual(mc.provider, "metron")
+        self.assertEqual(mc.series, "Nightwing")
+        self.assertEqual(mc.num, "4")
+        self.assertEqual(mc.last, "Seeley")
+        self.assertEqual(mc.publisher, "DC Comics")
+        self.assertEqual(mc.isbn, "9781401268039")
+        self.assertEqual(mc.genres, ["sf_action"])
+        self.assertIn("7701.jpg", mc.cover_urls[0])
+
+        self.assertEqual(len(s_res), 1)
+        self.assertEqual(s_res[0].series, "Saga")
+        self.assertEqual(s_res[0].publisher, "Image Comics")
+        self.assertEqual(s_res[0].year, "2012")
+
+        # 4. Гейтинг build_providers
+        self.assertEqual(
+            [p.provider_id for p in build_providers(enabled_providers=("comicvine", "metron"))],
+            [],
+        )
+        self.assertEqual(
+            [
+                p.provider_id
+                for p in build_providers(
+                    enabled_providers=("comicvine", "metron"),
+                    comicvine_api_key="CVKEY",
+                    metron_username="alice",
+                    metron_password="pw",
+                )
+            ],
+            ["comicvine", "metron"],
+        )
+
+        # 5. Диалог: без ключей чекбоксы отключены; с ключами автовыбираются для комиксов
+        app = QApplication.instance() or QApplication([])
+        with patch.object(MetadataLookupDialog, "_start_search", lambda self: None):
+            dlg_empty = MetadataLookupDialog(None, {"title": "Nightwing #4"}, app_settings={}, is_comic=True)
+            self.assertFalse(dlg_empty._prov_checks["comicvine"].isEnabled())
+            self.assertFalse(dlg_empty._prov_checks["metron"].isEnabled())
+            dlg_empty.close()
+            dlg_empty.deleteLater()
+
+            dlg_cfg = MetadataLookupDialog(
+                None,
+                {"title": "Nightwing #4"},
+                app_settings={
+                    "comicvine_api_key": "CVKEY",
+                    "metron_username": "alice",
+                    "metron_password": "pw",
+                },
+                is_comic=True,
+            )
+            self.assertTrue(dlg_cfg._prov_checks["comicvine"].isEnabled())
+            self.assertTrue(dlg_cfg._prov_checks["comicvine"].isChecked())
+            self.assertTrue(dlg_cfg._prov_checks["metron"].isEnabled())
+            self.assertTrue(dlg_cfg._prov_checks["metron"].isChecked())
+            dlg_cfg.close()
+            dlg_cfg.deleteLater()
+            app.processEvents()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 if __name__ == "__main__":
     unittest.main()

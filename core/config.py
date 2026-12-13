@@ -102,6 +102,8 @@ KEYRING_SERVICE = "FBC_GUI"
 KEYRING_SMTP_ACCOUNT = "smtp_password"
 KEYRING_GOOGLE_BOOKS_ACCOUNT = "google_books_api_key"
 KEYRING_OPDS_ACCOUNT = "opds_password"
+KEYRING_COMICVINE_ACCOUNT = "comicvine_api_key"
+KEYRING_METRON_ACCOUNT = "metron_password"
 KEYRING_REMARKABLE_CLOUD_ACCOUNT = "remarkable_cloud_token"
 KEYRING_WEBDAV_ACCOUNT = "webdav_password"
 KEYRING_KOREADER_ACCOUNT = "koreader_password"
@@ -271,6 +273,8 @@ def save_app_settings(settings_path, app_settings):
         ("smtp_password", _save_smtp_password_secure, "SMTP-пароль"),
         ("google_books_api_key", _save_google_books_key_secure, "API-ключ Google Books"),
         ("opds_password", _save_opds_password_secure, "пароль OPDS"),
+        ("comicvine_api_key", lambda s: _save_secret_secure(KEYRING_COMICVINE_ACCOUNT, s), "API-ключ ComicVine"),
+        ("metron_password", lambda s: _save_secret_secure(KEYRING_METRON_ACCOUNT, s), "пароль Metron"),
         ("remarkable_cloud_token", lambda s: _save_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT, s), "токен reMarkable Cloud"),
         ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), "пароль WebDAV"),
         ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), "пароль KOReader"),
@@ -324,6 +328,8 @@ def load_app_settings(settings_path, app_settings):
             ("smtp_password", _save_smtp_password_secure, _load_smtp_password_secure, "SMTP-пароль"),
             ("google_books_api_key", _save_google_books_key_secure, _load_google_books_key_secure, "API-ключ Google Books"),
             ("opds_password", _save_opds_password_secure, _load_opds_password_secure, "пароль OPDS"),
+            ("comicvine_api_key", lambda s: _save_secret_secure(KEYRING_COMICVINE_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_COMICVINE_ACCOUNT), "API-ключ ComicVine"),
+            ("metron_password", lambda s: _save_secret_secure(KEYRING_METRON_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_METRON_ACCOUNT), "пароль Metron"),
             ("remarkable_cloud_token", lambda s: _save_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_REMARKABLE_CLOUD_ACCOUNT), "токен reMarkable Cloud"),
             ("webdav_password", lambda s: _save_secret_secure(KEYRING_WEBDAV_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_WEBDAV_ACCOUNT), "пароль WebDAV"),
             ("koreader_password", lambda s: _save_secret_secure(KEYRING_KOREADER_ACCOUNT, s), lambda: _load_secret_secure(KEYRING_KOREADER_ACCOUNT), "пароль KOReader"),

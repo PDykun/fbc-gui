@@ -18,9 +18,19 @@ MAX_COVER_IMAGE_BYTES = 12 * 1024 * 1024
 DEFAULT_TIMEOUT_SEC = 8.0
 
 DEFAULT_BOOK_PROVIDER_ORDER = ("fantlab", "litres", "openlibrary", "googlebooks", "opds")
-DEFAULT_PROVIDER_ORDER = ("fantlab", "litres", "openlibrary", "googlebooks", "opds", "mangadex", "anilist")
+DEFAULT_PROVIDER_ORDER = (
+    "fantlab",
+    "litres",
+    "openlibrary",
+    "googlebooks",
+    "opds",
+    "mangadex",
+    "anilist",
+    "comicvine",
+    "metron",
+)
 DEFAULT_ENABLED_PROVIDERS = ("fantlab", "litres", "openlibrary")
-COMIC_PROVIDER_IDS = ("mangadex", "anilist")
+COMIC_PROVIDER_IDS = ("mangadex", "anilist", "comicvine", "metron")
 DEFAULT_COMIC_ENABLED_PROVIDERS = ("mangadex", "anilist", "openlibrary")
 PROVIDER_LABELS = {
     "fantlab": "FantLab",
@@ -30,6 +40,8 @@ PROVIDER_LABELS = {
     "opds": "OPDS",
     "mangadex": "MangaDex",
     "anilist": "AniList",
+    "comicvine": "ComicVine",
+    "metron": "Metron",
 }
 
 
@@ -393,7 +405,7 @@ def score_candidate(candidate, query_title="", query_author="", query_isbn="", q
 def _mask_secrets_in_text(text):
     """Маскирует API-ключи и Basic-токены в сообщениях об ошибках и логах."""
     s = str(text or "")
-    s = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1***", s, flags=re.IGNORECASE)
+    s = re.sub(r"([?&](?:api_)?key=)[^&\s'\"]+", r"\1***", s, flags=re.IGNORECASE)
     s = re.sub(r"(Basic\s+)[A-Za-z0-9+/=]+", r"\1***", s, flags=re.IGNORECASE)
     return s
 

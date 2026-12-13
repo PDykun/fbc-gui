@@ -13,7 +13,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from core.comic_metadata_providers import (
     AniListProvider,
+    ComicVineProvider,
     MangaDexProvider,
+    MetronProvider,
 )
 from core.fb2_processor import COVER_TARGET_SIZE, HAS_PIL, normalize_isbn
 from core.image_optimizer import open_raster_image_safely
@@ -283,6 +285,9 @@ def build_providers(
     opds_url="",
     opds_username="",
     opds_password="",
+    comicvine_api_key="",
+    metron_username="",
+    metron_password="",
 ):
     """Создаёт список активных провайдеров в заданном порядке."""
     order = tuple(enabled_providers) if enabled_providers else DEFAULT_BOOK_PROVIDER_ORDER
@@ -303,6 +308,10 @@ def build_providers(
             providers.append(MangaDexProvider())
         elif key == "anilist":
             providers.append(AniListProvider())
+        elif key == "comicvine" and str(comicvine_api_key or "").strip():
+            providers.append(ComicVineProvider(api_key=comicvine_api_key))
+        elif key == "metron" and str(metron_username or "").strip() and str(metron_password or ""):
+            providers.append(MetronProvider(username=metron_username, password=metron_password))
     return providers
 
 
@@ -315,6 +324,9 @@ def search_book_metadata(
     opds_url="",
     opds_username="",
     opds_password="",
+    comicvine_api_key="",
+    metron_username="",
+    metron_password="",
     series="",
     num="",
     limit_per_provider=4,
@@ -329,6 +341,9 @@ def search_book_metadata(
         opds_url=opds_url,
         opds_username=opds_username,
         opds_password=opds_password,
+        comicvine_api_key=comicvine_api_key,
+        metron_username=metron_username,
+        metron_password=metron_password,
     )
     if not providers:
         return LookupResult()
@@ -393,6 +408,7 @@ __all__ = [
     "AniListProvider",
     "BookMetadataCandidate",
     "COMIC_PROVIDER_IDS",
+    "ComicVineProvider",
     "DEFAULT_BOOK_PROVIDER_ORDER",
     "DEFAULT_COMIC_ENABLED_PROVIDERS",
     "DEFAULT_ENABLED_PROVIDERS",
@@ -406,6 +422,7 @@ __all__ = [
     "MAX_COVER_IMAGE_BYTES",
     "MAX_JSON_RESPONSE_BYTES",
     "MangaDexProvider",
+    "MetronProvider",
     "OpdsProvider",
     "OpenLibraryProvider",
     "PROVIDER_LABELS",

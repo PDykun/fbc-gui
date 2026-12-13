@@ -144,12 +144,25 @@ class MetadataLookupDialog(QDialog):
         prov_row.setSpacing(12)
         lbl_prov = QLabel(tr("lookup.lbl_providers"))
         prov_row.addWidget(lbl_prov, 0, Qt.AlignmentFlag.AlignTop)
-        if self._is_comic:
-            saved_provs = set(self._app_settings.get("comic_metadata_providers") or DEFAULT_COMIC_ENABLED_PROVIDERS)
-        else:
-            saved_provs = set(self._app_settings.get("metadata_providers") or DEFAULT_ENABLED_PROVIDERS)
         has_gb_key = bool(str(self._app_settings.get("google_books_api_key") or "").strip())
         has_opds_url = bool(str(self._app_settings.get("opds_url") or "").strip())
+        has_cv_key = bool(str(self._app_settings.get("comicvine_api_key") or "").strip())
+        has_metron_creds = bool(
+            str(self._app_settings.get("metron_username") or "").strip()
+            and str(self._app_settings.get("metron_password") or "")
+        )
+        if self._is_comic:
+            explicit_comic_provs = self._app_settings.get("comic_metadata_providers")
+            if explicit_comic_provs:
+                saved_provs = set(explicit_comic_provs)
+            else:
+                saved_provs = set(DEFAULT_COMIC_ENABLED_PROVIDERS)
+                if has_cv_key:
+                    saved_provs.add("comicvine")
+                if has_metron_creds:
+                    saved_provs.add("metron")
+        else:
+            saved_provs = set(self._app_settings.get("metadata_providers") or DEFAULT_ENABLED_PROVIDERS)
         self._prov_checks = {}
         prov_grid = QGridLayout()
         prov_grid.setContentsMargins(0, 0, 0, 0)
@@ -167,6 +180,14 @@ class MetadataLookupDialog(QDialog):
                 chk.setChecked(False)
                 chk.setEnabled(False)
                 chk.setToolTip(tr("lookup.provider_opds_no_url"))
+            elif pid == "comicvine" and not has_cv_key:
+                chk.setChecked(False)
+                chk.setEnabled(False)
+                chk.setToolTip(tr("lookup.provider_comicvine_no_key"))
+            elif pid == "metron" and not has_metron_creds:
+                chk.setChecked(False)
+                chk.setEnabled(False)
+                chk.setToolTip(tr("lookup.provider_metron_no_creds"))
             else:
                 chk.setChecked(pid in saved_provs)
             prov_grid.addWidget(chk, idx // cols_per_row, idx % cols_per_row)
@@ -407,6 +428,9 @@ class MetadataLookupDialog(QDialog):
             opds_url=str(self._app_settings.get("opds_url") or ""),
             opds_username=str(self._app_settings.get("opds_username") or ""),
             opds_password=str(self._app_settings.get("opds_password") or ""),
+            comicvine_api_key=str(self._app_settings.get("comicvine_api_key") or ""),
+            metron_username=str(self._app_settings.get("metron_username") or ""),
+            metron_password=str(self._app_settings.get("metron_password") or ""),
             series=str(self._current_meta.get("series") or "").strip(),
             num=str(self._current_meta.get("num") or "").strip(),
             parent=self,

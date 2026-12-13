@@ -6,6 +6,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -166,18 +167,20 @@ def _build_metadata_lookup_section(win, s_layout):
     _register_card(win, card_lookup, "automation", title)
 
     prov_widget = QWidget()
-    prov_layout = QHBoxLayout(prov_widget)
+    prov_layout = QGridLayout(prov_widget)
     prov_layout.setContentsMargins(0, 0, 0, 0)
-    prov_layout.setSpacing(12)
+    prov_layout.setHorizontalSpacing(14)
+    prov_layout.setVerticalSpacing(4)
     active_provs = _active_metadata_providers(win)
     win.lookup_provider_checks = {}
-    for pid in DEFAULT_PROVIDER_ORDER:
+    cols_per_row = 5
+    for idx, pid in enumerate(DEFAULT_PROVIDER_ORDER):
         label = PROVIDER_LABELS.get(pid, pid)
         chk = QCheckBox(label)
         chk.setChecked(pid in active_provs)
         chk.setCursor(Qt.CursorShape.PointingHandCursor)
         chk.toggled.connect(lambda checked, p=pid: win.on_metadata_provider_toggled(p, checked))
-        prov_layout.addWidget(chk)
+        prov_layout.addWidget(chk, idx // cols_per_row, idx % cols_per_row)
         win.lookup_provider_checks[pid] = chk
 
     _register_row(
@@ -238,6 +241,45 @@ def _build_metadata_lookup_section(win, s_layout):
         tr("settings.desc_opds_auth"),
         opds_auth_widget,
         cond=opds_cond,
+    )
+
+    win.comicvine_key_edit = QLineEdit(str(win.app_settings.get("comicvine_api_key", "")))
+    win.comicvine_key_edit.setPlaceholderText(tr("settings.ph_comicvine_key"))
+    win.comicvine_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+    win.comicvine_key_edit.setMinimumWidth(260)
+    win.comicvine_key_edit.textChanged.connect(win.on_comicvine_key_changed)
+    _register_row(
+        win, card_lookup, "automation", l_lookup,
+        tr("settings.lbl_comicvine_key"),
+        tr("settings.desc_comicvine_key"),
+        win.comicvine_key_edit,
+        cond=lambda: "comicvine" in _active_metadata_providers(win),
+    )
+
+    metron_auth_widget = QWidget()
+    metron_auth_layout = QHBoxLayout(metron_auth_widget)
+    metron_auth_layout.setContentsMargins(0, 0, 0, 0)
+    metron_auth_layout.setSpacing(8)
+
+    win.metron_user_edit = QLineEdit(str(win.app_settings.get("metron_username", "")))
+    win.metron_user_edit.setPlaceholderText(tr("settings.ph_metron_user"))
+    win.metron_user_edit.setFixedWidth(160)
+    win.metron_user_edit.textChanged.connect(lambda v: win.on_metron_field_changed("metron_username", v))
+    metron_auth_layout.addWidget(win.metron_user_edit)
+
+    win.metron_pass_edit = QLineEdit(str(win.app_settings.get("metron_password", "")))
+    win.metron_pass_edit.setPlaceholderText(tr("settings.ph_metron_pass"))
+    win.metron_pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+    win.metron_pass_edit.setFixedWidth(160)
+    win.metron_pass_edit.textChanged.connect(lambda v: win.on_metron_field_changed("metron_password", v))
+    metron_auth_layout.addWidget(win.metron_pass_edit)
+
+    _register_row(
+        win, card_lookup, "automation", l_lookup,
+        tr("settings.lbl_metron_auth"),
+        tr("settings.desc_metron_auth"),
+        metron_auth_widget,
+        cond=lambda: "metron" in _active_metadata_providers(win),
     )
 
     if not is_secure_password_storage_available():

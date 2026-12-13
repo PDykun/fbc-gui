@@ -680,5 +680,50 @@ class TestConfig(unittest.TestCase):
             )
 
 
+    def test_comicvine_and_metron_secrets_secure_storage_roundtrip(self):
+        import core.config as cfg
+
+        with tempfile.TemporaryDirectory() as td:
+            sp = os.path.join(td, "settings.json")
+            st = get_default_app_settings()
+            st["comicvine_api_key"] = "cv-secret-key-42"
+            st["metron_username"] = "comic_reader"
+            st["metron_password"] = "metron-secret-pw-99"
+
+            vault = {}
+
+            def _fake_save(account, secret):
+                vault[account] = secret
+                return True
+
+            def _fake_load(account):
+                return vault.get(account, "")
+
+            with patch.object(cfg, "_save_secret_secure", side_effect=_fake_save):
+                save_app_settings(sp, st)
+
+            with open(sp, encoding="utf-8") as fh:
+                raw_text = fh.read()
+                saved = json.loads(raw_text)
+            self.assertEqual(saved["comicvine_api_key"], "")
+            self.assertEqual(saved["metron_password"], "")
+            self.assertEqual(saved["metron_username"], "comic_reader")
+            self.assertNotIn("cv-secret-key-42", raw_text)
+            self.assertNotIn("metron-secret-pw-99", raw_text)
+            self.assertEqual(vault[cfg.KEYRING_COMICVINE_ACCOUNT], "cv-secret-key-42")
+            self.assertEqual(vault[cfg.KEYRING_METRON_ACCOUNT], "metron-secret-pw-99")
+
+            loaded = get_default_app_settings()
+            with (
+                patch.object(cfg, "_save_secret_secure", side_effect=_fake_save),
+                patch.object(cfg, "_load_secret_secure", side_effect=_fake_load),
+            ):
+                load_app_settings(sp, loaded)
+
+            self.assertEqual(loaded["comicvine_api_key"], "cv-secret-key-42")
+            self.assertEqual(loaded["metron_username"], "comic_reader")
+            self.assertEqual(loaded["metron_password"], "metron-secret-pw-99")
+
+
 if __name__ == "__main__":
     unittest.main()

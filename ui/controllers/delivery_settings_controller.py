@@ -369,6 +369,16 @@ class DeliverySettingsControllerMixin:
         self.app_settings[key] = str(val or "").strip() if key != "opds_password" else str(val or "")
         self._schedule_settings_save(update_fbc_config=False)
 
+    def on_comicvine_key_changed(self, val: Any) -> None:
+        self.app_settings["comicvine_api_key"] = str(val or "").strip()
+        self._schedule_settings_save(update_fbc_config=False)
+
+    def on_metron_field_changed(self, key: str, val: Any) -> None:
+        if key not in ("metron_username", "metron_password"):
+            return
+        self.app_settings[key] = str(val or "").strip() if key != "metron_password" else str(val or "")
+        self._schedule_settings_save(update_fbc_config=False)
+
     def choose_device_sync_target_dir(self) -> None:
         cur = self.app_settings.get("device_sync_target", "")
         start_dir = cur if (cur and os.path.isdir(cur)) else os.path.expanduser("~")
