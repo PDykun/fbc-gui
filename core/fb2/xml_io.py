@@ -86,7 +86,7 @@ SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.fb3', '.zip', '.epub', '.docx', '.txt', '
 def detect_source_format(filepath, archive_entry=None):
     """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'FB3', 'EPUB', 'EPUB3', 'DOCX', 'MOBI', 'AZW3', 'TXT', 'MD', ...)."""
     low = str(filepath or "").lower()
-    if low.endswith(".fb3") or (archive_entry and str(archive_entry).lower().endswith(".fb3")):
+    if low.endswith((".fb3", ".fb3.zip")) or (archive_entry and str(archive_entry).lower().endswith(".fb3")):
         return "FB3"
     if low.endswith(".epub"):
         from core.epub_importer import detect_epub_format_badge

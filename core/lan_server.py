@@ -28,6 +28,7 @@ from core.fb2_processor import (
     normalize_library_metadata_policy,
     parse_metadata,
 )
+from core.fs_utils import split_ebook_ext
 from core.inpx_library import build_inpx_library_meta, resolve_book_source
 from core.lan_http_utils import (
     _OPDS_CONVERT_FORMATS,
@@ -753,7 +754,7 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
                         raw_base = os.path.basename(
                             (book.archive_entry or book.source_path or f"{book.item_id}.fb2").replace("\\", "/")
                         )
-                        stem = raw_base[:-8] if raw_base.lower().endswith(".fb2.zip") else os.path.splitext(raw_base)[0]
+                        stem, _ = split_ebook_ext(raw_base)
                         dl_name = f"{stem or 'book'}.fb2"
                         self._stream_file(cleaned_path, dl_name, head_only=head_only, mode="source")
                         return

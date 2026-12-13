@@ -166,6 +166,8 @@ def normalize_book_match_key(filename: str) -> str:
         stem = low[: -len(".kepub.epub")]
     elif low.endswith(".fb2.zip"):
         stem = low[: -len(".fb2.zip")]
+    elif low.endswith(".fb3.zip"):
+        stem = low[: -len(".fb3.zip")]
     else:
         stem, _ = os.path.splitext(low)
     return " ".join(stem.split())

@@ -490,6 +490,267 @@ class TestFb3Integration(unittest.TestCase):
                 fh.write(b"not a valid zip")
             self.assertFalse(is_file_readable_and_ready(bad_path))
 
+    def test_fb3_and_fb3_zip_readonly_guards_preserve_source_bytes(self):
+        from core.fb2.cleaner_io import save_cleaned_xml_to_source
+        from core.fb2.diagnostics import repair_book_in_source
+        from core.fb2.metadata import save_book_changes_to_source
+        from core.fb2.xml_io import detect_source_format
+        from core.mtp.models import normalize_book_match_key
+
+        self.assertEqual(detect_source_format("/tmp/book.fb3.zip"), "FB3")
+        self.assertEqual(detect_source_format("/tmp/BOOK.FB3"), "FB3")
+        self.assertEqual(detect_source_format("/tmp/BOOK.FB3.ZIP"), "FB3")
+        self.assertEqual(normalize_book_match_key("Author - Novel.fb3.zip"), "author - novel")
+
+        fb3_raw = self._sample_fb3_bytes("Защита от записи")
+        fb3_zip_raw = _build_zip_bytes({"inner/book.fb3": fb3_raw})
+        dummy_fb2 = b'<?xml version="1.0" encoding="utf-8"?><FictionBook><description/><body/></FictionBook>'
+
+        with tempfile.TemporaryDirectory() as td:
+            fb3_path = os.path.join(td, "readonly.fb3")
+            fb3_zip_path = os.path.join(td, "readonly.fb3.zip")
+            generic_zip_path = os.path.join(td, "pack.zip")
+            with open(fb3_path, "wb") as fh:
+                fh.write(fb3_raw)
+            with open(fb3_zip_path, "wb") as fh:
+                fh.write(fb3_zip_raw)
+            with open(generic_zip_path, "wb") as fh:
+                fh.write(fb3_zip_raw)
+
+            cases = [
+                {"path": fb3_path, "archive_entry": None, "source_format": "FB3", "meta": {"title": "New"}},
+                {"path": fb3_zip_path, "archive_entry": "inner/book.fb3", "source_format": "FB3", "meta": {"title": "New"}},
+                {"path": fb3_zip_path, "archive_entry": None, "meta": {"title": "New"}},
+                {"path": generic_zip_path, "archive_entry": "inner/book.fb3", "meta": {"title": "New"}},
+            ]
+            for item in cases:
+                with self.assertRaises(RuntimeError):
+                    save_book_changes_to_source(dict(item), mutate=False)
+                with self.assertRaises(RuntimeError):
+                    repair_book_in_source(dict(item), mutate=False)
+                with self.assertRaises(RuntimeError):
+                    save_cleaned_xml_to_source(dict(item), dummy_fb2, mutate=False)
+
+            with open(fb3_path, "rb") as fh:
+                self.assertEqual(fh.read(), fb3_raw)
+            with open(fb3_zip_path, "rb") as fh:
+                self.assertEqual(fh.read(), fb3_zip_raw)
+            with open(generic_zip_path, "rb") as fh:
+                self.assertEqual(fh.read(), fb3_zip_raw)
+
+    def test_edge_cases_uppercase_body_only_and_description_only(self):
+        from core.fb2.xml_io import collect_book_paths, iter_fb2_from_file
+
+        body_only_fb3 = _build_zip_bytes(
+            {
+                "fb3/body.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<fb3-body xmlns="http://www.fictionbook.org/FictionBook3/body">'
+                    "<section><p>Текст без description.xml</p></section>"
+                    "</fb3-body>"
+                )
+            }
+        )
+        fb2_body_only = fb3_bytes_to_fb2_bytes(body_only_fb3, source_name="Иван Петров - Без описания.FB3")
+        meta_bo = parse_metadata(fb2_body_only)
+        self.assertEqual(meta_bo["title"], "Без описания")
+        self.assertEqual(meta_bo["last"], "Петров")
+
+        desc_only_fb3 = _build_zip_bytes(
+            {
+                "fb3/description.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description">'
+                    "<title><main>Только метаданные</main></title>"
+                    "<lang>ru</lang>"
+                    "</fb3-description>"
+                )
+            }
+        )
+        fb2_desc_only = fb3_bytes_to_fb2_bytes(desc_only_fb3)
+        root_do = ET.fromstring(fb2_desc_only)
+        self.assertEqual(parse_metadata(fb2_desc_only, root=root_do)["title"], "Только метаданные")
+        self.assertIsNotNone(root_do.find(f"{_tag('body')}/{_tag('section')}"))
+
+        with tempfile.TemporaryDirectory() as td:
+            upper_fb3 = os.path.join(td, "UPPER_BOOK.FB3")
+            upper_zip = os.path.join(td, "UPPER_WRAP.FB3.ZIP")
+            with open(upper_fb3, "wb") as fh:
+                fh.write(self._sample_fb3_bytes("Верхний регистр"))
+            with open(upper_zip, "wb") as fh:
+                fh.write(_build_zip_bytes({"INNER.FB3": self._sample_fb3_bytes("Архив верхний регистр")}))
+
+            collected = collect_book_paths([td])
+            self.assertEqual(len(collected), 2)
+            titles = []
+            for fp in collected:
+                for _sk, _ae, _dn, xml_bytes in iter_fb2_from_file(fp):
+                    titles.append(parse_metadata(xml_bytes)["title"])
+            self.assertCountEqual(titles, ["Верхний регистр", "Архив верхний регистр"])
+
+    def test_e2e_import_worker_inspector_organizer_and_online_download_chain(self):
+        from core.fb2.diagnostics import inspect_fb2
+        from core.fb2.organizer import execute_organize_fb2_plan, plan_organize_fb2_files
+        from core.fb2.xml_io import extract_cover_from_fb2, iter_fb2_from_file
+        from core.online_libraries.downloader import OnlineLibraryDownloadManager
+        from core.online_libraries.models import LibrarySourceConfig, RemoteBook
+        from core.queue_models import CleanerRulesPaths, CleanTargetAction, InspectorCleanRequest
+        from core.queue_services import run_inspector_clean_pipeline
+        from core.workers.import_workers import FileImportWorker
+
+        cover_jpg = _make_jpeg_bytes(16, 20)
+        rich_fb3 = _build_zip_bytes(
+            {
+                "[Content_Types].xml": "<Types/>",
+                "_rels/.rels": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    '<Relationship Id="r1" Type="http://www.fictionbook.org/FictionBook3/relationships/Book" Target="fb3/description.xml"/>'
+                    '<Relationship Id="r2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="fb3/cover.jpg"/>'
+                    "</Relationships>"
+                ),
+                "fb3/description.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description">'
+                    "<title><main>Сквозной тест</main></title>"
+                    '<fb3-relations><subject link="author"><first-name>Анна</first-name><last-name>Ковалева</last-name></subject></fb3-relations>'
+                    '<sequence name="Тестовая серия" number="2"/>'
+                    "<lang>ru</lang>"
+                    "</fb3-description>"
+                ),
+                "fb3/body.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<fb3-body xmlns="http://www.fictionbook.org/FictionBook3/body">'
+                    "<section><title><p>Глава 1</p></title><p>Основной текст книги.</p></section>"
+                    "</fb3-body>"
+                ),
+                "fb3/cover.jpg": cover_jpg,
+            }
+        )
+        drm_fb3 = _build_zip_bytes(
+            {
+                "fb3/drm.xml": "<drm/>",
+                "fb3/description.xml": "<fb3-description><title><main>DRM</main></title></fb3-description>",
+                "fb3/body.xml": "<fb3-body><p>Hidden</p></fb3-body>",
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            fb3_path = os.path.join(td, "book.fb3")
+            fb3_zip_path = os.path.join(td, "book.fb3.zip")
+            drm_path = os.path.join(td, "drm.fb3")
+            broken_path = os.path.join(td, "broken.fb3")
+            with open(fb3_path, "wb") as fh:
+                fh.write(rich_fb3)
+            with open(fb3_zip_path, "wb") as fh:
+                fh.write(_build_zip_bytes({"inside.fb3": rich_fb3}))
+            with open(drm_path, "wb") as fh:
+                fh.write(drm_fb3)
+            with open(broken_path, "wb") as fh:
+                fh.write(b"corrupt")
+
+            worker = FileImportWorker([fb3_path, fb3_zip_path, drm_path, broken_path])
+            captured: list[tuple] = []
+            worker.finished_import.connect(lambda imp, canc, skip: captured.append((imp, canc, skip)))
+            worker.run()
+            self.assertEqual(len(captured), 1)
+            imported, cancelled, skipped = captured[0]
+            self.assertFalse(cancelled)
+            self.assertEqual(len(imported), 2)
+            self.assertTrue(all(it["source_format"] == "FB3" for it in imported))
+            self.assertTrue(all(it["meta"]["title"] == "Сквозной тест" for it in imported))
+            self.assertTrue(all(bool(it["cover_bytes"]) for it in imported))
+            skipped_by_name = {s["name"]: s["reason"] for s in skipped}
+            self.assertEqual(skipped_by_name.get("drm.fb3"), "drm")
+            self.assertEqual(skipped_by_name.get("broken.fb3"), "parse_error")
+
+            first_entry = imported[0]
+            xml_bytes = list(iter_fb2_from_file(fb3_path))[0][3]
+            report = inspect_fb2(xml_bytes, meta=first_entry["meta"], cover_bytes=first_entry["cover_bytes"])
+            self.assertEqual(report["chapter_count"], 1)
+            self.assertTrue(report["xml_valid_strict"])
+
+            export_fb2_path = os.path.join(td, "exported.fb2")
+            clean_res = run_inspector_clean_pipeline(
+                first_entry,
+                InspectorCleanRequest(
+                    item_id="fb3_e2e",
+                    action=CleanTargetAction.EXPORT_FB2,
+                    export_dest=export_fb2_path,
+                ),
+                rules_paths=CleanerRulesPaths(bundled_path=None, user_path=None),
+            )
+            self.assertEqual(clean_res["action"], "export_fb2")
+            self.assertTrue(os.path.isfile(export_fb2_path))
+
+            org_root = os.path.join(td, "organized")
+            plan = plan_organize_fb2_files(imported, org_root)
+            self.assertEqual(len(plan), 2)
+            org_exts = {os.path.basename(p["dst_path"]).lower().endswith(".fb3.zip") for p in plan}
+            self.assertEqual(org_exts, {True, False})
+            count, errs, _pmap = execute_organize_fb2_plan(plan, copy_mode=True, dest_root=org_root)
+            self.assertEqual(count, 2)
+            self.assertEqual(errs, [])
+
+            dl_dir = os.path.join(td, "downloads")
+            source = LibrarySourceConfig(
+                source_id="lr_e2e",
+                provider_type="litres",
+                name="LitRes E2E",
+                url="https://example.test",
+                format_priority=("fb3", "fb2"),
+            )
+            book_native = RemoteBook(
+                source_id="lr_e2e",
+                remote_id="b1",
+                title="Сквозной тест",
+                authors=("Анна Ковалева",),
+                available_formats=("fb3",),
+                download_urls={"fb3": "https://api.example.test/download/b1.fb3"},
+            )
+            book_wrapped = RemoteBook(
+                source_id="lr_e2e",
+                remote_id="b2",
+                title="Сквозной тест в ZIP",
+                authors=("Анна Ковалева",),
+                available_formats=("fb3",),
+                download_urls={"fb3": "https://api.example.test/download/b2.fb3.zip"},
+            )
+            wrapped_fb3 = _build_zip_bytes({"book.fb3": rich_fb3})
+
+            class _FakeProvider:
+                def __init__(self, src):
+                    self.source = src
+
+                def select_best_format(self, _book, preferred_formats=None):
+                    return "fb3"
+
+                def download_book(self, book, dest_path, **_kwargs):
+                    payload = wrapped_fb3 if book.remote_id == "b2" else rich_fb3
+                    with open(dest_path, "wb") as out_f:
+                        out_f.write(payload)
+                    return dest_path, "fb3"
+
+            mgr = OnlineLibraryDownloadManager(
+                _FakeProvider(source),
+                catalog_index=None,
+                storage_root=dl_dir,
+                max_workers=1,
+                min_request_interval=0.0,
+            )
+            dl_summary = mgr.download_books([book_native, book_wrapped])
+            self.assertEqual(dl_summary.downloaded, 2)
+            self.assertEqual(dl_summary.failed, 0)
+            for task in dl_summary.tasks:
+                self.assertEqual(task.status, "done", task.error)
+                self.assertTrue(task.local_path.lower().endswith(".fb3"))
+                dl_items = list(iter_fb2_from_file(task.local_path))
+                self.assertEqual(len(dl_items), 1)
+                dl_xml = dl_items[0][3]
+                self.assertEqual(parse_metadata(dl_xml)["title"], "Сквозной тест")
+                dl_cov, _dl_mime = extract_cover_from_fb2(dl_xml)
+                self.assertIsNotNone(dl_cov)
+
 
 if __name__ == "__main__":
     unittest.main()

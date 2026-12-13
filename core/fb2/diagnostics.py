@@ -528,7 +528,15 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES, *, mutate
     src_path = data.get("path")
     if not src_path or not os.path.isfile(src_path):
         raise FileNotFoundError(f"Исходный файл не найден: {src_path}")
-    if not src_path.lower().endswith((".fb2", ".zip")):
+    low_src = src_path.lower()
+    entry_low = str(data.get("archive_entry") or "").lower()
+    fmt_up = str(data.get("source_format") or "").strip().upper()
+    if (
+        not low_src.endswith((".fb2", ".zip"))
+        or low_src.endswith(".fb3.zip")
+        or entry_low.endswith(".fb3")
+        or fmt_up == "FB3"
+    ):
         raise RuntimeError("Автоисправление FB2 применяется только к исходным файлам .fb2 и .zip.")
     xml_bytes = get_book_xml(data)
     if not xml_bytes:

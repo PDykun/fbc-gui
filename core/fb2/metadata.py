@@ -781,7 +781,9 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
             data.update(updates)
         return (src_path, updates) if return_updates else src_path
 
-    if low_src.endswith(".fb3"):
+    entry_low = str(data.get("archive_entry") or "").lower()
+    fmt_up = str(data.get("source_format") or "").strip().upper()
+    if low_src.endswith((".fb3", ".fb3.zip")) or entry_low.endswith(".fb3") or fmt_up == "FB3":
         raise RuntimeError("Формат FB3 в текущей версии доступен только для чтения; сохранение обратно в .fb3 не поддерживается.")
 
     if low_src.endswith(".txt"):
