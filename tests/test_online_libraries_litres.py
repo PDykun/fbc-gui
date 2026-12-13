@@ -997,12 +997,17 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         from core.online_libraries.litres_utils import _normalize_litres_format
 
         # Все поддерживаемые FBC GUI форматы идут раньше неподдерживаемых (pdf/rtf)
+        self.assertIn("fb3", FBC_SUPPORTED_ONLINE_FORMATS)
+        self.assertLess(DEFAULT_FORMAT_PRIORITY.index("fb2.zip"), DEFAULT_FORMAT_PRIORITY.index("fb3"))
+        self.assertLess(DEFAULT_FORMAT_PRIORITY.index("fb3"), DEFAULT_FORMAT_PRIORITY.index("epub"))
         pdf_idx = DEFAULT_FORMAT_PRIORITY.index("pdf")
         for fmt in FBC_SUPPORTED_ONLINE_FORMATS:
             self.assertIn(fmt, DEFAULT_FORMAT_PRIORITY)
             self.assertLess(DEFAULT_FORMAT_PRIORITY.index(fmt), pdf_idx)
 
-        # Нормализация типов, MIME и имён файлов (включая .zip-обёртки)
+        # Нормализация типов, MIME и имён файлов (включая .zip-обёртки и FB3)
+        self.assertEqual(_normalize_litres_format("fb3"), "fb3")
+        self.assertEqual(_normalize_litres_format("fb3.zip"), "fb3")
         self.assertEqual(_normalize_litres_format("epub2"), "epub")
         self.assertEqual(_normalize_litres_format("epub.zip"), "epub")
         self.assertEqual(_normalize_litres_format("mobi.prc"), "prc")
@@ -1011,6 +1016,9 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertEqual(_normalize_litres_format("kf8"), "azw3")
         self.assertEqual(_normalize_litres_format("docx.zip"), "docx")
         self.assertEqual(_normalize_litres_format("markdown"), "md")
+        self.assertEqual(_normalize_litres_format("", mime="application/fb3+zip"), "fb3")
+        self.assertEqual(_normalize_litres_format("", mime="application/x-fb3+zip"), "fb3")
+        self.assertEqual(_normalize_litres_format("", mime="application/vnd.fictionbook3+zip"), "fb3")
         self.assertEqual(_normalize_litres_format("", mime="application/x-mobi8-ebook"), "azw3")
         self.assertEqual(_normalize_litres_format("", mime="application/vnd.amazon.ebook"), "azw")
         self.assertEqual(
@@ -1020,6 +1028,8 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             "docx",
         )
         self.assertEqual(_normalize_litres_format("", mime="text/markdown"), "md")
+        self.assertEqual(_normalize_litres_format("", filename="book.fb3"), "fb3")
+        self.assertEqual(_normalize_litres_format("", filename="book.fb3.zip"), "fb3")
         self.assertEqual(_normalize_litres_format("", filename="book.mobi.prc"), "prc")
         self.assertEqual(_normalize_litres_format("", filename="book.prc.zip"), "prc")
         self.assertEqual(_normalize_litres_format("", filename="book.txt.zip"), "txt")
@@ -1042,8 +1052,12 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertEqual(prov.select_best_format(book_prc_vs_pdf), "prc")
 
         # Пользовательский приоритет ставит выбранный формат первым и сохраняет фолбэк
+        fb3_prio = build_format_priority("fb3")
+        self.assertEqual(fb3_prio[0], "fb3")
+        self.assertIn("fb2", fb3_prio)
         epub_prio = build_format_priority("epub")
         self.assertEqual(epub_prio[0], "epub")
+        self.assertIn("fb3", epub_prio)
         self.assertIn("prc", epub_prio)
         self.assertIn("mobi", epub_prio)
 
@@ -1057,6 +1071,18 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             }
         )
         self.assertEqual(legacy_cfg.format_priority, DEFAULT_FORMAT_PRIORITY)
+        pre_fb3_cfg = LibrarySourceConfig.from_dict(
+            {
+                "source_id": "litres_pre_fb3",
+                "provider_type": PROVIDER_LITRES,
+                "name": "Литрес",
+                "format_priority": [
+                    "fb2", "fb2.zip", "epub", "azw3", "mobi", "prc", "azw",
+                    "docx", "txt", "md", "cbz", "cbr", "pdf", "rtf",
+                ],
+            }
+        )
+        self.assertEqual(pre_fb3_cfg.format_priority, DEFAULT_FORMAT_PRIORITY)
 
         # Пользовательский порядок не перезаписывается
         custom_cfg = LibrarySourceConfig.from_dict(
@@ -1233,6 +1259,100 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             self.assertTrue(s_docx.local_path.endswith(".docx"))
             with open(s_docx.local_path, "rb") as fh:
                 self.assertEqual(fh.read(), native_docx_bytes)
+
+    def test_download_fb3_native_and_zip_wrapped_in_litres(self):
+        prov = self._make_authed_provider()
+
+        # 1. Нативный FB3 (OPC ZIP с [Content_Types].xml и fb3/description.xml) — не должен распаковываться
+        native_fb3_buf = io.BytesIO()
+        with zipfile.ZipFile(native_fb3_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("[Content_Types].xml", b"<Types/>")
+            zf.writestr("_rels/.rels", b"<Relationships/>")
+            zf.writestr("fb3/description.xml", b"<fb3-description/>")
+            zf.writestr("fb3/body.xml", b"<fb3-body><section><p>Text</p></section></fb3-body>")
+        native_fb3_bytes = native_fb3_buf.getvalue()
+
+        # 2. Двойная обёртка .fb3.zip — должна распаковаться до внутреннего .fb3
+        wrapped_fb3_buf = io.BytesIO()
+        with zipfile.ZipFile(wrapped_fb3_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("novel.fb3", native_fb3_bytes)
+        wrapped_fb3_bytes = wrapped_fb3_buf.getvalue()
+
+        b_native = RemoteBook(
+            source_id="litres_main",
+            remote_id="9901",
+            title="Книга FB3 Native",
+            authors=("Автор FB3",),
+            available_formats=("fb3",),
+            download_urls={"fb3": "https://api.lr.test/foundation/api/arts/9901/files/1/download"},
+        )
+        b_wrapped = RemoteBook(
+            source_id="litres_main",
+            remote_id="9902",
+            title="Книга FB3 Wrapped",
+            authors=("Автор FB3",),
+            available_formats=("fb3",),
+            download_urls={"fb3": "https://api.lr.test/foundation/api/arts/9902/files/2/download"},
+        )
+        b_corrupt = RemoteBook(
+            source_id="litres_main",
+            remote_id="9903",
+            title="Книга FB3 Corrupt",
+            authors=("Автор FB3",),
+            available_formats=("fb3",),
+            download_urls={"fb3": "https://api.lr.test/foundation/api/arts/9903/files/3/download"},
+        )
+
+        def _fake_open(req, **_kw):
+            u = req.full_url
+            if u.endswith("/9901/files/1/download"):
+                return _FakeResponse(
+                    native_fb3_bytes,
+                    content_type="application/fb3+zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.fb3"'},
+                )
+            if u.endswith("/9902/files/2/download"):
+                return _FakeResponse(
+                    wrapped_fb3_bytes,
+                    content_type="application/zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.fb3.zip"'},
+                )
+            if u.endswith("/9903/files/3/download"):
+                return _FakeResponse(
+                    b"not-a-valid-fb3-zip",
+                    content_type="application/fb3+zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="broken.fb3"'},
+                )
+            raise AssertionError(f"Unexpected URL: {u}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = OnlineLibraryCatalogIndex(os.path.join(tmp, "online.sqlite"))
+            books = [b_native, b_wrapped, b_corrupt]
+            idx.upsert_books("litres_main", books)
+            mgr = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=os.path.join(tmp, "books"),
+                max_workers=1,
+                min_request_interval=0.0,
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                summary = mgr.download_books(books)
+
+            self.assertEqual(summary.downloaded, 2)
+            self.assertEqual(summary.failed, 1)
+
+            s_nat = idx.get_book("litres_main", "9901")
+            self.assertEqual(s_nat.local_format, "fb3")
+            self.assertTrue(s_nat.local_path.endswith(".fb3"))
+            with open(s_nat.local_path, "rb") as fh:
+                self.assertEqual(fh.read(), native_fb3_bytes)
+
+            s_wrap = idx.get_book("litres_main", "9902")
+            self.assertEqual(s_wrap.local_format, "fb3")
+            self.assertTrue(s_wrap.local_path.endswith(".fb3"))
+            with open(s_wrap.local_path, "rb") as fh:
+                self.assertEqual(fh.read(), native_fb3_bytes)
 
 
 if __name__ == "__main__":

@@ -319,6 +319,7 @@ class OnlineLibrarySourceDialog(QDialog):
         self.format_priority_combo.addItem(tr("online_lib.fmt_priority_auto"), "")
         for _label, _fmt_val in (
             ("FB2 / FB2.ZIP", "fb2"),
+            ("FB3", "fb3"),
             ("EPUB", "epub"),
             ("AZW3", "azw3"),
             ("MOBI", "mobi"),

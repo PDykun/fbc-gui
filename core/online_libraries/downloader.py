@@ -41,9 +41,9 @@ DEFAULT_MAX_DOWNLOAD_WORKERS = 2
 MAX_ALLOWED_DOWNLOAD_WORKERS = 4
 DEFAULT_MIN_REQUEST_INTERVAL_SEC = 0.25
 _ZIP_MAGIC = b"PK\x03\x04"
-_ZIP_BASED_FORMATS = frozenset({"zip", "fb2.zip", "epub", "docx", "cbz"})
+_ZIP_BASED_FORMATS = frozenset({"zip", "fb2.zip", "fb3", "epub", "docx", "cbz"})
 _NATIVE_ZIP_BOOK_FORMATS = frozenset({"fb2", "fb2.zip", "cbz"})
-_UNWRAPPABLE_BOOK_EXTS = (".epub", ".azw3", ".mobi", ".prc", ".azw", ".docx", ".txt", ".md")
+_UNWRAPPABLE_BOOK_EXTS = (".fb3", ".epub", ".azw3", ".mobi", ".prc", ".azw", ".docx", ".txt", ".md")
 
 
 def _has_zip_magic(filepath: str) -> bool:
@@ -67,7 +67,7 @@ def validate_downloaded_archive(
     *,
     budget: ZipReadBudget | None = None,
 ) -> None:
-    """Проверяет скачанный ZIP-архив (fb2.zip, epub, docx, cbz, zip) на ZIP-бомбы и целостность."""
+    """Проверяет скачанный ZIP-архив (fb2.zip, fb3, epub, docx, cbz, zip) на ZIP-бомбы и целостность."""
     if not _is_zip_file_or_format(filepath, fmt):
         return
     check_budget = budget or ZipReadBudget()
@@ -83,7 +83,7 @@ def validate_downloaded_archive(
 
 
 def _unwrap_zipped_book_if_needed(tmp_path: str, actual_fmt: str) -> str:
-    """Распаковывает однофайловую ZIP-обёртку для форматов, которые FBC GUI читает напрямую (epub/mobi/prc/azw3/docx/txt/md)."""
+    """Распаковывает однофайловую ZIP-обёртку для форматов, которые FBC GUI читает напрямую (fb3/epub/mobi/prc/azw3/docx/txt/md)."""
     norm_fmt = str(actual_fmt or "").strip().lower().lstrip(".")
     if norm_fmt in _NATIVE_ZIP_BOOK_FORMATS or not _has_zip_magic(tmp_path):
         return norm_fmt
@@ -93,10 +93,16 @@ def _unwrap_zipped_book_if_needed(tmp_path: str, actual_fmt: str) -> str:
             if not file_infos:
                 return norm_fmt
             names_low = {info.filename.replace("\\", "/").lower() for info in file_infos}
-            # Нативный EPUB и DOCX сами являются ZIP-контейнерами — их не распаковываем
+            # Нативный EPUB, DOCX и FB3 сами являются ZIP-контейнерами — их не распаковываем
             if norm_fmt == "epub" and ("mimetype" in names_low or "meta-inf/container.xml" in names_low):
                 return norm_fmt
             if norm_fmt == "docx" and "[content_types].xml" in names_low:
+                return norm_fmt
+            if norm_fmt == "fb3" and (
+                "[content_types].xml" in names_low
+                or "_rels/.rels" in names_low
+                or any(n.endswith("/description.xml") or n == "description.xml" for n in names_low)
+            ):
                 return norm_fmt
 
             def _ext_of(info: zipfile.ZipInfo) -> str:

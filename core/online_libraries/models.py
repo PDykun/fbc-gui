@@ -33,6 +33,7 @@ VALID_FILENAME_MODES = (FILENAME_MODE_TEMPLATE, FILENAME_MODE_SETTINGS)
 FBC_SUPPORTED_ONLINE_FORMATS = (
     "fb2",
     "fb2.zip",
+    "fb3",
     "epub",
     "azw3",
     "mobi",
@@ -47,6 +48,7 @@ FBC_SUPPORTED_ONLINE_FORMATS = (
 DEFAULT_FORMAT_PRIORITY = (
     "fb2",
     "fb2.zip",
+    "fb3",
     "epub",
     "azw3",
     "mobi",
@@ -61,6 +63,10 @@ DEFAULT_FORMAT_PRIORITY = (
     "rtf",
 )
 _LEGACY_DEFAULT_FORMAT_PRIORITY = ("fb2", "fb2.zip", "epub", "pdf", "mobi", "rtf", "txt")
+_LEGACY_DEFAULT_FORMAT_PRIORITIES = (
+    _LEGACY_DEFAULT_FORMAT_PRIORITY,
+    ("fb2", "fb2.zip", "epub", "azw3", "mobi", "prc", "azw", "docx", "txt", "md", "cbz", "cbr", "pdf", "rtf"),
+)
 
 
 def build_format_priority(preferred_format: str = "") -> tuple[str, ...]:
@@ -247,7 +253,7 @@ class LibrarySourceConfig:
             )
             fmts = (
                 DEFAULT_FORMAT_PRIORITY
-                if (not norm_raw or norm_raw == _LEGACY_DEFAULT_FORMAT_PRIORITY)
+                if (not norm_raw or norm_raw in _LEGACY_DEFAULT_FORMAT_PRIORITIES)
                 else norm_raw
             )
         else:

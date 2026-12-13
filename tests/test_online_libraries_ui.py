@@ -922,6 +922,14 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             self.assertIsNotNone(cfg_auto)
             self.assertEqual(cfg_auto.format_priority, DEFAULT_FORMAT_PRIORITY)
 
+            # Выбор FB3 доступен и ставит fb3 на первое место
+            idx_fb3 = dlg.format_priority_combo.findData("fb3")
+            self.assertGreaterEqual(idx_fb3, 0)
+            dlg.format_priority_combo.setCurrentIndex(idx_fb3)
+            cfg_fb3, _ = dlg._collect_and_validate()
+            self.assertIsNotNone(cfg_fb3)
+            self.assertEqual(cfg_fb3.format_priority, build_format_priority("fb3"))
+
             # Выбор PRC ставит prc на первое место с фолбэком по остальным форматам FBC GUI
             idx_prc = dlg.format_priority_combo.findData("prc")
             self.assertGreaterEqual(idx_prc, 0)
@@ -942,6 +950,12 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         )
         try:
             self.assertEqual(dlg_edit.format_priority_combo.currentData(), "prc")
+            idx_fb3_edit = dlg_edit.format_priority_combo.findData("fb3")
+            self.assertGreaterEqual(idx_fb3_edit, 0)
+            dlg_edit.format_priority_combo.setCurrentIndex(idx_fb3_edit)
+            cfg_fb3_edit, _ = dlg_edit._collect_and_validate()
+            self.assertIsNotNone(cfg_fb3_edit)
+            self.assertEqual(cfg_fb3_edit.format_priority, build_format_priority("fb3"))
             idx_epub = dlg_edit.format_priority_combo.findData("epub")
             dlg_edit.format_priority_combo.setCurrentIndex(idx_epub)
             cfg_epub, _ = dlg_edit._collect_and_validate()

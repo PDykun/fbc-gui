@@ -66,6 +66,9 @@ _MIME_TO_FORMAT = {
     "application/fictionbook+xml": "fb2",
     "application/fb2+zip": "fb2.zip",
     "application/x-fb2+zip": "fb2.zip",
+    "application/fb3+zip": "fb3",
+    "application/x-fb3+zip": "fb3",
+    "application/vnd.fictionbook3+zip": "fb3",
     "application/epub+zip": "epub",
     "application/pdf": "pdf",
     "application/x-mobipocket-ebook": "mobi",
@@ -104,7 +107,9 @@ def _infer_format_from_url(url: str) -> str:
     path = urllib.parse.unquote(urllib.parse.urlsplit(str(url or "")).path).lower()
     if path.endswith(".fb2.zip"):
         return "fb2.zip"
-    for ext in ("fb2", "epub", "pdf", "mobi", "azw3", "rtf", "txt", "djvu", "cbz", "cbr", "mp3", "m4b", "ogg"):
+    if path.endswith(".fb3.zip"):
+        return "fb3"
+    for ext in ("fb2", "fb3", "epub", "pdf", "mobi", "azw3", "rtf", "txt", "djvu", "cbz", "cbr", "mp3", "m4b", "ogg"):
         if path.endswith(f".{ext}"):
             return ext
     return ""

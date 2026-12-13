@@ -246,6 +246,35 @@ class TestOpdsLibraryProvider(unittest.TestCase):
             self.assertEqual(len(found), 1)
             self.assertEqual(found[0].media_type, MEDIA_TYPE_COMIC)
 
+    def test_opds_fb3_format_detection_mime_and_url(self):
+        from core.online_libraries.opds_provider import _detect_format
+
+        self.assertEqual(_detect_format("application/fb3+zip", "/download/1"), "fb3")
+        self.assertEqual(_detect_format("application/x-fb3+zip", "/download/1"), "fb3")
+        self.assertEqual(_detect_format("application/vnd.fictionbook3+zip", "/download/1"), "fb3")
+        self.assertEqual(_detect_format("application/octet-stream", "/files/book.fb3"), "fb3")
+        self.assertEqual(_detect_format("application/zip", "/files/book.fb3.zip"), "fb3")
+
+        feed_xml = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b"<feed><title>FB3 OPDS</title>"
+            b"<entry><id>fb3-1</id><title>FB3 Book</title>"
+            b"<author><name>Author One</name></author>"
+            b'<link rel="acquisition" href="/item/7.fb3" type="application/fb3+zip"/>'
+            b"</entry></feed>"
+        )
+        src = LibrarySourceConfig(
+            source_id="opds_fb3",
+            provider_type=PROVIDER_OPDS,
+            name="OPDS FB3",
+            url="https://a.test/opds",
+        )
+        prov = OpdsLibraryProvider(src)
+        parsed = prov._parse_opds1_xml(feed_xml, src.url)
+        self.assertEqual(len(parsed["books"]), 1)
+        self.assertEqual(parsed["books"][0].available_formats, ("fb3",))
+        self.assertEqual(parsed["books"][0].download_urls["fb3"], "https://a.test/item/7.fb3")
+
 
 class _StubDownloadProvider(OpdsLibraryProvider):
     def __init__(self, source: LibrarySourceConfig, payloads: dict[str, bytes], delay: float = 0.0) -> None:
