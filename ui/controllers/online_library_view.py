@@ -34,6 +34,7 @@ from core.online_libraries.services import (
     make_online_book_key,
     make_online_book_tracker_row,
     render_undownloaded_books_html,
+    sort_online_library_sources,
     summarize_selected_books,
 )
 from ui.dialogs import show_themed_message
@@ -103,14 +104,21 @@ class OnlineLibraryViewMixin:
         if lay is None:
             return
 
+        local_btn = getattr(self, "lib_rail_local_btn", None)
+        if local_btn is not None:
+            lay.removeWidget(local_btn)
+
         for btn in list(self._online_rail_buttons.values()):
             lay.removeWidget(btn)
             btn.deleteLater()
         self._online_rail_buttons.clear()
 
         collapsed = self._is_library_rail_collapsed()
-        sources = self._get_online_library_sources()
-        for src in sources:
+        sorted_sources = sort_online_library_sources(self._get_online_library_sources())
+        local_folder_sources = [s for s in sorted_sources if s.provider_type == PROVIDER_LOCAL_FOLDER]
+        other_sources = [s for s in sorted_sources if s.provider_type != PROVIDER_LOCAL_FOLDER]
+
+        def _add_source_button(src) -> None:
             if src.provider_type == PROVIDER_LITRES:
                 icon_name = "litres"
                 ptype_label = "LitRes"
@@ -131,6 +139,13 @@ class OnlineLibraryViewMixin:
             btn.clicked.connect(lambda _checked=False, s=sid: self._select_library_source(s))
             lay.addWidget(btn)
             self._online_rail_buttons[sid] = btn
+
+        for src in local_folder_sources:
+            _add_source_button(src)
+        if local_btn is not None:
+            lay.addWidget(local_btn)
+        for src in other_sources:
+            _add_source_button(src)
 
         if self._active_library_source_id != "local" and self._active_library_source_id not in self._online_rail_buttons:
             self._active_library_source_id = "local"
@@ -888,6 +903,17 @@ class OnlineLibraryViewMixin:
             )
             act_reader.setEnabled(not self._is_online_library_busy())
             act_reader.triggered.connect(self._send_online_books_to_reader)
+
+            if is_local_folder_source(src):
+                act_organize = menu.addAction(
+                    tr("online_lib.ctx_organize_one")
+                    if len(downloaded) == 1
+                    else tr("online_lib.ctx_organize_multi", count=len(downloaded))
+                )
+                act_organize.setEnabled(not self._is_online_library_busy())
+                act_organize.triggered.connect(
+                    lambda _=False, bks=list(downloaded): self._organize_online_local_books(bks)
+                )
 
             if len(downloaded) == 1:
                 single_book = downloaded[0]

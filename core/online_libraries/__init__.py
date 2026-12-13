@@ -45,6 +45,8 @@ from core.online_libraries.local_folder_provider import (
     LOCAL_TEXT_FORMATS,
     LOCAL_WRITABLE_FORMATS,
     LocalFolderLibraryProvider,
+    LocalOrganizeItemResult,
+    LocalOrganizeSummary,
     apply_local_book_edit_and_sync,
     build_remote_book_from_local_file,
     classify_local_file_format,
@@ -52,6 +54,7 @@ from core.online_libraries.local_folder_provider import (
     extract_local_file_metadata,
     extract_local_file_preview,
     load_local_book_for_edit,
+    organize_local_folder_books,
 )
 from core.online_libraries.models import (
     AUTH_BASIC,
@@ -143,6 +146,8 @@ __all__ = [
     "LibrarySourceConfig",
     "LitresLibraryProvider",
     "LocalFolderLibraryProvider",
+    "LocalOrganizeItemResult",
+    "LocalOrganizeSummary",
     "MEDIA_TYPE_AUDIO",
     "MEDIA_TYPE_COMIC",
     "MEDIA_TYPE_TEXT",
@@ -185,6 +190,7 @@ __all__ = [
     "load_local_book_for_edit",
     "make_credential_account",
     "normalize_ebook_ext",
+    "organize_local_folder_books",
     "parse_author_today_work_item",
     "parse_cookie_header",
     "parse_series_index_int",

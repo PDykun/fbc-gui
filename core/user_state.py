@@ -622,6 +622,51 @@ class UserStateStore:
                         count += 1
             return count
 
+    def migrate_book_key(self, old_key: str, new_key: str) -> bool:
+        """Переносит запись трекера и привязки к полкам со старого ключа книги на новый."""
+        src = str(old_key or "").strip()
+        dst = str(new_key or "").strip()
+        if not src or not dst or src == dst:
+            return False
+
+        with self._lock:
+            conn = self._ensure_open_and_loaded()
+            old_item = self._items_by_key.get(src)
+            old_shelves = set(self._book_shelves.get(src, ()))
+            if old_item is None and not old_shelves:
+                return False
+
+            with conn:
+                if old_item is not None:
+                    existing_dst = self._items_by_key.get(dst)
+                    if existing_dst is None:
+                        migrated = ReadingItem(
+                            book_key=dst,
+                            fallback_fp=old_item.fallback_fp,
+                            status=old_item.status,
+                            rating=old_item.rating,
+                            progress_pct=old_item.progress_pct,
+                            started_at=old_item.started_at,
+                            finished_at=old_item.finished_at,
+                            user_note=old_item.user_note,
+                            source_device=old_item.source_device,
+                            updated_at=old_item.updated_at,
+                        )
+                        self._upsert_item_locked(conn, migrated)
+                    self._delete_item_locked(conn, src)
+
+                if old_shelves:
+                    for sid in old_shelves:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO book_shelves (book_key, shelf_id) VALUES (?, ?)",
+                            (dst, sid),
+                        )
+                    conn.execute("DELETE FROM book_shelves WHERE book_key = ?", (src,))
+                    self._book_shelves.pop(src, None)
+                    self._book_shelves.setdefault(dst, set()).update(old_shelves)
+
+            return True
+
     # --- Полки (CRUD и привязка книг) ---
 
     def create_shelf(self, name: str, color_hex: str = DEFAULT_SHELF_COLOR, sort_order: int | None = None) -> Shelf:

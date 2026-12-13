@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from core.comic_importer import (
@@ -46,6 +48,10 @@ from core.online_libraries.models import (
     LibrarySourceConfig,
     RemoteBook,
     SyncResult,
+)
+from core.online_libraries.storage import (
+    build_book_target_path,
+    resolve_non_colliding_path,
 )
 from core.zip_security import (
     DEFAULT_MAX_ZIP_ENTRIES,
@@ -663,6 +669,242 @@ def convert_local_cbr_to_cbz_and_sync(
     if catalog_index is not None:
         catalog_index.upsert_books(new_book.source_id, [new_book], prune_missing=False)
     return new_book
+
+
+@dataclass(frozen=True)
+class LocalOrganizeItemResult:
+    """Результат упорядочивания одного файла в локальной папке-библиотеке."""
+
+    old_remote_id: str
+    new_remote_id: str
+    old_path: str
+    new_path: str
+    status: str  # moved | already_in_place | skipped | failed
+    error: str = ""
+    book: RemoteBook | None = None
+
+
+@dataclass(frozen=True)
+class LocalOrganizeSummary:
+    """Сводка по операции упорядочивания локальных файлов по шаблону пути."""
+
+    total: int = 0
+    moved: int = 0
+    already_in_place: int = 0
+    skipped: int = 0
+    failed: int = 0
+    removed_dirs: int = 0
+    items: tuple[LocalOrganizeItemResult, ...] = ()
+
+
+def _samefile_safe(path_a: str, path_b: str) -> bool:
+    try:
+        return os.path.samefile(prepare_windows_io_path(path_a), prepare_windows_io_path(path_b))
+    except OSError:
+        return False
+
+
+def _cleanup_empty_parent_dirs(start_dir: str, root_dir: str) -> int:
+    """Удаляет опустевшие подпапки строго внутри root_dir (не затрагивая саму root_dir)."""
+    abs_root = os.path.abspath(root_dir)
+    cur = os.path.abspath(start_dir)
+    removed = 0
+    while cur and cur != abs_root:
+        try:
+            ensure_within_dir(abs_root, cur)
+        except ValueError:
+            break
+        try:
+            os.rmdir(prepare_windows_io_path(cur))
+            removed += 1
+        except OSError:
+            break
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return removed
+
+
+def organize_local_folder_books(
+    source: LibrarySourceConfig,
+    books: Sequence[RemoteBook],
+    *,
+    catalog_index: Any = None,
+    user_state: Any = None,
+    filename_tokens: Sequence[dict] | None = None,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+    cancel_event=None,
+) -> LocalOrganizeSummary:
+    """Перемещает и переименовывает выбранные файлы локальной папки по шаблону с переиндексацией."""
+    raw_root = str(source.custom_dir or "").strip()
+    if not raw_root:
+        raise OnlineLibraryError("Не указана локальная папка библиотеки.")
+    root_dir = os.path.abspath(os.path.expanduser(raw_root))
+    if not os.path.isdir(root_dir):
+        raise OnlineLibraryError(f"Локальная папка не найдена: {root_dir}")
+
+    book_list = list(books or ())
+    total = len(book_list)
+    results: list[LocalOrganizeItemResult] = []
+    moved = 0
+    already_in_place = 0
+    skipped = 0
+    failed = 0
+    removed_dirs = 0
+
+    old_ids_to_delete: list[str] = []
+    books_to_upsert: list[RemoteBook] = []
+
+    for idx, book in enumerate(book_list, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            skipped += total - (idx - 1)
+            break
+
+        src_raw = str(book.local_path or "").strip()
+        if not src_raw or not os.path.isfile(prepare_windows_io_path(src_raw)):
+            failed += 1
+            results.append(
+                LocalOrganizeItemResult(
+                    old_remote_id=book.remote_id,
+                    new_remote_id=book.remote_id,
+                    old_path=src_raw,
+                    new_path="",
+                    status="failed",
+                    error="Файл не найден на диске",
+                )
+            )
+            if progress_callback is not None:
+                progress_callback(idx, total, book.title or book.remote_id)
+            continue
+
+        src_abs = os.path.abspath(src_raw)
+        try:
+            ensure_within_dir(root_dir, src_abs)
+        except ValueError:
+            failed += 1
+            results.append(
+                LocalOrganizeItemResult(
+                    old_remote_id=book.remote_id,
+                    new_remote_id=book.remote_id,
+                    old_path=src_abs,
+                    new_path="",
+                    status="failed",
+                    error="Файл находится вне папки библиотеки",
+                )
+            )
+            if progress_callback is not None:
+                progress_callback(idx, total, os.path.basename(src_abs))
+            continue
+
+        try:
+            fresh_book = build_remote_book_from_local_file(
+                source.source_id,
+                src_abs,
+                root_dir=root_dir,
+                remote_id=book.remote_id,
+                base_book=book,
+            )
+            ext = fresh_book.local_format or split_ebook_ext(os.path.basename(src_abs))[1].lstrip(".")
+            target_path = build_book_target_path(
+                fresh_book,
+                root_dir,
+                ext_or_format=ext,
+                path_template=source.path_template,
+                filename_mode=source.filename_mode,
+                filename_tokens=filename_tokens,
+            )
+
+            if os.path.abspath(src_abs) == os.path.abspath(target_path):
+                already_in_place += 1
+                books_to_upsert.append(fresh_book)
+                results.append(
+                    LocalOrganizeItemResult(
+                        old_remote_id=book.remote_id,
+                        new_remote_id=fresh_book.remote_id,
+                        old_path=src_abs,
+                        new_path=src_abs,
+                        status="already_in_place",
+                        book=fresh_book,
+                    )
+                )
+            else:
+                target_exists = os.path.exists(prepare_windows_io_path(target_path))
+                same_inode = target_exists and _samefile_safe(src_abs, target_path)
+                if target_exists and not same_inode:
+                    target_path = resolve_non_colliding_path(target_path, root_dir)
+
+                os.makedirs(prepare_windows_io_path(os.path.dirname(target_path)), exist_ok=True)
+                shutil.move(prepare_windows_io_path(src_abs), prepare_windows_io_path(target_path))
+                removed_dirs += _cleanup_empty_parent_dirs(os.path.dirname(src_abs), root_dir)
+
+                new_book = build_remote_book_from_local_file(
+                    source.source_id,
+                    target_path,
+                    root_dir=root_dir,
+                    base_book=fresh_book,
+                )
+                if new_book.remote_id != book.remote_id:
+                    old_ids_to_delete.append(book.remote_id)
+                    if user_state is not None:
+                        try:
+                            user_state.migrate_book_key(
+                                f"lib:{source.source_id}:{book.remote_id}",
+                                f"lib:{source.source_id}:{new_book.remote_id}",
+                            )
+                        except Exception as exc:
+                            logger.warning(
+                                "Не удалось перенести ключ трекера %s -> %s: %s",
+                                book.remote_id,
+                                new_book.remote_id,
+                                exc,
+                            )
+                books_to_upsert.append(new_book)
+                moved += 1
+                results.append(
+                    LocalOrganizeItemResult(
+                        old_remote_id=book.remote_id,
+                        new_remote_id=new_book.remote_id,
+                        old_path=src_abs,
+                        new_path=target_path,
+                        status="moved",
+                        book=new_book,
+                    )
+                )
+        except Exception as exc:
+            failed += 1
+            logger.warning("Ошибка упорядочивания файла %s: %s", src_abs, exc)
+            results.append(
+                LocalOrganizeItemResult(
+                    old_remote_id=book.remote_id,
+                    new_remote_id=book.remote_id,
+                    old_path=src_abs,
+                    new_path="",
+                    status="failed",
+                    error=str(exc),
+                )
+            )
+
+        if progress_callback is not None:
+            progress_callback(idx, total, os.path.basename(src_abs))
+
+    if catalog_index is not None:
+        new_rids = {b.remote_id for b in books_to_upsert}
+        delete_only = [rid for rid in old_ids_to_delete if rid not in new_rids]
+        if delete_only:
+            catalog_index.delete_books(source.source_id, delete_only)
+        if books_to_upsert:
+            catalog_index.upsert_books(source.source_id, books_to_upsert, prune_missing=False)
+
+    return LocalOrganizeSummary(
+        total=total,
+        moved=moved,
+        already_in_place=already_in_place,
+        skipped=skipped,
+        failed=failed,
+        removed_dirs=removed_dirs,
+        items=tuple(results),
+    )
 
 
 @register_provider

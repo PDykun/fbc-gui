@@ -943,6 +943,29 @@ class OnlineLibraryCatalogIndex:
         found.sort(key=lambda pair: (pair[1].author_display.lower(), pair[1].title.lower()))
         return found
 
+    def delete_books(self, source_id: str, remote_ids: Sequence[str]) -> int:
+        """Удаляет указанные записи книг источника из индекса и перестраивает FTS."""
+        sid = sanitize_source_id(source_id)
+        unique_ids = list(
+            dict.fromkeys(str(r or "").strip() for r in (remote_ids or ()) if str(r or "").strip())
+        )
+        if not unique_ids:
+            return 0
+        removed = 0
+        with self._connect() as conn:
+            for start in range(0, len(unique_ids), 400):
+                chunk = unique_ids[start : start + 400]
+                placeholders = ",".join("?" for _ in chunk)
+                cur = conn.execute(
+                    f"DELETE FROM remote_books WHERE source_id = ? AND remote_id IN ({placeholders})",
+                    [sid] + chunk,
+                )
+                removed += cur.rowcount
+            if removed:
+                self._rebuild_fts(conn)
+                conn.commit()
+        return removed
+
     def delete_source(self, source_id: str) -> int:
         sid = sanitize_source_id(source_id)
         with self._connect() as conn:

@@ -21,7 +21,9 @@ from core.online_libraries import (
     DEFAULT_PATH_TEMPLATE,
     FILENAME_MODE_TEMPLATE,
     MEDIA_TYPE_TEXT,
+    PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
+    PROVIDER_LOCAL_FOLDER,
     PROVIDER_OPDS,
     STORAGE_MODE_APP,
     STORAGE_MODE_CUSTOM,
@@ -709,6 +711,9 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             credentials=self.creds,
         )
         try:
+            idx_litres = dlg.provider_combo.findData(PROVIDER_LITRES)
+            self.assertGreaterEqual(idx_litres, 0)
+            dlg.provider_combo.setCurrentIndex(idx_litres)
             self.assertTrue(dlg.btn_litres_browser_login.isVisibleTo(dlg))
             self.assertEqual(dlg.auth_combo.count(), 1)
             self.assertEqual(dlg.auth_combo.currentData(), AUTH_WEB_SESSION)
@@ -879,6 +884,8 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             credentials=self.creds,
         )
         try:
+            idx_litres = dlg.provider_combo.findData(PROVIDER_LITRES)
+            dlg.provider_combo.setCurrentIndex(idx_litres)
             dlg.resize(560, dlg.sizeHint().height())
             dlg.show()
             self._app.processEvents()
@@ -895,7 +902,6 @@ class TestOnlineLibrariesUI(unittest.TestCase):
     def test_source_dialog_preferred_format_selection_and_restore(self) -> None:
         from core.online_libraries import (
             DEFAULT_FORMAT_PRIORITY,
-            PROVIDER_AUTHOR_TODAY,
             build_format_priority,
         )
 
@@ -907,12 +913,16 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             credentials=self.creds,
         )
         try:
+            # По умолчанию выбрана Локальная папка — выбор формата скачивания скрыт
+            self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
+            self.assertFalse(dlg.format_priority_combo.isVisibleTo(dlg))
             # Видимо для LitRes и OPDS, скрыто для Author.Today
+            idx_litres = dlg.provider_combo.findData(PROVIDER_LITRES)
+            dlg.provider_combo.setCurrentIndex(idx_litres)
             self.assertTrue(dlg.format_priority_combo.isVisibleTo(dlg))
             idx_at = dlg.provider_combo.findData(PROVIDER_AUTHOR_TODAY)
             dlg.provider_combo.setCurrentIndex(idx_at)
             self.assertFalse(dlg.format_priority_combo.isVisibleTo(dlg))
-            idx_litres = dlg.provider_combo.findData(PROVIDER_LITRES)
             dlg.provider_combo.setCurrentIndex(idx_litres)
             self.assertTrue(dlg.format_priority_combo.isVisibleTo(dlg))
 
@@ -963,6 +973,89 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             self.assertEqual(cfg_epub.format_priority, build_format_priority("epub"))
         finally:
             dlg_edit.deleteLater()
+
+    def test_source_dialog_provider_order_and_default_local_folder(self) -> None:
+        dlg = OnlineLibrarySourceDialog(
+            None,
+            source=None,
+            existing_ids=set(),
+            default_path_template=DEFAULT_PATH_TEMPLATE,
+            credentials=self.creds,
+        )
+        try:
+            providers = [dlg.provider_combo.itemData(i) for i in range(dlg.provider_combo.count())]
+            self.assertEqual(
+                providers,
+                [PROVIDER_LOCAL_FOLDER, PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS],
+            )
+            self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
+        finally:
+            dlg.deleteLater()
+
+    def test_rail_orders_local_folders_inpx_litres_author_today_opds(self) -> None:
+        win = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            sources = [
+                LibrarySourceConfig(
+                    source_id="opds_1",
+                    provider_type=PROVIDER_OPDS,
+                    name="OPDS 1",
+                    url="https://opds.example.test/feed",
+                    auth_type=AUTH_NONE,
+                ),
+                LibrarySourceConfig(
+                    source_id="at_1",
+                    provider_type=PROVIDER_AUTHOR_TODAY,
+                    name="Author.Today 1",
+                    url="https://author.today",
+                    auth_type=AUTH_WEB_SESSION,
+                ),
+                LibrarySourceConfig(
+                    source_id="litres_1",
+                    provider_type=PROVIDER_LITRES,
+                    name="LitRes 1",
+                    url="https://api.litres.ru",
+                    auth_type=AUTH_WEB_SESSION,
+                ),
+                LibrarySourceConfig(
+                    source_id="local_1",
+                    provider_type=PROVIDER_LOCAL_FOLDER,
+                    name="Комиксы",
+                    custom_dir=self.base_dir,
+                ),
+                LibrarySourceConfig(
+                    source_id="litres_2",
+                    provider_type=PROVIDER_LITRES,
+                    name="LitRes 2",
+                    url="https://api.litres.ru",
+                    auth_type=AUTH_WEB_SESSION,
+                ),
+                LibrarySourceConfig(
+                    source_id="local_2",
+                    provider_type=PROVIDER_LOCAL_FOLDER,
+                    name="Книги",
+                    custom_dir=self.base_dir,
+                ),
+            ]
+            win.app_settings["online_libraries"] = [s.to_dict() for s in sources]
+            win._rebuild_library_source_rail()
+
+            layout = win.lib_rail_sources_layout
+            ordered_widgets = [
+                layout.itemAt(i).widget()
+                for i in range(layout.count())
+                if layout.itemAt(i).widget() is not None
+            ]
+            btn_to_id = {btn: sid for sid, btn in win._online_rail_buttons.items()}
+            btn_to_id[win.lib_rail_local_btn] = "local_inpx"
+            actual_order = [btn_to_id[w] for w in ordered_widgets if w in btn_to_id]
+            self.assertEqual(
+                actual_order,
+                ["local_1", "local_2", "local_inpx", "litres_1", "litres_2", "at_1", "opds_1"],
+            )
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
 
 
 if __name__ == "__main__":

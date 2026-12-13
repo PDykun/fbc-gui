@@ -222,10 +222,10 @@ class OnlineLibrarySourceDialog(QDialog):
         conn_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.provider_combo = QComboBox()
+        self.provider_combo.addItem(tr("online_lib.provider_local_folder"), PROVIDER_LOCAL_FOLDER)
         self.provider_combo.addItem(tr("online_lib.provider_litres"), PROVIDER_LITRES)
         self.provider_combo.addItem(tr("online_lib.provider_author_today"), PROVIDER_AUTHOR_TODAY)
         self.provider_combo.addItem(tr("online_lib.provider_opds"), PROVIDER_OPDS)
-        self.provider_combo.addItem(tr("online_lib.provider_local_folder"), PROVIDER_LOCAL_FOLDER)
         self.provider_combo.setEnabled(not self._editing)
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         conn_form.addRow(tr("online_lib.lbl_provider"), self.provider_combo)
@@ -444,9 +444,11 @@ class OnlineLibrarySourceDialog(QDialog):
                 self.filename_mode_combo.setCurrentIndex(f_idx)
             self.template_edit.setText(src.path_template or self._default_path_template)
         else:
-            self._rebuild_auth_options(PROVIDER_LITRES)
-            self.name_edit.setText(tr("online_lib.default_name_litres"))
-            self.url_edit.setText(DEFAULT_LITRES_URL)
+            self._rebuild_auth_options(PROVIDER_LOCAL_FOLDER)
+            self.name_edit.setText(tr("online_lib.default_name_local_folder"))
+            self.url_edit.clear()
+            self.include_books_chk.setChecked(True)
+            self.include_comics_chk.setChecked(True)
             self.litres_page_size_spin.setValue(DEFAULT_LITRES_PAGE_SIZE)
             self.litres_max_pages_spin.setValue(DEFAULT_MAX_LITRES_PAGES)
             self.template_edit.setText(self._default_path_template)
@@ -513,8 +515,8 @@ class OnlineLibrarySourceDialog(QDialog):
         self.format_priority_hint_lbl.setVisible(show_fmt_pref)
         self.storage_mode_lbl.setVisible(not is_local)
         self.storage_mode_combo.setVisible(not is_local)
-        self.filename_mode_lbl.setVisible(not is_local)
-        self.filename_mode_combo.setVisible(not is_local)
+        self.filename_mode_lbl.setVisible(True)
+        self.filename_mode_combo.setVisible(True)
         self.storage_dir_lbl.setText(
             tr("online_lib.lbl_local_folder_dir") if is_local else tr("online_lib.lbl_storage_dir")
         )
@@ -619,10 +621,8 @@ class OnlineLibrarySourceDialog(QDialog):
         self.storage_dir_row.setVisible(is_custom)
 
     def _on_filename_mode_changed(self) -> None:
-        is_local = self._current_provider_type() == PROVIDER_LOCAL_FOLDER
         is_template = (
-            (not is_local)
-            and str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE) == FILENAME_MODE_TEMPLATE
+            str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE) == FILENAME_MODE_TEMPLATE
         )
         self.template_lbl.setVisible(is_template)
         self.template_edit.setVisible(is_template)
@@ -760,7 +760,7 @@ class OnlineLibrarySourceDialog(QDialog):
 
         filename_mode = str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE)
         path_template = self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE
-        if not is_local and filename_mode == FILENAME_MODE_TEMPLATE:
+        if filename_mode == FILENAME_MODE_TEMPLATE:
             ok_tpl, tpl_err = validate_path_template(path_template)
             if not ok_tpl:
                 self._set_status(tr("online_lib.err_template", error=tpl_err), "err")

@@ -30,9 +30,13 @@ from core.lan_server import LanDeliveryServer
 from core.library_services import LibraryBackupService
 from core.online_libraries import (
     AUTH_NONE,
+    FILENAME_MODE_TEMPLATE,
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
+    PROVIDER_AUTHOR_TODAY,
+    PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
+    PROVIDER_OPDS,
     STORAGE_MODE_CUSTOM,
     LibrarySourceConfig,
     LocalFolderLibraryProvider,
@@ -45,6 +49,7 @@ from core.online_libraries import (
     create_provider,
     extract_local_file_preview,
     load_local_book_for_edit,
+    organize_local_folder_books,
 )
 from core.online_libraries.services import (
     build_online_book_details_html,
@@ -642,6 +647,115 @@ class TestLocalFolderLibraryCore(unittest.TestCase):
         finally:
             store.close()
 
+    def test_organize_local_folder_books_moves_cleans_reindexes_and_migrates_tracker(self) -> None:
+        nested_dir = os.path.join(self.lib_dir, "Inbox", "Unsorted")
+        os.makedirs(nested_dir, exist_ok=True)
+        fb2_path = os.path.join(nested_dir, "raw_dune.fb2")
+        with open(fb2_path, "wb") as fh:
+            fh.write(_make_fb2_bytes("Дюна", "Фрэнк", "Герберт", "Хроники Дюны", "1"))
+        cbz_path = os.path.join(nested_dir, "raw_saga.cbz")
+        _make_cbz(
+            cbz_path,
+            comic_info_xml=(
+                "<ComicInfo>"
+                "<Title>Chapter One</Title>"
+                "<Series>Saga</Series>"
+                "<Number>1</Number>"
+                "<Writer>Brian K. Vaughan</Writer>"
+                "</ComicInfo>"
+            ),
+            pages=2,
+        )
+        # Duplicate book that will collide on target path -> gets (2) suffix
+        dup_dir = os.path.join(self.lib_dir, "Inbox2")
+        os.makedirs(dup_dir, exist_ok=True)
+        fb2_dup_path = os.path.join(dup_dir, "copy_dune.fb2")
+        with open(fb2_dup_path, "wb") as fh:
+            fh.write(_make_fb2_bytes("Дюна", "Фрэнк", "Герберт", "Хроники Дюны", "1"))
+
+        src = LibrarySourceConfig(
+            source_id="local_org",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Моя папка",
+            custom_dir=self.lib_dir,
+            path_template="{author}/{series}/{serno}. {title}",
+            filename_mode=FILENAME_MODE_TEMPLATE,
+            include_media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        )
+        books, _ = LocalFolderLibraryProvider(src).sync_catalog()
+        index = OnlineLibraryCatalogIndex(self.db_path)
+        index.upsert_books(src.source_id, books, prune_missing=True)
+        by_id = index.get_books_map(src.source_id)
+        fb2_book = by_id["Inbox/Unsorted/raw_dune.fb2"]
+        cbz_book = by_id["Inbox/Unsorted/raw_saga.cbz"]
+        dup_book = by_id["Inbox2/copy_dune.fb2"]
+
+        # External metadata edit before organize -> organize must re-parse fresh metadata
+        with open(fb2_path, "wb") as fh:
+            fh.write(_make_fb2_bytes("Дюна (издание 2)", "Фрэнк", "Герберт", "Хроники Дюны", "1"))
+
+        store = UserStateStore(os.path.join(self.root, "user_state.db"))
+        try:
+            old_row = make_online_book_tracker_row(fb2_book)
+            store.set_status(old_row, "reading", progress_pct=50)
+            store.set_rating(old_row, 5)
+            store.set_note(old_row, "Перечитываю")
+            shelf = store.create_shelf("Фантастика")
+            store.set_book_shelf(old_row, shelf.id, True)
+
+            summary = organize_local_folder_books(
+                src,
+                [fb2_book, cbz_book, dup_book],
+                catalog_index=index,
+                user_state=store,
+            )
+            self.assertEqual(summary.moved, 3)
+            self.assertEqual(summary.already_in_place, 0)
+            self.assertEqual(summary.failed, 0)
+
+            # Empty intermediate dirs removed, root library dir preserved
+            self.assertTrue(os.path.isdir(self.lib_dir))
+            self.assertFalse(os.path.exists(nested_dir))
+            self.assertFalse(os.path.exists(os.path.join(self.lib_dir, "Inbox")))
+            self.assertFalse(os.path.exists(dup_dir))
+
+            # Catalog index updated: old remote_ids removed, new ones present
+            updated_map = index.get_books_map(src.source_id)
+            self.assertNotIn("Inbox/Unsorted/raw_dune.fb2", updated_map)
+            self.assertNotIn("Inbox/Unsorted/raw_saga.cbz", updated_map)
+            self.assertNotIn("Inbox2/copy_dune.fb2", updated_map)
+            self.assertEqual(len(updated_map), 3)
+
+            new_fb2 = summary.items[0].book
+            self.assertIsNotNone(new_fb2)
+            assert new_fb2 is not None
+            self.assertIn("Дюна (издание 2)", new_fb2.remote_id)
+            self.assertTrue(os.path.isfile(new_fb2.local_path))
+
+            # Tracker & shelf migrated to new remote_id key
+            self.assertIsNone(store.get_item(make_online_book_key(fb2_book)))
+            migrated_st = store.get_item(make_online_book_key(new_fb2))
+            self.assertIsNotNone(migrated_st)
+            assert migrated_st is not None
+            self.assertEqual(migrated_st.status, "reading")
+            self.assertEqual(migrated_st.rating, 5)
+            self.assertEqual(migrated_st.user_note, "Перечитываю")
+            self.assertIn(shelf.id, store.get_book_shelf_ids(make_online_book_key(new_fb2)))
+
+            # Second run on already-organized books marks all as already_in_place
+            already_organized = [r.book for r in summary.items if r.book is not None]
+            summary2 = organize_local_folder_books(
+                src,
+                already_organized,
+                catalog_index=index,
+                user_state=store,
+            )
+            self.assertEqual(summary2.moved, 0)
+            self.assertEqual(summary2.already_in_place, 3)
+            self.assertEqual(summary2.failed, 0)
+        finally:
+            store.close()
+
 
 class TestLocalFolderOpdsServer(unittest.TestCase):
     """OPDS 1.2 integration tests for Local Folder sources without INPX."""
@@ -786,6 +900,7 @@ class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
         )
         self.saved_count = 0
         self.enqueued_entries: list[dict] = []
+        self.toasts: list[tuple[str, str]] = []
 
         self.lib_rail_sources_layout = QVBoxLayout(self)
         self.online_lib_title_lbl = QLabel()
@@ -830,6 +945,9 @@ class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
     def enqueue_library_entries(self, entries: list[dict]) -> None:
         self.enqueued_entries.extend(entries)
 
+    def show_toast(self, text: str, kind: str = "info", **_kwargs) -> None:
+        self.toasts.append((kind, text))
+
 
 class TestLocalFolderLibraryUI(unittest.TestCase):
     @classmethod
@@ -854,14 +972,19 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
     def test_dialog_local_folder_mode_and_validation(self) -> None:
         dlg = OnlineLibrarySourceDialog(None, existing_ids=set())
         try:
-            idx = dlg.provider_combo.findData(PROVIDER_LOCAL_FOLDER)
-            self.assertGreaterEqual(idx, 0)
-            dlg.provider_combo.setCurrentIndex(idx)
+            providers = [dlg.provider_combo.itemData(i) for i in range(dlg.provider_combo.count())]
+            self.assertEqual(
+                providers,
+                [PROVIDER_LOCAL_FOLDER, PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS],
+            )
+            self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
 
             self.assertTrue(dlg.url_edit.isHidden())
             self.assertTrue(dlg.auth_combo.isHidden())
             self.assertTrue(dlg.storage_mode_combo.isHidden())
-            self.assertTrue(dlg.template_edit.isHidden())
+            self.assertFalse(dlg.filename_mode_combo.isHidden())
+            self.assertFalse(dlg.template_edit.isHidden())
+            self.assertFalse(dlg.template_preview_lbl.isHidden())
             self.assertFalse(dlg.storage_dir_row.isHidden())
             self.assertFalse(dlg.include_books_chk.isHidden())
             self.assertFalse(dlg.include_comics_chk.isHidden())
@@ -880,8 +1003,14 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             src, _sec = dlg._collect_and_validate()
             self.assertIsNone(src)
 
-            # Valid folder with comics only
+            # Invalid path template fails validation for local folder
             dlg.include_comics_chk.setChecked(True)
+            dlg.template_edit.setText("../escape/{title}")
+            src, _sec = dlg._collect_and_validate()
+            self.assertIsNone(src)
+
+            # Valid folder with comics only and custom template
+            dlg.template_edit.setText("{series}/{serno}. {title}")
             dlg.name_edit.setText("Мои комиксы")
             src, sec = dlg._collect_and_validate()
             self.assertIsNotNone(src)
@@ -890,6 +1019,8 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             self.assertEqual(src.storage_mode, STORAGE_MODE_CUSTOM)
             self.assertEqual(src.custom_dir, self.lib_dir)
             self.assertEqual(src.include_media_types, (MEDIA_TYPE_COMIC,))
+            self.assertEqual(src.path_template, "{series}/{serno}. {title}")
+            self.assertEqual(src.filename_mode, FILENAME_MODE_TEMPLATE)
             self.assertEqual(sec, "")
         finally:
             dlg.close()
@@ -1043,6 +1174,61 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             win._refresh_online_books_view()
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertIn("Chapter One", win.online_lib_tree.topLevelItem(0).text(0))
+        finally:
+            for w in list(getattr(win, "_online_lib_preview_workers", ()) or ()):
+                try:
+                    w.wait(2000)
+                except RuntimeError:
+                    pass
+            if win._user_state_store is not None:
+                win._user_state_store.close()
+            win._close_online_catalog_index()
+            win.close()
+            win.deleteLater()
+            self._app.processEvents()
+
+    def test_organize_action_and_controller_moves_and_refreshes(self) -> None:
+        import time
+
+        src = LibrarySourceConfig(
+            source_id="local_ui_org",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Мои комиксы",
+            custom_dir=self.lib_dir,
+            path_template="{author}/{series}/{serno}. {title}",
+            filename_mode=FILENAME_MODE_TEMPLATE,
+            include_media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        )
+        win = _DummyLocalFolderWindow(self.root, [src])
+        try:
+            books, _ = LocalFolderLibraryProvider(src).sync_catalog()
+            win._get_online_catalog_index().upsert_books(src.source_id, books, prune_missing=True)
+            win._active_library_source_id = src.source_id
+            win._refresh_online_books_view()
+
+            saga_book = win._online_books_by_rid["Saga_01.cbz"]
+            win._online_checked_rids.add("Saga_01.cbz")
+            store = win._get_user_state_store()
+            store.set_status(make_online_book_tracker_row(saga_book), "reading")
+
+            win._organize_online_local_books([saga_book])
+            deadline = time.monotonic() + 10.0
+            while win._online_lib_bg_worker is not None and time.monotonic() < deadline:
+                self._app.processEvents()
+                time.sleep(0.02)
+            self._app.processEvents()
+
+            # File moved out of root into author/series subfolder and catalog updated
+            self.assertNotIn("Saga_01.cbz", win._online_books_by_rid)
+            moved_books = [b for b in win._online_books_by_rid.values() if b.title == "Chapter One"]
+            self.assertEqual(len(moved_books), 1)
+            moved = moved_books[0]
+            self.assertTrue(os.path.isfile(moved.local_path))
+            self.assertIn(moved.remote_id, win._online_checked_rids)
+            self.assertNotIn("Saga_01.cbz", win._online_checked_rids)
+            self.assertIsNotNone(store.get_item(make_online_book_key(moved)))
+            self.assertEqual(store.get_item(make_online_book_key(moved)).status, "reading")
+            self.assertTrue(any(kind == "success" for kind, _txt in win.toasts))
         finally:
             for w in list(getattr(win, "_online_lib_preview_workers", ()) or ()):
                 try:

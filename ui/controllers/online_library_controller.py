@@ -16,12 +16,14 @@ from core.online_libraries import (
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
     LibrarySourceConfig,
+    LocalOrganizeSummary,
     OnlineLibraryCatalogIndex,
     OnlineLibraryCredentials,
     RemoteBook,
     apply_local_book_edit_and_sync,
     convert_local_cbr_to_cbz_and_sync,
     load_local_book_for_edit,
+    organize_local_folder_books,
     resolve_source_storage_dir,
 )
 from core.online_libraries.services import (
@@ -638,6 +640,102 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         self._set_online_busy_ui(True)
         self._get_online_library_task_runner().start_bg_task(
             _conv_fn,
+            on_done=_on_done,
+            on_error=_on_err,
+        )
+
+    def _organize_online_local_books(self, books: list[RemoteBook]) -> None:
+        """Перемещает выбранные файлы локальной папки-библиотеки по шаблону пути и обновляет индекс."""
+        self._ensure_online_library_state()
+        if self._is_online_library_busy():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        if not is_local_folder_source(src) or not books:
+            return
+
+        db_path = self._online_catalog_db_path()
+        raw_tokens = self.app_settings.get("filename_tokens")
+        filename_tokens = raw_tokens if isinstance(raw_tokens, list) else None
+        target_books = list(books)
+
+        def _run() -> LocalOrganizeSummary:
+            idx = OnlineLibraryCatalogIndex(db_path)
+            return organize_local_folder_books(
+                src,
+                target_books,
+                catalog_index=idx,
+                user_state=None,
+                filename_tokens=filename_tokens,
+            )
+
+        def _on_done(summary: LocalOrganizeSummary) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            user_state = self._get_user_state_store() if hasattr(self, "_get_user_state_store") else None
+            for item in summary.items:
+                if item.status == "moved":
+                    if (
+                        user_state is not None
+                        and item.new_remote_id
+                        and item.new_remote_id != item.old_remote_id
+                    ):
+                        try:
+                            user_state.migrate_book_key(
+                                f"lib:{src.source_id}:{item.old_remote_id}",
+                                f"lib:{src.source_id}:{item.new_remote_id}",
+                            )
+                        except Exception as exc:
+                            logger.warning(
+                                "Не удалось перенести ключ трекера %s -> %s: %s",
+                                item.old_remote_id,
+                                item.new_remote_id,
+                                exc,
+                            )
+                    if item.old_remote_id in self._online_checked_rids:
+                        self._online_checked_rids.discard(item.old_remote_id)
+                        if item.new_remote_id:
+                            self._online_checked_rids.add(item.new_remote_id)
+            select_rid = None
+            if len(target_books) == 1 and summary.items and summary.items[0].new_remote_id:
+                select_rid = summary.items[0].new_remote_id
+            self._refresh_online_books_view(select_remote_id=select_rid)
+            if summary.failed > 0:
+                self._notify_online_toast(
+                    tr(
+                        "online_lib.toast_organize_partial",
+                        moved=summary.moved,
+                        in_place=summary.already_in_place,
+                        failed=summary.failed,
+                    ),
+                    kind="warning",
+                )
+            elif summary.moved == 0 and summary.already_in_place > 0:
+                self._notify_online_toast(
+                    tr("online_lib.toast_organize_all_in_place", count=summary.already_in_place),
+                    kind="info",
+                )
+            else:
+                self._notify_online_toast(
+                    tr(
+                        "online_lib.toast_organize_done",
+                        moved=summary.moved,
+                        in_place=summary.already_in_place,
+                    ),
+                    kind="success",
+                )
+
+        def _on_err(err: str) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            self._refresh_online_books_view()
+            show_themed_message(self, tr("common.error"), tr("online_lib.err_organize", error=err), "error")
+
+        self._set_online_busy_ui(True, tr("online_lib.status_organizing", count=len(target_books)))
+        self._get_online_library_task_runner().start_bg_task(
+            _run,
             on_done=_on_done,
             on_error=_on_err,
         )

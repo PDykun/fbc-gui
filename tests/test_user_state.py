@@ -340,6 +340,44 @@ class TestUserState(unittest.TestCase):
                 with self.assertRaises(sqlite3.IntegrityError):
                     store.create_shelf("Фантастика")
 
+    def test_migrate_book_key_preserves_state_and_shelves(self):
+        with tempfile.TemporaryDirectory() as td:
+            with UserStateStore(os.path.join(td, "user_state.db")) as store:
+                old_key = "lib:local_1:unsorted/book.fb2"
+                new_key = "lib:local_1:Автор/Серия/01. Книга.fb2"
+                store.set_status(old_key, "reading", progress_pct=40, now_iso="2026-04-01T10:00:00Z")
+                store.set_rating(old_key, 5, now_iso="2026-04-01T10:05:00Z")
+                store.set_note(old_key, "Отличная книга", now_iso="2026-04-01T10:06:00Z")
+                sh1 = store.create_shelf("Читаю сейчас")
+                sh2 = store.create_shelf("Любимое")
+                store.set_book_shelf(old_key, sh1.id, True)
+                store.set_book_shelf(old_key, sh2.id, True)
+
+                # Успешная миграция переносит статус, рейтинг, заметку, даты и полки
+                self.assertTrue(store.migrate_book_key(old_key, new_key))
+                self.assertIsNone(store.get_item(old_key))
+                migrated = store.get_item(new_key)
+                self.assertIsNotNone(migrated)
+                self.assertEqual(migrated.status, "reading")
+                self.assertEqual(migrated.progress_pct, 40)
+                self.assertEqual(migrated.rating, 5)
+                self.assertEqual(migrated.user_note, "Отличная книга")
+                self.assertEqual(migrated.started_at, "2026-04-01T10:00:00Z")
+                self.assertEqual(store.get_book_shelf_ids(new_key), {sh1.id, sh2.id})
+                self.assertEqual(store.get_book_shelf_ids(old_key), set())
+
+                # Идемпотентность при одинаковых ключах или отсутствующем старом ключе
+                self.assertFalse(store.migrate_book_key(new_key, new_key))
+                self.assertFalse(store.migrate_book_key("lib:local_1:missing.fb2", "lib:local_1:other.fb2"))
+
+                # Если новый ключ уже занят — существующий статус dst сохраняется, а полки объединяются
+                other_key = "lib:local_1:existing.fb2"
+                store.set_status(other_key, "read", now_iso="2026-04-02T12:00:00Z")
+                self.assertTrue(store.migrate_book_key(new_key, other_key))
+                self.assertIsNone(store.get_item(new_key))
+                self.assertEqual(store.get_item(other_key).status, "read")
+                self.assertEqual(store.get_book_shelf_ids(other_key), {sh1.id, sh2.id})
+
 
 if __name__ == "__main__":
     unittest.main()

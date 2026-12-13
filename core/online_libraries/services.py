@@ -29,12 +29,27 @@ from core.online_libraries.models import (
     PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
+    PROVIDER_OPDS,
     LibrarySourceConfig,
     RemoteBook,
 )
 from core.updater import is_safe_http_url
 
 logger = get_logger("online_library_services")
+
+PROVIDER_DISPLAY_ORDER: dict[str, int] = {
+    PROVIDER_LOCAL_FOLDER: 0,
+    PROVIDER_LITRES: 1,
+    PROVIDER_AUTHOR_TODAY: 2,
+    PROVIDER_OPDS: 3,
+}
+
+
+def sort_online_library_sources(
+    sources: Sequence[LibrarySourceConfig],
+) -> list[LibrarySourceConfig]:
+    """Сортирует источники библиотек по приоритету провайдеров с сохранением порядка внутри группы."""
+    return sorted(sources, key=lambda src: PROVIDER_DISPLAY_ORDER.get(src.provider_type, 99))
 
 
 @dataclass(frozen=True)
