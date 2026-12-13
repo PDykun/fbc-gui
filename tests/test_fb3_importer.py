@@ -15,6 +15,7 @@ from core.fb2.metadata import parse_metadata
 from core.fb3_importer import (
     Fb3DrmError,
     Fb3Error,
+    extract_fb3_metadata_and_cover,
     fb3_bytes_to_fb2_bytes,
     fb3_file_to_fb2_bytes,
 )
@@ -760,6 +761,140 @@ class TestFb3Integration(unittest.TestCase):
                 self.assertEqual(parse_metadata(dl_xml)["title"], "Сквозной тест")
                 dl_cov, _dl_mime = extract_cover_from_fb2(dl_xml)
                 self.assertIsNotNone(dl_cov)
+
+    def test_rich_fb3_elements_styles_markers_links_float_figure_nested_seq_and_date(self):
+        pic_png = _make_png_bytes(10, 10)
+        body_rels = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="img1" Type="urn:fb3:image" Target="img/scheme.png"/>'
+            "</Relationships>"
+        )
+        desc_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            "<fb3-description>"
+            "<title><main>Богатая разметка</main></title>"
+            '<fb3-relations><subject link="author"><first-name>Жюль</first-name><last-name>Верн</last-name></subject></fb3-relations>'
+            "<lang>ru</lang>"
+            '<written><lang>fr</lang><date value="1869-01-01">1869</date></written>'
+            '<sequence name="Необыкновенные путешествия"><sequence name="Капитан Немо" number="2"/></sequence>'
+            "</fb3-description>"
+        )
+        body_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            "<fb3-body>"
+            '<section id="sec1">'
+            "<title><p>Глава 1</p></title>"
+            '<p>Смотрите <a href="#m_future">маркер ниже</a> и <a href="#m_second">второй маркер</a>.</p>'
+            "<p>Стили: <underline>подчёркнутый</underline>, <spacing>разрядка</spacing>, <smallcaps>капитель</smallcaps>.</p>"
+            '<p><marker id="m_future"/>Абзац с двумя маркерами <marker id="m_second"/>внутри.</p>'
+            '<float id="flt1"><title><p>Справка</p></title><p>Текст врезки.</p><img src="img1" alt="Врезка"/></float>'
+            '<figure><img src="img1" alt="Схема Наутилуса"/><figcaption>Рис. 1. Схема</figcaption></figure>'
+            "</section>"
+            "</fb3-body>"
+        )
+        fb3_data = _build_zip_bytes(
+            {
+                "[Content_Types].xml": "<Types/>",
+                "fb3/description.xml": desc_xml,
+                "fb3/body.xml": body_xml,
+                "fb3/_rels/body.xml.rels": body_rels,
+                "fb3/img/scheme.png": pic_png,
+            }
+        )
+        fb2_bytes = fb3_bytes_to_fb2_bytes(fb3_data)
+        root = ET.fromstring(fb2_bytes)
+
+        date_el = root.find(f".//{_tag('title-info')}/{_tag('date')}")
+        self.assertIsNotNone(date_el)
+        self.assertEqual(date_el.attrib.get("value"), "1869-01-01")
+        self.assertEqual(date_el.text, "1869")
+        self.assertEqual(root.findtext(f".//{_tag('src-lang')}"), "fr")
+
+        seqs = root.findall(f".//{_tag('title-info')}/{_tag('sequence')}")
+        self.assertEqual(len(seqs), 2)
+        self.assertEqual(seqs[0].attrib.get("name"), "Капитан Немо")
+        self.assertEqual(seqs[0].attrib.get("number"), "2")
+        self.assertEqual(seqs[1].attrib.get("name"), "Необыкновенные путешествия")
+
+        styles = {el.attrib.get("name"): "".join(el.itertext()) for el in root.iter(_tag("style"))}
+        self.assertEqual(styles.get("underline"), "подчёркнутый")
+        self.assertEqual(styles.get("spacing"), "разрядка")
+        self.assertEqual(styles.get("smallcaps"), "капитель")
+
+        href_attr = f"{{{XLINK_NS}}}href"
+        all_ids = {el.attrib.get("id") for el in root.iter() if el.attrib.get("id")}
+        self.assertIn("m_future", all_ids)
+        internal_links = [a.attrib.get(href_attr) for a in root.iter(_tag("a"))]
+        self.assertEqual(internal_links, ["#m_future", "#m_future"])
+
+        cite = root.find(f".//{_tag('cite')}")
+        self.assertIsNotNone(cite)
+        self.assertEqual(cite.attrib.get("id"), "flt1")
+        self.assertEqual(cite.findtext(_tag("subtitle")), "Справка")
+        cite_img = cite.find(f"{_tag('p')}/{_tag('image')}")
+        self.assertIsNotNone(cite_img)
+        self.assertEqual(cite_img.attrib.get("alt"), "Врезка")
+
+        body_imgs = list(root.find(_tag("body")).iter(_tag("image")))
+        alts = [img.attrib.get("alt") for img in body_imgs]
+        self.assertIn("Схема Наутилуса", alts)
+        em_texts = ["".join(em.itertext()) for em in root.iter(_tag("emphasis"))]
+        self.assertIn("Рис. 1. Схема", em_texts)
+
+    def test_fast_extract_fb3_metadata_and_cover_skips_body_xml(self):
+        cover_jpg = _make_jpeg_bytes(14, 18)
+        root_rels = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="r1" Type="urn:fb3/Book" Target="fb3/description.xml"/>'
+            '<Relationship Id="r2" Type="urn:fb3/metadata/thumbnail" Target="fb3/cover.jpg"/>'
+            "</Relationships>"
+        )
+        desc_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            "<fb3-description>"
+            "<title><main>Быстрый предпросмотр</main></title>"
+            '<fb3-relations><subject link="author"><first-name>Анна</first-name><last-name>Ковалева</last-name></subject></fb3-relations>'
+            "<lang>ru</lang>"
+            '<written><lang>en</lang><date value="2024">2024</date></written>'
+            '<sequence name="Серия" number="4"/>'
+            "<annotation><p>Аннотация для быстрого превью.</p></annotation>"
+            "<paper-publish-info><publisher>АСТ</publisher><isbn>978-5-17-000002-8</isbn></paper-publish-info>"
+            "</fb3-description>"
+        )
+        fb3_data = _build_zip_bytes(
+            {
+                "[Content_Types].xml": "<Types/>",
+                "_rels/.rels": root_rels,
+                "fb3/description.xml": desc_xml,
+                "fb3/body.xml": "<unclosed-body-tag>",
+                "fb3/cover.jpg": cover_jpg,
+            }
+        )
+
+        meta, cov, mime = extract_fb3_metadata_and_cover(fb3_data)
+        self.assertEqual(meta["title"], "Быстрый предпросмотр")
+        self.assertEqual(meta["first"], "Анна")
+        self.assertEqual(meta["last"], "Ковалева")
+        self.assertEqual(meta["series"], "Серия")
+        self.assertEqual(meta["num"], "4")
+        self.assertEqual(meta["date"], "2024")
+        self.assertEqual(meta["src_lang"], "en")
+        self.assertEqual(meta["publisher"], "АСТ")
+        self.assertEqual(meta["isbn"], "978-5-17-000002-8")
+        self.assertIn("Аннотация для быстрого превью.", meta["annotation"])
+        self.assertIsNotNone(cov)
+        self.assertEqual(mime, "image/jpeg")
+
+        with tempfile.TemporaryDirectory() as td:
+            fp = os.path.join(td, "fast.fb3")
+            with open(fp, "wb") as fh:
+                fh.write(fb3_data)
+            meta_no_cov, cov_none, mime_none = extract_fb3_metadata_and_cover(fp, include_cover=False)
+            self.assertEqual(meta_no_cov["title"], "Быстрый предпросмотр")
+            self.assertIsNone(cov_none)
+            self.assertIsNone(mime_none)
 
 
 if __name__ == "__main__":
