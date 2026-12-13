@@ -196,6 +196,9 @@ class FileImportWorker(QThread):
                                 zf = zipfile.ZipFile(path, "r")
                                 open_zips[path] = zf
                             xml_bytes = _read_zip_entry_limited(zf, archive_entry)
+                            if xml_bytes and str(archive_entry).lower().endswith(".fb3"):
+                                from core.fb3_importer import fb3_bytes_to_fb2_bytes
+                                xml_bytes = fb3_bytes_to_fb2_bytes(xml_bytes, source_name=os.path.basename(archive_entry))
                         except Exception as e:
                             logger.warning("Не удалось прочитать исходный FB2 %s (%s): %s", path, archive_entry, e)
                             xml_bytes = None
@@ -228,6 +231,7 @@ class FileImportWorker(QThread):
             return
 
         from core.epub_importer import EpubDrmError
+        from core.fb3_importer import Fb3DrmError
         from core.mobi_importer import MobiDrmError
 
         resolved_paths = collect_book_paths(self.filepaths)
@@ -275,7 +279,7 @@ class FileImportWorker(QThread):
                         continue
                     seen_keys.add(source_key)
                     imported.append(self._build_book_entry(path, archive_entry, source_key, display_name, xml_bytes))
-            except (EpubDrmError, MobiDrmError) as e:
+            except (EpubDrmError, MobiDrmError, Fb3DrmError) as e:
                 had_error = True
                 logger.warning("Пропущена DRM-защищённая книга %s: %s", base_name, e)
                 skipped.append({"name": base_name, "reason": "drm", "detail": str(e)})

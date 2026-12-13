@@ -129,6 +129,8 @@ def guess_ebook_mime(filename: str) -> str:
         return "application/epub+zip"
     if low.endswith(".fb2.zip"):
         return "application/fb2+zip"
+    if low.endswith(".fb3.zip") or low.endswith(".fb3"):
+        return "application/fb3+zip"
     if low.endswith(".fb2"):
         return "application/x-fictionbook+xml"
     if low.endswith(".azw3"):
@@ -229,6 +231,8 @@ def _extract_display_ext(filepath: str) -> str:
         return "KEPUB"
     if low.endswith(".fb2.zip"):
         return "FB2.ZIP"
+    if low.endswith(".fb3.zip"):
+        return "FB3.ZIP"
     _, ext = os.path.splitext(filepath)
     return ext.lstrip(".").upper() or "BOOK"
 

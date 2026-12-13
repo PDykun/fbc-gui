@@ -781,6 +781,9 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
             data.update(updates)
         return (src_path, updates) if return_updates else src_path
 
+    if low_src.endswith(".fb3"):
+        raise RuntimeError("Формат FB3 в текущей версии доступен только для чтения; сохранение обратно в .fb3 не поддерживается.")
+
     if low_src.endswith(".txt"):
         raise RuntimeError("Формат TXT не поддерживает встроенное сохранение метаданных и обложки.")
 

@@ -385,5 +385,111 @@ class TestFb3Importer(unittest.TestCase):
         self.assertIn("Text", "".join(root.find(_tag("body")).itertext()))
 
 
+class TestFb3Integration(unittest.TestCase):
+    @staticmethod
+    def _sample_fb3_bytes(title: str = "Тест FB3") -> bytes:
+        return _build_zip_bytes(
+            {
+                "[Content_Types].xml": "<Types/>",
+                "fb3/description.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description">'
+                    f"<title><main>{title}</main></title>"
+                    "<lang>ru</lang>"
+                    "</fb3-description>"
+                ),
+                "fb3/body.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<fb3-body xmlns="http://www.fictionbook.org/FictionBook3/body">'
+                    "<section><title><p>Глава 1</p></title><p>Привет, мир!</p></section>"
+                    "</fb3-body>"
+                ),
+            }
+        )
+
+    def test_xml_io_direct_and_zipped_fb3(self):
+        from core.fb2.metadata import save_book_changes_to_source
+        from core.fb2.xml_io import (
+            SUPPORTED_BOOK_EXTENSIONS,
+            detect_source_format,
+            iter_fb2_from_file,
+            load_book_xml,
+        )
+
+        self.assertIn(".fb3", SUPPORTED_BOOK_EXTENSIONS)
+        self.assertEqual(detect_source_format("/tmp/book.fb3"), "FB3")
+        self.assertEqual(detect_source_format("/tmp/pack.zip", archive_entry="inner/book.fb3"), "FB3")
+
+        fb3_raw = self._sample_fb3_bytes("Интеграция FB3")
+        drm_fb3 = _build_zip_bytes(
+            {
+                "fb3/drm.xml": "<drm/>",
+                "fb3/description.xml": "<fb3-description><title><main>DRM</main></title></fb3-description>",
+                "fb3/body.xml": "<fb3-body><p>Hidden</p></fb3-body>",
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            fb3_path = os.path.join(td, "sample.fb3")
+            with open(fb3_path, "wb") as fh:
+                fh.write(fb3_raw)
+
+            items = list(iter_fb2_from_file(fb3_path))
+            self.assertEqual(len(items), 1)
+            _src_key, entry_name, _disp_name, xml_bytes = items[0]
+            self.assertIsNone(entry_name)
+            meta = parse_metadata(xml_bytes)
+            self.assertEqual(meta["title"], "Интеграция FB3")
+
+            loaded = load_book_xml(fb3_path)
+            self.assertEqual(parse_metadata(loaded)["title"], "Интеграция FB3")
+
+            with self.assertRaises(RuntimeError):
+                save_book_changes_to_source({"path": fb3_path, "meta": {"title": "Новое название"}})
+
+            zip_path = os.path.join(td, "bundle.fb3.zip")
+            with open(zip_path, "wb") as fh:
+                fh.write(_build_zip_bytes({"books/sample.fb3": fb3_raw}))
+
+            z_items = list(iter_fb2_from_file(zip_path))
+            self.assertEqual(len(z_items), 1)
+            _z_src, z_entry, _z_disp, z_xml = z_items[0]
+            self.assertEqual(z_entry, "books/sample.fb3")
+            self.assertEqual(parse_metadata(z_xml)["title"], "Интеграция FB3")
+
+            z_loaded = load_book_xml(zip_path, archive_entry="books/sample.fb3")
+            self.assertEqual(parse_metadata(z_loaded)["title"], "Интеграция FB3")
+
+            drm_path = os.path.join(td, "locked.fb3")
+            with open(drm_path, "wb") as fh:
+                fh.write(drm_fb3)
+            with self.assertRaises(Fb3DrmError):
+                list(iter_fb2_from_file(drm_path))
+
+    def test_watch_ipc_fs_and_lan_http_fb3_support(self):
+        from core.fs_utils import split_ebook_ext
+        from core.lan_http_utils import _extract_display_ext, guess_ebook_mime
+        from core.watch_rules import WATCH_SUPPORTED_EXTS, is_file_readable_and_ready
+        from core.workers.ipc_manager import SingleInstanceManager
+
+        self.assertIn(".fb3", WATCH_SUPPORTED_EXTS)
+        self.assertIn(".fb3", SingleInstanceManager._ALLOWED_IPC_EXTENSIONS)
+        self.assertEqual(split_ebook_ext("novel.fb3.zip"), ("novel", ".fb3.zip"))
+        self.assertEqual(guess_ebook_mime("novel.fb3"), "application/fb3+zip")
+        self.assertEqual(guess_ebook_mime("novel.fb3.zip"), "application/fb3+zip")
+        self.assertEqual(_extract_display_ext("novel.fb3.zip"), "FB3.ZIP")
+
+        with tempfile.TemporaryDirectory() as td:
+            good_path = os.path.join(td, "good.fb3")
+            with open(good_path, "wb") as fh:
+                fh.write(self._sample_fb3_bytes())
+            self.assertTrue(is_file_readable_and_ready(good_path))
+
+            bad_path = os.path.join(td, "broken.fb3")
+            with open(bad_path, "wb") as fh:
+                fh.write(b"not a valid zip")
+            self.assertFalse(is_file_readable_and_ready(bad_path))
+
+
 if __name__ == "__main__":
     unittest.main()

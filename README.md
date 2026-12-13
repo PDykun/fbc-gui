@@ -8,7 +8,7 @@
 
 <br>
 
-**Cross-platform e-book studio: multi-format converter (`FB2`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), Book Cleaner & Typography/TOC Editor, local INPX library + reading tracker, Wi-Fi/QR & OPDS 1.2 server, native MTP/Kobo/reMarkable/WebDAV/KOReader hub, optional AI X-Ray/Cover Studio & local TTS → `.m4b` audiobooks powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
+**Cross-platform e-book studio: multi-format converter (`FB2`, `FB3`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), Book Cleaner & Typography/TOC Editor, local INPX library + reading tracker, Wi-Fi/QR & OPDS 1.2 server, native MTP/Kobo/reMarkable/WebDAV/KOReader hub, optional AI X-Ray/Cover Studio & local TTS → `.m4b` audiobooks powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
 
 <p>
   <a href="https://pashka.eu/fbc_gui/"><img src="https://img.shields.io/badge/Website-pashka.eu%2Ffbc__gui-0ea5e9?style=for-the-badge&logo=safari&logoColor=white" alt="Website"></a>
@@ -179,7 +179,7 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 ## Key Features
 
 ### 📥 Multi-Format Input, Format Badges & Atomic Write-Back
-- **Zero-dependency built-in importers (9 input formats):** add `.fb2`, `.fb2.zip`/`.zip`, `.epub` (EPUB 2 & EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` (including double extensions like `.mobi.prc`), `.docx`, `.md`, and `.txt` via Drag & Drop, **Add Files**, folder import, or Watch Folders — all strictly in-app without hijacking OS file associations.
+- **Zero-dependency built-in importers (10+ input formats):** add `.fb2`, `.fb2.zip`/`.zip`, `.fb3`, `.epub` (EPUB 2 & EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` (including double extensions like `.mobi.prc`), `.docx`, `.md`, and `.txt` via Drag & Drop, **Add Files**, folder import, or Watch Folders — all strictly in-app without hijacking OS file associations.
 - **EPUB 2 / EPUB 3 (`core/epub_importer.py`):** extracts OPF 2.0/3.0 metadata (title, authors, translators, language, publisher, ISBN, description, genres, `belongs-to-collection` & `calibre:series`), 4-level cover discovery, `nav.xhtml` / `toc.ncx` chapter titles, lists, tables, blockquotes, embedded images, and EPUB 3 footnotes (`noteref`/`footnote` → `<body name="notes">`), with DRM detection (`META-INF/rights.xml` & `META-INF/encryption.xml`, allowing standard font obfuscation) and **atomic OCF write-back** (`mimetype` first `ZIP_STORED` + `testzip()`).
 - **MOBI / PRC / AZW / AZW3 (`core/mobi_importer.py`):** binary PalmDB (`BOOK`/`MOBI` & `TEXt`/`REAd`) parser supporting uncompressed, PalmDOC LZ77, and HUFF/CDIC streams, trailing-entry stripping (`extra_data_flags`), EXTH metadata, covers & embedded images (`recindex` / `kindle:embed:`), KF8 `FDST` flows, and automatic DRM detection (`encryption_type != 0`).
 - **DOCX, Markdown & TXT (`core/doc_importer.py`):** parses Word `.docx` metadata (`docProps/core.xml`, `app.xml`), heading styles, formatting, lists, tables, images, and footnotes/endnotes with **atomic write-back to `docProps/core.xml`**; Markdown YAML frontmatter, headings, code blocks, tables, footnotes (`[^1]`), and path-traversal-guarded local images with **atomic YAML frontmatter write-back**; and TXT encoding auto-detection (`UTF-8`, `UTF-16`, `Windows-1251`, `KOI8-R`) with chapter splitting.
@@ -262,6 +262,7 @@ flowchart LR
 | Format | Extensions | Atomic Write-Back | Highlights |
 | :--- | :--- | :---: | :--- |
 | **FictionBook 2** | `.fb2`, `.fb2.zip`, `.zip` | ✅ `.fb2` / `.zip` | Resilient broken-XML recovery, multi-book ZIP archives, Book Inspector & Auto-Repair, Omnibus merger |
+| **FictionBook 3** | `.fb3`, `.fb3.zip` | ❌ Read-only | Built-in OPC/ZIP importer (`description.xml`, `body.xml`, notes, images, cover, DRM detection) |
 | **EPUB 2 / EPUB 3** | `.epub` | ✅ OPF + cover (OCF) | OPF 2.0/3.0 metadata, 4-level cover discovery, `nav.xhtml`/`toc.ncx` TOC, EPUB 3 footnotes, DRM detection |
 | **MOBI / PRC / AZW / AZW3** | `.mobi`, `.prc`, `.azw`, `.azw3`, `.mobi.prc` | ❌ Read-only | PalmDB (`BOOK`/`MOBI`, `TEXt`/`REAd`), LZ77 & HUFF/CDIC, EXTH metadata, images, KF8 `FDST`, DRM detection |
 | **Word Document** | `.docx` | ✅ `docProps/core.xml` | Heading styles, formatting, lists, tables, embedded images, footnotes/endnotes |

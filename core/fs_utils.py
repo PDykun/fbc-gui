@@ -25,7 +25,7 @@ WIN_RESERVED_NAMES = frozenset(
     | {f"LPT{i}" for i in range(1, 10)}
 )
 _WIN_RESERVED_NAMES = WIN_RESERVED_NAMES
-_COMPOUND_EBOOK_EXTS = (".fb2.zip", ".kepub.epub", ".mobi.prc")
+_COMPOUND_EBOOK_EXTS = (".fb2.zip", ".fb3.zip", ".kepub.epub", ".mobi.prc")
 
 
 def _is_retryable_replace_error(exc: BaseException) -> bool:

@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 369)
+# FBC GUI v2.19 (build 370)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -10,7 +10,7 @@
 - **Статусы доступности скачивания в Литрес, переход на сайт и экспорт нескачанных книг в HTML** — для каталога Литрес отображается подробный статус доступности скачивания («Разрешено», «Только чтение», «Только DRM», «Для подписчиков», «Требуется покупка», «В облаке» с подсказкой при наведении). В контекстном меню сетевой библиотеки появился пункт «На сайт» для открытия страницы книги в браузере (поддерживается для Литрес, Author.Today и OPDS), а на нижней панели — кнопки «Выделить нескачанные» и «Список в HTML...» для выгрузки списка нескачанных книг с кликабельными ссылками для ручной загрузки.
 
 ### Улучшения и оптимизация
-- **Встроенный импорт книг в формате FB3 (базовый движок)** — добавлен встроенный парсер контейнеров FictionBook 3 с извлечением метаданных, обложки, серий, сносок, таблиц, стихов и изображений с проверкой безопасности архивов и защитой от DRM.
+- **Поддержка книг в формате FB3** — добавлен встроенный импорт файлов FictionBook 3 (`.fb3` и `.fb3.zip`) с извлечением метаданных, обложки, серий, сносок, таблиц, стихов и изображений, проверкой безопасности архивов и определением DRM. Формат поддерживается в очереди конвертера (с бейджем `FB3`), при перетаскивании, в папках автоконвертации, встроенном Wi-Fi/LAN-сервере и консольном интерфейсе (в режиме только для чтения без перезаписи исходного `.fb3`).
 - **Настройка лимитов загрузки каталога Литрес** — в параметрах источника Литрес теперь можно задавать количество книг на странице (1–200, по умолчанию 50) и максимальное число страниц каталога за одну синхронизацию (1–10000, по умолчанию 100) с пояснением влияния параметров на полноту и длительность загрузки.
 - **Автовыбор способа доставки по профилю и пресету устройства** — при выборе профиля или пресета способ доставки автоматически переключается на подходящий для ридера (reMarkable, USB-том для Kobo и PocketBook, MTP для Kindle и ONYX BOOX, папка для PDF).
 - **Фоновое выполнение тяжёлых операций** — восстановление метаданных из исходных файлов, замена обложек, подготовка X-Ray/Word Wise и аудиокниг, экспорт и импорт резервных копий чтения, экспорт списка в CSV, перенос базы состояния и проверки соединений ИИ теперь выполняются в фоне без блокировки интерфейса и корректно завершаются при закрытии окна или переиндексации.
@@ -34,7 +34,7 @@
 - **LitRes Download-Availability Statuses, Open on Website & Undownloaded HTML Export** — LitRes catalog entries now show clear download-availability statuses (Allowed, Read online only, DRM only, Subscribers only, Purchase required, In cloud, with hover tooltips). Added an **Open on Website** context menu action for LitRes, Author.Today, and OPDS books, along with **Select Undownloaded** and **Export HTML...** actions to select all undownloaded books (including read-only and DRM titles) and export a standalone HTML list with clickable website links for manual downloading.
 
 ### Improvements & Optimization
-- **Built-in FB3 Book Import Engine** — added a native FictionBook 3 container parser extracting metadata, covers, series, footnotes, tables, poems, and images with archive safety checks and DRM detection.
+- **FB3 Book Format Support** — added built-in FictionBook 3 (`.fb3` and `.fb3.zip`) import with metadata, cover, series, footnotes, tables, poems, and image extraction, archive safety checks, and DRM detection. Supported across the converter queue (with an `FB3` badge), drag-and-drop, Watch Folders, the built-in Wi-Fi/LAN server, and the headless CLI (read-only without modifying source `.fb3` files).
 - **Configurable LitRes Catalog Pagination Limits** — LitRes source settings now let you configure books per page (1–200, default 50) and maximum catalog pages per sync (1–10000, default 100), with a clear explanation of how each setting affects sync completeness and duration.
 - **Automatic Delivery Mode per Device Profile & Preset** — selecting a device profile or preset now automatically switches the delivery method to match the reader (reMarkable, USB volume for Kobo and PocketBook, MTP for Kindle and ONYX BOOX, and folder for PDF).
 - **Background Execution for Heavy Operations** — reloading metadata from source files, replacing covers, preparing X-Ray/Word Wise and audiobooks, exporting and importing reading backups, exporting to CSV, relocating the reading-state database, and running AI connection checks now run in the background without freezing the UI, draining cleanly on window close or reindexing.

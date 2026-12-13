@@ -829,7 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ai.set_defaults(func=cmd_ai_check)
 
     p_xray = sub.add_parser("xray", help="Generate spoiler-free X-Ray glossary and optional Word Wise hints")
-    p_xray.add_argument("book", help="Input book file (.fb2, .zip, .epub, .mobi, .docx, .md, .txt)")
+    p_xray.add_argument("book", help="Input book file (.fb2, .fb3, .zip, .epub, .mobi, .docx, .md, .txt)")
     p_xray.add_argument("--lang", default="ru", help="Output language for glossary & hints (default: ru)")
     p_xray.add_argument("--wordwise", action="store_true", help="Also generate Word Wise rare-word glossary")
     p_xray.add_argument("--difficulty", choices=("medium", "advanced"), default="medium", help="Word Wise difficulty")
@@ -840,7 +840,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_xray.set_defaults(func=cmd_xray)
 
     p_tts = sub.add_parser("tts", help="Narrate a book into a chaptered .m4b audiobook with cover art")
-    p_tts.add_argument("book", help="Input book file (.fb2, .zip, .epub, .mobi, .docx, .md, .txt)")
+    p_tts.add_argument("book", help="Input book file (.fb2, .fb3, .zip, .epub, .mobi, .docx, .md, .txt)")
     p_tts.add_argument("--out", default="", help="Output .m4b file path")
     p_tts.add_argument("--engine", choices=TTS_ENGINES, default="", help="TTS backend override")
     p_tts.add_argument("--voice", default="", help="Voice / speaker identifier")

@@ -35,6 +35,7 @@ class SingleInstanceManager(QObject):
     MAX_IPC_PAYLOAD_BYTES = 1024 * 1024
     _ALLOWED_IPC_EXTENSIONS = (
         ".fb2",
+        ".fb3",
         ".zip",
         ".epub",
         ".docx",

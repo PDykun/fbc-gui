@@ -59,22 +59,35 @@ def _read_plain_file_limited(filepath, max_bytes=MAX_FB2_XML_BYTES):
 
 
 def extract_fb2_xml(filepath):
-    if filepath.lower().endswith('.zip'):
+    low = filepath.lower()
+    if low.endswith('.fb3'):
+        from core.fb3_importer import fb3_file_to_fb2_bytes
+        return fb3_file_to_fb2_bytes(filepath)
+    if low.endswith('.zip'):
         with zipfile.ZipFile(filepath, 'r') as z:
             for info in validate_zip_entries_count(z):
-                if not info.is_dir() and info.filename.lower().endswith('.fb2'):
+                if info.is_dir():
+                    continue
+                fname_low = info.filename.lower()
+                if fname_low.endswith('.fb2'):
                     return _read_zip_entry_limited(z, info)
+                if fname_low.endswith('.fb3'):
+                    from core.fb3_importer import fb3_bytes_to_fb2_bytes
+                    raw = _read_zip_entry_limited(z, info)
+                    return fb3_bytes_to_fb2_bytes(raw, source_name=os.path.basename(info.filename))
     else:
         return _read_plain_file_limited(filepath)
     return None
 
 
-SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.zip', '.epub', '.docx', '.txt', '.md', '.mobi', '.prc', '.azw', '.azw3', '.cbz', '.cbr')
+SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.fb3', '.zip', '.epub', '.docx', '.txt', '.md', '.mobi', '.prc', '.azw', '.azw3', '.cbz', '.cbr')
 
 
 def detect_source_format(filepath, archive_entry=None):
-    """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'EPUB', 'EPUB3', 'DOCX', 'MOBI', 'AZW3', 'TXT', 'MD', ...)."""
+    """Определяет короткую метку формата исходного файла книги ('FB2', 'FB2.ZIP', 'FB3', 'EPUB', 'EPUB3', 'DOCX', 'MOBI', 'AZW3', 'TXT', 'MD', ...)."""
     low = str(filepath or "").lower()
+    if low.endswith(".fb3") or (archive_entry and str(archive_entry).lower().endswith(".fb3")):
+        return "FB3"
     if low.endswith(".epub"):
         from core.epub_importer import detect_epub_format_badge
         return detect_epub_format_badge(filepath)
@@ -206,6 +219,20 @@ def iter_fb2_from_file(filepath, *, on_error=None):
         if on_error is not None:
             on_error(name, code, str(exc_or_msg or ""))
 
+    if low.endswith('.fb3'):
+        from core.fb3_importer import Fb3DrmError, fb3_file_to_fb2_bytes
+
+        try:
+            xml_bytes = fb3_file_to_fb2_bytes(filepath)
+            if xml_bytes:
+                yield (abs_path, None, base_name, xml_bytes)
+        except Fb3DrmError:
+            raise
+        except Exception as e:
+            logger.warning("Не удалось импортировать FB3 %s: %s", filepath, e)
+            _report_error(base_name, "parse_error", e)
+        return
+
     if low.endswith('.epub'):
         from core.epub_importer import EpubDrmError, epub_to_fb2_bytes
 
@@ -252,6 +279,8 @@ def iter_fb2_from_file(filepath, *, on_error=None):
         return
 
     if low.endswith('.zip'):
+        from core.fb3_importer import Fb3DrmError, fb3_bytes_to_fb2_bytes
+
         try:
             with zipfile.ZipFile(filepath, 'r') as z:
                 fb2_infos = []
@@ -262,7 +291,7 @@ def iter_fb2_from_file(filepath, *, on_error=None):
                     parts = name.replace('\\', '/').split('/')
                     if '__MACOSX' in parts or (parts and parts[-1].startswith('._')):
                         continue
-                    if name.lower().endswith('.fb2'):
+                    if name.lower().endswith(('.fb2', '.fb3')):
                         fb2_infos.append(info)
 
                 fb2_infos.sort(key=lambda it: it.filename)
@@ -277,6 +306,10 @@ def iter_fb2_from_file(filepath, *, on_error=None):
                     display_name = f"{base_name} / {inner_base}" if multi else base_name
                     try:
                         xml_bytes = _read_zip_entry_limited(z, info, budget=budget)
+                        if entry_name.lower().endswith('.fb3') and xml_bytes:
+                            xml_bytes = fb3_bytes_to_fb2_bytes(xml_bytes, source_name=inner_base)
+                    except Fb3DrmError:
+                        raise
                     except ZipSecurityError as sec_err:
                         logger.warning("ZIP-архив %s отклонён по лимиту безопасности: %s", filepath, sec_err)
                         _report_error(base_name, "parse_error", sec_err)
@@ -289,6 +322,8 @@ def iter_fb2_from_file(filepath, *, on_error=None):
                         continue
                     source_key = f"{abs_path}::{entry_name}"
                     yield (source_key, entry_name, display_name, xml_bytes)
+        except Fb3DrmError:
+            raise
         except Exception as e:
             logger.warning("Не удалось открыть ZIP-архив %s: %s", filepath, e)
             _report_error(base_name, "parse_error", e)
@@ -310,14 +345,21 @@ def extract_all_fb2_from_file(filepath):
 
 
 def load_book_xml(filepath, archive_entry=None):
-    """Лениво загружает сырые байты FB2 с диска, из ZIP-архива или преобразует EPUB в FB2."""
+    """Лениво загружает сырые байты FB2 с диска, из ZIP-архива или преобразует FB3/EPUB/документы в FB2."""
     if not filepath or not os.path.isfile(filepath):
         return None
     try:
         if archive_entry is not None:
             with zipfile.ZipFile(filepath, 'r') as z:
-                return _read_zip_entry_limited(z, archive_entry)
+                raw = _read_zip_entry_limited(z, archive_entry)
+            if raw and str(archive_entry).lower().endswith('.fb3'):
+                from core.fb3_importer import fb3_bytes_to_fb2_bytes
+                return fb3_bytes_to_fb2_bytes(raw, source_name=os.path.basename(archive_entry))
+            return raw
         low = filepath.lower()
+        if low.endswith('.fb3'):
+            from core.fb3_importer import fb3_file_to_fb2_bytes
+            return fb3_file_to_fb2_bytes(filepath)
         if low.endswith('.epub'):
             from core.epub_importer import epub_to_fb2_bytes
             return epub_to_fb2_bytes(filepath)
