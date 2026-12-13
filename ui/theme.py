@@ -477,10 +477,44 @@ def refresh_widget_halos(window, qss_text="", mode="dark", *, force_clear=False)
     window._halos_active = has_halo
 
 
+def stop_window_crossfade(window):
+    """Останавливает и безопасно освобождает текущую анимацию кроссфейда окна."""
+    if window is None:
+        return
+    anim = getattr(window, "_fade_anim", None)
+    if anim is not None:
+        window._fade_anim = None
+        try:
+            anim.stop()
+        except RuntimeError:
+            pass
+        try:
+            anim.deleteLater()
+        except RuntimeError:
+            pass
+    overlay = getattr(window, "_fade_overlay", None)
+    if overlay is not None:
+        window._fade_overlay = None
+        try:
+            overlay.setGraphicsEffect(None)
+        except RuntimeError:
+            pass
+        try:
+            overlay.hide()
+            overlay.setParent(None)
+            overlay.deleteLater()
+        except RuntimeError:
+            pass
+
+
 def start_window_crossfade(window):
     """Плавно растворяет снимок предыдущей темы поверх нового оформления."""
     if window is None or not window.isVisible():
         return
+    if QGuiApplication.platformName() == "offscreen":
+        stop_window_crossfade(window)
+        return
+    stop_window_crossfade(window)
     try:
         pixmap: QPixmap = window.grab()
         overlay = QLabel(window)
@@ -499,12 +533,13 @@ def start_window_crossfade(window):
         anim.setStartValue(1.0)
         anim.setEndValue(0.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        anim.finished.connect(overlay.deleteLater)
+        anim.finished.connect(lambda w=window: stop_window_crossfade(w))
         anim.start()
 
         window._fade_overlay = overlay
         window._fade_anim = anim
     except Exception as e:
+        stop_window_crossfade(window)
         get_logger("theme").debug("Анимация смены темы пропущена: %s", e)
 
 

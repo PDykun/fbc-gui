@@ -331,7 +331,12 @@ class TestInpxLibrary(unittest.TestCase):
                     self.assertTrue(win.nav_buttons[PAGE_LIBRARY_INDEX].isHidden())
                     self.assertEqual(win.pages.currentIndex(), 0)
             finally:
+                from PyQt6.QtCore import QEvent
+
+                win._force_quit = True
                 win.close()
+                win.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
 
     def test_inpx_index_readonly_connections_are_thread_safe_and_closable_cross_thread(self):

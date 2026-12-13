@@ -325,7 +325,12 @@ class TestUserState(unittest.TestCase):
                     win.lib_shelf_filter_combo.setCurrentIndex(idx_sh)
                     self.assertEqual(win.lib_book_tree.topLevelItem(0).child(0).childCount(), 1)
                 finally:
+                    from PyQt6.QtCore import QEvent
+
+                    win._force_quit = True
                     win.close()
+                    win.deleteLater()
+                    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                     app.processEvents()
 
     def test_duplicate_shelf_name_raises_integrity_error(self):

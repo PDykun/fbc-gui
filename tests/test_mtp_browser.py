@@ -321,8 +321,12 @@ class TestMtpBrowser(unittest.TestCase):
             self.assertEqual(win.pages.currentIndex(), 0)
             self.assertEqual(win._reader_book_match_keys, set())
         finally:
+            from PyQt6.QtCore import QEvent
+
             win._force_quit = True
             win.close()
+            win.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()
 
     def test_libmtp_clear_force_reset_on_close_clears_only_matching_device(self):

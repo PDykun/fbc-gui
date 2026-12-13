@@ -317,6 +317,9 @@ class MainWindowLifecycleMixin:
             self.hide_to_tray()
             return
         self._closing = True
+        from ui.theme import stop_window_crossfade
+
+        stop_window_crossfade(self)
         self._flush_pending_settings()
         watch_mgr = getattr(self, "watch_manager", None)
         if watch_mgr is not None:

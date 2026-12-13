@@ -155,7 +155,12 @@ class TestControllers(unittest.TestCase):
                     win.switch_page(idx)
                     self.assertEqual(win.pages.currentIndex(), idx)
             finally:
+                from PyQt6.QtCore import QEvent
+
+                win._force_quit = True
                 win.close()
+                win.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
 
     def test_xml_io_rejects_doctype_and_oversized_plain_fb2(self):
@@ -373,7 +378,12 @@ class TestControllers(unittest.TestCase):
                 self.assertEqual(win.format_combo.currentData(), "kfx")
                 self.assertEqual(win.pages.currentIndex(), PAGE_SETTINGS_INDEX)
             finally:
+                from PyQt6.QtCore import QEvent
+
+                win._force_quit = True
                 win.close()
+                win.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
 
     def test_updates_controller_schedules_quit_application_on_should_quit(self):
@@ -954,10 +964,14 @@ class TestControllers(unittest.TestCase):
             self.assertIsNone(win._fbc_worker)
             self.assertIsNone(win._update_worker)
 
+            from PyQt6.QtCore import QEvent
+
             win.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()
             del win
             gc.collect()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()
 
     def test_mtp_exports_and_segmented_tab_bar_zero_warnings(self):
@@ -1479,6 +1493,7 @@ class TestControllers(unittest.TestCase):
                     mock_build.assert_not_called()
             finally:
                 win.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
 
     def test_library_books_to_reader_handles_three_arg_finished_import_and_skipped(self):
@@ -1773,9 +1788,12 @@ class TestControllers(unittest.TestCase):
                     win._reader_op_worker = None
                     self.assertFalse(win._has_blocking_workers())
                 finally:
+                    from PyQt6.QtCore import QEvent
+
                     win._force_quit = True
                     win.close()
                     win.deleteLater()
+                    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                     app.processEvents()
 
 

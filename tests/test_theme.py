@@ -506,9 +506,12 @@ class TestThemeRegistry(unittest.TestCase):
                         cm = tbl.contentsMargins()
                         self.assertEqual((cm.left(), cm.top(), cm.right()), (1, 1, 1))
             finally:
+                from PyQt6.QtCore import QEvent
+
                 win._force_quit = True
                 win.close()
                 win.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
 
 
