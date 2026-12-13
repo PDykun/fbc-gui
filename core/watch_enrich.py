@@ -16,6 +16,7 @@ from core.fb2_processor import (
     repair_and_optimize_fb2,
     save_book_changes_to_source,
     scan_fb2_for_spam,
+    update_fb2_xml,
 )
 from core.logger import get_logger
 from core.metadata_lookup import (
@@ -346,15 +347,38 @@ def prepare_watch_book_item(
             logger.warning("Watch Folder Cover Studio фолбэк пропущен для %s: %s", item_data.get("display_name", ""), e)
 
     # 4. Опциональное атомарное сохранение в исходный файл
-    if norm_rule["write_back_source"] and (
-        stats["repaired"]
-        or stats["cleaned"]
-        or stats["typography_applied"]
-        or stats["enriched"]
-        or stats["cover_generated"]
-    ):
+    src_path_low = str(item_data.get("path") or "").lower()
+    is_meta_only_writeback = (
+        src_path_low.endswith((".fb3", ".epub", ".docx", ".md", ".cbz"))
+        and not item_data.get("archive_entry")
+    )
+    has_text_changes = bool(stats["repaired"] or stats["cleaned"] or stats["typography_applied"])
+    has_meta_or_cover_changes = bool(stats["enriched"] or stats["cover_generated"])
+    should_write_back = norm_rule["write_back_source"] and (
+        has_meta_or_cover_changes if is_meta_only_writeback else (has_text_changes or has_meta_or_cover_changes)
+    )
+    if should_write_back:
         try:
-            save_book_changes_to_source(item_data)
+            preserved_xml = None
+            if is_meta_only_writeback and has_text_changes and xml_bytes:
+                preserved_xml = update_fb2_xml(
+                    xml_bytes,
+                    item_data["meta"],
+                    cover_bytes=item_data.get("cover_bytes"),
+                    cover_mime=item_data.get("cover_mime", "image/jpeg"),
+                    cover_modified=bool(item_data.get("cover_modified", False)),
+                    orig_meta=item_data.get("orig_meta"),
+                )
+            _saved_path, updates = save_book_changes_to_source(
+                item_data, mutate=False, return_updates=True
+            )
+            if isinstance(updates, dict):
+                if preserved_xml is not None:
+                    updates = dict(updates)
+                    updates.pop("xml", None)
+                item_data.update(updates)
+                if preserved_xml is not None:
+                    item_data["xml"] = preserved_xml
             stats["written_back"] = True
         except Exception as e:
             logger.warning("Watch Folder не удалось записать правки в исходник %s: %s", item_data.get("path", ""), e)

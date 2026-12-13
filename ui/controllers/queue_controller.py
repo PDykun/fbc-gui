@@ -25,6 +25,7 @@ from core.fb2_processor import (
     scan_fb2_for_spam,
     simulate_fbc_target,
 )
+from core.fs_utils import split_ebook_ext
 from core.i18n import LOCALE, tr
 from core.logger import get_logger
 from core.queue_models import CleanerRulesPaths, CleanTargetAction, InspectorCleanRequest
@@ -637,7 +638,7 @@ class QueueController(QueueTableViewMixin, QueueAiControllerMixin):
         if clean_action == "export_fb2":
             src_path = live.get("path") or ""
             base_dir = os.path.dirname(os.path.abspath(src_path)) if src_path else os.path.expanduser("~")
-            raw_stem = os.path.splitext(os.path.basename(src_path or "book"))[0] or "book"
+            raw_stem = split_ebook_ext(os.path.basename(src_path or "book"))[0] or "book"
             export_dest, _ = QFileDialog.getSaveFileName(
                 self, tr("inspector.dlg_export_clean_fb2"), os.path.join(base_dir, f"{raw_stem}_cleaned.fb2"), "FictionBook 2 (*.fb2)"
             )
