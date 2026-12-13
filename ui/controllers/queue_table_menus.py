@@ -154,6 +154,20 @@ class QueueTableMenusMixin:
                 return True
         return False
 
+    def _selection_cbr_rows(self, rows) -> list[int]:
+        if not rows or not hasattr(self, "table") or not hasattr(self, "files_data"):
+            return []
+        cbr_rows: list[int] = []
+        for r in rows:
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if data and str(data.get("path") or "").lower().endswith(".cbr"):
+                cbr_rows.append(r)
+        return cbr_rows
+
     def _update_selection_action_bar(self, rows):
         bar = getattr(self, "selection_action_bar", None)
         if bar is None:
@@ -305,14 +319,25 @@ class QueueTableMenusMixin:
         if added_meta_ops:
             specs.append(ContextMenuActionSpec(separator=True))
 
-        specs.append(
-            ContextMenuActionSpec(
-                tr("converter.ctx_save_source")
-                if cnt == 1
-                else tr("converter.ctx_save_source_multi", count=cnt),
-                lambda r=rows: self.save_rows_to_source(r),
+        cbr_rows = self._selection_cbr_rows(rows)
+        if len(cbr_rows) < cnt:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_save_source")
+                    if cnt == 1
+                    else tr("converter.ctx_save_source_multi", count=cnt),
+                    lambda r=rows: self.save_rows_to_source(r),
+                )
             )
-        )
+        if cbr_rows:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_cbr_to_cbz")
+                    if len(cbr_rows) == 1
+                    else tr("converter.ctx_cbr_to_cbz_multi", count=len(cbr_rows)),
+                    lambda r=cbr_rows: self.convert_cbr_rows_to_cbz(r),
+                )
+            )
         if not has_comic:
             specs.append(ContextMenuActionSpec(tr("converter.ctx_organize_fb2"), lambda r=rows: self.organize_fb2_rows(r)))
         specs.append(
@@ -455,6 +480,16 @@ class QueueTableMenusMixin:
                     self.convert_selected,
                 )
             )
+        cbr_rows = self._selection_cbr_rows(target_rows)
+        if cbr_rows:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_cbr_to_cbz")
+                    if len(cbr_rows) == 1
+                    else tr("converter.ctx_cbr_to_cbz_multi", count=len(cbr_rows)),
+                    lambda r=cbr_rows: self.convert_cbr_rows_to_cbz(r),
+                )
+            )
         if not has_comic:
             specs.append(
                 ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True))
@@ -546,14 +581,15 @@ class QueueTableMenusMixin:
                     ),
                 )
             )
-        specs.append(
-            ContextMenuActionSpec(
-                tr("converter.ctx_save_source")
-                if is_single
-                else tr("converter.ctx_save_source_multi", count=cnt),
-                lambda r=target_rows: self.save_rows_to_source(r),
+        if len(cbr_rows) < cnt:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_save_source")
+                    if is_single
+                    else tr("converter.ctx_save_source_multi", count=cnt),
+                    lambda r=target_rows: self.save_rows_to_source(r),
+                )
             )
-        )
         if not has_comic:
             specs.append(
                 ContextMenuActionSpec(

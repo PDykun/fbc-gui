@@ -105,9 +105,9 @@ class FileImportWorker(QThread):
         from_library=False,
         library_meta=None,
     ):
-        from core.comic_importer import inspect_cbz
+        from core.comic_importer import inspect_comic
 
-        info = inspect_cbz(path)
+        info = inspect_comic(path)
         file_meta = info["meta"]
         lib_meta_copy = copy.deepcopy(library_meta) if isinstance(library_meta, dict) and library_meta else None
         if lib_meta_copy:
@@ -122,13 +122,15 @@ class FileImportWorker(QThread):
             meta_source = "file"
         cover_bytes = info.get("cover_bytes")
         cover_mime = info.get("cover_mime")
+        src_fmt = detect_source_format(path) or ("CBR" if str(path).lower().endswith(".cbr") else "CBZ")
         return {
             "path": path,
             "archive_entry": None,
             "source_key": source_key,
             "display_name": display_name,
-            "source_format": "CBZ",
+            "source_format": src_fmt,
             "is_comic": True,
+            "comic_manga": str(info.get("manga") or ""),
             "page_count": int(info.get("page_count", 0) or 0),
             "from_library": bool(from_library),
             "meta": meta,
@@ -169,7 +171,7 @@ class FileImportWorker(QThread):
                     self.progress.emit(idx, total, display_name)
                     if source_key in seen_keys:
                         continue
-                    if archive_entry is None and path.lower().endswith(".cbz"):
+                    if archive_entry is None and path.lower().endswith((".cbz", ".cbr")):
                         try:
                             entry = self._build_comic_book_entry(
                                 path,
@@ -236,7 +238,7 @@ class FileImportWorker(QThread):
                 break
             base_name = os.path.basename(path)
             self.progress.emit(idx, total, base_name)
-            if path.lower().endswith(".cbz"):
+            if path.lower().endswith((".cbz", ".cbr")):
                 source_key = os.path.abspath(path)
                 if source_key in seen_keys:
                     continue

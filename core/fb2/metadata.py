@@ -717,6 +717,9 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
         raise FileNotFoundError(f"Исходный файл не найден: {src_path}")
 
     low_src = src_path.lower()
+    if low_src.endswith(".cbr"):
+        raise RuntimeError("Формат CBR (RAR) доступен только для чтения. Сначала конвертируйте файл в CBZ.")
+
     if low_src.endswith(".cbz"):
         from core.comic_importer import inspect_cbz, save_cbz_metadata_to_source
 

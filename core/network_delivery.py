@@ -73,6 +73,8 @@ def _guess_mime(filepath: str) -> str:
         return "application/x-mobipocket-ebook"
     if low.endswith(".cbz"):
         return "application/vnd.comicbook+zip"
+    if low.endswith(".cbr"):
+        return "application/vnd.comicbook-rar"
     return mimetypes.guess_type(filepath)[0] or "application/octet-stream"
 
 
@@ -617,7 +619,7 @@ def sync_books_to_koreader(
                 "passwordChallenge": challenge if password else "",
                 "canAcceptLibraryInfo": True,
                 "canSendMetadata": True,
-                "validExtensions": ["epub", "pdf", "azw3", "mobi", "fb2", "cbz"],
+                "validExtensions": ["epub", "pdf", "azw3", "mobi", "fb2", "cbz", "cbr"],
             },
         )
         op, init_resp = _recv_calibre_packet(client_sock, cancel_event=cancel_event)

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QFileDialog, QMenu, QTreeWidgetItem
 from core.fbc_yaml_config import atomic_write_text
 from core.i18n import LOCALE, tr
 from core.online_libraries import (
+    MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
@@ -196,8 +197,13 @@ class OnlineLibraryViewMixin:
         if lbl is not None:
             lbl.setText(tr("online_lib.status_downloading", cur=done, total=total, title=title))
 
+    def _active_online_allow_comics(self, src=None) -> bool:
+        if src is None:
+            src = self._get_online_source_by_id(self._active_library_source_id)
+        return bool(src is not None and MEDIA_TYPE_COMIC in tuple(src.include_media_types or ()))
+
     def _format_online_book_status(self, book: RemoteBook) -> str:
-        key, params = describe_book_status(book)
+        key, params = describe_book_status(book, allow_comics=self._active_online_allow_comics())
         return tr(key, **params)
 
     def _refresh_online_books_view(self) -> None:
@@ -216,8 +222,10 @@ class OnlineLibraryViewMixin:
                 ptype_label = src.provider_type.upper()
             title_lbl.setText(f"{src.name}  ({ptype_label})")
 
+        media_types = tuple(src.include_media_types or (MEDIA_TYPE_TEXT,))
+        allow_comics = MEDIA_TYPE_COMIC in media_types
         index = self._get_online_catalog_index()
-        counts = index.get_counts(src.source_id, media_types=(MEDIA_TYPE_TEXT,))
+        counts = index.get_counts(src.source_id, media_types=media_types)
 
         status_lbl = getattr(self, "online_lib_status_lbl", None)
         if status_lbl is not None and not self._is_online_library_busy():
@@ -244,7 +252,7 @@ class OnlineLibraryViewMixin:
         res = index.search(
             src.source_id,
             query,
-            media_types=(MEDIA_TYPE_TEXT,),
+            media_types=media_types,
             status_filter=query_status_filter,
             limit=500,
         )
@@ -278,7 +286,7 @@ class OnlineLibraryViewMixin:
             item = QTreeWidgetItem([book.title, book.author_display, series_txt, fmts_txt, status_txt])
             item.setData(0, _ROLE_REMOTE_ID, book.remote_id)
             item.setData(0, _ROLE_ONLINE_RAW_TITLE, book.title)
-            if book.is_text:
+            if book.is_text or (allow_comics and book.is_comic):
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 checked = book.remote_id in self._online_checked_rids
                 item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
@@ -377,8 +385,10 @@ class OnlineLibraryViewMixin:
 
     def _select_all_undownloaded_online_books(self) -> None:
         self._ensure_online_library_state()
+        allow_comics = self._active_online_allow_comics()
         undownloaded_rids = {
-            b.remote_id for b in filter_undownloaded_books(list(self._online_books_by_rid.values()))
+            b.remote_id
+            for b in filter_undownloaded_books(list(self._online_books_by_rid.values()), allow_comics=allow_comics)
         }
         if not undownloaded_rids:
             self._notify_online_toast(tr("online_lib.msg_no_undownloaded"), kind="info")
@@ -408,11 +418,14 @@ class OnlineLibraryViewMixin:
     def _export_undownloaded_online_books_html(self, *, save_path: str | None = None) -> str:
         self._ensure_online_library_state()
         src = self._get_online_source_by_id(self._active_library_source_id)
+        allow_comics = self._active_online_allow_comics(src)
         selected = self._get_selected_online_books()
         if selected:
-            target_books = filter_undownloaded_books(selected)
+            target_books = filter_undownloaded_books(selected, allow_comics=allow_comics)
         else:
-            target_books = filter_undownloaded_books(list(self._online_books_by_rid.values()))
+            target_books = filter_undownloaded_books(
+                list(self._online_books_by_rid.values()), allow_comics=allow_comics
+            )
         if not target_books:
             self._notify_online_toast(tr("online_lib.msg_no_undownloaded"), kind="info")
             return ""
@@ -476,12 +489,19 @@ class OnlineLibraryViewMixin:
     def _update_online_selection_buttons(self) -> None:
         self._ensure_online_library_state()
         busy = self._is_online_library_busy()
+        allow_comics = self._active_online_allow_comics()
         selected_books = self._get_selected_online_books()
-        selection = summarize_selected_books(selected_books)
+        selection = summarize_selected_books(selected_books, allow_comics=allow_comics)
         to_dl = len(selection.downloadable)
         downloaded_sel = len(selection.downloaded)
-        undownloaded_visible = filter_undownloaded_books(list(self._online_books_by_rid.values()))
-        undownloaded_target = filter_undownloaded_books(selected_books) if selected_books else undownloaded_visible
+        undownloaded_visible = filter_undownloaded_books(
+            list(self._online_books_by_rid.values()), allow_comics=allow_comics
+        )
+        undownloaded_target = (
+            filter_undownloaded_books(selected_books, allow_comics=allow_comics)
+            if selected_books
+            else undownloaded_visible
+        )
 
         clear_btn = getattr(self, "online_lib_clear_checks_btn", None)
         if clear_btn is not None:
@@ -531,11 +551,12 @@ class OnlineLibraryViewMixin:
             return
 
         src = self._get_online_source_by_id(self._active_library_source_id)
+        allow_comics = self._active_online_allow_comics(src)
         menu = QMenu(self)
-        selection = summarize_selected_books(books)
+        selection = summarize_selected_books(books, allow_comics=allow_comics)
         to_dl = selection.downloadable
         downloaded = selection.downloaded
-        undownloaded = filter_undownloaded_books(books)
+        undownloaded = filter_undownloaded_books(books, allow_comics=allow_comics)
 
         if to_dl and not self._is_online_library_busy():
             act_dl = menu.addAction(tr("online_lib.ctx_download", count=len(to_dl)))

@@ -2,7 +2,7 @@
 
 **Русская версия:** [Руководство пользователя (RU)](USER_GUIDE_RU.md) • **✨ AI Guide:** [AI_GUIDE_EN.md](AI_GUIDE_EN.md) • **Release History:** [docs/README.md](README.md)
 
-**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, **Markdown** e-books, and **CBZ** comics using the `fb2cng` engine.
+**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, **Markdown** e-books, and **CBZ / CBR** comics using the `fb2cng` engine.
 
 ## Table of Contents
 
@@ -53,7 +53,7 @@ Application settings and user assets are stored in the `FBC_GUI` folder inside y
 </picture>
 
 ### Adding Books
-- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, `.cbz` comics, font files, or entire folders onto the window — a full-window **Drag-and-drop overlay** highlights the drop target and distinguishes books from fonts.
+- Drag and drop `.fb2` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, `.cbz` and `.cbr` comics, font files, or entire folders onto the window — a full-window **Drag-and-drop overlay** highlights the drop target and distinguishes books from fonts.
 - Click **Add Files** (`Cmd+O` / `Ctrl+O`).
 - Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (other input formats are opened inside FBC GUI without registering OS-level file associations).
 
@@ -97,7 +97,7 @@ Select a book to inspect its cover and dimensions in the right panel:
 - **Create Cover... (Cover Studio)** — built-in offline typographic cover generator (also available in the queue context menu for single or batch selection, and inside the **Edit Book** dialog). Features 6 templates (*Classic Binding*, *E Ink Minimal*, *Series Edition*, *Modern Poster*, *Chronicle*, *Art Poster*), 6 primary palettes, custom background/accent hex pickers, **Consistent color for all books in the same series**, bundled/user font selection from `fonts/`, live E Ink display simulation (*Color / Carta / Kaleido 3 / Gallery 3*), optional **AI background illustration generation** from book annotations (via ComfyUI, Automatic1111/Forge, or OpenAI Images with `ai_cache.sqlite` caching and automatic **E Ink Contrast Guard**), and batch modes (**Apply to All** or **Missing Covers Only**) with full Undo/Redo. The last used style is persisted in settings and exported/imported inside user presets (`.fbcpreset.json`).
 
 ### Running Conversion
-- Choose the target format from the toolbar dropdown (`EPUB2`, `EPUB3`, `KEPUB`, `KEPUB3`, `AZW3`, `KFX`, `AZW8`, `PDF`, `TXT`, `MD`). For `.cbz` comics, built-in conversion outputs Fixed-Layout `EPUB2` / `EPUB3` / `KEPUB` / `KEPUB3` and multi-page `PDF` (with E Ink optimization, margin trimming, and Manga RTL) without requiring `fb2cng`.
+- Choose the target format from the toolbar dropdown (`EPUB2`, `EPUB3`, `KEPUB`, `KEPUB3`, `AZW3`, `KFX`, `AZW8`, `PDF`, `TXT`, `MD`). For `.cbz` and `.cbr` comics, built-in conversion outputs Fixed-Layout `EPUB2` / `EPUB3` / `KEPUB` / `KEPUB3` and multi-page `PDF` (with E Ink optimization, margin trimming, and Manga RTL) without requiring `fb2cng`, and `.cbr` archives can be repackaged to `.cbz` directly from the queue context menu.
 - Click **Convert All** (`Cmd+Enter` / `Ctrl+Enter`) or **Selected (N)** (`Shift+Cmd+Enter` / `Ctrl+Shift+Enter`).
 - Clicking **Cancel** terminates active `fbc` processes immediately. If any books fail, click **Retry Failed** in the summary dialog.
 

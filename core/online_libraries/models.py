@@ -41,6 +41,8 @@ FBC_SUPPORTED_ONLINE_FORMATS = (
     "docx",
     "txt",
     "md",
+    "cbz",
+    "cbr",
 )
 DEFAULT_FORMAT_PRIORITY = (
     "fb2",
@@ -53,6 +55,8 @@ DEFAULT_FORMAT_PRIORITY = (
     "docx",
     "txt",
     "md",
+    "cbz",
+    "cbr",
     "pdf",
     "rtf",
 )
@@ -368,6 +372,10 @@ class RemoteBook:
     @property
     def is_text(self) -> bool:
         return self.media_type == MEDIA_TYPE_TEXT
+
+    @property
+    def is_comic(self) -> bool:
+        return self.media_type == MEDIA_TYPE_COMIC
 
     @property
     def is_downloaded(self) -> bool:

@@ -1,9 +1,10 @@
-"""Импорт, чтение и атомарная запись метаданных ComicInfo.xml для комиксов CBZ (без зависимостей от PyQt6)."""
+"""Импорт, чтение и атомарная запись метаданных ComicInfo.xml для комиксов CBZ/CBR (без зависимостей от PyQt6)."""
 
 from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
 import tempfile
 import xml.etree.ElementTree as ET
@@ -25,7 +26,7 @@ from core.zip_security import (
 
 logger = get_logger("comic_importer")
 
-COMIC_EXTENSIONS = (".cbz",)
+COMIC_EXTENSIONS = (".cbz", ".cbr")
 COMIC_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 MAX_COMIC_XML_BYTES = 2 * 1024 * 1024
 MAX_COMIC_COVER_BYTES = 32 * 1024 * 1024
@@ -52,17 +53,17 @@ _MIME_TO_EXT = {
 
 
 def is_comic_path(filepath: str | None) -> bool:
-    """Возвращает True, если путь относится к поддерживаемому формату комиксов (.cbz)."""
+    """Возвращает True, если путь относится к поддерживаемому формату комиксов (.cbz / .cbr)."""
     return str(filepath or "").strip().lower().endswith(COMIC_EXTENSIONS)
 
 
 def is_comic_book_data(data: Mapping[str, Any] | None) -> bool:
-    """Возвращает True, если запись книги в очереди является комиксом (.cbz)."""
+    """Возвращает True, если запись книги в очереди является комиксом (.cbz / .cbr)."""
     if not isinstance(data, Mapping):
         return False
     if bool(data.get("is_comic", False)):
         return True
-    if str(data.get("source_format") or "").strip().upper() == "CBZ":
+    if str(data.get("source_format") or "").strip().upper() in ("CBZ", "CBR"):
         return True
     return is_comic_path(data.get("path"))
 
@@ -284,11 +285,119 @@ def inspect_cbz(filepath: str) -> dict[str, Any]:
     }
 
 
+def inspect_cbr(filepath: str) -> dict[str, Any]:
+    """Читает CBR-архив (RAR или ZIP-в-CBR): сортирует страницы, извлекает обложку и ComicInfo.xml."""
+    if not filepath or not os.path.isfile(filepath):
+        raise FileNotFoundError(f"CBR file not found: {filepath}")
+
+    from core.comic_rar import extract_cbr_to_dir, is_zip_renamed_as_cbr
+
+    if is_zip_renamed_as_cbr(filepath):
+        return inspect_cbz(filepath)
+
+    tmp_dir = tempfile.mkdtemp(prefix="fbc_cbr_inspect_")
+    try:
+        rel_files = extract_cbr_to_dir(filepath, tmp_dir)
+        safe_files = [rel for rel in rel_files if _is_safe_zip_member(rel)]
+        image_rels = sorted(
+            [rel for rel in safe_files if rel.lower().endswith(COMIC_IMAGE_EXTENSIONS)],
+            key=_natural_sort_key,
+        )
+        if not image_rels:
+            raise ValueError(f"CBR archive contains no supported images: {os.path.basename(filepath)}")
+
+        ci_candidates = [rel for rel in safe_files if os.path.basename(rel).lower() == "comicinfo.xml"]
+        ci_candidates.sort(key=lambda r: (r.count("/"), r.lower()))
+        comic_info_rel = ci_candidates[0] if ci_candidates else None
+
+        parsed: dict[str, Any] = {
+            "meta": _empty_meta(),
+            "manga": "",
+            "page_count": 0,
+            "front_cover_index": None,
+            "valid_xml": False,
+        }
+        if comic_info_rel is not None:
+            ci_abs = os.path.join(tmp_dir, *comic_info_rel.split("/"))
+            if os.path.isfile(ci_abs) and os.path.getsize(ci_abs) <= MAX_COMIC_XML_BYTES:
+                with open(ci_abs, "rb") as fh:
+                    parsed = parse_comic_info_xml(fh.read(MAX_COMIC_XML_BYTES))
+
+        meta = parsed["meta"]
+        if not meta.get("title"):
+            meta["title"] = os.path.splitext(os.path.basename(filepath))[0].strip()
+
+        cover_idx = parsed.get("front_cover_index")
+        if isinstance(cover_idx, int) and 0 <= cover_idx < len(image_rels):
+            cover_rel = image_rels[cover_idx]
+        else:
+            cover_rel = image_rels[0]
+
+        cover_bytes: bytes | None = None
+        cover_mime: str | None = None
+        try:
+            cov_abs = os.path.join(tmp_dir, *cover_rel.split("/"))
+            if os.path.isfile(cov_abs) and os.path.getsize(cov_abs) <= MAX_COMIC_COVER_BYTES:
+                with open(cov_abs, "rb") as fh:
+                    raw_cov = fh.read(MAX_COMIC_COVER_BYTES)
+                img = open_raster_image_safely(raw_cov, max_pixels=MAX_OPTIMIZE_IMAGE_PIXELS, load=False)
+                if img is not None:
+                    img.close()
+                cover_bytes = raw_cov
+                cover_mime = _guess_image_mime(cover_rel)
+        except Exception as e:
+            logger.warning("Не удалось прочитать обложку из CBR %s (%s): %s", filepath, cover_rel, e)
+
+        warnings: list[str] = []
+        if not str(meta.get("title") or "").strip():
+            warnings.append("no_title")
+        if not (str(meta.get("last") or "").strip() or str(meta.get("first") or "").strip()):
+            warnings.append("no_author")
+        if not cover_bytes:
+            warnings.append("no_cover")
+
+        return {
+            "meta": meta,
+            "cover_bytes": cover_bytes,
+            "cover_mime": cover_mime,
+            "cover_entry": cover_rel,
+            "page_count": len(image_rels),
+            "pages": image_rels,
+            "comic_info_entry": comic_info_rel,
+            "manga": parsed.get("manga") or "",
+            "warnings": warnings,
+        }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def inspect_comic(filepath: str) -> dict[str, Any]:
+    """Универсальное чтение комикса (.cbz или .cbr)."""
+    if str(filepath or "").strip().lower().endswith(".cbr"):
+        return inspect_cbr(filepath)
+    return inspect_cbz(filepath)
+
+
 def extract_cbz_metadata_for_kobo(filepath: str) -> dict[str, Any]:
-    """Лёгкое чтение ComicInfo.xml для KoboReader.sqlite без декодирования изображений."""
+    """Лёгкое чтение ComicInfo.xml (CBZ/CBR) для KoboReader.sqlite без декодирования изображений."""
     out: dict[str, Any] = {"title": "", "author": "", "series": "", "series_index": "", "genres": []}
     if not filepath or not os.path.isfile(filepath) or not is_comic_path(filepath):
         return out
+    if filepath.lower().endswith(".cbr"):
+        try:
+            info = inspect_cbr(filepath)
+            meta = info.get("meta") or {}
+            parts = [str(meta.get(k) or "").strip() for k in ("first", "mid", "last")]
+            return {
+                "title": str(meta.get("title") or "").strip(),
+                "author": " ".join(p for p in parts if p),
+                "series": str(meta.get("series") or "").strip(),
+                "series_index": str(meta.get("num") or "").strip(),
+                "genres": list(meta.get("genres") or []),
+            }
+        except Exception as e:
+            logger.debug("Не удалось прочитать ComicInfo.xml из '%s': %s", os.path.basename(filepath), e)
+            return out
     try:
         with zipfile.ZipFile(filepath, "r") as zf:
             infos = validate_zip_entries_count(zf)

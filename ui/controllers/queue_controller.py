@@ -356,6 +356,80 @@ class QueueController(QueueTableViewMixin, QueueAiControllerMixin):
 
         self._run_queue_bg_task(_work, _done)
 
+    def convert_cbr_rows_to_cbz(self, rows):
+        """Конвертирует выбранные .cbr (RAR) файлы в .cbz рядом с исходником и обновляет записи в очереди."""
+        if not rows or not hasattr(self, "table"):
+            return
+        targets = []
+        for iid in self._row_item_ids(rows, sort_rows=True, deduplicate=False):
+            data = self.files_data.get(iid)
+            if not data:
+                continue
+            path = str(data.get("path") or "")
+            if path.lower().endswith(".cbr"):
+                targets.append((iid, path))
+        if not targets:
+            return
+
+        def _work():
+            from core.comic_importer import inspect_cbz
+            from core.comic_rar import convert_cbr_to_cbz
+
+            converted, errors = [], []
+            for item_id, cbr_path in targets:
+                try:
+                    cbz_path = convert_cbr_to_cbz(cbr_path, overwrite=False)
+                    info = inspect_cbz(cbz_path)
+                    converted.append((item_id, cbz_path, info))
+                except Exception as e:
+                    logger.error("Ошибка конвертации CBR -> CBZ (%s): %s", cbr_path, e)
+                    errors.append(f"{os.path.basename(cbr_path)}: {e}")
+            return converted, errors
+
+        def _done(res, err):
+            if err is not None:
+                show_themed_message(self, tr("common.error"), tr("converter.err_cbr_to_cbz", e=err), "error")
+                return
+            converted, errors = res or ([], [])
+            updated_ids = []
+            if converted:
+                self._updating_table_items = True
+                try:
+                    for item_id, cbz_path, info in converted:
+                        live = self.files_data.get(item_id)
+                        if live is None:
+                            continue
+                        new_name = os.path.basename(cbz_path)
+                        live["path"] = cbz_path
+                        live["source_key"] = os.path.abspath(cbz_path)
+                        live["display_name"] = new_name
+                        live["source_format"] = "CBZ"
+                        live["page_count"] = int(info.get("page_count") or live.get("page_count") or 0)
+                        live["warnings"] = list(info.get("warnings") or ())
+                        updated_ids.append(item_id)
+                    for r in range(self.table.rowCount()):
+                        it0 = self.table.item(r, 0)
+                        if it0 and (iid := it0.data(Qt.ItemDataRole.UserRole)) in updated_ids:
+                            d = self.files_data[iid]
+                            it0.setText(d.get("display_name") or os.path.basename(d["path"]))
+                finally:
+                    self._updating_table_items = False
+                self._refresh_row_status_cells(updated_ids)
+                self._refresh_duplicates_state()
+                self.apply_table_filter()
+                self.on_table_selection_changed()
+                self._sync_lan_server_if_running()
+            if errors:
+                show_themed_message(
+                    self, tr("common.error"), tr("converter.err_cbr_to_cbz", e="\n".join(errors)), "error"
+                )
+            elif updated_ids:
+                self._notify_success(
+                    tr("common.success"), tr("converter.msg_cbr_to_cbz_ok", count=len(updated_ids))
+                )
+
+        self._run_queue_bg_task(_work, _done)
+
     def _get_cleaner_rules_paths(self):
         base_dir = getattr(self, "base_dir", "") or ""
         if not base_dir:

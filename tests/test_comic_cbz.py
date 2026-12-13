@@ -679,5 +679,299 @@ class ComicCbzConverterStage2Test(unittest.TestCase):
         self.assertEqual(_DummyTableHost("kfx")._format_target_cell_text(comic_data), "vol1.cbz")
 
 
+class ComicCbrAndEcosystemStage3Test(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _create_zip_as_cbr(self, filename: str = "issue.cbr", comic_info_xml: bytes | None = None) -> str:
+        path = os.path.join(self.tmp_dir, filename)
+        pages = {
+            "__MACOSX/._01.png": b"junk",
+            "page10.png": _make_png_bytes((10, 10, 10)),
+            "page2.png": _make_png_bytes((20, 200, 20)),
+            "page1.png": _make_png_bytes((220, 30, 30)),
+        }
+        return _create_cbz(path, pages=pages, comic_info_xml=comic_info_xml)
+
+    def test_cbr_magic_detection_and_entry_validation(self):
+        from core.comic_rar import (
+            RAR4_MAGIC,
+            RAR5_MAGIC,
+            CbrSecurityError,
+            _validate_archive_entry_name,
+            is_rar_file,
+            is_valid_cbr_file,
+            is_zip_renamed_as_cbr,
+        )
+
+        rar4_path = os.path.join(self.tmp_dir, "v4.cbr")
+        with open(rar4_path, "wb") as fh:
+            fh.write(RAR4_MAGIC + b"\x00" * 16)
+        self.assertTrue(is_rar_file(rar4_path))
+        self.assertFalse(is_zip_renamed_as_cbr(rar4_path))
+        self.assertTrue(is_valid_cbr_file(rar4_path))
+
+        rar5_path = os.path.join(self.tmp_dir, "v5.cbr")
+        with open(rar5_path, "wb") as fh:
+            fh.write(RAR5_MAGIC + b"\x00" * 16)
+        self.assertTrue(is_rar_file(rar5_path))
+        self.assertTrue(is_valid_cbr_file(rar5_path))
+
+        zip_cbr = self._create_zip_as_cbr("renamed.cbr")
+        self.assertFalse(is_rar_file(zip_cbr))
+        self.assertTrue(is_zip_renamed_as_cbr(zip_cbr))
+        self.assertTrue(is_valid_cbr_file(zip_cbr))
+
+        bad_path = os.path.join(self.tmp_dir, "text.cbr")
+        with open(bad_path, "wb") as fh:
+            fh.write(b"not an archive")
+        self.assertFalse(is_valid_cbr_file(bad_path))
+
+        self.assertEqual(_validate_archive_entry_name("ch1/001.jpg"), "ch1/001.jpg")
+        parent_seg = chr(46) * 2
+        with self.assertRaises(CbrSecurityError):
+            _validate_archive_entry_name(f"{parent_seg}/escape.jpg")
+        with self.assertRaises(CbrSecurityError):
+            _validate_archive_entry_name("/abs/page.jpg")
+
+    def test_convert_cbr_to_cbz_and_collision_handling(self):
+        from core.comic_rar import (
+            RAR5_MAGIC,
+            CbrExtractorNotFoundError,
+            convert_cbr_to_cbz,
+            resolve_cbz_output_path,
+        )
+
+        xml = b"<ComicInfo><Title>Saga #1</Title><Series>Saga</Series><Number>1</Number></ComicInfo>"
+        cbr_path = self._create_zip_as_cbr("saga_01.cbr", comic_info_xml=xml)
+        out_cbz = convert_cbr_to_cbz(cbr_path, output_dir=self.tmp_dir)
+        self.assertTrue(out_cbz.endswith("saga_01.cbz"))
+        self.assertTrue(os.path.isfile(out_cbz))
+
+        with zipfile.ZipFile(out_cbz, "r") as zf:
+            self.assertIsNone(zf.testzip())
+            names = zf.namelist()
+            self.assertIn("ComicInfo.xml", names)
+            self.assertNotIn("__MACOSX/._01.png", names)
+            self.assertEqual([n for n in names if n.endswith(".png")], ["page1.png", "page2.png", "page10.png"])
+
+        next_path = resolve_cbz_output_path(cbr_path, output_dir=self.tmp_dir)
+        self.assertTrue(next_path.endswith("saga_01 (1).cbz"))
+
+        rar_path = os.path.join(self.tmp_dir, "real.cbr")
+        with open(rar_path, "wb") as fh:
+            fh.write(RAR5_MAGIC + b"\x00" * 16)
+        with patch("core.comic_rar.find_cbr_extractor", return_value=None):
+            with self.assertRaises(CbrExtractorNotFoundError):
+                convert_cbr_to_cbz(rar_path, output_dir=self.tmp_dir)
+
+    def test_cbr_importer_converter_readonly_and_ecosystem_wiring(self):
+        from core.comic_converter import convert_comic_file
+        from core.comic_importer import inspect_cbr, inspect_comic
+        from core.watch_rules import WATCH_SUPPORTED_EXTS, is_file_readable_and_ready
+        from core.workers.ipc_manager import SingleInstanceManager
+
+        self.assertIn(".cbr", SUPPORTED_BOOK_EXTENSIONS)
+        self.assertIn(".cbr", EBOOK_SYNC_EXTENSIONS)
+        self.assertIn(".cbz", WATCH_SUPPORTED_EXTS)
+        self.assertIn(".cbr", WATCH_SUPPORTED_EXTS)
+        self.assertIn(".cbr", SingleInstanceManager._ALLOWED_IPC_EXTENSIONS)
+        self.assertEqual(detect_source_format("Issue.cbr"), "CBR")
+        self.assertTrue(is_comic_path("Issue.CBR"))
+        self.assertEqual(_kobo_mime_type("Issue.cbr"), "application/x-cbr")
+        self.assertEqual(_guess_mime("Issue.cbr"), "application/vnd.comicbook-rar")
+        self.assertEqual(guess_ebook_mime("Issue.cbr"), "application/vnd.comicbook-rar")
+
+        xml = b"<ComicInfo><Title>Sandman 1</Title><Writer>Neil Gaiman</Writer></ComicInfo>"
+        cbr_path = self._create_zip_as_cbr("sandman_01.cbr", comic_info_xml=xml)
+        self.assertTrue(is_file_readable_and_ready(cbr_path))
+
+        info = inspect_cbr(cbr_path)
+        self.assertEqual(info["page_count"], 3)
+        self.assertEqual(info["meta"]["title"], "Sandman 1")
+        self.assertEqual(inspect_comic(cbr_path)["meta"]["title"], "Sandman 1")
+
+        # .cbr is read-only for metadata save-back
+        with self.assertRaises(RuntimeError):
+            save_book_changes_to_source(
+                {
+                    "path": cbr_path,
+                    "source_format": "CBR",
+                    "is_comic": True,
+                    "meta": {"title": "Edited"},
+                }
+            )
+
+        # Transparent .cbr -> epub3 and pdf conversion
+        out_dir = os.path.join(self.tmp_dir, "cbr_out")
+        book_data = {
+            "path": cbr_path,
+            "source_format": "CBR",
+            "is_comic": True,
+            "meta": {"title": "Sandman 1", "first": "Neil", "last": "Gaiman"},
+        }
+        epub_res = convert_comic_file(book_data, out_dir, "epub3", app_settings={})
+        self.assertEqual(len(epub_res), 1)
+        self.assertTrue(epub_res[0].endswith(".epub"))
+
+        pdf_res = convert_comic_file(book_data, out_dir, "pdf", app_settings={})
+        self.assertEqual(len(pdf_res), 1)
+        self.assertTrue(pdf_res[0].endswith(".pdf"))
+
+    def test_fbc_cli_comic_convert_and_watch_without_fbc(self):
+        import fbc_cli
+
+        parser = fbc_cli.build_parser()
+        args_cbz = parser.parse_args(["convert", "issue.cbr", "--to", "cbz"])
+        self.assertEqual(args_cbz.to, "cbz")
+
+        cbr_path = self._create_zip_as_cbr("cli_comic.cbr")
+        out_dir = os.path.join(self.tmp_dir, "cli_out")
+        os.makedirs(out_dir, exist_ok=True)
+
+        from core.watch_folder import WatchStateStore
+
+        cli_data_dir = os.path.join(self.tmp_dir, "cli_data")
+        os.makedirs(cli_data_dir, exist_ok=True)
+
+        # .cbr -> .cbz without fbc binary
+        args1 = parser.parse_args(["--data-dir", cli_data_dir, "convert", cbr_path, "--to", "cbz", "--out", out_dir])
+        with patch("fbc_cli.resolve_local_fbc", return_value=None):
+            rc = fbc_cli.cmd_convert(args1)
+        self.assertEqual(rc, 0)
+        self.assertTrue(os.path.isfile(os.path.join(out_dir, "cli_comic.cbz")))
+
+        # .cbz -> .epub3 without fbc binary
+        cbz_path = os.path.join(out_dir, "cli_comic.cbz")
+        out_epub_dir = os.path.join(self.tmp_dir, "cli_epub")
+        args2 = parser.parse_args(["--data-dir", cli_data_dir, "convert", cbz_path, "--to", "epub3", "--out", out_epub_dir])
+        with patch("fbc_cli.resolve_local_fbc", return_value=None):
+            rc2 = fbc_cli.cmd_convert(args2)
+        self.assertEqual(rc2, 0)
+        epubs = [f for f in os.listdir(out_epub_dir) if f.endswith(".epub")]
+        self.assertEqual(len(epubs), 1)
+
+        # Headless watch pass with .cbz without fbc binary
+        watch_in = os.path.join(self.tmp_dir, "watch_in")
+        watch_out = os.path.join(self.tmp_dir, "watch_out")
+        os.makedirs(watch_in, exist_ok=True)
+        os.makedirs(watch_out, exist_ok=True)
+        _create_cbz(os.path.join(watch_in, "watch_issue.cbz"))
+        with patch("fbc_cli.resolve_local_fbc", return_value=None):
+            rt = fbc_cli.load_cli_runtime(data_dir=cli_data_dir)
+        rt["app_settings"]["output_format"] = "epub3"
+        rt["app_settings"]["watch_folders"] = [
+            {
+                "id": "rule-comic",
+                "name": "Comics",
+                "enabled": True,
+                "folder": watch_in,
+                "output_dir": watch_out,
+                "delivery_mode": "folder",
+                "post_action": "keep",
+                "recursive": False,
+            }
+        ]
+        store = WatchStateStore(os.path.join(self.tmp_dir, "watch_state.json"))
+        res = fbc_cli.run_watch_pass_headless(rt, store)
+        self.assertEqual(res["converted"], 1)
+        self.assertEqual(res["errors"], 0)
+        self.assertEqual(len([f for f in os.listdir(watch_out) if f.endswith(".epub")]), 1)
+
+    def test_online_libraries_opt_in_comics(self):
+        from core.online_libraries.models import (
+            FBC_SUPPORTED_ONLINE_FORMATS,
+            MEDIA_TYPE_COMIC,
+            MEDIA_TYPE_TEXT,
+            LibrarySourceConfig,
+            RemoteBook,
+        )
+        from core.online_libraries.services import (
+            describe_book_status,
+            filter_undownloaded_books,
+            is_book_downloadable,
+            summarize_selected_books,
+        )
+
+        self.assertIn("cbz", FBC_SUPPORTED_ONLINE_FORMATS)
+        self.assertIn("cbr", FBC_SUPPORTED_ONLINE_FORMATS)
+
+        default_cfg = LibrarySourceConfig(source_id="s1", provider_type="opds", name="Test")
+        self.assertEqual(default_cfg.include_media_types, (MEDIA_TYPE_TEXT,))
+
+        comic_book = RemoteBook(
+            source_id="s1",
+            remote_id="c-1",
+            title="Comic Issue",
+            media_type=MEDIA_TYPE_COMIC,
+            available_formats=("cbz",),
+            download_urls={"cbz": "https://example.test/c.cbz"},
+        )
+        self.assertTrue(comic_book.is_comic)
+
+        # Default (allow_comics=False): skipped
+        self.assertFalse(is_book_downloadable(comic_book))
+        self.assertEqual(describe_book_status(comic_book)[0], "online_lib.status_comic_skipped")
+        self.assertEqual(filter_undownloaded_books([comic_book]), [])
+
+        # Opt-in (allow_comics=True): downloadable
+        self.assertTrue(is_book_downloadable(comic_book, allow_comics=True))
+        self.assertEqual(describe_book_status(comic_book, allow_comics=True)[0], "online_lib.status_cloud")
+        self.assertEqual(filter_undownloaded_books([comic_book], allow_comics=True), [comic_book])
+        summary = summarize_selected_books([comic_book], allow_comics=True)
+        self.assertEqual(summary.downloadable, [comic_book])
+        self.assertEqual(summary.downloaded, [])
+
+    def test_queue_context_menu_offers_cbr_to_cbz_and_hides_save_source(self):
+        from PyQt6.QtCore import Qt
+
+        from core.i18n import tr
+        from ui.controllers.queue_table_menus import QueueTableMenusMixin
+
+        class _FakeItem:
+            def __init__(self, iid):
+                self._iid = iid
+
+            def data(self, role):
+                return self._iid if role == Qt.ItemDataRole.UserRole else None
+
+        class _FakeTable:
+            def item(self, row, col):
+                return _FakeItem("cbr-1") if (row == 0 and col == 0) else None
+
+        class _DummyHost(QueueTableMenusMixin):
+            table = _FakeTable()
+            files_data = {"cbr-1": {"path": "/tmp/issue.cbr", "source_format": "CBR", "is_comic": True}}
+            app_settings = {"output_format": "epub3"}
+
+            def _rows_can_reload_meta_from_file(self, _rows):
+                return False
+
+            def _rows_can_apply_library_meta(self, _rows):
+                return False
+
+            convert_selected = MagicMock()
+            convert_cbr_rows_to_cbz = MagicMock()
+            edit_book_row = MagicMock()
+            batch_edit_rows = MagicMock()
+            lookup_book_metadata_row = MagicMock()
+            open_cover_studio_rows = MagicMock()
+            save_rows_to_source = MagicMock()
+            autonumber_series_rows = MagicMock()
+            move_selected_rows = MagicMock()
+            remove_book_rows = MagicMock()
+
+        host = _DummyHost()
+        self.assertEqual(host._selection_cbr_rows([0]), [0])
+        specs = host._build_table_context_menu_spec([0], 0, "cbr-1")
+        labels = [s.label for s in specs if not s.separator]
+        self.assertIn(tr("converter.ctx_cbr_to_cbz"), labels)
+        self.assertNotIn(tr("converter.ctx_save_source"), labels)
+
+
 if __name__ == "__main__":
     unittest.main()

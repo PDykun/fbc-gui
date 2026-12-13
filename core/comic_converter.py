@@ -547,51 +547,69 @@ def convert_comic_file(
     cover_bytes = data.get("cover_bytes") if cover_modified else None
     front_cover_idx = 0
 
+    tmp_cbz_from_cbr: str | None = None
+    zip_source_path = src_path
+    if src_path.lower().endswith(".cbr"):
+        from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
+
+        if not is_zip_renamed_as_cbr(src_path):
+            fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
+            os.close(fd_cbr)
+            convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True)
+            zip_source_path = tmp_cbz_from_cbr
+
     processed_pages: list[tuple[bytes, str, int, int]] = []
-    with zipfile.ZipFile(src_path, "r") as zf:
-        infos = validate_zip_entries_count(zf)
-        max_entry = MAX_COMIC_COVER_BYTES * 4
-        budget = ZipReadBudget(
-            max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
-            max_entry_bytes=max_entry,
-        )
-        entries = _list_comic_image_entries(infos)
-        if not entries:
-            raise RuntimeError(f"В архиве CBZ не найдены изображения страниц: {os.path.basename(src_path)}")
-
-        ci_info = _select_comic_info_entry(infos)
-        if ci_info is not None:
-            try:
-                raw_xml = read_zip_entry_streaming(zf, ci_info, max_bytes=MAX_COMIC_XML_BYTES, budget=budget)
-                parsed = parse_comic_info_xml(raw_xml)
-                if not manga_tag:
-                    manga_tag = str(parsed.get("manga") or "")
-                fc_idx = parsed.get("front_cover_index")
-                if isinstance(fc_idx, int) and 0 <= fc_idx < len(entries):
-                    front_cover_idx = fc_idx
-            except Exception as exc:
-                logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
-
-        for idx, info in enumerate(entries):
-            if cancel_event is not None and cancel_event.is_set():
-                raise ConversionCancelledError("Conversion cancelled")
-
-            if idx == front_cover_idx and cover_bytes and not no_cover:
-                raw_page = cover_bytes
-            else:
-                raw_page = read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
-
-            page_tuple = _process_comic_page(
-                raw_page,
-                crop_margins=crop_margins,
-                fit_screen=fit_screen,
-                screen_width=screen_w,
-                screen_height=screen_h,
-                image_color_profile=image_color_profile,
-                jpeg_quality=jpeg_quality,
-                custom_profile=image_color_profile_custom,
+    try:
+        with zipfile.ZipFile(zip_source_path, "r") as zf:
+            infos = validate_zip_entries_count(zf)
+            max_entry = MAX_COMIC_COVER_BYTES * 4
+            budget = ZipReadBudget(
+                max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
+                max_entry_bytes=max_entry,
             )
-            processed_pages.append(page_tuple)
+            entries = _list_comic_image_entries(infos)
+            if not entries:
+                raise RuntimeError(f"В архиве комикса не найдены изображения страниц: {os.path.basename(src_path)}")
+
+            ci_info = _select_comic_info_entry(infos)
+            if ci_info is not None:
+                try:
+                    raw_xml = read_zip_entry_streaming(zf, ci_info, max_bytes=MAX_COMIC_XML_BYTES, budget=budget)
+                    parsed = parse_comic_info_xml(raw_xml)
+                    if not manga_tag:
+                        manga_tag = str(parsed.get("manga") or "")
+                    fc_idx = parsed.get("front_cover_index")
+                    if isinstance(fc_idx, int) and 0 <= fc_idx < len(entries):
+                        front_cover_idx = fc_idx
+                except Exception as exc:
+                    logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
+
+            for idx, info in enumerate(entries):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ConversionCancelledError("Conversion cancelled")
+
+                if idx == front_cover_idx and cover_bytes and not no_cover:
+                    raw_page = cover_bytes
+                else:
+                    raw_page = read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
+
+                page_tuple = _process_comic_page(
+                    raw_page,
+                    crop_margins=crop_margins,
+                    fit_screen=fit_screen,
+                    screen_width=screen_w,
+                    screen_height=screen_h,
+                    image_color_profile=image_color_profile,
+                    jpeg_quality=jpeg_quality,
+                    custom_profile=image_color_profile_custom,
+                )
+                processed_pages.append(page_tuple)
+    finally:
+        if tmp_cbz_from_cbr and os.path.exists(tmp_cbz_from_cbr):
+            try:
+                os.remove(tmp_cbz_from_cbr)
+            except OSError:
+                pass
 
     if cancel_event is not None and cancel_event.is_set():
         raise ConversionCancelledError("Conversion cancelled")

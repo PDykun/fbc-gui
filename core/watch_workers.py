@@ -227,8 +227,12 @@ class WatchJobWorker(QThread):
         enrich_cache = {}
         self._output_meta_map = {}
 
+        from core.comic_converter import convert_comic_file, is_comic_convertible_format
+        from core.comic_importer import inspect_comic, is_comic_path
+
         prepare_fn = _resolve_watch_hook("prepare_watch_book_item", _default_prepare_watch_book_item)
         convert_fn = _resolve_watch_hook("convert_book_file", convert_book_file)
+        comic_convert_fn = _resolve_watch_hook("convert_comic_file", convert_comic_file)
 
         for src_path in self.filepaths:
             if self._cancel_event.is_set() or self.isInterruptionRequested():
@@ -246,6 +250,55 @@ class WatchJobWorker(QThread):
             src_err = ""
             src_written_back = False
             try:
+                if is_comic_path(src_path):
+                    if not is_comic_convertible_format(selected_format):
+                        raise RuntimeError(
+                            f"Формат {selected_format} не поддерживается для конвертации комиксов CBZ/CBR."
+                        )
+                    info = inspect_comic(src_path)
+                    meta = copy_meta_dict(info.get("meta") or {})
+                    item_data = {
+                        "path": src_path,
+                        "archive_entry": None,
+                        "source_key": os.path.abspath(src_path),
+                        "display_name": os.path.basename(src_path),
+                        "source_format": "CBR" if src_path.lower().endswith(".cbr") else "CBZ",
+                        "is_comic": True,
+                        "comic_manga": str(info.get("manga") or ""),
+                        "meta": meta,
+                        "orig_meta": copy_meta_dict(meta),
+                        "cover_bytes": info.get("cover_bytes"),
+                        "cover_mime": info.get("cover_mime"),
+                        "cover_modified": False,
+                    }
+                    try:
+                        wf_jpeg_q = int(merged_settings.get("jpeg_quality_level", "95"))
+                    except (TypeError, ValueError):
+                        wf_jpeg_q = 95
+                    created = comic_convert_fn(
+                        item_data,
+                        dest_dir,
+                        selected_format,
+                        app_settings=merged_settings,
+                        cancel_event=self._cancel_event,
+                        no_cover=no_cover,
+                        claimed_outputs=claimed_outputs,
+                        image_color_profile=merged_settings.get("image_color_profile", "none"),
+                        jpeg_quality=wf_jpeg_q,
+                        image_color_profile_custom=merged_settings.get("image_color_profile_custom"),
+                    )
+                    for out_fp in created:
+                        self._output_meta_map[os.path.abspath(out_fp)] = copy_meta_dict(item_data["meta"])
+                        self._output_meta_map[os.path.basename(out_fp)] = copy_meta_dict(item_data["meta"])
+                        if self._on_output_path is not None:
+                            self._on_output_path(self.rule["id"], out_fp)
+                    src_created.extend(created)
+                    source_outcomes.append((src_path, src_size, src_mtime, src_created, src_err, src_written_back))
+                    continue
+
+                if not self.fbc_cmd or not os.path.isfile(self.fbc_cmd):
+                    raise RuntimeError("fb2cng binary not found")
+
                 entries = list(iter_fb2_from_file(src_path))
                 if not entries:
                     raise RuntimeError("No valid FB2 entries found")
@@ -453,7 +506,10 @@ class WatchJobWorker(QThread):
             "cancelled": False,
         }
 
-        if not self.fbc_cmd or not os.path.isfile(self.fbc_cmd):
+        from core.comic_importer import is_comic_path
+
+        has_non_comics = any(not is_comic_path(fp) for fp in self.filepaths)
+        if has_non_comics and (not self.fbc_cmd or not os.path.isfile(self.fbc_cmd)):
             summary["error_count"] = len(self.filepaths)
             summary["errors"].append(("fb2cng", "fb2cng binary not found"))
             self.job_finished.emit(summary)

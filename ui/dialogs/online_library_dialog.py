@@ -40,6 +40,8 @@ from core.online_libraries import (
     FILENAME_MODE_TEMPLATE,
     MAX_LITRES_MAX_PAGES,
     MAX_LITRES_PAGE_SIZE,
+    MEDIA_TYPE_COMIC,
+    MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
     PROVIDER_LITRES,
     PROVIDER_OPDS,
@@ -280,6 +282,11 @@ class OnlineLibrarySourceDialog(QDialog):
         self.auto_clean_fb2_chk.setChecked(True)
         conn_form.addRow("", self.auto_clean_fb2_chk)
 
+        self.include_comics_chk = QCheckBox(tr("online_lib.chk_include_comics"))
+        self.include_comics_chk.setToolTip(tr("online_lib.tip_include_comics"))
+        self.include_comics_chk.setChecked(False)
+        conn_form.addRow("", self.include_comics_chk)
+
         self.litres_page_size_lbl = QLabel(tr("online_lib.lbl_litres_page_size"))
         self.litres_page_size_spin = QSpinBox()
         self.litres_page_size_spin.setRange(1, MAX_LITRES_PAGE_SIZE)
@@ -320,6 +327,8 @@ class OnlineLibrarySourceDialog(QDialog):
             ("DOCX", "docx"),
             ("TXT", "txt"),
             ("MD", "md"),
+            ("CBZ", "cbz"),
+            ("CBR", "cbr"),
         ):
             self.format_priority_combo.addItem(_label, _fmt_val)
         storage_form.addRow(self.format_priority_lbl, self.format_priority_combo)
@@ -408,6 +417,7 @@ class OnlineLibrarySourceDialog(QDialog):
             self.user_edit.setText(src.username)
             self.allow_private_chk.setChecked(bool(src.allow_private_ips))
             self.auto_clean_fb2_chk.setChecked(bool(src.auto_clean_fb2))
+            self.include_comics_chk.setChecked(MEDIA_TYPE_COMIC in (src.include_media_types or ()))
             self.litres_page_size_spin.setValue(int(getattr(src, "litres_page_size", DEFAULT_LITRES_PAGE_SIZE)))
             self.litres_max_pages_spin.setValue(int(getattr(src, "litres_max_pages", DEFAULT_MAX_LITRES_PAGES)))
             self._select_format_priority_combo(src.format_priority)
@@ -470,6 +480,7 @@ class OnlineLibrarySourceDialog(QDialog):
         is_litres = provider_type == PROVIDER_LITRES
         self.allow_private_chk.setVisible(is_opds)
         self.auto_clean_fb2_chk.setVisible(is_at)
+        self.include_comics_chk.setVisible(is_opds or is_litres)
         self.litres_page_size_lbl.setVisible(is_litres)
         self.litres_page_size_spin.setVisible(is_litres)
         self.litres_max_pages_lbl.setVisible(is_litres)
@@ -735,6 +746,11 @@ class OnlineLibrarySourceDialog(QDialog):
             format_priority=format_priority,
             allow_private_ips=bool(self.allow_private_chk.isChecked()) if ptype == PROVIDER_OPDS else False,
             auto_clean_fb2=(bool(self.auto_clean_fb2_chk.isChecked()) if ptype == PROVIDER_AUTHOR_TODAY else True),
+            include_media_types=(
+                (MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC)
+                if (ptype in (PROVIDER_OPDS, PROVIDER_LITRES) and self.include_comics_chk.isChecked())
+                else (MEDIA_TYPE_TEXT,)
+            ),
             litres_page_size=(
                 int(self.litres_page_size_spin.value())
                 if ptype == PROVIDER_LITRES

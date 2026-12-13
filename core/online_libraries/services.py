@@ -166,9 +166,10 @@ def apply_source_credentials(
     return bool(credentials.save_secret(source.source_id, secret or "", kind="secret"))
 
 
-def is_book_downloadable(book: RemoteBook) -> bool:
-    """Возвращает True, если текстовую книгу можно скачать из облака."""
-    return bool(not book.is_drm_only and not book.is_downloaded and book.is_text)
+def is_book_downloadable(book: RemoteBook, *, allow_comics: bool = False) -> bool:
+    """Возвращает True, если книгу (или комикс при allow_comics=True) можно скачать из облака."""
+    media_ok = book.is_text or (allow_comics and book.media_type == MEDIA_TYPE_COMIC)
+    return bool(not book.is_drm_only and not book.is_downloaded and media_ok)
 
 
 def is_book_ready_local(
@@ -213,11 +214,12 @@ def describe_book_status(
     book: RemoteBook,
     *,
     file_exists: Callable[[str], bool] | None = None,
+    allow_comics: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Возвращает ключ локализации и параметры статуса книги."""
     if book.media_type == MEDIA_TYPE_AUDIO:
         return ("online_lib.status_audio_skipped", {})
-    if book.media_type == MEDIA_TYPE_COMIC:
+    if book.media_type == MEDIA_TYPE_COMIC and not allow_comics:
         return ("online_lib.status_comic_skipped", {})
     if is_book_ready_local(book, file_exists=file_exists):
         fmt = (book.local_format or "").upper()
@@ -285,9 +287,15 @@ def filter_undownloaded_books(
     books: Sequence[RemoteBook],
     *,
     file_exists: Callable[[str], bool] | None = None,
+    allow_comics: bool = False,
 ) -> list[RemoteBook]:
-    """Возвращает все нескачанные текстовые книги (включая книги только для чтения и DRM)."""
-    return [b for b in books if b.is_text and not is_book_ready_local(b, file_exists=file_exists)]
+    """Возвращает все нескачанные книги (и комиксы при allow_comics=True), включая read-only и DRM."""
+    return [
+        b
+        for b in books
+        if (b.is_text or (allow_comics and b.media_type == MEDIA_TYPE_COMIC))
+        and not is_book_ready_local(b, file_exists=file_exists)
+    ]
 
 
 def render_undownloaded_books_html(
@@ -434,9 +442,10 @@ def summarize_selected_books(
     books: Sequence[RemoteBook],
     *,
     file_exists: Callable[[str], bool] | None = None,
+    allow_comics: bool = False,
 ) -> SelectionSummary:
     """Разделяет выбранные книги на доступные к скачиванию и готовые локально."""
-    downloadable = [b for b in books if is_book_downloadable(b)]
+    downloadable = [b for b in books if is_book_downloadable(b, allow_comics=allow_comics)]
     downloaded = [b for b in books if is_book_ready_local(b, file_exists=file_exists)]
     import_entries = [build_online_import_entry(b) for b in downloaded]
     return SelectionSummary(

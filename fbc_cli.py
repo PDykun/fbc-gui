@@ -15,6 +15,9 @@ import tempfile
 import threading
 
 from core.ai import TTS_BITRATES, TTS_ENGINES, test_image_connection, test_llm_connection, test_tts_connection
+from core.comic_converter import convert_comic_file
+from core.comic_importer import COMIC_EXTENSIONS, inspect_comic
+from core.comic_rar import convert_cbr_to_cbz, resolve_cbz_output_path
 from core.config import (
     DEFAULT_OUTPUT_FORMAT,
     DEVICE_PROFILES,
@@ -145,9 +148,6 @@ def _install_signal_handlers(cancel_event: threading.Event) -> None:
 def cmd_convert(args: argparse.Namespace) -> int:
     rt = load_cli_runtime(data_dir=args.data_dir, fbc_override=args.fbc)
     fbc_cmd = rt["fbc_cmd"]
-    if not fbc_cmd or not os.path.isfile(fbc_cmd):
-        print("Error: fb2cng (fbc) binary not found. Pass --fbc <path> or install fb2cng.", file=sys.stderr)
-        return 2
 
     settings = dict(rt["app_settings"])
     if args.profile and args.profile in DEVICE_PROFILES:
@@ -160,8 +160,13 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
     resolved_paths = collect_book_paths(args.inputs)
     if not resolved_paths:
-        print("No supported book files found.", file=sys.stderr)
+        _safe_print("No supported book files found.", file=sys.stderr)
         return 1
+
+    all_comics = all(p.lower().endswith(COMIC_EXTENSIONS) for p in resolved_paths)
+    if (not all_comics) and (not fbc_cmd or not os.path.isfile(fbc_cmd)):
+        _safe_print("Error: fb2cng (fbc) binary not found. Pass --fbc <path> or install fb2cng.", file=sys.stderr)
+        return 2
 
     cancel_event = threading.Event()
     _install_signal_handlers(cancel_event)
@@ -197,9 +202,80 @@ def cmd_convert(args: argparse.Namespace) -> int:
         claimed_outputs: set[str] = set()
         for src_path in resolved_paths:
             if cancel_event.is_set():
-                print("Cancelled.", file=sys.stderr)
+                _safe_print("Cancelled.", file=sys.stderr)
                 return 130
             try:
+                if src_path.lower().endswith(COMIC_EXTENSIONS):
+                    dest_dir = os.path.abspath(args.out) if args.out else os.path.dirname(os.path.abspath(src_path))
+                    os.makedirs(dest_dir, exist_ok=True)
+                    if selected_format == "cbz":
+                        if src_path.lower().endswith(".cbr"):
+                            target_cbz = resolve_cbz_output_path(src_path, output_dir=dest_dir, overwrite=True)
+                            if (
+                                args.skip_existing
+                                and os.path.isfile(target_cbz)
+                                and os.path.getmtime(target_cbz) >= os.path.getmtime(src_path)
+                            ):
+                                skipped_count += 1
+                                _safe_print(f"[SKIP] {os.path.basename(src_path)}")
+                                continue
+                            out_cbz = convert_cbr_to_cbz(
+                                src_path,
+                                output_dir=dest_dir,
+                                overwrite=not args.skip_existing,
+                            )
+                            ok_count += 1
+                            _safe_print(f"[OK] {out_cbz}")
+                        else:
+                            skipped_count += 1
+                            _safe_print(f"[SKIP] {os.path.basename(src_path)}")
+                        continue
+
+                    info = inspect_comic(src_path)
+                    meta = dict(info.get("meta") or {})
+                    display_name = os.path.basename(src_path)
+                    item_data = {
+                        "path": src_path,
+                        "archive_entry": None,
+                        "source_key": os.path.abspath(src_path),
+                        "display_name": display_name,
+                        "meta": meta,
+                        "orig_meta": copy_meta_dict(meta),
+                        "cover_bytes": info.get("cover_bytes"),
+                        "cover_mime": info.get("cover_mime"),
+                        "cover_modified": False,
+                        "source_format": info.get("source_format", "CBZ"),
+                        "comic_manga": info.get("manga", ""),
+                    }
+                    target_name = simulate_fbc_target(
+                        meta,
+                        selected_format,
+                        merged.get("filename_mode", "default"),
+                        merged.get("filename_tokens"),
+                    )
+                    if args.skip_existing and should_skip_existing_conversion(
+                        item_data, dest_dir, target_name, transliterate=fn_translit
+                    ):
+                        skipped_count += 1
+                        _safe_print(f"[SKIP] {display_name}")
+                        continue
+                    created = convert_comic_file(
+                        item_data,
+                        dest_dir,
+                        selected_format,
+                        app_settings=merged,
+                        cancel_event=cancel_event,
+                        no_cover=no_cover,
+                        claimed_outputs=claimed_outputs,
+                        image_color_profile=merged.get("image_color_profile", "none"),
+                        jpeg_quality=jpeg_q,
+                        image_color_profile_custom=merged.get("image_color_profile_custom"),
+                    )
+                    ok_count += len(created)
+                    for fp in created:
+                        _safe_print(f"[OK] {fp}")
+                    continue
+
                 for source_key, archive_entry, display_name, xml_bytes in iter_fb2_from_file(src_path):
                     if cancel_event.is_set():
                         raise ConversionCancelledError("Cancelled")
@@ -230,7 +306,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
                         item_data, dest_dir, target_name, transliterate=fn_translit
                     ):
                         skipped_count += 1
-                        print(f"[SKIP] {display_name}")
+                        _safe_print(f"[SKIP] {display_name}")
                         continue
                     created = convert_book_file(
                         fbc_cmd,
@@ -251,13 +327,13 @@ def cmd_convert(args: argparse.Namespace) -> int:
                     )
                     ok_count += len(created)
                     for fp in created:
-                        print(f"[OK] {fp}")
+                        _safe_print(f"[OK] {fp}")
             except ConversionCancelledError:
-                print("Cancelled.", file=sys.stderr)
+                _safe_print("Cancelled.", file=sys.stderr)
                 return 130
             except Exception as e:
                 err_count += 1
-                print(f"[ERR] {src_path}: {e}", file=sys.stderr)
+                _safe_print(f"[ERR] {src_path}: {e}", file=sys.stderr)
 
     print(f"Done: converted={ok_count}, skipped={skipped_count}, errors={err_count}")
     return 0 if err_count == 0 else 1
@@ -294,7 +370,7 @@ def run_watch_pass_headless(
     rules = [r for r in normalize_watch_rules(rt["app_settings"].get("watch_folders")) if r.get("enabled")]
     summary = {"rules_checked": len(rules), "converted": 0, "errors": 0}
     fbc_cmd = rt["fbc_cmd"]
-    if not rules or not fbc_cmd or not os.path.isfile(fbc_cmd):
+    if not rules:
         return summary
 
     for rule in rules:
@@ -345,49 +421,81 @@ def run_watch_pass_headless(
                 created_all: list[str] = []
                 err_msg = ""
                 try:
-                    for source_key, archive_entry, display_name, xml_bytes in iter_fb2_from_file(src_path):
-                        if not xml_bytes:
-                            continue
-                        meta = parse_metadata(xml_bytes)
-                        cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes)
+                    if src_path.lower().endswith(COMIC_EXTENSIONS):
+                        info = inspect_comic(src_path)
+                        meta = dict(info.get("meta") or {})
                         item_data = {
                             "path": src_path,
-                            "archive_entry": archive_entry,
-                            "source_key": source_key,
-                            "display_name": display_name,
+                            "archive_entry": None,
+                            "source_key": os.path.abspath(src_path),
+                            "display_name": os.path.basename(src_path),
                             "meta": meta,
                             "orig_meta": copy_meta_dict(meta),
-                            "cover_bytes": cover_bytes,
-                            "cover_mime": cover_mime,
+                            "cover_bytes": info.get("cover_bytes"),
+                            "cover_mime": info.get("cover_mime"),
                             "cover_modified": False,
+                            "source_format": info.get("source_format", "CBZ"),
+                            "comic_manga": info.get("manga", ""),
                         }
-                        prepare_watch_book_item(
-                            item_data,
-                            xml_bytes,
-                            rule,
-                            rt["app_settings"],
-                            fonts_dir=rt["fonts_dir"],
-                            base_dir=rt["base_dir"],
-                            enrich_cache=enrich_cache,
-                            cancel_event=cancel_event,
-                        )
-                        created = convert_book_file(
-                            fbc_cmd,
-                            tmp_cfg,
-                            rt["base_dir"],
+                        created = convert_comic_file(
                             item_data,
                             dest_dir,
                             selected_format,
-                            title_style,
-                            compression=compression,
+                            app_settings=merged,
                             cancel_event=cancel_event,
-                            debug=False,
                             no_cover=no_cover,
                             claimed_outputs=claimed,
                             image_color_profile=merged.get("image_color_profile", "none"),
                             jpeg_quality=int(merged.get("jpeg_quality_level", "95") or 95),
+                            image_color_profile_custom=merged.get("image_color_profile_custom"),
                         )
                         created_all.extend(created)
+                    else:
+                        if not fbc_cmd or not os.path.isfile(fbc_cmd):
+                            raise RuntimeError("fb2cng (fbc) binary not found.")
+                        for source_key, archive_entry, display_name, xml_bytes in iter_fb2_from_file(src_path):
+                            if not xml_bytes:
+                                continue
+                            meta = parse_metadata(xml_bytes)
+                            cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes)
+                            item_data = {
+                                "path": src_path,
+                                "archive_entry": archive_entry,
+                                "source_key": source_key,
+                                "display_name": display_name,
+                                "meta": meta,
+                                "orig_meta": copy_meta_dict(meta),
+                                "cover_bytes": cover_bytes,
+                                "cover_mime": cover_mime,
+                                "cover_modified": False,
+                            }
+                            prepare_watch_book_item(
+                                item_data,
+                                xml_bytes,
+                                rule,
+                                rt["app_settings"],
+                                fonts_dir=rt["fonts_dir"],
+                                base_dir=rt["base_dir"],
+                                enrich_cache=enrich_cache,
+                                cancel_event=cancel_event,
+                            )
+                            created = convert_book_file(
+                                fbc_cmd,
+                                tmp_cfg,
+                                rt["base_dir"],
+                                item_data,
+                                dest_dir,
+                                selected_format,
+                                title_style,
+                                compression=compression,
+                                cancel_event=cancel_event,
+                                debug=False,
+                                no_cover=no_cover,
+                                claimed_outputs=claimed,
+                                image_color_profile=merged.get("image_color_profile", "none"),
+                                jpeg_quality=int(merged.get("jpeg_quality_level", "95") or 95),
+                            )
+                            created_all.extend(created)
                 except Exception as e:
                     err_msg = str(e)
                     logger.error("Headless watch error (%s): %s", src_path, e)
@@ -416,8 +524,10 @@ def run_watch_pass_headless(
 def cmd_watch(args: argparse.Namespace) -> int:
     rt = load_cli_runtime(data_dir=args.data_dir, fbc_override=args.fbc)
     if not rt["fbc_cmd"] or not os.path.isfile(rt["fbc_cmd"]):
-        print("Error: fb2cng (fbc) binary not found.", file=sys.stderr)
-        return 2
+        _safe_print(
+            "Warning: fb2cng (fbc) binary not found; only CBZ/CBR comics can be converted.",
+            file=sys.stderr,
+        )
 
     state_store = WatchStateStore(os.path.join(rt["base_dir"], WATCH_STATE_FILENAME))
     cancel_event = threading.Event()
@@ -683,7 +793,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_conv = sub.add_parser("convert", help="Convert one or more book files or folders")
     p_conv.add_argument("inputs", nargs="+", help="Input book files or directories")
-    p_conv.add_argument("--to", choices=sorted(FORMAT_EXT_MAP.keys()), default="", help="Target format")
+    p_conv.add_argument(
+        "--to",
+        choices=sorted(set(FORMAT_EXT_MAP.keys()) | {"cbz"}),
+        default="",
+        help="Target format (use 'cbz' to repackage .cbr into .cbz)",
+    )
     p_conv.add_argument("--out", default="", help="Output directory (defaults to source folder)")
     p_conv.add_argument("--profile", choices=sorted(DEVICE_PROFILES.keys()), default="", help="Device profile")
     p_conv.add_argument("--preset", default="", help="User preset name")

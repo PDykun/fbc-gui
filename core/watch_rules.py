@@ -37,7 +37,7 @@ PRESET_CURRENT_TOKEN = "__current__"
 WATCH_DELIVERY_MODES = ("folder", "email", "device_sync")
 WATCH_POST_ACTIONS = ("move_processed", "keep", "trash")
 WATCH_CLEAN_MODES = ("off", "high", "all")
-WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md", ".mobi", ".prc", ".azw", ".azw3")
+WATCH_SUPPORTED_EXTS = (".fb2", ".zip", ".epub", ".docx", ".txt", ".md", ".mobi", ".prc", ".azw", ".azw3", ".cbz", ".cbr")
 WATCH_IGNORED_TEMP_EXTS = (
     ".crdownload",
     ".part",
@@ -220,11 +220,16 @@ def is_file_readable_and_ready(filepath):
             if not head:
                 return False
         low = filepath.lower()
-        if low.endswith((".zip", ".epub", ".docx")):
+        if low.endswith((".zip", ".epub", ".docx", ".cbz")):
             if not zipfile.is_zipfile(filepath):
                 return False
             with zipfile.ZipFile(filepath, "r") as zf:
                 zf.infolist()
+        elif low.endswith(".cbr"):
+            from core.comic_rar import is_valid_cbr_file
+
+            if not is_valid_cbr_file(filepath):
+                return False
         elif low.endswith((".mobi", ".prc", ".azw", ".azw3")):
             if st.st_size < 78 or len(head) < 68 or head[60:68] not in (b"BOOKMOBI", b"TEXtREAd"):
                 return False

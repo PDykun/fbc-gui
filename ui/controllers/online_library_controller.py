@@ -11,6 +11,7 @@ from core.i18n import tr
 from core.logger import get_logger
 from core.online_libraries import (
     DEFAULT_PATH_TEMPLATE,
+    MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
     LibrarySourceConfig,
     OnlineLibraryCatalogIndex,
@@ -347,7 +348,8 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         src = self._get_online_source_by_id(self._active_library_source_id)
         if src is None:
             return
-        selection = summarize_selected_books(self._get_selected_online_books())
+        allow_comics = MEDIA_TYPE_COMIC in (src.include_media_types or ())
+        selection = summarize_selected_books(self._get_selected_online_books(), allow_comics=allow_comics)
         if not selection.downloadable:
             self._notify_online_toast(tr("online_lib.msg_nothing_to_download"), kind="info")
             return
@@ -358,11 +360,12 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         src = self._get_online_source_by_id(self._active_library_source_id)
         if src is None:
             return
+        media_types = tuple(src.include_media_types or (MEDIA_TYPE_TEXT,))
         index = self._get_online_catalog_index()
         res = index.search(
             src.source_id,
             "",
-            media_types=(MEDIA_TYPE_TEXT,),
+            media_types=media_types,
             status_filter="cloud",
             limit=500,
         )
