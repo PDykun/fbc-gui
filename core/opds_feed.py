@@ -290,12 +290,20 @@ def _format_mime_for_convert_format(fmt: str) -> str:
     low = str(fmt or "").strip().lower()
     if low in ("epub2", "epub3", "kepub", "kepub3", "epub"):
         return "application/epub+zip"
+    if low == "fb3":
+        return "application/fb3+zip"
     if low == "azw3":
         return "application/x-mobi8-ebook"
+    if low in ("mobi", "prc", "azw"):
+        return "application/x-mobipocket-ebook"
     if low in ("kfx", "azw8"):
         return "application/vnd.amazon.ebook"
     if low == "pdf":
         return "application/pdf"
+    if low == "cbz":
+        return "application/vnd.comicbook+zip"
+    if low == "cbr":
+        return "application/vnd.comicbook-rar"
     if low == "fb2":
         return "application/x-fictionbook+xml"
     return "application/octet-stream"
@@ -439,16 +447,17 @@ def render_inpx_acquisition_feed(
         ET.SubElement(entry, _atom_tag("link"), {"rel": REL_IMAGE, "href": cov_href, "type": "image/jpeg"})
         ET.SubElement(entry, _atom_tag("link"), {"rel": REL_THUMBNAIL, "href": cov_href, "type": "image/jpeg"})
 
-        # 1. Нативный FB2 (мгновенно из ZIP без конвертации — идеально для KOReader / PocketBook / Moon+ / KyBook)
+        # 1. Нативный формат из INPX (мгновенно из ZIP без конвертации — FB2, FB3, EPUB и др.)
+        native_ext = str(row.get("ext") or "fb2").strip().lstrip(".").lower() or "fb2"
         ET.SubElement(entry, _atom_tag("link"), {
             "rel": REL_ACQ,
-            "href": f"{prefix}/opds/book/{bid}/fb2",
-            "type": "application/x-fictionbook+xml",
-            "title": "FB2",
+            "href": f"{prefix}/opds/book/{bid}/{urllib.parse.quote(native_ext, safe='')}",
+            "type": _format_mime_for_convert_format(native_ext),
+            "title": native_ext.upper(),
         })
 
         # 2. Конвертация на лету в текущий целевой формат конвертера (если установлен fbc)
-        if offer_convert:
+        if offer_convert and conv_fmt != native_ext and native_ext not in ("cbz", "cbr"):
             ET.SubElement(entry, _atom_tag("link"), {
                 "rel": REL_ACQ,
                 "href": f"{prefix}/opds/book/{bid}/{conv_fmt}",

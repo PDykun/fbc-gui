@@ -361,9 +361,31 @@ class _OpdsCoverCache:
             src = resolve_book_source(inpx_path, book_row)
             if src:
                 try:
-                    xml_bytes = load_book_xml(src["path"], src["archive_entry"])
-                    if xml_bytes:
-                        cov_bytes, cov_mime = extract_cover_from_fb2(xml_bytes)
+                    ext = str(book_row.get("ext") or "").strip().lstrip(".").lower()
+                    src_name = str(src.get("archive_entry") or src.get("path") or "").lower()
+                    if ext == "fb3" or src_name.endswith(".fb3"):
+                        import zipfile
+
+                        from core.epub_xml_utils import _MAX_TOTAL_UNCOMPRESSED_BYTES
+                        from core.fb3_importer import extract_fb3_metadata_and_cover
+                        from core.zip_security import read_zip_entry_streaming
+
+                        if src["archive_entry"] is None:
+                            _meta, cov_bytes, cov_mime = extract_fb3_metadata_and_cover(src["path"])
+                        else:
+                            with zipfile.ZipFile(src["path"], "r") as zf:
+                                raw_fb3 = read_zip_entry_streaming(
+                                    zf,
+                                    zf.getinfo(src["archive_entry"]),
+                                    max_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                                )
+                            _meta, cov_bytes, cov_mime = extract_fb3_metadata_and_cover(
+                                raw_fb3, source_name=src["archive_entry"]
+                            )
+                    else:
+                        xml_bytes = load_book_xml(src["path"], src["archive_entry"])
+                        if xml_bytes:
+                            cov_bytes, cov_mime = extract_cover_from_fb2(xml_bytes)
                 except Exception as e:
                     logger.debug("Не удалось извлечь обложку OPDS для book_id=%s: %s", book_id, e)
 

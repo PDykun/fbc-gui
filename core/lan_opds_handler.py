@@ -455,13 +455,14 @@ class _LanOpdsHandlerMixin:
         if book_row is None:
             self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
             return
-        if fmt == "fb2":
+        native_ext = str(book_row.get("ext") or "fb2").strip().lstrip(".").lower() or "fb2"
+        if fmt in (native_ext, "source") or (fmt == "fb2" and native_ext not in _OPDS_CONVERT_FORMATS):
             src = resolve_book_source(owner.inpx_path, book_row)
             if not src or not os.path.isfile(src["path"]):
                 self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
                 return
             raw_title = str(book_row.get("title") or "").strip().replace("/", "_").replace("\\", "_")
-            ext = str(book_row.get("ext") or "fb2").strip().lstrip(".") or "fb2"
+            ext = native_ext
             fallback_name = os.path.basename((src["archive_entry"] or src["path"]).replace("\\", "/"))
             dl_name = f"{raw_title}.{ext}" if raw_title else fallback_name
             if src["archive_entry"]:

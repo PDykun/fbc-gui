@@ -896,6 +896,185 @@ class TestFb3Integration(unittest.TestCase):
             self.assertIsNone(cov_none)
             self.assertIsNone(mime_none)
 
+    def test_inpx_fast_fb3_preview_direct_and_archived(self):
+        from core.inpx_parser import load_book_preview_details
+
+        cover_jpg = _make_jpeg_bytes(12, 16)
+        root_rels = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="r1" Type="urn:fb3/Book" Target="fb3/description.xml"/>'
+            '<Relationship Id="r2" Type="urn:fb3/metadata/thumbnail" Target="fb3/cover.jpg"/>'
+            "</Relationships>"
+        )
+        desc_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            "<fb3-description>"
+            "<title><main>Превью INPX FB3</main></title>"
+            "<annotation><p>Краткое описание книги из INPX.</p></annotation>"
+            "<lang>ru</lang>"
+            "</fb3-description>"
+        )
+        fb3_raw = _build_zip_bytes(
+            {
+                "[Content_Types].xml": "<Types/>",
+                "_rels/.rels": root_rels,
+                "fb3/description.xml": desc_xml,
+                "fb3/body.xml": "<unclosed-body>",
+                "fb3/cover.jpg": cover_jpg,
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "lib.inpx")
+            with open(inpx_path, "wb") as fh:
+                fh.write(_build_zip_bytes({"collection.info": "Test\n"}))
+            direct_path = os.path.join(td, "book1.fb3")
+            with open(direct_path, "wb") as fh:
+                fh.write(fb3_raw)
+            pack_zip = os.path.join(td, "pack.zip")
+            with open(pack_zip, "wb") as fh:
+                fh.write(_build_zip_bytes({"book2.fb3": fb3_raw}))
+
+            prev_direct = load_book_preview_details(inpx_path, {"file": "book1", "ext": "fb3", "folder": ""})
+            self.assertTrue(prev_direct["found"])
+            self.assertEqual(prev_direct["annotation"], "Краткое описание книги из INPX.")
+            self.assertIsNotNone(prev_direct["cover_bytes"])
+            self.assertEqual(prev_direct["cover_mime"], "image/jpeg")
+
+            prev_arch = load_book_preview_details(inpx_path, {"file": "book2", "ext": "fb3", "folder": "pack.zip"})
+            self.assertTrue(prev_arch["found"])
+            self.assertEqual(prev_arch["archive_entry"], "book2.fb3")
+            self.assertEqual(prev_arch["annotation"], "Краткое описание книги из INPX.")
+            self.assertIsNotNone(prev_arch["cover_bytes"])
+
+    def test_opds_feed_and_server_serve_fb3_with_proper_mime_and_cover(self):
+        from types import SimpleNamespace
+
+        from core.lan_server import LanDeliveryServer, _LanRequestHandler
+        from core.opds_feed import ATOM_NS, REL_ACQ, render_inpx_acquisition_feed
+
+        class _FakeSocket:
+            def __init__(self, raw_req: bytes):
+                self._rfile = io.BytesIO(raw_req)
+                self._wfile = io.BytesIO()
+
+            def makefile(self, mode: str, *_a, **_kw):
+                return self._rfile if "r" in mode else self._wfile
+
+            def sendall(self, data: bytes) -> None:
+                self._wfile.write(data)
+
+            def settimeout(self, _t: float) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+            @property
+            def response_bytes(self) -> bytes:
+                return self._wfile.getvalue()
+
+        def _dispatch(owner: LanDeliveryServer, path: str) -> tuple[int, dict[str, str], bytes]:
+            raw_req = f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
+            sock = _FakeSocket(raw_req)
+            _LanRequestHandler(sock, ("127.0.0.1", 54321), SimpleNamespace(owner=owner))
+            head, _, body = sock.response_bytes.partition(b"\r\n\r\n")
+            lines = head.decode("iso-8859-1").split("\r\n")
+            status = int(lines[0].split(" ", 2)[1])
+            hdrs = {}
+            for ln in lines[1:]:
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    hdrs[k.strip()] = v.strip()
+            return status, hdrs, body
+
+        book_row = {
+            "id": 1,
+            "title": "Звёздный FB3",
+            "author": "Иван Петров",
+            "series": "Цикл",
+            "serno": "1",
+            "file": "star1",
+            "ext": "fb3",
+            "folder": "",
+            "size": 12345,
+            "lang": "ru",
+            "genres": "sf_space",
+        }
+        feed_xml = render_inpx_acquisition_feed(
+            "",
+            feed_id="urn:test:inpx:fb3",
+            title="Test FB3",
+            books=[book_row],
+            self_href="/opds/test",
+            convert_format="epub3",
+            can_convert=True,
+        )
+        root = ET.fromstring(feed_xml)
+        acq_links = [
+            el for el in root.iter(f"{{{ATOM_NS}}}link") if el.attrib.get("rel") == REL_ACQ
+        ]
+        self.assertEqual(len(acq_links), 2)
+        self.assertEqual(acq_links[0].attrib.get("href"), "/opds/book/1/fb3")
+        self.assertEqual(acq_links[0].attrib.get("type"), "application/fb3+zip")
+        self.assertEqual(acq_links[0].attrib.get("title"), "FB3")
+        self.assertEqual(acq_links[1].attrib.get("href"), "/opds/book/1/epub3")
+        self.assertEqual(acq_links[1].attrib.get("type"), "application/epub+zip")
+
+        cover_jpg = _make_jpeg_bytes(10, 14)
+        fb3_raw = _build_zip_bytes(
+            {
+                "[Content_Types].xml": "<Types/>",
+                "_rels/.rels": (
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    '<Relationship Id="r1" Type="urn:fb3/Book" Target="fb3/description.xml"/>'
+                    '<Relationship Id="r2" Type="urn:fb3/metadata/thumbnail" Target="fb3/cover.jpg"/>'
+                    "</Relationships>"
+                ),
+                "fb3/description.xml": "<fb3-description><title><main>Звёздный FB3</main></title></fb3-description>",
+                "fb3/body.xml": "<unclosed-body>",
+                "fb3/cover.jpg": cover_jpg,
+            }
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            inpx_path = os.path.join(td, "lib.inpx")
+            db_path = os.path.join(td, "lib.sqlite")
+            with open(inpx_path, "wb") as fh:
+                fh.write(_build_zip_bytes({"collection.info": "Test\n"}))
+            with open(db_path, "wb") as fh:
+                fh.write(b"dummy")
+            with open(os.path.join(td, "star1.fb3"), "wb") as fh:
+                fh.write(fb3_raw)
+
+            class _FakeInpxIndex:
+                def __init__(self, path):
+                    self.db_path = path
+
+                def get_book_by_id(self, bid):
+                    return book_row if bid == 1 else None
+
+            srv = LanDeliveryServer(
+                inpx_index=_FakeInpxIndex(db_path),
+                inpx_path=inpx_path,
+                opds_enabled=True,
+                lan_only=True,
+            )
+            try:
+                st_cov, hdrs_cov, body_cov = _dispatch(srv, "/opds/cover/1")
+                self.assertEqual(st_cov, 200)
+                self.assertEqual(hdrs_cov.get("Content-Type"), "image/jpeg")
+                self.assertTrue(len(body_cov) > 0)
+
+                st_book, hdrs_book, body_book = _dispatch(srv, "/opds/book/1/fb3")
+                self.assertEqual(st_book, 200)
+                self.assertEqual(hdrs_book.get("Content-Type"), "application/fb3+zip")
+                self.assertEqual(body_book, fb3_raw)
+            finally:
+                srv.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -319,6 +319,7 @@ def load_book_preview_details(inpx_path, book_row):
     ext = str(book_row.get("ext") or "").strip().lstrip(".").lower()
     src_name = str(src.get("archive_entry") or src.get("path") or "").lower()
     is_comic = ext in ("cbz", "cbr") or src_name.endswith((".cbz", ".cbr"))
+    is_fb3 = ext == "fb3" or src_name.endswith(".fb3")
 
     try:
         if is_comic:
@@ -353,6 +354,25 @@ def load_book_preview_details(inpx_path, book_row):
             result["annotation"] = (meta.get("annotation") or "").strip()
             result["cover_bytes"] = info.get("cover_bytes")
             result["cover_mime"] = info.get("cover_mime")
+        elif is_fb3:
+            from core.epub_xml_utils import _MAX_TOTAL_UNCOMPRESSED_BYTES
+            from core.fb3_importer import extract_fb3_metadata_and_cover
+
+            if src["archive_entry"] is None:
+                meta, cover_bytes, cover_mime = extract_fb3_metadata_and_cover(src["path"])
+            else:
+                with zipfile.ZipFile(src["path"], "r") as zf:
+                    raw_fb3 = read_zip_entry_streaming(
+                        zf,
+                        zf.getinfo(src["archive_entry"]),
+                        max_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                    )
+                meta, cover_bytes, cover_mime = extract_fb3_metadata_and_cover(
+                    raw_fb3, source_name=src["archive_entry"]
+                )
+            result["annotation"] = (meta.get("annotation") or "").strip()
+            result["cover_bytes"] = cover_bytes
+            result["cover_mime"] = cover_mime
         else:
             xml_bytes = load_book_xml(src["path"], src["archive_entry"])
             if xml_bytes:
