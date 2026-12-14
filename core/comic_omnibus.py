@@ -313,7 +313,7 @@ def merge_comics_to_omnibus(
         if not created or not os.path.isfile(created[0]):
             raise RuntimeError("Не удалось создать итоговый файл комикс-омнибуса.")
         os.makedirs(os.path.dirname(abs_out) or ".", exist_ok=True)
-        atomic_replace(created[0], abs_out)
+        atomic_replace(created[0], abs_out, allow_cross_device=True)
         logger.info(
             "Собран комикс-омнибус (%s): %s (%d вып., %d стр.)",
             out_fmt.upper(),

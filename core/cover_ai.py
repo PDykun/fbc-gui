@@ -24,6 +24,7 @@ from core.ai.cache import DEFAULT_AI_CACHE_FILENAME, AiCache
 from core.ai.client import (
     DEFAULT_IMAGE_URLS,
     ENV_IMAGE_API_KEY,
+    LOCAL_IMAGE_PROVIDERS,
     chat_completion,
     resolve_ai_secret,
 )
@@ -457,13 +458,14 @@ def _generate_comfyui(
             "type": str(image_meta.get("type") or "output"),
         }
     )
-    return ai_http_bytes(
+    _status, _headers, raw = ai_http_bytes(
         f"{root}/view?{qs}",
         method="GET",
         timeout=30.0,
         allow_local=allow_local,
         cancel_event=cancel_event,
     )
+    return raw
 
 
 def _generate_openai_images(
@@ -513,13 +515,14 @@ def _generate_openai_images(
             raise CoverAiError(f"Failed to decode base64 image: {e}") from e
     img_url = item.get("url")
     if isinstance(img_url, str) and img_url:
-        return ai_http_bytes(
+        _status, _headers, raw = ai_http_bytes(
             img_url,
             method="GET",
             timeout=30.0,
             allow_local=False,
             cancel_event=cancel_event,
         )
+        return raw
     raise CoverAiError("OpenAI Images response contains neither b64_json nor url")
 
 
@@ -553,7 +556,7 @@ def generate_cover_background(
     if not base_url:
         raise CoverAiError(f"Unsupported image provider or empty URL: {provider}")
 
-    allow_local = allow_local_endpoints(app_settings)
+    allow_local = allow_local_endpoints(app_settings) and provider in LOCAL_IMAGE_PROVIDERS
 
     model = str(app_settings.get("ai_image_model", "") or "").strip()
     try:
@@ -617,7 +620,7 @@ def generate_cover_background(
                 model=model,
                 api_key=api_key,
                 timeout=timeout,
-                allow_local=allow_local,
+                allow_local=False,
                 cancel_event=cancel_event,
             )
         else:

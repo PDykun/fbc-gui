@@ -219,6 +219,137 @@ def _parse_7z_slt_entries(stdout_text: str) -> list[tuple[str, int, bool]]:
     return entries
 
 
+_BSDTAR_LS_RE = re.compile(
+    r"^([dlcbps\-][rwxstST\-]{9}[+@.]?)\s+\S+\s+\S+\s+\S+\s+(\d+)\s+"
+    r"(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}|\S+\s+\S+\s+\S+)\s+(.+)$"
+)
+
+
+def _parse_bsdtar_tvf_entries(stdout_text: str) -> list[tuple[str, int, bool]]:
+    """Разбирает вывод ``bsdtar -tvf`` в список ``(path, size, is_symlink)``."""
+    entries: list[tuple[str, int, bool]] = []
+    for raw_line in (stdout_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = _BSDTAR_LS_RE.match(line)
+        if not m:
+            entries.append((line, 0, False))
+            continue
+        mode, size_str, name = m.group(1), m.group(2), m.group(3)
+        kind = mode[:1]
+        if kind == "d":
+            continue
+        is_sym = kind == "l"
+        if is_sym and " -> " in name:
+            name = name.split(" -> ", 1)[0]
+        try:
+            size_val = int(size_str)
+        except ValueError:
+            size_val = 0
+        entries.append((name, max(0, size_val), is_sym))
+    return entries
+
+
+def _parse_unrar_lt_entries(stdout_text: str) -> list[tuple[str, int, bool]]:
+    """Разбирает вывод ``unrar lt`` в список ``(path, size, is_symlink)``."""
+    entries: list[tuple[str, int, bool]] = []
+    cur_name = ""
+    cur_size = 0
+    cur_is_dir = False
+    cur_is_sym = False
+
+    def _flush() -> None:
+        nonlocal cur_name, cur_size, cur_is_dir, cur_is_sym
+        if cur_name and not cur_is_dir:
+            entries.append((cur_name, max(0, cur_size), cur_is_sym))
+        cur_name = ""
+        cur_size = 0
+        cur_is_dir = False
+        cur_is_sym = False
+
+    for raw_line in (stdout_text or "").splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            _flush()
+            continue
+        if ":" not in stripped:
+            continue
+        key, val = stripped.split(":", 1)
+        k = key.strip().lower()
+        v = val.strip()
+        if k == "name":
+            if cur_name:
+                _flush()
+            cur_name = v
+        elif k == "type":
+            low_v = v.lower()
+            if "directory" in low_v:
+                cur_is_dir = True
+            elif "symlink" in low_v or "link" in low_v:
+                cur_is_sym = True
+        elif k == "size":
+            try:
+                cur_size = int(v)
+            except ValueError:
+                cur_size = 0
+        elif k == "target" and v:
+            cur_is_sym = True
+    _flush()
+    return entries
+
+
+def _parse_lsar_json_entries(stdout_text: str) -> list[tuple[str, int, bool]]:
+    """Разбирает JSON-вывод ``lsar -j`` в список ``(path, size, is_symlink)``."""
+    import json
+
+    data = json.loads(stdout_text or "{}")
+    contents = data.get("lsarContents") if isinstance(data, dict) else None
+    if not isinstance(contents, list):
+        return []
+    entries: list[tuple[str, int, bool]] = []
+    for item in contents:
+        if not isinstance(item, dict):
+            continue
+        if item.get("XADIsDirectory"):
+            continue
+        raw_name = str(item.get("XADFileName") or "")
+        if not raw_name:
+            continue
+        try:
+            size_val = int(item.get("XADFileSize") or 0)
+        except (TypeError, ValueError):
+            size_val = 0
+        is_sym = bool(item.get("XADIsSymbolicLink") or item.get("XADIsLink"))
+        entries.append((raw_name, max(0, size_val), is_sym))
+    return entries
+
+
+def _validate_parsed_rar_entries(
+    entries: list[tuple[str, int, bool]],
+    *,
+    max_entries: int,
+    max_entry_bytes: int,
+    max_total_bytes: int,
+) -> None:
+    if len(entries) > max_entries:
+        raise CbrSecurityError(f"В архиве .cbr слишком много файлов ({len(entries)} > {max_entries}).")
+    total_size = 0
+    for raw_name, size_val, is_sym in entries:
+        if is_sym:
+            raise CbrSecurityError(f"Архив .cbr содержит символическую ссылку: {raw_name!r}")
+        _validate_archive_entry_name(raw_name)
+        if size_val > max_entry_bytes:
+            raise CbrSecurityError(
+                f"Файл {raw_name!r} в архиве .cbr превышает лимит размера ({size_val} > {max_entry_bytes} байт)."
+            )
+        total_size += max(0, size_val)
+        if total_size > max_total_bytes:
+            raise CbrSecurityError(
+                f"Суммарный размер архива .cbr превышает лимит ({total_size} > {max_total_bytes} байт)."
+            )
+
+
 def _prevalidate_rar_entries(
     cbr_path: str,
     backend: str,
@@ -229,18 +360,19 @@ def _prevalidate_rar_entries(
     max_total_bytes: int,
     timeout: int,
 ) -> None:
-    """Предварительно проверяет оглавление RAR-архива до распаковки (если утилита поддерживает листинг)."""
+    """Предварительно проверяет оглавление RAR-архива до распаковки (имена, symlink, лимиты размера)."""
+    abs_cbr = os.path.abspath(cbr_path)
     cmd: list[str] | None = None
     if backend == "bsdtar":
-        cmd = [exe_path, "-tf", cbr_path]
+        cmd = [exe_path, "-tvf", abs_cbr]
     elif backend == "7z":
-        cmd = [exe_path, "l", "-slt", cbr_path]
+        cmd = [exe_path, "l", "-slt", abs_cbr]
     elif backend == "unrar":
-        cmd = [exe_path, "lb", cbr_path]
+        cmd = [exe_path, "lt", abs_cbr]
     elif backend == "unar":
         lsar_exe = shutil.which("lsar")
         if lsar_exe:
-            cmd = [lsar_exe, cbr_path]
+            cmd = [lsar_exe, "-j", abs_cbr]
 
     if not cmd:
         return
@@ -260,33 +392,24 @@ def _prevalidate_rar_entries(
 
     if backend == "7z":
         parsed = _parse_7z_slt_entries(proc.stdout)
-        if len(parsed) > max_entries:
-            raise CbrSecurityError(f"В архиве .cbr слишком много файлов ({len(parsed)} > {max_entries}).")
-        total_size = 0
-        for raw_name, size_val, is_sym in parsed:
-            if is_sym:
-                raise CbrSecurityError(f"Архив .cbr содержит символическую ссылку: {raw_name!r}")
-            _validate_archive_entry_name(raw_name)
-            if size_val > max_entry_bytes:
-                raise CbrSecurityError(
-                    f"Файл {raw_name!r} в архиве .cbr превышает лимит размера ({size_val} > {max_entry_bytes} байт)."
-                )
-            total_size += max(0, size_val)
-            if total_size > max_total_bytes:
-                raise CbrSecurityError(
-                    f"Суммарный размер архива .cbr превышает лимит ({total_size} > {max_total_bytes} байт)."
-                )
-        return
+    elif backend == "bsdtar":
+        parsed = _parse_bsdtar_tvf_entries(proc.stdout)
+    elif backend == "unrar":
+        parsed = _parse_unrar_lt_entries(proc.stdout)
+    elif backend == "unar":
+        try:
+            parsed = _parse_lsar_json_entries(proc.stdout)
+        except ValueError as exc:
+            raise RuntimeError(f"Не удалось разобрать оглавление .cbr ({backend}): {exc}") from exc
+    else:
+        parsed = []
 
-    lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
-    # lsar выводит заголовок первой строкой вида "file.cbr: RAR"
-    if backend == "unar" and lines and lines[0].endswith((": RAR", ": RAR5", ": Zip", ": ZIP")):
-        lines = lines[1:]
-
-    if len(lines) > max_entries:
-        raise CbrSecurityError(f"В архиве .cbr слишком много файлов ({len(lines)} > {max_entries}).")
-    for raw_name in lines:
-        _validate_archive_entry_name(raw_name)
+    _validate_parsed_rar_entries(
+        parsed,
+        max_entries=max_entries,
+        max_entry_bytes=max_entry_bytes,
+        max_total_bytes=max_total_bytes,
+    )
 
 
 def _extract_zip_as_cbr(

@@ -3,6 +3,7 @@ import faulthandler
 import logging
 import os
 import platform
+import re
 import sqlite3
 import sys
 import threading
@@ -42,6 +43,34 @@ def _get_home_path_variants():
     )
 
 
+_SECRET_PATTERNS = (
+    (re.compile(r"(?i)(Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,;\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Proxy-Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,;\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Cookie\s*[:=]\s*)[^\r\n]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?id|password|passwd|secret|token|key)\s*[=:]\s*[\"']?)[^\s&;,\"'\}\]\)]+"), r"\1[REDACTED]"),
+    (re.compile(r"\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})"), "[REDACTED]"),
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
+)
+
+
+def _restrict_file_permissions(path):
+    if os.name != "posix" or not path:
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _redact_sensitive_text(text, home_variants=None):
+    if not text:
+        return text
+    masked = _mask_home_paths(text, home_variants=home_variants)
+    for pattern, repl in _SECRET_PATTERNS:
+        masked = pattern.sub(repl, masked)
+    return masked
+
+
 def _mask_home_paths(text, home_variants=None):
     if not text:
         return text
@@ -56,18 +85,16 @@ def _mask_home_paths(text, home_variants=None):
 
 
 class _HomePathMaskFilter(logging.Filter):
-    """Маскирует домашний каталог пользователя в сообщениях журнала для защиты приватности."""
+    """Маскирует домашний каталог, секреты и PII в сообщениях журнала для защиты приватности."""
 
     def __init__(self):
         super().__init__()
         self._home_variants = _get_home_path_variants()
 
     def filter(self, record):
-        if not self._home_variants:
-            return True
         try:
             msg = record.getMessage()
-            masked = _mask_home_paths(msg, self._home_variants)
+            masked = _redact_sensitive_text(msg, self._home_variants)
             if masked != msg:
                 record.msg = masked
                 record.args = None
@@ -77,7 +104,7 @@ class _HomePathMaskFilter(logging.Filter):
 
 
 class _HomePathMaskFormatter(logging.Formatter):
-    """Форматтер журнала, маскирующий домашний путь пользователя в тексте сообщения и в traceback (exc_info/stack_info)."""
+    """Форматтер журнала, маскирующий домашний путь, секреты и PII в тексте сообщения и в traceback."""
 
     def __init__(self, fmt=None, datefmt=None, style="%", validate=True):
         super().__init__(fmt=fmt, datefmt=datefmt, style=style, validate=validate)
@@ -86,7 +113,7 @@ class _HomePathMaskFormatter(logging.Formatter):
     def format(self, record):
         formatted = super().format(record)
         try:
-            return _mask_home_paths(formatted, self._home_variants)
+            return _redact_sensitive_text(formatted, self._home_variants)
         except Exception:
             return formatted
 
@@ -187,10 +214,11 @@ def _debug_unraisablehook(unraisable):
                 unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback
             )
         ).rstrip()
+        obj_type = type(unraisable.object).__name__ if unraisable.object is not None else "None"
         log.error(
-            "UNRAISABLE EXCEPTION (%s; obj=%r):\n%s",
+            "UNRAISABLE EXCEPTION (%s; obj_type=%s):\n%s",
             unraisable.err_msg or "unraisable",
-            unraisable.object,
+            obj_type,
             tb_str,
         )
         _flush_all_handlers()
@@ -298,6 +326,7 @@ def _enable_faulthandler():
         return
     try:
         fh = open(crash_log_path, "a", encoding="utf-8", buffering=1)
+        _restrict_file_permissions(crash_log_path)
         faulthandler.enable(file=fh, all_threads=True)
         _FAULTHANDLER_FILE = fh
         get_logger("app").warning(
@@ -309,30 +338,32 @@ def _enable_faulthandler():
 
 
 def read_masked_crash_log(crash_log_path=None):
-    """Читает fbc_gui_crash.log и маскирует пути домашнего каталога для безопасного экспорта диагностики."""
+    """Читает fbc_gui_crash.log и маскирует пути домашнего каталога, секреты и PII для безопасного экспорта диагностики."""
     path = crash_log_path or get_crash_log_file_path()
     if not path or not os.path.isfile(path):
         return ""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            return _mask_home_paths(fh.read())
+            return _redact_sensitive_text(fh.read())
     except OSError:
         return ""
 
 
 def mask_crash_log_file(crash_log_path=None):
-    """Перезаписывает fbc_gui_crash.log с маскированием путей домашнего каталога, если файл непуст."""
+    """Перезаписывает fbc_gui_crash.log с маскированием путей домашнего каталога, секретов и PII, если файл непуст."""
     path = crash_log_path or get_crash_log_file_path()
     if not path or not os.path.isfile(path):
         return False
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             raw = fh.read()
-        masked = _mask_home_paths(raw)
+        masked = _redact_sensitive_text(raw)
         if masked != raw:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(masked)
+            _restrict_file_permissions(path)
             return True
+        _restrict_file_permissions(path)
     except OSError:
         pass
     return False
@@ -432,6 +463,7 @@ def init_logging(base_dir, log_filename="fbc_gui.log", max_bytes=_STD_MAX_BYTES,
                 backupCount=_DEBUG_BACKUP_COUNT if debug else backup_count,
                 encoding="utf-8",
             )
+            _restrict_file_permissions(log_path)
             file_handler.setLevel(logging.DEBUG if debug else logging.INFO)
             file_handler.setFormatter(formatter)
             file_handler.addFilter(home_filter)
@@ -443,6 +475,7 @@ def init_logging(base_dir, log_filename="fbc_gui.log", max_bytes=_STD_MAX_BYTES,
             except Exception:
                 # stderr недоступен при отказе инициализации самого логгера
                 pass
+        mask_crash_log_file()
 
     if not getattr(sys, "frozen", False):
         console_handler = logging.StreamHandler(sys.stderr)

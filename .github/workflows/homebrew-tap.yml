@@ -67,7 +67,7 @@ jobs:
           echo "cask_version=${CASK_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout main repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
@@ -85,7 +85,7 @@ jobs:
 
       - name: Checkout PDykun/homebrew-tap
         if: steps.check_secret.outputs.enabled == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: PDykun/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}

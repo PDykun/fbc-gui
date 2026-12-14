@@ -1,4 +1,4 @@
-# FBC GUI v2.19.1 (build 396)
+# FBC GUI v2.19.1 (build 397)
 
 ## Русская версия
 
@@ -16,7 +16,10 @@
 - **Улучшенные подсказки подсветки «На ридере»**: тултипы подсвеченных книг в Конвертере, Библиотеке INPX и сетевых библиотеках указывают имя подключённого ридера и предупреждают о несоответствии активного профиля.
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
-**Исправления ошибок**
+**Исправления ошибок и безопасность**
+- **Усиление сетевой безопасности и приватности журналов**: заблокированы междоменные перенаправления на локальные адреса и передача учётных заголовков при смене домена, отключены перенаправления при отправке книг по WebDAV и KOReader HTTP, усилена изоляция локальных папок во встроенном OPDS-сервере, а в журналах приложения и аварийных дампах теперь автоматически скрываются токены, пароли и адреса электронной почты и ограничиваются права доступа к файлам журналов.
+- **Надёжность озвучки (TTS), генерации AI-обложек и импорта книг/комиксов**: устранена возможность зависания при большом объёме вывода внешних движков TTS и обеспечена безопасная передача параметров синтеза речи на Windows; исправлена обработка ответов при генерации AI-обложек; усилена проверка повреждённых файлов MOBI и архивов комиксов CBR до распаковки, а сборка омнибусов комиксов теперь корректно сохраняет результат при переносе между разными дисками.
+- **Стабильность локальной библиотеки и трекера чтения**: повышена устойчивость фонового обновления индекса INPX и сохранность данных трекера чтения, оценок и полок при ошибках импорта или записи на диск.
 - **Ширина быстрого выбора пресетов и выпадающих списков**: названия пресетов в быстром селекторе на вкладках «Конвертер» и «Ридер», а также пункты раскрытых выпадающих списков больше не обрезаются посередине — список автоматически расширяется по длине самого широкого пункта.
 - **Поддержка reMarkable во вкладке «Ридер»**: при подключении reMarkable (включая Paper Pro) по USB вкладка «Ридер» автоматически появляется с типом устройства `(reMarkable)` и читает список книг через встроенный USB-веб-интерфейс (`10.11.99.1`), без ошибочной попытки подключения по MTP. Поддерживаются рекурсивный просмотр папок, поиск, подсветка «На ридере» в Конвертере и Библиотеке, а также сохранение копий книг на компьютер.
 
@@ -38,6 +41,9 @@
 - **Enhanced "On Reader" Tooltips**: highlighted books in Converter, INPX Library, and Online Libraries now show the connected device name and note profile mismatches.
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
-**Bug Fixes**
+**Bug Fixes & Security**
+- **Network Security & Log Privacy Hardening**: blocked cross-origin redirects to local addresses and stripped credential headers on origin changes, disabled redirects when delivering books over WebDAV and KOReader HTTP, tightened local folder isolation in the built-in OPDS server, and added automatic redaction of tokens, passwords, and email addresses along with stricter file permissions for application and crash logs.
+- **TTS, AI Cover Generation & Book/Comic Import Reliability**: eliminated potential hangs when external TTS engines produce large output and hardened Windows speech synthesis parameter handling; fixed response handling during AI cover generation; strengthened pre-extraction validation for malformed MOBI files and CBR comic archives; and made comic omnibus creation safely handle saving across different drives.
+- **Local Library & Reading Tracker Stability**: improved resilience of background INPX index refreshes and ensured reading tracker statuses, ratings, and shelves are preserved intact if an import or disk write fails.
 - **Quick Preset Selector & Dropdown Popup Width**: preset names in the quick selector on the Converter and Reader tabs and items inside open dropdown lists are no longer clipped or middle-elided — dropdown menus now expand automatically to fit the widest item.
 - **reMarkable Support in the Reader Tab**: when a reMarkable tablet (including Paper Pro) is connected over USB, the Reader tab now appears as `(reMarkable)` and loads the book catalog via the built-in USB Web interface (`10.11.99.1`) instead of failing with an MTP error. Supports recursive folder browsing, search, "On reader" highlighting in Converter and Library, and saving copies of books to your computer.

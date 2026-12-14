@@ -197,6 +197,20 @@ class LanDeliveryServer:
     def get_local_folder_source(self, source_id: str):
         return self._local_sources_by_id.get(str(source_id or ""))
 
+    def _is_local_path_within_source(self, source_id: str, local_path: str) -> bool:
+        src = self.get_local_folder_source(source_id)
+        if src is None:
+            return False
+        root_dir = str(getattr(src, "custom_dir", "") or "").strip()
+        if not root_dir or not local_path:
+            return False
+        try:
+            real_root = os.path.realpath(root_dir)
+            real_target = os.path.realpath(local_path)
+            return os.path.commonpath([real_root, real_target]) == real_root
+        except (OSError, ValueError):
+            return False
+
     def get_local_folders_summary(self) -> tuple[int, int]:
         if not self.has_local_folders:
             return 0, 0
@@ -502,10 +516,12 @@ class LanDeliveryServer:
         return self._cache.get_or_convert(cache_key, _do_convert)
 
     def _get_local_book_cover(self, rowid: int, book) -> tuple[bytes | None, str | None]:
+        local_path = str(getattr(book, "local_path", "") or "")
+        if not self._is_local_path_within_source(getattr(book, "source_id", ""), local_path):
+            return None, None
         with self._lock:
             if rowid in self._local_cover_cache:
                 return self._local_cover_cache[rowid]
-        local_path = str(getattr(book, "local_path", "") or "")
         if not local_path or not os.path.isfile(local_path):
             return None, None
         try:
@@ -528,6 +544,8 @@ class LanDeliveryServer:
         if self._cache is None or self._convert_context_provider is None:
             raise RuntimeError("Конвертация на лету недоступна.")
         local_path = str(getattr(book, "local_path", "") or "")
+        if not self._is_local_path_within_source(getattr(book, "source_id", ""), local_path):
+            raise PermissionError("Путь локальной книги выходит за пределы каталога библиотеки.")
         if not local_path or not os.path.isfile(local_path):
             raise FileNotFoundError("Исходный файл книги не найден.")
 

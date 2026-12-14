@@ -343,7 +343,14 @@ def select_download_url(manifest, platform=None, fallback_url="", machine=None):
 
 
 MAX_HTTP_REDIRECTS = 5
-_SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "x-goog-api-key"})
+_SENSITIVE_REDIRECT_HEADERS = frozenset({
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "session-id",
+    "x-api-key",
+    "x-goog-api-key",
+})
 _ORIG_URLOPEN = urllib.request.urlopen
 
 
@@ -382,15 +389,16 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise ValueError(f"Blocked unsafe redirect URL: {resolved}")
         if self._allowed_hosts is not None and not is_allowed_update_host(resolved, self._allowed_hosts):
             raise ValueError(f"Blocked redirect to untrusted host: {resolved}")
-        if not is_allowed_network_target(resolved, allow_private=self._allow_private_ips):
+        old_p = urllib.parse.urlsplit(req.full_url)
+        new_p = urllib.parse.urlsplit(resolved)
+        same_origin = (old_p.scheme.lower(), old_p.netloc.lower()) == (new_p.scheme.lower(), new_p.netloc.lower())
+        if not is_allowed_network_target(resolved, allow_private=(self._allow_private_ips and same_origin)):
             raise ValueError(f"Blocked redirect to disallowed network address: {resolved}")
         new_req = super().redirect_request(req, fp, code, msg, headers, resolved)
         if new_req is None:
             return None
         new_req._fbc_redirect_count = count + 1
-        old_p = urllib.parse.urlsplit(req.full_url)
-        new_p = urllib.parse.urlsplit(resolved)
-        if (old_p.scheme.lower(), old_p.netloc.lower()) != (new_p.scheme.lower(), new_p.netloc.lower()):
+        if not same_origin:
             for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
                 for k in list(hdr_dict.keys()):
                     if k.lower() in _SENSITIVE_REDIRECT_HEADERS:

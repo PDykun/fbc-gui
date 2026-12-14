@@ -105,6 +105,11 @@ def _validate_webdav_url(url: str) -> str:
     return clean.rstrip("/")
 
 
+def _url_allowed_hosts(url: str) -> tuple[str, ...] | None:
+    host = (urllib.parse.urlparse(str(url or "")).hostname or "").strip().lower()
+    return (host,) if host else None
+
+
 def _join_url_path(base_url: str, segments: list[str]) -> str:
     if not segments:
         return base_url
@@ -120,6 +125,7 @@ def _webdav_ensure_dirs(
     ctx,
     timeout: int,
 ) -> None:
+    allowed = _url_allowed_hosts(base_url)
     cur_segments: list[str] = []
     for seg in segments:
         cur_segments.append(seg)
@@ -131,6 +137,8 @@ def _webdav_ensure_dirs(
                 timeout=timeout,
                 context=ctx,
                 require_https=False,
+                max_redirects=0,
+                allowed_hosts=allowed,
                 allow_private_ips=True,
             ):
                 pass
@@ -182,6 +190,7 @@ def sync_books_to_webdav(
         except OSError:
             local_size = -1
 
+        allowed = _url_allowed_hosts(base_url)
         # Проверяем существование файла на сервере по HEAD + Content-Length
         same_on_server = False
         if local_size >= 0:
@@ -192,6 +201,8 @@ def sync_books_to_webdav(
                     timeout=min(15, timeout),
                     context=ctx,
                     require_https=False,
+                    max_redirects=0,
+                    allowed_hosts=allowed,
                     allow_private_ips=True,
                 ) as hresp:
                     cl = hresp.headers.get("Content-Length")
@@ -222,6 +233,8 @@ def sync_books_to_webdav(
                     timeout=timeout,
                     context=ctx,
                     require_https=False,
+                    max_redirects=0,
+                    allowed_hosts=allowed,
                     allow_private_ips=True,
                 ) as presp:
                     status = int(getattr(presp, "status", 200) or 200)
@@ -517,6 +530,8 @@ def _sync_koreader_http_push(
                 timeout=timeout,
                 context=ctx,
                 require_https=False,
+                max_redirects=0,
+                allowed_hosts=_url_allowed_hosts(clean_url),
                 allow_private_ips=True,
             ) as resp:
                 status = int(getattr(resp, "status", 200) or 200)
@@ -745,6 +760,8 @@ def test_network_delivery_connection(mode: str, settings: dict | None = None, ti
                 timeout=timeout,
                 context=ctx,
                 require_https=False,
+                max_redirects=0,
+                allowed_hosts=_url_allowed_hosts(base_url),
                 allow_private_ips=True,
             ) as resp:
                 return True, f"WebDAV ({base_url}) — HTTP {getattr(resp, 'status', 200)}"
@@ -785,7 +802,15 @@ def test_network_delivery_connection(mode: str, settings: dict | None = None, ti
             if host.lower().startswith(("http://", "https://")):
                 clean = _validate_webdav_url(host)
                 req = urllib.request.Request(clean, method="GET", headers={"User-Agent": "FBC-GUI"})
-                with safe_urlopen(req, timeout=timeout, context=_build_ssl_context(), require_https=False, allow_private_ips=True) as resp:
+                with safe_urlopen(
+                    req,
+                    timeout=timeout,
+                    context=_build_ssl_context(),
+                    require_https=False,
+                    max_redirects=0,
+                    allowed_hosts=_url_allowed_hosts(clean),
+                    allow_private_ips=True,
+                ) as resp:
                     return True, f"KOReader HTTP ({clean}) — HTTP {getattr(resp, 'status', 200)}"
             port = int(cfg.get("koreader_port") or 9090)
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

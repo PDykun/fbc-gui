@@ -565,6 +565,10 @@ class _LanOpdsHandlerMixin:
             if book is None or owner.get_local_folder_source(book.source_id) is None:
                 self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
                 return True
+            local_path = str(getattr(book, "local_path", "") or "")
+            if not owner._is_local_path_within_source(book.source_id, local_path):
+                self._send_error_text(HTTPStatus.FORBIDDEN, "Path outside library root", head_only=head_only)
+                return True
             cov_bytes, cov_mime = owner._get_local_book_cover(rowid, book)
             if not cov_bytes:
                 self._send_error_text(HTTPStatus.NOT_FOUND, "No cover", head_only=head_only)
@@ -586,6 +590,9 @@ class _LanOpdsHandlerMixin:
                 self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
                 return True
             local_path = str(getattr(book, "local_path", "") or "")
+            if not owner._is_local_path_within_source(book.source_id, local_path):
+                self._send_error_text(HTTPStatus.FORBIDDEN, "Path outside library root", head_only=head_only)
+                return True
             if not local_path or not os.path.isfile(local_path):
                 self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
                 return True
@@ -600,6 +607,9 @@ class _LanOpdsHandlerMixin:
             if fmt in _OPDS_CONVERT_FORMATS and native_ext not in ("cbz", "cbr", "pdf"):
                 try:
                     out_path = owner._convert_local_book_on_the_fly(rowid, book, fmt)
+                except PermissionError:
+                    self._send_error_text(HTTPStatus.FORBIDDEN, "Path outside library root", head_only=head_only)
+                    return True
                 except FileNotFoundError:
                     self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
                     return True

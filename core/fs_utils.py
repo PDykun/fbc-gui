@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -37,7 +38,7 @@ def _is_retryable_replace_error(exc: BaseException) -> bool:
     return False
 
 
-def atomic_replace(
+def _cross_device_atomic_replace(
     src: str | PathLike[str],
     dst: str | PathLike[str],
     *,
@@ -45,12 +46,53 @@ def atomic_replace(
     base_delay: float = 0.05,
     max_delay: float = 0.5,
 ) -> None:
+    abs_src = os.path.abspath(os.fspath(src))
+    abs_dst = os.path.abspath(os.fspath(dst))
+    dst_dir = os.path.dirname(abs_dst) or "."
+    os.makedirs(dst_dir, exist_ok=True)
+    fd, tmp_dst = tempfile.mkstemp(prefix=".fbc_xdev_", suffix=".tmp", dir=dst_dir)
+    try:
+        with os.fdopen(fd, "wb") as out_fh, open(abs_src, "rb") as in_fh:
+            shutil.copyfileobj(in_fh, out_fh, length=1024 * 1024)
+            out_fh.flush()
+            os.fsync(out_fh.fileno())
+        atomic_replace(
+            tmp_dst,
+            abs_dst,
+            max_attempts=max_attempts,
+            base_delay=base_delay,
+            max_delay=max_delay,
+            allow_cross_device=False,
+        )
+    except Exception:
+        if os.path.exists(tmp_dst):
+            try:
+                os.remove(tmp_dst)
+            except OSError:
+                pass
+        raise
+    try:
+        os.remove(abs_src)
+    except OSError:
+        pass
+
+
+def atomic_replace(
+    src: str | PathLike[str],
+    dst: str | PathLike[str],
+    *,
+    max_attempts: int = 6,
+    base_delay: float = 0.05,
+    max_delay: float = 0.5,
+    allow_cross_device: bool = False,
+) -> None:
     """Atomically replace ``dst`` with ``src``, retrying transient Windows locks.
 
     On Windows, antivirus scanners, Windows Search indexing, or briefly lingering
     readers can raise ``PermissionError`` (WinError 5 / WinError 32) on
     ``os.replace()``. Retrying with a short exponential backoff resolves transient
-    locks without masking real I/O errors.
+    locks without masking real I/O errors. When ``allow_cross_device=True``,
+    falls back to same-directory temp copy + fsync + ``os.replace()`` on ``EXDEV``.
     """
     attempts = max(1, int(max_attempts))
     for attempt in range(attempts):
@@ -58,6 +100,15 @@ def atomic_replace(
             os.replace(src, dst)
             return
         except OSError as exc:
+            if allow_cross_device and exc.errno == errno.EXDEV:
+                _cross_device_atomic_replace(
+                    src,
+                    dst,
+                    max_attempts=attempts,
+                    base_delay=base_delay,
+                    max_delay=max_delay,
+                )
+                return
             if not _is_retryable_replace_error(exc) or attempt >= attempts - 1:
                 raise
             delay = min(max_delay, base_delay * (2**attempt))

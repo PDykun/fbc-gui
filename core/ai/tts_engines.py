@@ -521,23 +521,51 @@ def _run_subprocess_cancellable(
     stdin_bytes: bytes | None = None,
     cancel_event: threading.Event | None = None,
     timeout: float = 300.0,
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
     if cancel_event is not None and cancel_event.is_set():
         raise AiCancelledError("TTS operation cancelled")
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=dict(env) if env is not None else None,
+        creationflags=creationflags,
     )
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+
+    def _drain(stream, bucket: list[bytes]) -> None:
+        if stream is None:
+            return
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                bucket.append(chunk)
+        except OSError:
+            pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+
     try:
         if stdin_bytes is not None and proc.stdin is not None:
             try:
                 proc.stdin.write(stdin_bytes)
-                proc.stdin.close()
-            except BrokenPipeError:
+            except (BrokenPipeError, OSError):
                 pass
-        elapsed = 0.0
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+        deadline = time.monotonic() + float(timeout)
         step = 0.15
         while proc.poll() is None:
             if cancel_event is not None and cancel_event.is_set():
@@ -546,20 +574,40 @@ def _run_subprocess_cancellable(
                     proc.wait(timeout=3.0)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.wait(timeout=2.0)
                 raise AiCancelledError("TTS operation cancelled")
-            if elapsed >= timeout:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 proc.kill()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
                 raise TtsError(f"Subprocess timed out after {int(timeout)}s: {cmd[0]}")
+            wait_for = min(step, remaining)
             if cancel_event is not None:
-                cancel_event.wait(step)
+                cancel_event.wait(wait_for)
             else:
-                time.sleep(step)
-            elapsed += step
-        out = proc.stdout.read() if proc.stdout else b""
-        err = proc.stderr.read() if proc.stderr else b""
-        return subprocess.CompletedProcess(cmd, proc.returncode or 0, out, err)
+                time.sleep(wait_for)
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+        return subprocess.CompletedProcess(cmd, proc.returncode or 0, b"".join(out_chunks), b"".join(err_chunks))
     finally:
-        for stream in (proc.stdout, proc.stderr):
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                except OSError:
+                    pass
+            except OSError:
+                pass
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
             if stream is not None:
                 try:
                     stream.close()
@@ -839,15 +887,21 @@ def synthesize_text_chunk(
         ps_script = (
             "Add-Type -AssemblyName System.Speech; "
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            f"$s.Rate = {rate_val}; "
-            + (f"$s.SelectVoice({json.dumps(eff_voice)}); " if eff_voice else "")
-            + f"$s.SetOutputToWaveFile({json.dumps(str(out_path))}); "
-            + f"$s.Speak([System.IO.File]::ReadAllText({json.dumps(str(txt_file))}, [System.Text.Encoding]::UTF8)); "
-            + "$s.Dispose();"
+            "$s.Rate = [int]$env:FBC_TTS_RATE; "
+            "if ($env:FBC_TTS_VOICE) { $s.SelectVoice($env:FBC_TTS_VOICE); } "
+            "$s.SetOutputToWaveFile($env:FBC_TTS_OUT); "
+            "$s.Speak([System.IO.File]::ReadAllText($env:FBC_TTS_TXT, [System.Text.Encoding]::UTF8)); "
+            "$s.Dispose();"
         )
+        ps_env = dict(os.environ)
+        ps_env["FBC_TTS_RATE"] = str(rate_val)
+        ps_env["FBC_TTS_VOICE"] = eff_voice
+        ps_env["FBC_TTS_OUT"] = str(out_path)
+        ps_env["FBC_TTS_TXT"] = str(txt_file)
         res = run_subproc(
             [ps_bin, "-NoProfile", "-NonInteractive", "-Command", ps_script],
             cancel_event=cancel_event,
+            env=ps_env,
         )
         if res.returncode != 0 or not out_path.is_file():
             err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()

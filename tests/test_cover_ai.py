@@ -186,7 +186,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
                 }
             },
         ]
-        mock_bytes.return_value = sample_png
+        mock_bytes.return_value = (200, {"content-type": "image/png"}, sample_png)
 
         settings = {
             "ai_enabled": "true",
@@ -230,7 +230,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
             {"flux-1": {"outputs": {"9": {"images": [{"filename": "flux.png", "subfolder": "", "type": "output"}]}}}},
             {"images": [base64.b64encode(sample_png).decode("ascii")]},
         ]
-        mock_bytes.return_value = sample_png
+        mock_bytes.return_value = (200, {"content-type": "image/png"}, sample_png)
 
         flux_settings = {
             "ai_enabled": "true",

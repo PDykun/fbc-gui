@@ -177,40 +177,43 @@ class UserStateStore:
     def _migrate(self, conn: sqlite3.Connection) -> None:
         ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if ver < 1:
-            with conn:
-                conn.executescript(
-                    """
-                    CREATE TABLE IF NOT EXISTS reading_items (
-                        book_key      TEXT PRIMARY KEY,
-                        fallback_fp   TEXT,
-                        status        TEXT NOT NULL CHECK (status IN ('want', 'reading', 'read', 'dropped')),
-                        rating        INTEGER CHECK (rating IS NULL OR (rating BETWEEN 1 AND 5)),
-                        progress_pct  INTEGER NOT NULL DEFAULT 0 CHECK (progress_pct BETWEEN 0 AND 100),
-                        started_at    TEXT,
-                        finished_at   TEXT,
-                        user_note     TEXT DEFAULT '',
-                        source_device TEXT,
-                        updated_at    TEXT NOT NULL
-                    );
-
-                    CREATE TABLE IF NOT EXISTS shelves (
-                        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                        name       TEXT NOT NULL UNIQUE,
-                        color_hex  TEXT DEFAULT '#4A90E2',
-                        sort_order INTEGER NOT NULL DEFAULT 0
-                    );
-
-                    CREATE TABLE IF NOT EXISTS book_shelves (
-                        book_key TEXT NOT NULL,
-                        shelf_id INTEGER NOT NULL REFERENCES shelves(id) ON DELETE CASCADE,
-                        PRIMARY KEY (book_key, shelf_id)
-                    );
-
-                    CREATE INDEX IF NOT EXISTS idx_reading_status ON reading_items(status);
-                    CREATE INDEX IF NOT EXISTS idx_reading_fp ON reading_items(fallback_fp);
-                    CREATE INDEX IF NOT EXISTS idx_book_shelves_shelf ON book_shelves(shelf_id);
-                    """
+            ddl_statements = (
+                """
+                CREATE TABLE IF NOT EXISTS reading_items (
+                    book_key      TEXT PRIMARY KEY,
+                    fallback_fp   TEXT,
+                    status        TEXT NOT NULL CHECK (status IN ('want', 'reading', 'read', 'dropped')),
+                    rating        INTEGER CHECK (rating IS NULL OR (rating BETWEEN 1 AND 5)),
+                    progress_pct  INTEGER NOT NULL DEFAULT 0 CHECK (progress_pct BETWEEN 0 AND 100),
+                    started_at    TEXT,
+                    finished_at   TEXT,
+                    user_note     TEXT DEFAULT '',
+                    source_device TEXT,
+                    updated_at    TEXT NOT NULL
                 )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS shelves (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name       TEXT NOT NULL UNIQUE,
+                    color_hex  TEXT DEFAULT '#4A90E2',
+                    sort_order INTEGER NOT NULL DEFAULT 0
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS book_shelves (
+                    book_key TEXT NOT NULL,
+                    shelf_id INTEGER NOT NULL REFERENCES shelves(id) ON DELETE CASCADE,
+                    PRIMARY KEY (book_key, shelf_id)
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_reading_status ON reading_items(status)",
+                "CREATE INDEX IF NOT EXISTS idx_reading_fp ON reading_items(fallback_fp)",
+                "CREATE INDEX IF NOT EXISTS idx_book_shelves_shelf ON book_shelves(shelf_id)",
+            )
+            with conn:
+                for stmt in ddl_statements:
+                    conn.execute(stmt)
                 conn.execute(f"PRAGMA user_version = {USER_STATE_SCHEMA_VERSION}")
 
     def _ensure_open_and_loaded(self) -> sqlite3.Connection:
@@ -475,8 +478,12 @@ class UserStateStore:
                 source_device=source_device if source_device is not None else (existing.source_device if existing else None),
                 updated_at=ts,
             )
-            with conn:
-                self._upsert_item_locked(conn, item)
+            try:
+                with conn:
+                    self._upsert_item_locked(conn, item)
+            except Exception:
+                self._reload_cache_locked()
+                raise
             return item
 
     def clear_status(self, book_key_or_row: str | dict) -> bool:
@@ -484,8 +491,12 @@ class UserStateStore:
         key, _ = self._normalize_target(book_key_or_row)
         with self._lock:
             conn = self._ensure_open_and_loaded()
-            with conn:
-                return self._delete_item_locked(conn, key)
+            try:
+                with conn:
+                    return self._delete_item_locked(conn, key)
+            except Exception:
+                self._reload_cache_locked()
+                raise
 
     def set_rating(
         self,
@@ -523,8 +534,12 @@ class UserStateStore:
                 source_device=existing.source_device if existing else None,
                 updated_at=ts,
             )
-            with conn:
-                self._upsert_item_locked(conn, item)
+            try:
+                with conn:
+                    self._upsert_item_locked(conn, item)
+            except Exception:
+                self._reload_cache_locked()
+                raise
             return item
 
     def set_note(
@@ -561,8 +576,12 @@ class UserStateStore:
                 source_device=existing.source_device if existing else None,
                 updated_at=ts,
             )
-            with conn:
-                self._upsert_item_locked(conn, item)
+            try:
+                with conn:
+                    self._upsert_item_locked(conn, item)
+            except Exception:
+                self._reload_cache_locked()
+                raise
             return item
 
     def set_status_bulk(
@@ -589,37 +608,41 @@ class UserStateStore:
         with self._lock:
             conn = self._ensure_open_and_loaded()
             count = 0
-            with conn:
-                if status is None or status == "":
-                    for key, _ in targets:
-                        if self._delete_item_locked(conn, key):
+            try:
+                with conn:
+                    if status is None or status == "":
+                        for key, _ in targets:
+                            if self._delete_item_locked(conn, key):
+                                count += 1
+                    else:
+                        for key, fp in targets:
+                            existing = self._items_by_key.get(key)
+                            started_at = existing.started_at if existing else None
+                            finished_at = existing.finished_at if existing else None
+                            eff_progress = existing.progress_pct if existing else 0
+                            if status == "reading" and not started_at:
+                                started_at = ts
+                            if status == "read":
+                                if not finished_at:
+                                    finished_at = ts
+                                eff_progress = 100
+                            item = ReadingItem(
+                                book_key=key,
+                                fallback_fp=fp or (existing.fallback_fp if existing else ""),
+                                status=status,
+                                rating=existing.rating if existing else None,
+                                progress_pct=eff_progress,
+                                started_at=started_at,
+                                finished_at=finished_at,
+                                user_note=existing.user_note if existing else "",
+                                source_device=existing.source_device if existing else None,
+                                updated_at=ts,
+                            )
+                            self._upsert_item_locked(conn, item)
                             count += 1
-                else:
-                    for key, fp in targets:
-                        existing = self._items_by_key.get(key)
-                        started_at = existing.started_at if existing else None
-                        finished_at = existing.finished_at if existing else None
-                        eff_progress = existing.progress_pct if existing else 0
-                        if status == "reading" and not started_at:
-                            started_at = ts
-                        if status == "read":
-                            if not finished_at:
-                                finished_at = ts
-                            eff_progress = 100
-                        item = ReadingItem(
-                            book_key=key,
-                            fallback_fp=fp or (existing.fallback_fp if existing else ""),
-                            status=status,
-                            rating=existing.rating if existing else None,
-                            progress_pct=eff_progress,
-                            started_at=started_at,
-                            finished_at=finished_at,
-                            user_note=existing.user_note if existing else "",
-                            source_device=existing.source_device if existing else None,
-                            updated_at=ts,
-                        )
-                        self._upsert_item_locked(conn, item)
-                        count += 1
+            except Exception:
+                self._reload_cache_locked()
+                raise
             return count
 
     def migrate_book_key(self, old_key: str, new_key: str) -> bool:
@@ -636,34 +659,38 @@ class UserStateStore:
             if old_item is None and not old_shelves:
                 return False
 
-            with conn:
-                if old_item is not None:
-                    existing_dst = self._items_by_key.get(dst)
-                    if existing_dst is None:
-                        migrated = ReadingItem(
-                            book_key=dst,
-                            fallback_fp=old_item.fallback_fp,
-                            status=old_item.status,
-                            rating=old_item.rating,
-                            progress_pct=old_item.progress_pct,
-                            started_at=old_item.started_at,
-                            finished_at=old_item.finished_at,
-                            user_note=old_item.user_note,
-                            source_device=old_item.source_device,
-                            updated_at=old_item.updated_at,
-                        )
-                        self._upsert_item_locked(conn, migrated)
-                    self._delete_item_locked(conn, src)
+            try:
+                with conn:
+                    if old_item is not None:
+                        existing_dst = self._items_by_key.get(dst)
+                        if existing_dst is None:
+                            migrated = ReadingItem(
+                                book_key=dst,
+                                fallback_fp=old_item.fallback_fp,
+                                status=old_item.status,
+                                rating=old_item.rating,
+                                progress_pct=old_item.progress_pct,
+                                started_at=old_item.started_at,
+                                finished_at=old_item.finished_at,
+                                user_note=old_item.user_note,
+                                source_device=old_item.source_device,
+                                updated_at=old_item.updated_at,
+                            )
+                            self._upsert_item_locked(conn, migrated)
+                        self._delete_item_locked(conn, src)
 
-                if old_shelves:
-                    for sid in old_shelves:
-                        conn.execute(
-                            "INSERT OR IGNORE INTO book_shelves (book_key, shelf_id) VALUES (?, ?)",
-                            (dst, sid),
-                        )
-                    conn.execute("DELETE FROM book_shelves WHERE book_key = ?", (src,))
-                    self._book_shelves.pop(src, None)
-                    self._book_shelves.setdefault(dst, set()).update(old_shelves)
+                    if old_shelves:
+                        for sid in old_shelves:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO book_shelves (book_key, shelf_id) VALUES (?, ?)",
+                                (dst, sid),
+                            )
+                        conn.execute("DELETE FROM book_shelves WHERE book_key = ?", (src,))
+                        self._book_shelves.pop(src, None)
+                        self._book_shelves.setdefault(dst, set()).update(old_shelves)
+            except Exception:
+                self._reload_cache_locked()
+                raise
 
             return True
 
@@ -743,23 +770,27 @@ class UserStateStore:
             conn = self._ensure_open_and_loaded()
             if sid not in self._shelves:
                 raise KeyError(f"Shelf not found: {sid}")
-            with conn:
-                if present:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO book_shelves (book_key, shelf_id) VALUES (?, ?)",
-                        (key, sid),
-                    )
-                    self._book_shelves.setdefault(key, set()).add(sid)
-                else:
-                    conn.execute(
-                        "DELETE FROM book_shelves WHERE book_key = ? AND shelf_id = ?",
-                        (key, sid),
-                    )
-                    sids = self._book_shelves.get(key)
-                    if sids is not None:
-                        sids.discard(sid)
-                        if not sids:
-                            self._book_shelves.pop(key, None)
+            try:
+                with conn:
+                    if present:
+                        conn.execute(
+                            "INSERT OR IGNORE INTO book_shelves (book_key, shelf_id) VALUES (?, ?)",
+                            (key, sid),
+                        )
+                        self._book_shelves.setdefault(key, set()).add(sid)
+                    else:
+                        conn.execute(
+                            "DELETE FROM book_shelves WHERE book_key = ? AND shelf_id = ?",
+                            (key, sid),
+                        )
+                        sids = self._book_shelves.get(key)
+                        if sids is not None:
+                            sids.discard(sid)
+                            if not sids:
+                                self._book_shelves.pop(key, None)
+            except Exception:
+                self._reload_cache_locked()
+                raise
 
     # --- Аналитика серий и фильтрация ---
 
@@ -860,6 +891,55 @@ class UserStateStore:
         if raw_links is not None and not isinstance(raw_links, list):
             raise ValueError("Invalid book_shelves list in backup")
 
+        # Предварительная валидация всех полей до изменения БД и кэша
+        parsed_shelves: list[tuple[int | None, str, str, int]] = []
+        for sh in (raw_shelves or []):
+            if not isinstance(sh, dict):
+                continue
+            sname = str(sh.get("name") or "").strip()
+            if not sname:
+                continue
+            old_sid: int | None = None
+            if sh.get("id") is not None:
+                try:
+                    old_sid = int(sh["id"])
+                except (TypeError, ValueError):
+                    old_sid = None
+            color = sanitize_shelf_color(sh.get("color_hex"))
+            sort_order = int(sh.get("sort_order") or 0)
+            parsed_shelves.append((old_sid, sname, color, sort_order))
+
+        parsed_items: list[ReadingItem] = []
+        for raw in (raw_items or []):
+            if not isinstance(raw, dict):
+                continue
+            bk = str(raw.get("book_key") or "").strip()
+            st = str(raw.get("status") or "").strip()
+            if not bk or st not in VALID_READING_STATUSES:
+                continue
+            inc_updated = str(raw.get("updated_at") or "").strip() or utc_now_iso()
+            raw_rating = raw.get("rating")
+            rating = None
+            if raw_rating is not None and str(raw_rating).strip() != "":
+                r_int = int(raw_rating)
+                if 1 <= r_int <= 5:
+                    rating = r_int
+            pct = max(0, min(100, int(raw.get("progress_pct") or 0)))
+            parsed_items.append(
+                ReadingItem(
+                    book_key=bk,
+                    fallback_fp=str(raw.get("fallback_fp") or "").strip(),
+                    status=st,
+                    rating=rating,
+                    progress_pct=pct,
+                    started_at=raw.get("started_at") or None,
+                    finished_at=raw.get("finished_at") or None,
+                    user_note=str(raw.get("user_note") or ""),
+                    source_device=raw.get("source_device") or None,
+                    updated_at=inc_updated,
+                )
+            )
+
         imported_items = 0
         skipped_older = 0
         imported_shelves = 0
@@ -867,101 +947,69 @@ class UserStateStore:
 
         with self._lock:
             conn = self._ensure_open_and_loaded()
-            with conn:
-                if mode == "overwrite":
-                    conn.execute("DELETE FROM book_shelves")
-                    conn.execute("DELETE FROM shelves")
-                    conn.execute("DELETE FROM reading_items")
-                    self._items_by_key.clear()
-                    self._keys_by_fp.clear()
-                    self._shelves.clear()
-                    self._book_shelves.clear()
+            try:
+                with conn:
+                    if mode == "overwrite":
+                        conn.execute("DELETE FROM book_shelves")
+                        conn.execute("DELETE FROM shelves")
+                        conn.execute("DELETE FROM reading_items")
+                        self._items_by_key.clear()
+                        self._keys_by_fp.clear()
+                        self._shelves.clear()
+                        self._book_shelves.clear()
 
-                # 1. Полки (сопоставление по имени)
-                name_to_id = {s.name: s.id for s in self._shelves.values()}
-                old_id_to_name: dict[int, str] = {}
-                for sh in (raw_shelves or []):
-                    if not isinstance(sh, dict):
-                        continue
-                    sname = str(sh.get("name") or "").strip()
-                    if not sname:
-                        continue
-                    if sh.get("id") is not None:
-                        try:
-                            old_id_to_name[int(sh["id"])] = sname
-                        except (TypeError, ValueError):
-                            pass
-                    color = sanitize_shelf_color(sh.get("color_hex"))
-                    sort_order = int(sh.get("sort_order") or 0)
-                    if sname not in name_to_id:
-                        cur = conn.execute(
-                            "INSERT INTO shelves (name, color_hex, sort_order) VALUES (?, ?, ?)",
-                            (sname, color, sort_order),
-                        )
-                        sid = int(cur.lastrowid)
-                        name_to_id[sname] = sid
-                        self._shelves[sid] = Shelf(id=sid, name=sname, color_hex=color, sort_order=sort_order)
-                        imported_shelves += 1
+                    # 1. Полки (сопоставление по имени)
+                    name_to_id = {s.name: s.id for s in self._shelves.values()}
+                    old_id_to_name: dict[int, str] = {}
+                    for old_sid, sname, color, sort_order in parsed_shelves:
+                        if old_sid is not None:
+                            old_id_to_name[old_sid] = sname
+                        if sname not in name_to_id:
+                            cur = conn.execute(
+                                "INSERT INTO shelves (name, color_hex, sort_order) VALUES (?, ?, ?)",
+                                (sname, color, sort_order),
+                            )
+                            sid = int(cur.lastrowid)
+                            name_to_id[sname] = sid
+                            self._shelves[sid] = Shelf(id=sid, name=sname, color_hex=color, sort_order=sort_order)
+                            imported_shelves += 1
 
-                # 2. Записи чтения
-                for raw in (raw_items or []):
-                    if not isinstance(raw, dict):
-                        continue
-                    bk = str(raw.get("book_key") or "").strip()
-                    st = str(raw.get("status") or "").strip()
-                    if not bk or st not in VALID_READING_STATUSES:
-                        continue
-                    inc_updated = str(raw.get("updated_at") or "").strip() or utc_now_iso()
-                    existing = self._items_by_key.get(bk)
-                    if mode == "merge" and existing is not None:
-                        if existing.updated_at and inc_updated <= existing.updated_at:
-                            skipped_older += 1
+                    # 2. Записи чтения
+                    for item in parsed_items:
+                        existing = self._items_by_key.get(item.book_key)
+                        if mode == "merge" and existing is not None:
+                            if existing.updated_at and item.updated_at <= existing.updated_at:
+                                skipped_older += 1
+                                continue
+                        self._upsert_item_locked(conn, item)
+                        imported_items += 1
+
+                    # 3. Привязки книг к полкам
+                    for lnk in (raw_links or []):
+                        if not isinstance(lnk, dict):
                             continue
-                    raw_rating = raw.get("rating")
-                    rating = None
-                    if raw_rating is not None and str(raw_rating).strip() != "":
-                        r_int = int(raw_rating)
-                        if 1 <= r_int <= 5:
-                            rating = r_int
-                    pct = max(0, min(100, int(raw.get("progress_pct") or 0)))
-                    item = ReadingItem(
-                        book_key=bk,
-                        fallback_fp=str(raw.get("fallback_fp") or "").strip(),
-                        status=st,
-                        rating=rating,
-                        progress_pct=pct,
-                        started_at=raw.get("started_at") or None,
-                        finished_at=raw.get("finished_at") or None,
-                        user_note=str(raw.get("user_note") or ""),
-                        source_device=raw.get("source_device") or None,
-                        updated_at=inc_updated,
-                    )
-                    self._upsert_item_locked(conn, item)
-                    imported_items += 1
-
-                # 3. Привязки книг к полкам
-                for lnk in (raw_links or []):
-                    if not isinstance(lnk, dict):
-                        continue
-                    bk = str(lnk.get("book_key") or "").strip()
-                    if not bk:
-                        continue
-                    sname = str(lnk.get("shelf_name") or "").strip()
-                    if not sname and lnk.get("shelf_id") is not None:
-                        try:
-                            sname = old_id_to_name.get(int(lnk["shelf_id"]), "")
-                        except (TypeError, ValueError):
-                            sname = ""
-                    sid = name_to_id.get(sname)
-                    if sid is None:
-                        continue
-                    cur = conn.execute(
-                        "INSERT OR IGNORE INTO book_shelves (book_key, shelf_id) VALUES (?, ?)",
-                        (bk, sid),
-                    )
-                    if cur.rowcount > 0:
-                        imported_links += 1
-                    self._book_shelves.setdefault(bk, set()).add(sid)
+                        bk = str(lnk.get("book_key") or "").strip()
+                        if not bk:
+                            continue
+                        sname = str(lnk.get("shelf_name") or "").strip()
+                        if not sname and lnk.get("shelf_id") is not None:
+                            try:
+                                sname = old_id_to_name.get(int(lnk["shelf_id"]), "")
+                            except (TypeError, ValueError):
+                                sname = ""
+                        sid = name_to_id.get(sname)
+                        if sid is None:
+                            continue
+                        cur = conn.execute(
+                            "INSERT OR IGNORE INTO book_shelves (book_key, shelf_id) VALUES (?, ?)",
+                            (bk, sid),
+                        )
+                        if cur.rowcount > 0:
+                            imported_links += 1
+                        self._book_shelves.setdefault(bk, set()).add(sid)
+            except Exception:
+                self._reload_cache_locked()
+                raise
 
         return {
             "items": imported_items,

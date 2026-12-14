@@ -102,14 +102,20 @@ def _parse_palmdb(data: bytes) -> tuple[str, bytes, bytes, list[bytes]]:
 
     file_len = len(data)
     records: list[bytes] = []
+    prev_start = table_end
+    total_record_bytes = 0
     for i, start in enumerate(offsets):
+        if start < prev_start or start > file_len:
+            raise MobiError(f"Invalid or non-monotonic PalmDB record offset at index {i}: {start}")
         end = offsets[i + 1] if i + 1 < num_records else file_len
-        if start > file_len:
-            records.append(b"")
-            continue
         if end < start or end > file_len:
-            end = file_len
+            raise MobiError(f"Invalid PalmDB record range at index {i}: [{start}, {end}]")
+        rec_len = end - start
+        total_record_bytes += rec_len
+        if total_record_bytes > _MAX_MOBI_FILE_BYTES:
+            raise MobiError("PalmDB total record bytes exceed safety size limit")
         records.append(data[start:end])
+        prev_start = end
 
     return db_name, pdb_type, pdb_creator, records
 

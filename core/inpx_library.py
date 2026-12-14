@@ -75,7 +75,8 @@ class _DbSwapCoordinator:
 
     def acquire_reader(self, timeout=5.0):
         with self._cond:
-            self._cond.wait_for(lambda: not self._swapping, timeout=timeout)
+            if not self._cond.wait_for(lambda: not self._swapping, timeout=timeout):
+                raise TimeoutError("Timed out waiting for INPX DB swap")
             self._active_readers += 1
 
     def release_reader(self):
@@ -205,11 +206,18 @@ class InpxLibraryIndex(_InpxQueryMixin):
                 conn = self._create_readonly_connection()
             yield conn
         finally:
-            if ephemeral and conn is not None:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
+            if conn is not None:
+                should_close = ephemeral
+                if not should_close:
+                    tid = threading.get_ident()
+                    with self._ro_lock:
+                        cached_entry = self._ro_conns.get(tid)
+                        should_close = cached_entry is None or cached_entry[0] is not conn
+                if should_close:
+                    try:
+                        conn.close()
+                    except sqlite3.Error:
+                        pass
             with self._ro_cond:
                 self._active_readers = max(0, self._active_readers - 1)
                 if self._active_readers == 0:
