@@ -1,4 +1,4 @@
-# FBC GUI v2.19.1 (build 393)
+# FBC GUI v2.19.1 (build 394)
 
 ## Русская версия
 
@@ -16,6 +16,7 @@
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок**
+- **Ширина быстрого выбора пресетов и выпадающих списков**: названия пресетов в быстром селекторе на вкладках «Конвертер» и «Ридер», а также пункты раскрытых выпадающих списков больше не обрезаются посередине — список автоматически расширяется по длине самого широкого пункта.
 - **Поддержка reMarkable во вкладке «Ридер»**: при подключении reMarkable (включая Paper Pro) по USB вкладка «Ридер» автоматически появляется с типом устройства `(reMarkable)` и читает список книг через встроенный USB-веб-интерфейс (`10.11.99.1`), без ошибочной попытки подключения по MTP. Поддерживаются рекурсивный просмотр папок, поиск, подсветка «На ридере» в Конвертере и Библиотеке, а также сохранение копий книг на компьютер.
 
 ---
@@ -36,4 +37,5 @@
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes**
+- **Quick Preset Selector & Dropdown Popup Width**: preset names in the quick selector on the Converter and Reader tabs and items inside open dropdown lists are no longer clipped or middle-elided — dropdown menus now expand automatically to fit the widest item.
 - **reMarkable Support in the Reader Tab**: when a reMarkable tablet (including Paper Pro) is connected over USB, the Reader tab now appears as `(reMarkable)` and loads the book catalog via the built-in USB Web interface (`10.11.99.1`) instead of failing with an MTP error. Supports recursive folder browsing, search, "On reader" highlighting in Converter and Library, and saving copies of books to your computer.

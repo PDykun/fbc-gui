@@ -58,15 +58,39 @@ def add_setting_row(parent_layout, title, subtitle, right_widget):
 class FormatComboBox(QComboBox):
     """Стилизованный выпадающий список форматов с векторной стрелкой."""
 
+    _POPUP_MAX_WIDTH = 480
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("FormatCombo")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumWidth(118)
 
+    def _compute_popup_width(self) -> int:
+        view = self.view()
+        fm_self = QFontMetrics(self.font())
+        fm_view = QFontMetrics(view.font()) if view is not None else fm_self
+        max_text_w = 0
+        for idx in range(self.count()):
+            text = self.itemText(idx)
+            if text:
+                max_text_w = max(
+                    max_text_w,
+                    fm_self.horizontalAdvance(text),
+                    fm_view.horizontalAdvance(text),
+                )
+        # Учитываем внутренние отступы списка и элемента, рамку и запас под скроллбар
+        extra = 42
+        if self.count() > self.maxVisibleItems():
+            extra += 16
+        needed = max(self.width(), max_text_w + extra)
+        return min(needed, self._POPUP_MAX_WIDTH)
+
     def showPopup(self):
         view = self.view()
         if view is not None:
+            view.setTextElideMode(Qt.TextElideMode.ElideRight)
+            view.setMinimumWidth(self._compute_popup_width())
             _configure_rounded_popup_widget(view.window())
         super().showPopup()
 

@@ -326,6 +326,50 @@ class TestThemeRegistry(unittest.TestCase):
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()
 
+    def test_format_combobox_popup_expands_for_long_preset_names(self):
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QFontMetrics
+        from PyQt6.QtWidgets import QApplication, QDialog, QVBoxLayout
+
+        from ui.theme import FormatComboBox, build_theme_qss
+
+        app = QApplication.instance() or QApplication([])
+        dlg = QDialog()
+        dlg.setStyleSheet(build_theme_qss("Modern", "Modern", "light"))
+
+        lay = QVBoxLayout(dlg)
+        cb = FormatComboBox(dlg)
+        cb.setMinimumWidth(110)
+        cb.setMaximumWidth(160)
+        items = (
+            "Нет",
+            "Kindle Scribe (2022/2024)",
+            "Kindle Scribe Colorsoft (2025)",
+            "reMarkable Paper Pro (2024)",
+        )
+        for item in items:
+            cb.addItem(item)
+        lay.addWidget(cb)
+        try:
+            dlg.show()
+            app.processEvents()
+            cb.showPopup()
+            app.processEvents()
+            view = cb.view()
+            fm = QFontMetrics(cb.font())
+            longest_w = max(fm.horizontalAdvance(t) for t in items)
+            self.assertGreater(view.width(), cb.width())
+            self.assertGreaterEqual(view.width(), longest_w)
+            self.assertEqual(view.textElideMode(), Qt.TextElideMode.ElideRight)
+            cb.hidePopup()
+            app.processEvents()
+        finally:
+            dlg.close()
+            dlg.setStyleSheet("")
+            dlg.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+
 
     def test_apply_base_app_font_uses_normal_weight_and_halo_early_exit(self):
         from PyQt6.QtGui import QFont

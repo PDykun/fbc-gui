@@ -200,8 +200,9 @@ def build_reader_page(win, parent):
 
     win.reader_preset_combo = FormatComboBox()
     win.reader_preset_combo.setToolTip(tr("reader.preset_quick_tooltip"))
-    win.reader_preset_combo.setMinimumWidth(115)
-    win.reader_preset_combo.setMaximumWidth(190)
+    win.reader_preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    win.reader_preset_combo.setMinimumWidth(140)
+    win.reader_preset_combo.setMaximumWidth(285)
     win.reader_preset_combo.activated.connect(
         lambda idx: win.on_quick_preset_selected(win.reader_preset_combo.itemData(idx))
         if idx >= 0 and hasattr(win, "on_quick_preset_selected") else None

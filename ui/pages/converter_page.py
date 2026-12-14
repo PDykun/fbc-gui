@@ -1,6 +1,7 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -55,8 +56,9 @@ def _build_converter_banner(win):
 
     win.converter_preset_combo = FormatComboBox()
     win.converter_preset_combo.setToolTip(tr("converter.preset_quick_tooltip"))
-    win.converter_preset_combo.setMinimumWidth(110)
-    win.converter_preset_combo.setMaximumWidth(180)
+    win.converter_preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    win.converter_preset_combo.setMinimumWidth(140)
+    win.converter_preset_combo.setMaximumWidth(285)
     win.converter_preset_combo.activated.connect(
         lambda idx: win.on_quick_preset_selected(win.converter_preset_combo.itemData(idx))
         if idx >= 0 and hasattr(win, "on_quick_preset_selected") else None
