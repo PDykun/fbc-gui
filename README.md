@@ -58,15 +58,33 @@
 
 ## Screenshots
 
-*All screenshots reflect FBC GUI v2.18 (build 296 — monochrome SVG icons, merged Styles & Preview Split View, modular AI toggles) and automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
+*All screenshots reflect FBC GUI v2.19.1 (build 387 — Comic Books & Manga CBZ/CBR studio, Local Folder & Online Libraries, FB3 support, 9-provider Online Lookup) and automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
 
-### Local INPX Library & Reading Tracker
-*700k+ books, alphabet bar, reading statuses, custom shelves, `'✓ On reader'` badges & OPDS / Wi-Fi button*
+### Unified Library: Local Folders (Books & Comics), INPX, LitRes, Author.Today & OPDS
+*Collapsible source rail, books + comics filter, reading tracker, custom shelves, `'✓ On reader'` badges & OPDS / Wi-Fi button*
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp">
-  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-light-en.webp">
-  <img alt="FBC GUI v2.18 — Local INPX Library & Reading Tracker" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp" width="850">
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-light-en.webp">
+  <img alt="FBC GUI v2.19.1 — Local Folders, INPX, LitRes, Author.Today & OPDS Library" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp" width="850">
+</picture>
+
+### Comic Books & Manga Studio (`CBZ` & `CBR`)
+*Native `.cbz`/`.cbr` queue, Fixed-Layout EPUB/KEPUB & PDF conversion, E Ink optimization, Manga RTL, `ComicInfo.xml` write-back & Comic Omnibus*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-light-en.webp">
+  <img alt="FBC GUI v2.19.1 — Comic Books & Manga Studio (CBZ / CBR)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp" width="850">
+</picture>
+
+### Online Cover & Metadata Lookup (9 Providers: Books, Comics & Manga)
+*FantLab, LitRes, Open Library, Google Books, OPDS + MangaDex, AniList, ComicVine & Metron with side-by-side comparison & cover gallery*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-light-en.webp">
+  <img alt="FBC GUI v2.19.1 — Online Cover & Metadata Lookup (9 Providers)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp" width="850">
 </picture>
 
 ### Built-in Wi-Fi / QR Web Shelf & Mini-OPDS 1.2 Server
@@ -144,7 +162,7 @@
   <img alt="FBC GUI v2.18 — Redesigned 8-Category Settings" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
 </picture>
 
-*More interactive dark/light comparisons (including the **Golden** theme and all 18 feature dialogs) are available on [pashka.eu/fbc_gui](https://pashka.eu/fbc_gui/).*
+*More interactive dark/light comparisons (including the **Golden** theme and all 19 feature cards) are available on [pashka.eu/fbc_gui](https://pashka.eu/fbc_gui/).*
 
 ---
 
