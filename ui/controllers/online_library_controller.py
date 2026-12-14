@@ -93,7 +93,10 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if not hasattr(self, "_online_credentials"):
             self._online_credentials = OnlineLibraryCredentials()
         if not hasattr(self, "_active_library_source_id"):
-            self._active_library_source_id: str = "local"
+            saved_src = str(
+                (getattr(self, "app_settings", None) or {}).get("online_libraries_active_source") or "local"
+            ).strip() or "local"
+            self._active_library_source_id: str = saved_src
         if not hasattr(self, "_online_rail_buttons"):
             self._online_rail_buttons: dict[str, SvgTextButton] = {}
         if not hasattr(self, "_online_books_by_rid"):
@@ -154,6 +157,13 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             sid = "local"
 
         self._active_library_source_id = sid
+        app_settings = getattr(self, "app_settings", None)
+        if isinstance(app_settings, dict):
+            prev_saved = str(app_settings.get("online_libraries_active_source") or "local").strip() or "local"
+            if prev_saved != sid:
+                app_settings["online_libraries_active_source"] = sid
+                if hasattr(self, "save_app_settings"):
+                    self.save_app_settings()
         if not preserve_checks:
             self._online_checked_rids.clear()
         self._update_library_rail_active_styles()

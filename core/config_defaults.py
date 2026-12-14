@@ -347,6 +347,7 @@ def get_default_app_settings():
         "online_libraries_dir": "",
         "online_libraries_path_template": DEFAULT_ONLINE_PATH_TEMPLATE,
         "online_libraries_sidebar_collapsed": "false",
+        "online_libraries_active_source": "local",
         "ai_enabled": "false",
         "ai_allow_local_endpoints": "true",
         "ai_llm_enabled": "false",

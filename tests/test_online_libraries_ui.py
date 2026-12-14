@@ -1057,6 +1057,63 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win._close_online_catalog_index()
             win.deleteLater()
 
+    def test_remembers_last_opened_library_source_and_falls_back_when_missing(self) -> None:
+        src = LibrarySourceConfig(
+            source_id="local_books",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Мои книги",
+            custom_dir=self.base_dir,
+        )
+
+        # Сессия 1: выбираем локальную папку-библиотеку — ID сохраняется в app_settings
+        win1 = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            win1.app_settings["online_libraries"] = [src.to_dict()]
+            win1._refresh_online_library_view_on_show()
+            self.assertEqual(win1._active_library_source_id, "local")
+            saves_before = win1.saved_count
+
+            win1._select_library_source("local_books")
+            self.assertEqual(win1._active_library_source_id, "local_books")
+            self.assertEqual(win1.app_settings["online_libraries_active_source"], "local_books")
+            self.assertEqual(win1.saved_count, saves_before + 1)
+
+            # Повторный показ вкладки не делает лишнюю запись настроек
+            win1._refresh_online_library_view_on_show()
+            self.assertEqual(win1.saved_count, saves_before + 1)
+            persisted_settings = dict(win1.app_settings)
+        finally:
+            win1._close_online_catalog_index()
+            win1.deleteLater()
+
+        # Сессия 2: новое окно с теми же настройками сразу открывает последнюю библиотеку
+        win2 = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            win2.app_settings.update(persisted_settings)
+            win2._refresh_online_library_view_on_show()
+            self.assertEqual(win2._active_library_source_id, "local_books")
+            self.assertEqual(win2.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_ONLINE)
+            self.assertEqual(win2._online_rail_buttons["local_books"].property("active"), "true")
+            self.assertEqual(win2.lib_rail_local_btn.property("active"), "false")
+            self.assertEqual(win2.saved_count, 0)
+        finally:
+            win2._close_online_catalog_index()
+            win2.deleteLater()
+
+        # Сессия 3: если сохранённый источник удалён/отсутствует, происходит откат на local (INPX)
+        win3 = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            win3.app_settings["online_libraries"] = []
+            win3.app_settings["online_libraries_active_source"] = "removed_source"
+            win3._refresh_online_library_view_on_show()
+            self.assertEqual(win3._active_library_source_id, "local")
+            self.assertEqual(win3.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_LOCAL)
+            self.assertEqual(win3.app_settings["online_libraries_active_source"], "local")
+            self.assertGreaterEqual(win3.saved_count, 1)
+        finally:
+            win3._close_online_catalog_index()
+            win3.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

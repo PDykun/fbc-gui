@@ -392,6 +392,13 @@ def load_app_settings(settings_path, app_settings):
         if str(app_settings.get("online_libraries_sidebar_collapsed", "false")).strip().lower() not in ("true", "false"):
             app_settings["online_libraries_sidebar_collapsed"] = "false"
             changed = True
+        raw_active_src = app_settings.get("online_libraries_active_source", "local")
+        if not isinstance(raw_active_src, str) or not raw_active_src.strip():
+            app_settings["online_libraries_active_source"] = "local"
+            changed = True
+        elif raw_active_src != raw_active_src.strip():
+            app_settings["online_libraries_active_source"] = raw_active_src.strip()
+            changed = True
         raw_lib_meta_policy = str(app_settings.get("library_metadata_policy", DEFAULT_LIBRARY_METADATA_POLICY)).strip().lower()
         if raw_lib_meta_policy not in LIBRARY_METADATA_POLICIES:
             app_settings["library_metadata_policy"] = DEFAULT_LIBRARY_METADATA_POLICY

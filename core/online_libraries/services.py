@@ -144,6 +144,8 @@ def remove_online_source_from_settings(
     """
     remaining = remove_online_source(load_online_library_sources(app_settings), source_id)
     app_settings["online_libraries"] = serialize_online_library_sources(remaining)
+    if str(app_settings.get("online_libraries_active_source") or "").strip() == str(source_id or "").strip():
+        app_settings["online_libraries_active_source"] = "local"
     raw_global_tpl = str(app_settings.get("online_libraries_path_template") or "").strip()
     if not remaining or not raw_global_tpl or raw_global_tpl == LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE:
         app_settings["online_libraries_path_template"] = DEFAULT_PATH_TEMPLATE
