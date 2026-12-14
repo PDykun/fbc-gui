@@ -441,11 +441,11 @@ def _is_private_opds_url(url):
     )
 
 
-def _safe_parse_xml(raw_bytes):
+def _safe_parse_xml(raw_bytes, *, max_bytes=MAX_JSON_RESPONSE_BYTES):
     """Безопасно парсит XML (OPDS/OpenSearch) с защитой от XXE и Billion Laughs (включая UTF-16/UTF-32)."""
     if not raw_bytes:
         raise ValueError("Empty XML response")
-    if len(raw_bytes) > MAX_JSON_RESPONSE_BYTES:
+    if len(raw_bytes) > max_bytes:
         raise ValueError("XML response exceeds size limit")
     lower_head = raw_bytes[:65536].lower()
     if b"<!doctype" in lower_head or b"<!entity" in lower_head:

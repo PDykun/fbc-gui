@@ -317,7 +317,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
 
     def _parse_opds1_xml(self, raw: bytes, base_url: str) -> dict[str, Any]:
         try:
-            root = _safe_parse_xml(raw)
+            root = _safe_parse_xml(raw, max_bytes=MAX_OPDS_FEED_BYTES)
         except Exception as exc:
             raise OnlineLibraryError(f"Некорректный XML OPDS-фида: {exc}") from exc
 

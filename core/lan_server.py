@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import collections
 import hashlib
 import hmac
 import os
@@ -89,13 +90,47 @@ __all__ = [
 ]
 
 
+MAX_CONCURRENT_CONNECTIONS = 16
+AUTH_RATE_LIMIT_MAX_FAILS = 10
+AUTH_RATE_LIMIT_WINDOW_SEC = 60.0
+AUTH_RATE_LIMIT_BLOCK_SEC = 60.0
+
+
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, server_address, handler_cls, owner: LanDeliveryServer):
+    def __init__(
+        self,
+        server_address,
+        handler_cls,
+        owner: LanDeliveryServer,
+        *,
+        max_connections: int = MAX_CONCURRENT_CONNECTIONS,
+    ):
         self.owner = owner
+        self._conn_sem = threading.BoundedSemaphore(max(1, int(max_connections)))
         super().__init__(server_address, handler_cls)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._conn_sem.acquire(blocking=False):
+            logger.warning("LAN-сервер: превышен лимит одновременных подключений от %s", client_address)
+            try:
+                self.shutdown_request(request)
+            except Exception:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
 
     def handle_error(self, request, client_address) -> None:
         # Подавляем шумные BrokenPipeError / ConnectionResetError от мобильных браузеров
@@ -138,6 +173,11 @@ class LanDeliveryServer:
         self.token = str(token or "").strip() or secrets.token_urlsafe(6)[:8]
         self.username = str(username or "fbc").strip()
         self.password = str(password or "")
+        if self.auth_mode == "basic" and not self.password:
+            logger.warning(
+                "LAN-сервер: выбран режим basic с пустым паролем — автопереключение на режим token."
+            )
+            self.auth_mode = "token"
         self.lan_only = bool(lan_only)
         self._convert_context_provider = convert_context_provider
         self.inpx_index = inpx_index
@@ -162,6 +202,8 @@ class LanDeliveryServer:
         self._cache: _LanConversionCache | None = None
         self._cover_cache = _OpdsCoverCache()
         self._local_cover_cache: dict[int, tuple[bytes | None, str | None]] = {}
+        self._auth_failures: dict[str, collections.deque[float]] = {}
+        self._auth_blocked_until: dict[str, float] = {}
         self._port: int = 0
         self._bind_host: str = "0.0.0.0"
 
@@ -275,6 +317,11 @@ class LanDeliveryServer:
         if self.is_running:
             return self._port
         self._bind_host = str(bind_host or "0.0.0.0")
+        if self._bind_host in ("0.0.0.0", "::", ""):
+            logger.warning(
+                "LAN-сервер привязывается ко всем сетевым интерфейсам (%s); используйте lan_only=True или авторизацию.",
+                self._bind_host or "0.0.0.0",
+            )
         req_port = int(port or 0)
         if not (0 <= req_port <= 65535):
             req_port = DEFAULT_LAN_PORT
@@ -340,7 +387,52 @@ class LanDeliveryServer:
             self._local_cover_cache.clear()
         logger.info("LAN-сервер остановлен")
 
+    def _is_auth_rate_limited(self, client_ip: str) -> int:
+        """Возвращает оставшиеся секунды блокировки IP при превышении лимита ошибок авторизации (0 если нет)."""
+        if not client_ip:
+            return 0
+        now = time.monotonic()
+        with self._lock:
+            until = self._auth_blocked_until.get(client_ip, 0.0)
+            if until > now:
+                return max(1, int(until - now) + 1)
+            if until:
+                self._auth_blocked_until.pop(client_ip, None)
+        return 0
+
+    def _record_auth_failure(self, client_ip: str) -> int:
+        """Фиксирует неудачную попытку авторизации и при превышении лимита блокирует IP."""
+        if not client_ip:
+            return 0
+        now = time.monotonic()
+        cutoff = now - AUTH_RATE_LIMIT_WINDOW_SEC
+        with self._lock:
+            dq = self._auth_failures.get(client_ip)
+            if dq is None:
+                if len(self._auth_failures) >= 256:
+                    self._auth_failures.clear()
+                dq = collections.deque()
+                self._auth_failures[client_ip] = dq
+            while dq and dq[0] < cutoff:
+                dq.popleft()
+            dq.append(now)
+            if len(dq) >= AUTH_RATE_LIMIT_MAX_FAILS:
+                self._auth_blocked_until[client_ip] = now + AUTH_RATE_LIMIT_BLOCK_SEC
+                dq.clear()
+                logger.warning("LAN-сервер: превышен лимит ошибок авторизации с %s (блокировка на %ds)", client_ip, int(AUTH_RATE_LIMIT_BLOCK_SEC))
+                return int(AUTH_RATE_LIMIT_BLOCK_SEC)
+        return 0
+
+    def _clear_auth_failures(self, client_ip: str) -> None:
+        if not client_ip:
+            return
+        with self._lock:
+            self._auth_failures.pop(client_ip, None)
+            self._auth_blocked_until.pop(client_ip, None)
+
     def _check_basic_auth(self, auth_header: str) -> bool:
+        if not self.password:
+            return False
         if not auth_header or not auth_header.startswith("Basic "):
             return False
         try:
@@ -657,7 +749,7 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
         if is_html:
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:;",
+                "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none';",
             )
 
     def _send_bytes(
@@ -705,8 +797,30 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
             self._send_error_text(HTTPStatus.FORBIDDEN, "Forbidden: LAN clients only", head_only=head_only)
             return None
 
+        if owner.auth_mode in ("basic", "token"):
+            retry_after = owner._is_auth_rate_limited(client_ip)
+            if retry_after > 0:
+                self._send_error_text(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    "Too Many Requests",
+                    extra_headers={"Retry-After": str(retry_after)},
+                    head_only=head_only,
+                )
+                return None
+
         if owner.auth_mode == "basic":
-            if not owner._check_basic_auth(self.headers.get("Authorization", "")):
+            auth_hdr = self.headers.get("Authorization", "")
+            if not owner._check_basic_auth(auth_hdr):
+                if auth_hdr:
+                    retry_after = owner._record_auth_failure(client_ip)
+                    if retry_after > 0:
+                        self._send_error_text(
+                            HTTPStatus.TOO_MANY_REQUESTS,
+                            "Too Many Requests",
+                            extra_headers={"Retry-After": str(retry_after)},
+                            head_only=head_only,
+                        )
+                        return None
                 self._send_error_text(
                     HTTPStatus.UNAUTHORIZED,
                     "Authentication required",
@@ -714,14 +828,25 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
                     head_only=head_only,
                 )
                 return None
+            owner._clear_auth_failures(client_ip)
             return raw_path
 
         if owner.auth_mode == "token":
             parts = raw_path.split("/")
             # Ожидаем /s/<token> или /s/<token>/...
             if len(parts) < 3 or parts[1] != "s" or not hmac.compare_digest(parts[2], owner.token):
+                retry_after = owner._record_auth_failure(client_ip)
+                if retry_after > 0:
+                    self._send_error_text(
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                        "Too Many Requests",
+                        extra_headers={"Retry-After": str(retry_after)},
+                        head_only=head_only,
+                    )
+                    return None
                 self._send_error_text(HTTPStatus.FORBIDDEN, "Forbidden: invalid session token", head_only=head_only)
                 return None
+            owner._clear_auth_failures(client_ip)
             rest = "/" + "/".join(parts[3:])
             return rest or "/"
 

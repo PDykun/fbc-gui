@@ -418,6 +418,10 @@ class LanServerController:
                 self.refresh_settings_visibility()
             try:
                 new_srv, new_total, new_ready = self._start_lan_server_instance()
+                if new_srv.auth_mode != self.app_settings.get("lan_server_auth_mode"):
+                    self.app_settings["lan_server_auth_mode"] = new_srv.auth_mode
+                    if hasattr(self, "save_app_settings"):
+                        self.save_app_settings()
                 dlg.update_server_endpoint(
                     port=new_srv.port,
                     url_builder=new_srv.build_base_url,

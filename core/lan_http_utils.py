@@ -256,6 +256,7 @@ class _LanConversionCache:
         self._entries: collections.OrderedDict[str, tuple[str, int]] = collections.OrderedDict()
         self._total_bytes = 0
         self._cancel_event = threading.Event()
+        self._closed = False
 
     @property
     def cache_dir(self) -> str:
@@ -267,6 +268,8 @@ class _LanConversionCache:
 
     def _get_key_lock(self, key: str) -> threading.Lock:
         with self._lock:
+            if self._closed:
+                raise ConversionCancelledError("LAN server is stopping")
             lk = self._key_locks.get(key)
             if lk is None:
                 lk = threading.Lock()
@@ -279,6 +282,8 @@ class _LanConversionCache:
             raise ConversionCancelledError("LAN server is stopping")
 
         with self._lock:
+            if self._closed:
+                raise ConversionCancelledError("LAN server is stopping")
             hit = self._entries.get(cache_key)
             if hit is not None and os.path.isfile(hit[0]):
                 self._entries.move_to_end(cache_key)
@@ -289,22 +294,36 @@ class _LanConversionCache:
             if self._cancel_event.is_set():
                 raise ConversionCancelledError("LAN server is stopping")
             with self._lock:
+                if self._closed:
+                    raise ConversionCancelledError("LAN server is stopping")
                 hit = self._entries.get(cache_key)
                 if hit is not None and os.path.isfile(hit[0]):
                     self._entries.move_to_end(cache_key)
                     return hit[0]
 
             with self._sem:
-                if self._cancel_event.is_set():
-                    raise ConversionCancelledError("LAN server is stopping")
-                key_subdir = os.path.join(self._dir, hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:16])
-                os.makedirs(key_subdir, exist_ok=True)
+                with self._lock:
+                    if self._closed or self._cancel_event.is_set():
+                        raise ConversionCancelledError("LAN server is stopping")
+                    key_subdir = os.path.join(self._dir, hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:16])
+                    os.makedirs(key_subdir, exist_ok=True)
                 produced_path = converter_fn(key_subdir, self._cancel_event)
                 if not produced_path or not os.path.isfile(produced_path):
                     raise RuntimeError("Конвертер не создал выходной файл.")
                 size = os.path.getsize(produced_path)
 
             with self._lock:
+                if self._closed or self._cancel_event.is_set():
+                    try:
+                        if os.path.isdir(key_subdir):
+                            shutil.rmtree(key_subdir, ignore_errors=True)
+                        elif os.path.isfile(produced_path):
+                            os.remove(produced_path)
+                    except OSError:
+                        pass
+                    if self._dir and os.path.isdir(self._dir):
+                        shutil.rmtree(self._dir, ignore_errors=True)
+                    raise ConversionCancelledError("LAN server is stopping")
                 prev = self._entries.pop(cache_key, None)
                 if prev is not None:
                     self._total_bytes = max(0, self._total_bytes - prev[1])
@@ -321,6 +340,9 @@ class _LanConversionCache:
                 continue
             self._entries.pop(oldest_key, None)
             self._total_bytes = max(0, self._total_bytes - oldest_size)
+            old_lk = self._key_locks.get(oldest_key)
+            if old_lk is not None and not old_lk.locked():
+                self._key_locks.pop(oldest_key, None)
             parent = os.path.dirname(oldest_path)
             try:
                 if os.path.isfile(oldest_path):
@@ -333,10 +355,13 @@ class _LanConversionCache:
     def cleanup(self) -> None:
         self._cancel_event.set()
         with self._lock:
+            self._closed = True
             self._entries.clear()
+            self._key_locks.clear()
             self._total_bytes = 0
-        if self._dir and os.path.isdir(self._dir):
-            shutil.rmtree(self._dir, ignore_errors=True)
+            cache_dir = self._dir
+        if cache_dir and os.path.isdir(cache_dir):
+            shutil.rmtree(cache_dir, ignore_errors=True)
 
 
 class _OpdsCoverCache:

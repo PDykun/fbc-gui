@@ -398,7 +398,10 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
     for btype, bcontent in book_preview.get("blocks", []):
         if btype == "p":
             if dropcaps_enable and not dropcap_used:
-                m_lead = re.match(r'^([^A-Za-zА-Яа-яЁё<]*)([A-Za-zА-Яа-яЁё])([\s\S]*)$', bcontent)
+                m_lead = re.match(
+                    r'^((?:&(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z]+);|[^A-Za-zА-Яа-яЁё<&])*)([A-Za-zА-Яа-яЁё])([\s\S]*)$',
+                    bcontent,
+                )
                 if m_lead:
                     lead_punct, first_ch, rest = m_lead.group(1), m_lead.group(2), m_lead.group(3)
                     dropcap_used = True
