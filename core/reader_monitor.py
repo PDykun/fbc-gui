@@ -475,6 +475,66 @@ def delete_mounted_folder_book(book: MtpBookItem, include_sidecars: bool = True)
     return deleted
 
 
+def _validate_folder_segment(name: str) -> str:
+    clean = str(name or "").strip()
+    if not clean or clean in (".", "..") or "/" in clean or "\\" in clean:
+        raise ValueError(f"Некорректное имя папки: {name!r}")
+    return clean
+
+
+def _resolve_mounted_subpath(reader: ReaderConnectionInfo, rel_path: str) -> tuple[str, str]:
+    root_abs = os.path.abspath(str(reader.path or ""))
+    if not root_abs or not os.path.isdir(root_abs):
+        raise FileNotFoundError(f"Папка ридера недоступна: {reader.path!r}")
+    norm_rel = str(rel_path or "").replace("\\", "/").strip("/")
+    parts = [p for p in norm_rel.split("/") if p and p != "."]
+    if any(p == ".." for p in parts):
+        raise ValueError(f"Недопустимый относительный путь: {rel_path!r}")
+    target_abs = os.path.abspath(os.path.join(root_abs, *parts)) if parts else root_abs
+    if os.path.commonpath([root_abs, target_abs]) != root_abs:
+        raise ValueError(f"Путь выходит за пределы каталога ридера: {rel_path!r}")
+    return root_abs, target_abs
+
+
+def create_mounted_folder(reader: ReaderConnectionInfo, parent_rel_path: str, name: str) -> str:
+    """Создаёт папку внутри смонтированного USB-ридера и возвращает её абсолютный путь."""
+    clean_name = _validate_folder_segment(name)
+    _, parent_abs = _resolve_mounted_subpath(reader, parent_rel_path)
+    if not os.path.isdir(parent_abs):
+        raise FileNotFoundError(f"Родительская папка не найдена: {parent_rel_path or '/'}")
+    new_abs = os.path.join(parent_abs, clean_name)
+    if os.path.exists(new_abs):
+        raise FileExistsError(f"Папка или файл «{clean_name}» уже существует.")
+    os.makedirs(new_abs, exist_ok=False)
+    return new_abs
+
+
+def rename_mounted_folder(reader: ReaderConnectionInfo, folder_rel_path: str, new_name: str) -> str:
+    """Переименовывает папку на смонтированном USB-ридере и возвращает новый абсолютный путь."""
+    clean_name = _validate_folder_segment(new_name)
+    root_abs, folder_abs = _resolve_mounted_subpath(reader, folder_rel_path)
+    if folder_abs == root_abs or not os.path.isdir(folder_abs):
+        raise ValueError("Невозможно переименовать корневую или отсутствующую папку.")
+    new_abs = os.path.join(os.path.dirname(folder_abs), clean_name)
+    if os.path.abspath(new_abs) == os.path.abspath(folder_abs):
+        return folder_abs
+    if os.path.exists(new_abs):
+        raise FileExistsError(f"Папка или файл «{clean_name}» уже существует.")
+    os.rename(folder_abs, new_abs)
+    return new_abs
+
+
+def delete_mounted_folder(reader: ReaderConnectionInfo, folder_rel_path: str, *, recursive: bool = False) -> None:
+    """Удаляет папку на смонтированном USB-ридере (пустую или рекурсивно)."""
+    root_abs, folder_abs = _resolve_mounted_subpath(reader, folder_rel_path)
+    if folder_abs == root_abs or not os.path.isdir(folder_abs):
+        raise ValueError("Невозможно удалить корневую или отсутствующую папку.")
+    if recursive:
+        shutil.rmtree(folder_abs)
+    else:
+        os.rmdir(folder_abs)
+
+
 # =============================================================================
 # macOS IOKit USB-уведомления (0% CPU в простое)
 # =============================================================================

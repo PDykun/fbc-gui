@@ -42,6 +42,14 @@ REMARKABLE_XOCHITL_REL_DIR = ".local/share/remarkable/xochitl"
 
 _SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,253}$")
 _SAFE_USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SAFE_UUID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _validate_xochitl_uuid(item_id: str) -> str:
+    clean = str(item_id or "").strip()
+    if not clean or clean.startswith("-") or not _SAFE_UUID_RE.fullmatch(clean):
+        raise ValueError(f"Некорректный идентификатор элемента reMarkable: {item_id!r}")
+    return clean
 
 
 def _validate_host(host: str) -> str:
@@ -571,14 +579,22 @@ def inspect_remarkable_catalog(
     cancel_event=None,
     timeout: int = 15,
 ) -> tuple[MtpDeviceInfo, list[MtpBookItem], list[MtpEntry]]:
-    """Читает список книг и папок (включая пустые) на reMarkable через USB-веб-интерфейс."""
+    """Читает список книг и папок (включая пустые) на reMarkable через USB Web или SSH."""
     cfg = settings if isinstance(settings, dict) else {}
     transport = str(cfg.get("remarkable_transport") or "usb_web").strip().lower()
     if transport not in REMARKABLE_TRANSPORTS:
         transport = "usb_web"
+    if transport == "ssh":
+        return _inspect_remarkable_ssh_catalog(
+            reader_name,
+            device_id,
+            cfg,
+            cancel_event=cancel_event,
+            timeout=max(20, int(timeout or 15)),
+        )
     if transport != "usb_web":
         raise RuntimeError(
-            "Просмотр списка книг во вкладке «Ридер» для reMarkable поддерживается в режиме транспорта USB Web (10.11.99.1)."
+            "Просмотр списка книг во вкладке «Ридер» для reMarkable поддерживается в режимах USB Web (10.11.99.1) и SSH / SFTP."
         )
 
     clean_host = _validate_host(str(cfg.get("remarkable_host") or REMARKABLE_DEFAULT_HOST))
@@ -767,3 +783,578 @@ def download_remarkable_usb_web_book(
         except OSError:
             pass
         raise
+
+
+def _resolve_ssh_conn(settings: dict | None = None, *, port: int = 22) -> tuple[str, str, int, str]:
+    cfg = settings if isinstance(settings, dict) else {}
+    host = _validate_host(str(cfg.get("remarkable_host") or REMARKABLE_DEFAULT_HOST))
+    user = _validate_ssh_user(str(cfg.get("remarkable_ssh_user") or "root"))
+    port_num = int(port or 22)
+    if not (1 <= port_num <= 65535):
+        raise ValueError(f"Некорректный SSH-порт: {port}")
+    key_path = str(cfg.get("remarkable_ssh_key") or "").strip()
+    return host, user, port_num, key_path
+
+
+def _run_remarkable_sftp_batch(
+    batch_lines: list[str],
+    *,
+    host: str,
+    user: str,
+    port: int = 22,
+    key_path: str = "",
+    timeout: int = 30,
+) -> subprocess.CompletedProcess:
+    sftp_bin = shutil.which("sftp")
+    if not sftp_bin:
+        raise RuntimeError("Системный клиент OpenSSH (sftp) не найден в PATH.")
+    cmd = [
+        sftp_bin,
+        "-P", str(port),
+        "-b", "-",
+        "-o", f"ConnectTimeout={min(20, max(5, int(timeout)))}",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "BatchMode=yes",
+    ]
+    if key_path and os.path.isfile(key_path):
+        cmd.extend(["-i", os.path.abspath(key_path)])
+    cmd.append(f"{user}@{host}")
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
+    proc = subprocess.run(
+        cmd,
+        input="\n".join(batch_lines) + "\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=creationflags,
+    )
+    if proc.returncode != 0:
+        err_txt = (proc.stderr or proc.stdout or "").strip() or f"sftp exit code {proc.returncode}"
+        raise RuntimeError(f"Ошибка SFTP на reMarkable: {err_txt}")
+    return proc
+
+
+def _run_remarkable_ssh_cmd(
+    remote_cmd: str,
+    *,
+    host: str,
+    user: str,
+    port: int = 22,
+    key_path: str = "",
+    timeout: int = 20,
+) -> subprocess.CompletedProcess:
+    ssh_bin = shutil.which("ssh")
+    if not ssh_bin:
+        raise RuntimeError("Системный клиент OpenSSH (ssh) не найден в PATH.")
+    cmd = [
+        ssh_bin,
+        "-p", str(port),
+        "-o", f"ConnectTimeout={min(15, max(5, int(timeout)))}",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "BatchMode=yes",
+    ]
+    if key_path and os.path.isfile(key_path):
+        cmd.extend(["-i", os.path.abspath(key_path)])
+    cmd.extend([f"{user}@{host}", remote_cmd])
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=creationflags,
+    )
+    if proc.returncode != 0:
+        err_txt = (proc.stderr or proc.stdout or "").strip() or f"ssh exit code {proc.returncode}"
+        raise RuntimeError(f"Ошибка SSH на reMarkable: {err_txt}")
+    return proc
+
+
+_SFTP_LS_LINE_RE = re.compile(
+    r"^(?P<perms>[drwxstSTl-]{10})\s+\d+\s+\S+\s+\S+\s+(?P<size>\d+)\s+\S+\s+\S+\s+\S+\s+(?P<name>.+?)\s*$"
+)
+
+
+def _inspect_remarkable_ssh_catalog(
+    reader_name: str,
+    device_id: str,
+    settings: dict | None = None,
+    *,
+    port: int = 22,
+    cancel_event=None,
+    timeout: int = 30,
+) -> tuple[MtpDeviceInfo, list[MtpBookItem], list[MtpEntry]]:
+    """Читает каталог xochitl (книги, папки и Корзину) с reMarkable по SSH/SFTP."""
+    host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+    dev_info = MtpDeviceInfo(
+        device_id=device_id,
+        friendly_name=reader_name or "reMarkable",
+        storages=(),
+    )
+    if cancel_event is not None and cancel_event.is_set():
+        raise MtpCancelledError("Операция сканирования отменена.")
+
+    proc = _run_remarkable_sftp_batch(
+        [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}", "ls -l"],
+        host=host,
+        user=user,
+        port=port_num,
+        key_path=key_path,
+        timeout=timeout,
+    )
+
+    meta_files: list[str] = []
+    content_files: list[str] = []
+    doc_payload_info: dict[str, tuple[str, int]] = {}  # uuid -> (ext, size_bytes)
+
+    for raw_line in (proc.stdout or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("sftp>") or line.startswith("total "):
+            continue
+        m = _SFTP_LS_LINE_RE.match(line)
+        if not m:
+            continue
+        if m.group("perms").startswith("d"):
+            continue
+        fname = m.group("name").strip()
+        try:
+            fsize = max(0, int(m.group("size")))
+        except ValueError:
+            fsize = 0
+        if fname.endswith(".metadata"):
+            stem = fname[:-9]
+            if _SAFE_UUID_RE.fullmatch(stem):
+                meta_files.append(fname)
+        elif fname.endswith(".content"):
+            stem = fname[:-8]
+            if _SAFE_UUID_RE.fullmatch(stem):
+                content_files.append(fname)
+        elif fname.lower().endswith((".pdf", ".epub")):
+            stem, ext = os.path.splitext(fname)
+            if _SAFE_UUID_RE.fullmatch(stem):
+                doc_payload_info[stem] = (ext.lower(), fsize)
+
+    if not meta_files:
+        return dev_info, [], []
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise MtpCancelledError("Операция сканирования отменена.")
+
+    parsed_meta: dict[str, dict] = {}
+    parsed_content: dict[str, dict] = {}
+
+    with tempfile.TemporaryDirectory(prefix="fbc_rm_cat_") as tmp_dir:
+        batch_lines = [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}"]
+        for fname in meta_files + content_files:
+            dst = os.path.join(tmp_dir, fname)
+            batch_lines.append(f"get {_quote_sftp_arg(fname)} {_quote_sftp_arg(dst)}")
+        _run_remarkable_sftp_batch(
+            batch_lines,
+            host=host,
+            user=user,
+            port=port_num,
+            key_path=key_path,
+            timeout=max(timeout, 45),
+        )
+
+        for fname in meta_files:
+            fp = os.path.join(tmp_dir, fname)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                with open(fp, encoding="utf-8", errors="replace") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict):
+                    parsed_meta[fname[:-9]] = data
+            except (OSError, json.JSONDecodeError):
+                continue
+
+        for fname in content_files:
+            fp = os.path.join(tmp_dir, fname)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                with open(fp, encoding="utf-8", errors="replace") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict):
+                    parsed_content[fname[:-8]] = data
+            except (OSError, json.JSONDecodeError):
+                continue
+
+    folder_records: dict[str, dict] = {}
+    for uid, meta in parsed_meta.items():
+        if meta.get("deleted") is True:
+            continue
+        if str(meta.get("type") or "").strip() == "CollectionType":
+            folder_records[uid] = meta
+
+    def _resolve_folder_chain(uid: str) -> tuple[str, bool]:
+        """Возвращает (rel_path, in_trash) для папки или цепочки родителей."""
+        parts: list[str] = []
+        cur = str(uid or "").strip()
+        seen: set[str] = set()
+        while cur and cur not in seen:
+            if cur.lower() == "trash":
+                return "/".join(reversed(parts)), True
+            seen.add(cur)
+            rec = folder_records.get(cur)
+            if rec is None:
+                break
+            vname = str(rec.get("visibleName") or rec.get("VissibleName") or cur).strip() or cur
+            parts.append(vname)
+            cur = str(rec.get("parent") or "").strip()
+        return "/".join(reversed(parts)), False
+
+    folders: list[MtpEntry] = []
+    for uid, meta in folder_records.items():
+        rel_path, in_trash = _resolve_folder_chain(uid)
+        if not rel_path:
+            continue
+        vname = str(meta.get("visibleName") or meta.get("VissibleName") or uid).strip() or uid
+        raw_parent = str(meta.get("parent") or "").strip()
+        eff_parent = "trash" if in_trash else raw_parent
+        mtime = _parse_remarkable_modified_ts(meta.get("lastModified"))
+        folders.append(
+            MtpEntry(
+                object_id=uid,
+                parent_id=eff_parent,
+                storage_id="remarkable",
+                name=vname,
+                path=rel_path,
+                is_dir=True,
+                size=0,
+                modified_ts=mtime,
+                extension="",
+            )
+        )
+
+    books: list[MtpBookItem] = []
+    for uid, meta in parsed_meta.items():
+        if cancel_event is not None and cancel_event.is_set():
+            raise MtpCancelledError("Операция сканирования отменена.")
+        if meta.get("deleted") is True:
+            continue
+        if str(meta.get("type") or "").strip() == "CollectionType":
+            continue
+        cont = parsed_content.get(uid) or {}
+        file_type = str(cont.get("fileType") or "").strip().lower()
+        payload_ext, payload_size = doc_payload_info.get(uid, ("", 0))
+        if file_type == "notebook":
+            continue
+        if not payload_ext and file_type not in ("pdf", "epub"):
+            continue
+        ext = payload_ext or (f".{file_type}" if file_type in ("pdf", "epub") else "")
+
+        vname = str(meta.get("visibleName") or meta.get("VissibleName") or uid).strip() or uid
+        raw_parent = str(meta.get("parent") or "").strip()
+        if raw_parent.lower() == "trash":
+            parent_rel, in_trash = "", True
+        else:
+            parent_rel, in_trash = _resolve_folder_chain(raw_parent)
+        rel_path = f"{parent_rel}/{vname}" if parent_rel else vname
+        eff_parent = "trash" if in_trash else raw_parent
+        mtime = _parse_remarkable_modified_ts(meta.get("lastModified"))
+
+        entry = MtpEntry(
+            object_id=uid,
+            parent_id=eff_parent,
+            storage_id="remarkable",
+            name=vname,
+            path=rel_path,
+            is_dir=False,
+            size=payload_size,
+            modified_ts=mtime,
+            extension=ext,
+        )
+        books.append(
+            MtpBookItem(
+                entry=entry,
+                sidecars=(),
+                match_key=normalize_book_match_key(vname),
+            )
+        )
+
+    books.sort(key=lambda b: b.entry.path.lower())
+    folders.sort(key=lambda f: f.path.lower())
+    return dev_info, books, folders
+
+
+def download_remarkable_ssh_book(
+    doc_id: str,
+    dest_path: str,
+    *,
+    settings: dict | None = None,
+    port: int = 22,
+    cancel_event=None,
+    timeout: int = 60,
+) -> str:
+    """Скачивает исходный PDF/EPUB документа с reMarkable по SSH/SFTP."""
+    clean_id = _validate_xochitl_uuid(doc_id)
+    host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+    if cancel_event is not None and cancel_event.is_set():
+        raise MtpCancelledError("Операция скачивания отменена.")
+
+    proc = _run_remarkable_sftp_batch(
+        [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}", f"ls -1 {_quote_sftp_arg(clean_id + '.*')}"],
+        host=host,
+        user=user,
+        port=port_num,
+        key_path=key_path,
+        timeout=min(20, timeout),
+    )
+    remote_doc_name = ""
+    for line in (proc.stdout or "").splitlines():
+        cand = line.strip()
+        if cand.lower() in (f"{clean_id}.pdf".lower(), f"{clean_id}.epub".lower()):
+            remote_doc_name = cand
+            break
+    if not remote_doc_name:
+        raise FileNotFoundError(f"На reMarkable не найден PDF/EPUB файл для документа {clean_id}.")
+
+    abs_dest = os.path.abspath(dest_path)
+    dest_dir = os.path.dirname(abs_dest) or "."
+    os.makedirs(dest_dir, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".fbc_rm_ssh_dl_", dir=dest_dir)
+    os.close(fd)
+    try:
+        if cancel_event is not None and cancel_event.is_set():
+            raise MtpCancelledError("Операция скачивания отменена.")
+        _run_remarkable_sftp_batch(
+            [
+                f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}",
+                f"get {_quote_sftp_arg(remote_doc_name)} {_quote_sftp_arg(tmp_path)}",
+            ],
+            host=host,
+            user=user,
+            port=port_num,
+            key_path=key_path,
+            timeout=timeout,
+        )
+        atomic_replace(tmp_path, abs_dest)
+        return abs_dest
+    except BaseException:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def create_remarkable_folder_ssh(
+    name: str,
+    *,
+    parent_id: str = "",
+    settings: dict | None = None,
+    port: int = 22,
+    timeout: int = 20,
+) -> str:
+    """Создаёт папку (CollectionType) в xochitl на reMarkable по SSH/SFTP и возвращает её UUID."""
+    clean_name = str(name or "").strip()
+    if not clean_name or "/" in clean_name or "\\" in clean_name:
+        raise ValueError(f"Некорректное имя папки: {name!r}")
+    clean_parent = _validate_xochitl_uuid(parent_id) if str(parent_id or "").strip() else ""
+    host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+
+    folder_uuid = str(uuid.uuid4())
+    now_ms = str(int(time.time() * 1000))
+    metadata = {
+        "deleted": False,
+        "lastModified": now_ms,
+        "metadatamodified": False,
+        "modified": False,
+        "parent": clean_parent,
+        "pinned": False,
+        "synced": False,
+        "type": "CollectionType",
+        "version": 1,
+        "visibleName": clean_name,
+    }
+    with tempfile.TemporaryDirectory(prefix="fbc_rm_mkdir_") as tmp_dir:
+        meta_fp = os.path.join(tmp_dir, f"{folder_uuid}.metadata")
+        cont_fp = os.path.join(tmp_dir, f"{folder_uuid}.content")
+        with open(meta_fp, "w", encoding="utf-8") as fh:
+            json.dump(metadata, fh, ensure_ascii=False, indent=2)
+        with open(cont_fp, "w", encoding="utf-8") as fh:
+            fh.write("{}\n")
+        _run_remarkable_sftp_batch(
+            [
+                f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}",
+                f"put {_quote_sftp_arg(meta_fp)} {_quote_sftp_arg(os.path.basename(meta_fp))}",
+                f"put {_quote_sftp_arg(cont_fp)} {_quote_sftp_arg(os.path.basename(cont_fp))}",
+            ],
+            host=host,
+            user=user,
+            port=port_num,
+            key_path=key_path,
+            timeout=timeout,
+        )
+    return folder_uuid
+
+
+def _update_remarkable_metadata_ssh(
+    item_ids: list[str],
+    mutator,
+    *,
+    settings: dict | None = None,
+    port: int = 22,
+    cancel_event=None,
+    timeout: int = 30,
+) -> list[str]:
+    clean_ids = [_validate_xochitl_uuid(i) for i in item_ids]
+    if not clean_ids:
+        return []
+    host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+
+    with tempfile.TemporaryDirectory(prefix="fbc_rm_meta_") as tmp_dir:
+        get_lines = [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}"]
+        for uid in clean_ids:
+            fname = f"{uid}.metadata"
+            get_lines.append(f"get {_quote_sftp_arg(fname)} {_quote_sftp_arg(os.path.join(tmp_dir, fname))}")
+        _run_remarkable_sftp_batch(
+            get_lines,
+            host=host,
+            user=user,
+            port=port_num,
+            key_path=key_path,
+            timeout=timeout,
+        )
+
+        now_ms = str(int(time.time() * 1000))
+        put_lines = [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}"]
+        updated_ids: list[str] = []
+        for uid in clean_ids:
+            if cancel_event is not None and cancel_event.is_set():
+                raise MtpCancelledError("Операция отменена.")
+            fp = os.path.join(tmp_dir, f"{uid}.metadata")
+            if not os.path.isfile(fp):
+                continue
+            with open(fp, encoding="utf-8", errors="replace") as fh:
+                data = json.load(fh)
+            if not isinstance(data, dict):
+                continue
+            mutator(data, now_ms)
+            with open(fp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=2)
+            put_lines.append(f"put {_quote_sftp_arg(fp)} {_quote_sftp_arg(f'{uid}.metadata')}")
+            updated_ids.append(uid)
+
+        if len(put_lines) > 1:
+            _run_remarkable_sftp_batch(
+                put_lines,
+                host=host,
+                user=user,
+                port=port_num,
+                key_path=key_path,
+                timeout=timeout,
+            )
+    return updated_ids
+
+
+def rename_remarkable_item_ssh(
+    item_id: str,
+    new_name: str,
+    *,
+    settings: dict | None = None,
+    port: int = 22,
+    timeout: int = 25,
+) -> None:
+    """Переименовывает папку или книгу (visibleName) в xochitl на reMarkable по SSH/SFTP."""
+    clean_name = str(new_name or "").strip()
+    if not clean_name or "/" in clean_name or "\\" in clean_name:
+        raise ValueError(f"Некорректное имя: {new_name!r}")
+
+    def _mutate(data: dict, now_ms: str) -> None:
+        data["visibleName"] = clean_name
+        data["lastModified"] = now_ms
+
+    _update_remarkable_metadata_ssh([item_id], _mutate, settings=settings, port=port, timeout=timeout)
+
+
+def delete_remarkable_items_ssh(
+    item_ids: list[str],
+    *,
+    permanent: bool = False,
+    settings: dict | None = None,
+    port: int = 22,
+    cancel_event=None,
+    timeout: int = 30,
+) -> list[str]:
+    """Перемещает элементы xochitl в Корзину (parent='trash') или удаляет их навсегда по SSH."""
+    clean_ids = [_validate_xochitl_uuid(i) for i in item_ids]
+    if not clean_ids:
+        return []
+    if not permanent:
+        def _to_trash(data: dict, now_ms: str) -> None:
+            data["parent"] = "trash"
+            data["lastModified"] = now_ms
+
+        return _update_remarkable_metadata_ssh(
+            clean_ids,
+            _to_trash,
+            settings=settings,
+            port=port,
+            cancel_event=cancel_event,
+            timeout=timeout,
+        )
+
+    host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+    targets = " ".join(f"{uid} {uid}.*" for uid in clean_ids)
+    remote_cmd = f"cd $HOME/{REMARKABLE_XOCHITL_REL_DIR} && rm -rf -- {targets}"
+    _run_remarkable_ssh_cmd(
+        remote_cmd,
+        host=host,
+        user=user,
+        port=port_num,
+        key_path=key_path,
+        timeout=timeout,
+    )
+    return clean_ids
+
+
+def restore_remarkable_items_ssh(
+    item_ids: list[str],
+    *,
+    parent_id: str = "",
+    settings: dict | None = None,
+    port: int = 22,
+    cancel_event=None,
+    timeout: int = 30,
+) -> list[str]:
+    """Восстанавливает элементы xochitl из Корзины reMarkable в корень или указанную папку."""
+    clean_parent = _validate_xochitl_uuid(parent_id) if str(parent_id or "").strip() else ""
+
+    def _restore(data: dict, now_ms: str) -> None:
+        data["parent"] = clean_parent
+        data["lastModified"] = now_ms
+
+    return _update_remarkable_metadata_ssh(
+        item_ids,
+        _restore,
+        settings=settings,
+        port=port,
+        cancel_event=cancel_event,
+        timeout=timeout,
+    )
+
+
+def restart_remarkable_xochitl_ssh(
+    settings: dict | None = None,
+    *,
+    port: int = 22,
+    timeout: int = 20,
+) -> None:
+    """Перезапускает интерфейс xochitl на reMarkable (systemctl restart xochitl) по SSH."""
+    host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+    _run_remarkable_ssh_cmd(
+        "systemctl restart xochitl",
+        host=host,
+        user=user,
+        port=port_num,
+        key_path=key_path,
+        timeout=timeout,
+    )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from unittest import mock
@@ -24,14 +25,23 @@ from core.reader_catalog import (
 )
 from core.reader_monitor import (
     ReaderConnectionInfo,
+    create_mounted_folder,
+    delete_mounted_folder,
     inspect_mounted_folder_catalog,
     inspect_mounted_folder_reader,
+    rename_mounted_folder,
 )
 from core.remarkable_driver import (
     REMARKABLE_DEFAULT_HOST,
     _build_xochitl_bundle,
+    create_remarkable_folder_ssh,
+    delete_remarkable_items_ssh,
+    download_remarkable_ssh_book,
     inspect_remarkable_catalog,
     inspect_remarkable_reader,
+    rename_remarkable_item_ssh,
+    restart_remarkable_xochitl_ssh,
+    restore_remarkable_items_ssh,
     sync_books_to_remarkable,
 )
 
@@ -84,11 +94,12 @@ class TestReaderCatalogHeadless(unittest.TestCase):
         mtp_cap = resolve_reader_capabilities("mtp")
         self.assertTrue(mtp_cap.can_delete_books)
         self.assertTrue(mtp_cap.can_set_target_folder)
-        self.assertFalse(mtp_cap.can_manage_folders)
+        self.assertTrue(mtp_cap.can_manage_folders)
         self.assertFalse(mtp_cap.has_trash)
 
         folder_cap = resolve_reader_capabilities("folder")
         self.assertTrue(folder_cap.can_delete_books)
+        self.assertTrue(folder_cap.can_manage_folders)
         self.assertTrue(folder_cap.can_download_books)
 
         rm_web = resolve_reader_capabilities("remarkable", {"remarkable_transport": "usb_web"})
@@ -609,6 +620,205 @@ class TestReaderFolderTreeUI(unittest.TestCase):
             host.device_sync_target_edit.close()
             host.device_sync_target_edit.deleteLater()
             self._cleanup(host)
+
+    def test_stage2_capabilities_ui_and_trash_visibility(self):
+        host = self._make_host()
+        try:
+            # USB-том: можно создавать папки и удалять книги, нет reload UI и нет корзины
+            host._connected_readers = [
+                ReaderConnectionInfo(kind="folder", name="PocketBook", path="/tmp/pb", device_id="/tmp/pb")
+            ]
+            host._sync_reader_device_selector()
+            self.assertTrue(host.btn_reader_new_folder.isHidden() is False)
+            self.assertTrue(host.btn_reader_delete.isHidden() is False)
+            self.assertTrue(host.btn_reader_reload_ui.isHidden())
+            self.assertTrue(host.btn_reader_restore.isHidden())
+
+            # reMarkable USB Web: только скачивание
+            host._connected_readers = [
+                ReaderConnectionInfo(kind="remarkable", name="Paper Pro", path="", device_id="usb:rm")
+            ]
+            host.app_settings["remarkable_transport"] = "usb_web"
+            host._sync_reader_device_selector()
+            self.assertTrue(host.btn_reader_new_folder.isHidden())
+            self.assertTrue(host.btn_reader_delete.isHidden())
+            self.assertTrue(host.btn_reader_reload_ui.isHidden())
+            self.assertTrue(host.btn_reader_download.isHidden() is False)
+
+            # reMarkable SSH: доступны папки, удаление, перезапуск UI и Корзина
+            host.app_settings["remarkable_transport"] = "ssh"
+            host._sync_reader_device_selector()
+            self.assertTrue(host.btn_reader_new_folder.isHidden() is False)
+            self.assertTrue(host.btn_reader_delete.isHidden() is False)
+            self.assertTrue(host.btn_reader_reload_ui.isHidden() is False)
+            self.assertTrue(host.chk_reader_delete_sidecars.isHidden())
+
+            books = [
+                _make_book("Active.pdf", object_id="u-act", storage_id="remarkable"),
+                _make_book("Trashed.pdf", object_id="u-tr", parent_id="trash", storage_id="remarkable"),
+            ]
+            host._reader_books = list(books)
+            host._populate_reader_folder_tree(books, [])
+            host._populate_reader_table(books)
+
+            # В режиме «Все книги» книга из Корзины скрыта, кнопка «Восстановить» скрыта
+            self.assertEqual(self._visible_book_names(host), ["Active.pdf"])
+            self.assertTrue(host.btn_reader_restore.isHidden())
+
+            # Переход в Корзину показывает Trashed.pdf и кнопку «Восстановить»
+            self.assertTrue(host._select_reader_folder_by_key(READER_FOLDER_TRASH))
+            self.assertEqual(self._visible_book_names(host), ["Trashed.pdf"])
+            self.assertTrue(host.btn_reader_restore.isHidden() is False)
+            self.assertFalse(host.btn_reader_restore.isEnabled())
+
+            # Выделение книги в Корзине включает кнопку «Восстановить»
+            for r in range(host.reader_table.rowCount()):
+                if not host.reader_table.isRowHidden(r):
+                    host.reader_table.selectRow(r)
+                    break
+            self._app.processEvents()
+            self.assertTrue(host.btn_reader_restore.isEnabled())
+            self.assertTrue(host.btn_reader_delete.isEnabled())
+        finally:
+            self._cleanup(host)
+
+
+class TestStage2FolderAndRemarkableSSH(unittest.TestCase):
+    def test_mounted_folder_crud_and_traversal_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reader = ReaderConnectionInfo(kind="folder", name="USB", path=tmp, device_id=tmp)
+            abs_dir = create_mounted_folder(reader, "", "Sci-Fi")
+            self.assertTrue(os.path.isdir(abs_dir))
+            self.assertEqual(os.path.relpath(abs_dir, tmp), "Sci-Fi")
+
+            sub_abs = create_mounted_folder(reader, "Sci-Fi", "Classic")
+            self.assertTrue(os.path.isdir(sub_abs))
+            self.assertEqual(os.path.relpath(sub_abs, tmp).replace("\\", "/"), "Sci-Fi/Classic")
+
+            ren_abs = rename_mounted_folder(reader, "Sci-Fi/Classic", "Golden Age")
+            self.assertTrue(os.path.isdir(ren_abs))
+            self.assertEqual(os.path.relpath(ren_abs, tmp).replace("\\", "/"), "Sci-Fi/Golden Age")
+            self.assertFalse(os.path.exists(sub_abs))
+
+            with self.assertRaises(ValueError):
+                create_mounted_folder(reader, "", "../escape")
+            with self.assertRaises(ValueError):
+                rename_mounted_folder(reader, "../escape", "ok")
+            with self.assertRaises(ValueError):
+                delete_mounted_folder(reader, "../escape", recursive=True)
+
+            # Непустую папку без recursive=True удалить нельзя
+            with self.assertRaises(OSError):
+                delete_mounted_folder(reader, "Sci-Fi", recursive=False)
+            delete_mounted_folder(reader, "Sci-Fi", recursive=True)
+            self.assertFalse(os.path.exists(abs_dir))
+
+    def test_trash_excluded_from_all_and_root_in_tree(self):
+        books = [
+            _make_book("Keep.pdf"),
+            _make_book("InTrash.pdf", parent_id="trash"),
+        ]
+        folders = [
+            _make_folder("GoodDir"),
+            _make_folder("DeletedDir", parent_id="trash"),
+        ]
+        nodes = build_reader_folder_tree(books, folders, include_trash=True)
+        all_n, root_n, trash_n = nodes
+        self.assertEqual(all_n.total_book_count, 1)
+        self.assertEqual([c.name for c in root_n.children], ["GoodDir"])
+        self.assertEqual(trash_n.total_book_count, 1)
+        self.assertFalse(book_matches_folder(books[1], READER_FOLDER_ALL))
+        self.assertFalse(book_matches_folder(books[1], READER_FOLDER_ROOT))
+        self.assertTrue(book_matches_folder(books[1], READER_FOLDER_TRASH))
+
+    def test_remarkable_ssh_catalog_and_mutations(self):
+        cfg = {
+            "remarkable_transport": "ssh",
+            "remarkable_host": REMARKABLE_DEFAULT_HOST,
+            "remarkable_ssh_user": "root",
+        }
+        ls_stdout = "\n".join([
+            "sftp> cd '.local/share/remarkable/xochitl'",
+            "sftp> ls -l",
+            "-rw-r--r-- 1 root root 120 Jan 1 12:00 dir-1.metadata",
+            "-rw-r--r-- 1 root root 2 Jan 1 12:00 dir-1.content",
+            "-rw-r--r-- 1 root root 140 Jan 1 12:00 doc-1.metadata",
+            "-rw-r--r-- 1 root root 90 Jan 1 12:00 doc-1.content",
+            "-rw-r--r-- 1 root root 4096 Jan 1 12:00 doc-1.pdf",
+            "-rw-r--r-- 1 root root 130 Jan 1 12:00 doc-tr.metadata",
+            "-rw-r--r-- 1 root root 90 Jan 1 12:00 doc-tr.content",
+            "-rw-r--r-- 1 root root 2048 Jan 1 12:00 doc-tr.epub",
+        ])
+
+        meta_payloads = {
+            "dir-1.metadata": {"type": "CollectionType", "visibleName": "Books", "parent": ""},
+            "doc-1.metadata": {"type": "DocumentType", "visibleName": "Dune", "parent": "dir-1"},
+            "doc-tr.metadata": {"type": "DocumentType", "visibleName": "Old", "parent": "trash"},
+        }
+        content_payloads = {
+            "doc-1.content": {"fileType": "pdf"},
+            "doc-tr.content": {"fileType": "epub"},
+        }
+
+        def fake_run(cmd, input=None, **kwargs):
+            proc = mock.MagicMock()
+            proc.returncode = 0
+            proc.stderr = ""
+            if os.path.basename(cmd[0]) == "sftp":
+                if input and "ls -l" in input:
+                    proc.stdout = ls_stdout
+                    return proc
+                if input and "get " in input:
+                    for line in input.splitlines():
+                        if line.startswith("get "):
+                            parts = shlex.split(line)
+                            if len(parts) == 3:
+                                src_name = parts[1]
+                                dst_path = parts[2]
+                                if src_name in meta_payloads:
+                                    with open(dst_path, "w", encoding="utf-8") as fh:
+                                        json.dump(meta_payloads[src_name], fh)
+                                elif src_name in content_payloads:
+                                    with open(dst_path, "w", encoding="utf-8") as fh:
+                                        json.dump(content_payloads[src_name], fh)
+                                elif src_name == "doc-1.pdf":
+                                    with open(dst_path, "wb") as fh:
+                                        fh.write(b"%PDF-1.4")
+                    proc.stdout = ""
+                    return proc
+                if input and "ls -1" in input:
+                    proc.stdout = "doc-1.pdf\n"
+                    return proc
+            proc.stdout = ""
+            return proc
+
+        with mock.patch("core.remarkable_driver.shutil.which", side_effect=lambda b: f"/usr/bin/{b}"), mock.patch(
+            "core.remarkable_driver.subprocess.run", side_effect=fake_run
+        ) as run_mock:
+            dev_info, books, folders = inspect_remarkable_catalog("Paper Pro", "usb:rm", settings=cfg)
+            self.assertEqual(dev_info.friendly_name, "Paper Pro")
+            self.assertEqual([f.path for f in folders], ["Books"])
+            by_id = {b.entry.object_id: b for b in books}
+            self.assertEqual(by_id["doc-1"].entry.path, "Books/Dune")
+            self.assertEqual(by_id["doc-1"].entry.size, 4096)
+            self.assertEqual(by_id["doc-tr"].entry.parent_id, "trash")
+
+            with tempfile.TemporaryDirectory() as tmp:
+                dl = download_remarkable_ssh_book("doc-1", os.path.join(tmp, "Dune.pdf"), settings=cfg)
+                self.assertTrue(os.path.isfile(dl))
+
+            new_fid = create_remarkable_folder_ssh("NewShelf", parent_id="dir-1", settings=cfg)
+            self.assertTrue(len(new_fid) > 8)
+
+            rename_remarkable_item_ssh("dir-1", "Library", settings=cfg)
+            self.assertEqual(delete_remarkable_items_ssh(["doc-1"], permanent=False, settings=cfg), ["doc-1"])
+            self.assertEqual(restore_remarkable_items_ssh(["doc-tr"], parent_id="", settings=cfg), ["doc-tr"])
+            self.assertEqual(delete_remarkable_items_ssh(["doc-tr"], permanent=True, settings=cfg), ["doc-tr"])
+            restart_remarkable_xochitl_ssh(settings=cfg)
+
+            ssh_calls = [c.args[0][-1] for c in run_mock.call_args_list if os.path.basename(c.args[0][0]) == "ssh"]
+            self.assertTrue(any("rm -rf -- doc-tr doc-tr.*" in cmd for cmd in ssh_calls))
+            self.assertTrue(any("systemctl restart xochitl" in cmd for cmd in ssh_calls))
 
 
 if __name__ == "__main__":

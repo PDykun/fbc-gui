@@ -61,7 +61,7 @@ def resolve_reader_capabilities(
     if norm_kind in ("mtp", "folder"):
         return ReaderCapabilities(
             can_delete_books=True,
-            can_manage_folders=False,
+            can_manage_folders=True,
             can_set_target_folder=True,
             can_download_books=True,
             has_trash=False,
@@ -114,6 +114,10 @@ def book_folder_path(book: MtpBookItem) -> str:
     return normalize_reader_rel_path(parent)
 
 
+def _is_in_trash(entry: MtpEntry) -> bool:
+    return str(getattr(entry, "parent_id", "") or "").strip().lower() == "trash"
+
+
 def build_reader_folder_tree(
     books: Iterable[MtpBookItem],
     folders: Iterable[MtpEntry] = (),
@@ -138,7 +142,7 @@ def build_reader_folder_tree(
             all_folder_paths.add(cur)
 
     for folder in folder_list:
-        if not getattr(folder, "is_dir", True):
+        if not getattr(folder, "is_dir", True) or _is_in_trash(folder):
             continue
         rel_p = normalize_reader_rel_path(getattr(folder, "path", "") or getattr(folder, "name", ""))
         if not rel_p:
@@ -150,7 +154,13 @@ def build_reader_folder_tree(
         )
 
     direct_counts: dict[str, int] = {}
+    active_books: list[MtpBookItem] = []
+    trash_count = 0
     for book in book_list:
+        if _is_in_trash(book.entry):
+            trash_count += 1
+            continue
+        active_books.append(book)
         b_dir = book_folder_path(book)
         direct_counts[b_dir] = direct_counts.get(b_dir, 0) + 1
         if b_dir:
@@ -183,7 +193,7 @@ def build_reader_folder_tree(
         )
 
     root_children = tuple(_build_node(cp) for cp in children_by_parent.get("", ()))
-    total_books = len(book_list)
+    total_books = len(active_books)
     root_direct = direct_counts.get("", 0)
 
     nodes: list[ReaderFolderNode] = [
@@ -213,8 +223,8 @@ def build_reader_folder_tree(
                 path="",
                 kind="trash",
                 object_id="trash",
-                direct_book_count=0,
-                total_book_count=0,
+                direct_book_count=trash_count,
+                total_book_count=trash_count,
             )
         )
     return tuple(nodes)
@@ -244,13 +254,16 @@ def book_matches_folder(
 ) -> bool:
     """Проверяет, попадает ли книга в выбранный узел дерева папок."""
     key = str(folder_key or READER_FOLDER_ALL)
+    in_trash = _is_in_trash(book.entry)
+    if key == READER_FOLDER_TRASH:
+        return in_trash
+    if in_trash:
+        return False
     if not key or key == READER_FOLDER_ALL:
         return True
     b_dir = book_folder_path(book)
     if key == READER_FOLDER_ROOT:
         return b_dir == ""
-    if key == READER_FOLDER_TRASH:
-        return str(getattr(book.entry, "parent_id", "") or "").lower() == "trash"
     norm_key = normalize_reader_rel_path(key)
     if not norm_key:
         return b_dir == ""
