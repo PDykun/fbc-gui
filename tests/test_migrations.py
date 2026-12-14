@@ -332,6 +332,71 @@ class TestMigrations(unittest.TestCase):
             remaining = sorted(os.listdir(backups_root))
             self.assertEqual(len(remaining), MAX_BACKUP_BUILDS)
 
+    def test_383_online_libraries_default_path_template_migration_updates_legacy_preserves_custom_and_runs_once(self):
+        from core.config import DEFAULT_ONLINE_PATH_TEMPLATE, LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE
+
+        with tempfile.TemporaryDirectory() as td:
+            bundled = os.path.join(td, "presets_defaults")
+            presets = os.path.join(td, "presets")
+            os.makedirs(bundled, exist_ok=True)
+            os.makedirs(presets, exist_ok=True)
+
+            settings_fp = os.path.join(td, "settings.json")
+            _write_json(
+                settings_fp,
+                {
+                    "online_libraries_path_template": LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE,
+                    "online_libraries": [
+                        {
+                            "source_id": "local_books",
+                            "provider_type": "local_folder",
+                            "name": "Книги",
+                            "custom_dir": "/tmp/books",
+                            "path_template": LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE,
+                        },
+                        {
+                            "source_id": "custom_opds",
+                            "provider_type": "opds",
+                            "name": "Custom OPDS",
+                            "url": "https://example.test/opds",
+                            "path_template": "{author}/{title}",
+                        },
+                    ],
+                },
+            )
+
+            report = run_startup_migrations(
+                td,
+                bundled,
+                presets,
+                settings_path=settings_fp,
+                current_build=383,
+            )
+            self.assertIn("383_online_libraries_default_path_template", report.applied_migrations)
+            self.assertTrue(report.has_user_visible_changes())
+
+            after = _read_json(settings_fp)
+            self.assertEqual(after["online_libraries_path_template"], DEFAULT_ONLINE_PATH_TEMPLATE)
+            by_id = {s["source_id"]: s for s in after["online_libraries"]}
+            self.assertEqual(by_id["local_books"]["path_template"], DEFAULT_ONLINE_PATH_TEMPLATE)
+            self.assertEqual(by_id["custom_opds"]["path_template"], "{author}/{title}")
+
+            # Если пользователь вручную вернул старый шаблон, повторный запуск его не перезаписывает
+            after["online_libraries"][0]["path_template"] = LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE
+            _write_json(settings_fp, after)
+            report2 = run_startup_migrations(
+                td,
+                bundled,
+                presets,
+                settings_path=settings_fp,
+                current_build=383,
+            )
+            self.assertFalse(report2.has_user_visible_changes())
+            self.assertEqual(
+                _read_json(settings_fp)["online_libraries"][0]["path_template"],
+                LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ from core.fb2_processor import (
 )
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
 
+LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE = "{author}/{series}/{serno} - {title}"
 DEFAULT_ONLINE_PATH_TEMPLATE = "{author_last} {author_first} {author_middle}/{series}/{serno} - {title}"
 
 DEFAULT_OUTPUT_NAME_TEMPLATE = build_fbc_output_name_template(DEFAULT_FILENAME_TOKENS)

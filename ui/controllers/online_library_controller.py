@@ -37,7 +37,7 @@ from core.online_libraries.services import (
     load_online_library_sources,
     make_online_book_tracker_row,
     mark_source_synced,
-    remove_online_source,
+    remove_online_source_from_settings,
     serialize_online_library_sources,
     summarize_selected_books,
     upsert_online_source,
@@ -281,13 +281,22 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         ):
             return
 
-        sources = remove_online_source(self._get_online_library_sources(), src.source_id)
-        self._save_online_library_sources(sources)
+        remove_online_source_from_settings(self.app_settings, src.source_id)
+        self.save_app_settings()
         self._online_credentials.clear_source_credentials(src.source_id)
         try:
             self._get_online_catalog_index().delete_source(src.source_id)
         except Exception as exc:
             logger.warning("Не удалось очистить кэш удалённого источника: %s", exc)
+
+        self._online_books_by_rid.clear()
+        self._online_checked_rids.clear()
+        cur_book = getattr(self, "_online_current_book", None)
+        if cur_book is not None and cur_book.source_id == src.source_id:
+            self._online_current_book = None
+        dirty_book = getattr(self, "_online_dirty_note_book", None)
+        if dirty_book is not None and dirty_book.source_id == src.source_id:
+            self._online_dirty_note_book = None
 
         self._active_library_source_id = "local"
         self._rebuild_library_source_rail()

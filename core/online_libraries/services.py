@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from core.config_defaults import LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE
 from core.fb2_genres import get_genre_label
 from core.fs_utils import format_bytes_human, split_ebook_ext
 from core.logger import get_logger
@@ -24,6 +25,7 @@ from core.online_libraries.models import (
     AUTH_WEB_SESSION,
     DEFAULT_AUTHOR_TODAY_URL,
     DEFAULT_LITRES_URL,
+    DEFAULT_PATH_TEMPLATE,
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_COMIC,
     PROVIDER_AUTHOR_TODAY,
@@ -129,6 +131,23 @@ def remove_online_source(
 ) -> list[LibrarySourceConfig]:
     """Удаляет источник сетевой библиотеки по source_id."""
     return [src for src in sources if src.source_id != source_id]
+
+
+def remove_online_source_from_settings(
+    app_settings: dict[str, Any],
+    source_id: str,
+) -> list[LibrarySourceConfig]:
+    """
+    Полностью удаляет настройки библиотеки (включая её path_template) из app_settings.
+    Если после удаления библиотек не осталось или глобальный шаблон устарел, сбрасывает
+    online_libraries_path_template на актуальный DEFAULT_PATH_TEMPLATE.
+    """
+    remaining = remove_online_source(load_online_library_sources(app_settings), source_id)
+    app_settings["online_libraries"] = serialize_online_library_sources(remaining)
+    raw_global_tpl = str(app_settings.get("online_libraries_path_template") or "").strip()
+    if not remaining or not raw_global_tpl or raw_global_tpl == LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE:
+        app_settings["online_libraries_path_template"] = DEFAULT_PATH_TEMPLATE
+    return remaining
 
 
 def mark_source_synced(

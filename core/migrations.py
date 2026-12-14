@@ -10,7 +10,9 @@ import shutil
 from dataclasses import dataclass, field
 
 from core.config import (
+    DEFAULT_ONLINE_PATH_TEMPLATE,
     DEVICE_PROFILES,
+    LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE,
     atomic_write_text,
     update_fbc_config_file,
 )
@@ -449,6 +451,53 @@ def _migrate_split_ai_service_toggles(ctx: MigrationContext) -> None:
                 entry.added_keys.append(k)
         if "285_split_ai_service_toggles" not in entry.migration_ids:
             entry.migration_ids.append("285_split_ai_service_toggles")
+
+
+@register_migration("383_online_libraries_default_path_template")
+def _migrate_online_libraries_default_path_template(ctx: MigrationContext) -> None:
+    """
+    Однократно обновляет устаревший шаблон пути библиотек по умолчанию
+    ({author}/{series}/{serno} - {title}) на новый ({author_last} {author_first} {author_middle}/...)
+    в settings.json и у ранее добавленных библиотек, не затрагивая пользовательские шаблоны.
+    """
+    if not ctx.settings_path or not os.path.isfile(ctx.settings_path):
+        return
+    try:
+        with open(ctx.settings_path, encoding="utf-8-sig") as fh:
+            st_data = json.load(fh)
+    except Exception:
+        return
+    if not isinstance(st_data, dict):
+        return
+
+    updated_keys: list[str] = []
+    raw_global = st_data.get("online_libraries_path_template")
+    if isinstance(raw_global, str) and raw_global.strip() == LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE:
+        st_data["online_libraries_path_template"] = DEFAULT_ONLINE_PATH_TEMPLATE
+        updated_keys.append("online_libraries_path_template")
+
+    raw_libs = st_data.get("online_libraries")
+    if isinstance(raw_libs, list):
+        lib_updated = False
+        for item in raw_libs:
+            if not isinstance(item, dict):
+                continue
+            raw_tpl = item.get("path_template")
+            if isinstance(raw_tpl, str) and raw_tpl.strip() == LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE:
+                item["path_template"] = DEFAULT_ONLINE_PATH_TEMPLATE
+                lib_updated = True
+        if lib_updated:
+            updated_keys.append("online_libraries.path_template")
+
+    if updated_keys:
+        ctx.backup_file(ctx.settings_path)
+        atomic_write_text(ctx.settings_path, json.dumps(st_data, ensure_ascii=False, indent=2))
+        entry = ctx.report.get_or_create_entry(ctx.settings_path, "settings.json", "settings")
+        for k in updated_keys:
+            if k not in entry.updated_keys:
+                entry.updated_keys.append(k)
+        if "383_online_libraries_default_path_template" not in entry.migration_ids:
+            entry.migration_ids.append("383_online_libraries_default_path_template")
 
 
 def _sync_builtin_presets_3way(

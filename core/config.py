@@ -28,6 +28,9 @@ from core.config_defaults import (
     DEVICE_PROFILES as DEVICE_PROFILES,
 )
 from core.config_defaults import (
+    LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE as LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE,
+)
+from core.config_defaults import (
     LEGACY_THEME_MAP as LEGACY_THEME_MAP,
 )
 from core.config_defaults import (
@@ -378,7 +381,12 @@ def load_app_settings(settings_path, app_settings):
         if not isinstance(app_settings.get("online_libraries_dir"), str):
             app_settings["online_libraries_dir"] = ""
             changed = True
-        if not isinstance(app_settings.get("online_libraries_path_template"), str) or not app_settings.get("online_libraries_path_template", "").strip():
+        raw_online_tpl = app_settings.get("online_libraries_path_template")
+        if (
+            not isinstance(raw_online_tpl, str)
+            or not raw_online_tpl.strip()
+            or raw_online_tpl.strip() == LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE
+        ):
             app_settings["online_libraries_path_template"] = DEFAULT_ONLINE_PATH_TEMPLATE
             changed = True
         if str(app_settings.get("online_libraries_sidebar_collapsed", "false")).strip().lower() not in ("true", "false"):

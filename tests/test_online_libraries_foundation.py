@@ -445,6 +445,7 @@ class TestOnlineLibrariesConfigIntegration(unittest.TestCase):
             self.assertNotIn("token", saved["online_libraries"][0])
 
             saved["online_libraries_sidebar_collapsed"] = "invalid_val"
+            saved["online_libraries_path_template"] = "{author}/{series}/{serno} - {title}"
             with open(settings_path, "w", encoding="utf-8") as fh:
                 json.dump(saved, fh)
             reloaded = get_default_app_settings()
@@ -452,6 +453,57 @@ class TestOnlineLibrariesConfigIntegration(unittest.TestCase):
             self.assertEqual(len(reloaded["online_libraries"]), 1)
             self.assertEqual(reloaded["online_libraries"][0]["source_id"], "litres_main")
             self.assertEqual(reloaded["online_libraries_sidebar_collapsed"], "false")
+            self.assertEqual(reloaded["online_libraries_path_template"], DEFAULT_PATH_TEMPLATE)
+
+            # Пользовательский глобальный шаблон (не legacy) сохраняется при загрузке
+            saved["online_libraries_path_template"] = "{author}/{title}"
+            with open(settings_path, "w", encoding="utf-8") as fh:
+                json.dump(saved, fh)
+            reloaded_custom = get_default_app_settings()
+            load_app_settings(settings_path, reloaded_custom)
+            self.assertEqual(reloaded_custom["online_libraries_path_template"], "{author}/{title}")
+
+    def test_remove_online_source_from_settings_clears_source_and_path_template(self):
+        from core.online_libraries.services import remove_online_source_from_settings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = os.path.join(tmp, "settings.json")
+            app_settings = get_default_app_settings()
+            app_settings["online_libraries_path_template"] = "{author}/{title}"
+            app_settings["online_libraries"] = [
+                LibrarySourceConfig(
+                    source_id="local_books",
+                    provider_type=PROVIDER_OPDS,
+                    name="Books",
+                    url="https://example.test/opds",
+                    path_template="{author}/{title}",
+                ).to_dict(),
+                LibrarySourceConfig(
+                    source_id="litres_main",
+                    provider_type=PROVIDER_LITRES,
+                    name="Литрес",
+                    path_template="{author_last}/{title}",
+                ).to_dict(),
+            ]
+
+            # Удаляем первую библиотеку — её настройки (включая path_template) исчезают, вторая остаётся
+            rem = remove_online_source_from_settings(app_settings, "local_books")
+            self.assertEqual([s.source_id for s in rem], ["litres_main"])
+            self.assertEqual(len(app_settings["online_libraries"]), 1)
+            self.assertEqual(app_settings["online_libraries"][0]["source_id"], "litres_main")
+            self.assertEqual(app_settings["online_libraries_path_template"], "{author}/{title}")
+
+            # Удаляем последнюю библиотеку — список пуст, глобальный шаблон сброшен на DEFAULT_PATH_TEMPLATE
+            rem_empty = remove_online_source_from_settings(app_settings, "litres_main")
+            self.assertEqual(rem_empty, [])
+            self.assertEqual(app_settings["online_libraries"], [])
+            self.assertEqual(app_settings["online_libraries_path_template"], DEFAULT_PATH_TEMPLATE)
+
+            save_app_settings(settings_path, app_settings)
+            with open(settings_path, encoding="utf-8") as fh:
+                persisted = json.load(fh)
+            self.assertEqual(persisted["online_libraries"], [])
+            self.assertEqual(persisted["online_libraries_path_template"], DEFAULT_PATH_TEMPLATE)
 
     def test_presets_exclude_online_libraries_and_core_is_qt_free(self):
         import ast
