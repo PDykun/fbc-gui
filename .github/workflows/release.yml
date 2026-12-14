@@ -94,7 +94,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-build.txt
 
       - name: Run unit tests
         env:
@@ -233,17 +233,17 @@ jobs:
           python -m pip install --upgrade pip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:TARGET_ARCH -eq "arm64") {
-            pip install -r requirements.txt
+            pip install -r requirements-build.txt
             if ($LASTEXITCODE -ne 0) {
               Write-Host "Pinned wheel unavailable on win_arm64, installing compatible version ranges..."
               pip install "PyQt6>=6.8,<7" "Pillow>=11.0,<13" "pyinstaller>=6.11,<7" "ruamel.yaml>=0.18,<1" "keyring>=25.0.0,<27" "certifi>=2024.8.30" "packaging>=24.0,<28"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           } else {
-            pip install -r requirements.txt
+            pip install -r requirements-build.txt
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          pip install qtwebview2
+          pip install "qtwebview2==0.5.0"
           if ($LASTEXITCODE -ne 0) {
             Write-Host "qtwebview2 optional, continuing..."
             $global:LASTEXITCODE = 0

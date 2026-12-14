@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -398,12 +399,142 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         if new_req is None:
             return None
         new_req._fbc_redirect_count = count + 1
+        new_req._fbc_allow_private = bool(self._allow_private_ips and same_origin)
         if not same_origin:
             for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
                 for k in list(hdr_dict.keys()):
                     if k.lower() in _SENSITIVE_REDIRECT_HEADERS:
                         del hdr_dict[k]
         return new_req
+
+
+def _resolve_and_validate_ip(host, port, *, allow_private=False):
+    """Резолвит host и возвращает первый разрешённый IP для подключения без DNS rebinding TOCTOU."""
+    clean_host = str(host or "").strip().lower().rstrip(".")
+    if not clean_host:
+        raise ValueError("Blocked disallowed network address: empty host")
+    host_no_zone = clean_host.split("%", 1)[0]
+    try:
+        ip_obj = ipaddress.ip_address(host_no_zone)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if _is_disallowed_ip_address(ip_obj, allow_private=allow_private):
+            raise ValueError(f"Blocked disallowed network address: {host}")
+        return host_no_zone
+
+    if not allow_private and (clean_host == "localhost" or clean_host.endswith(".localhost")):
+        raise ValueError(f"Blocked disallowed network address: {host}")
+
+    try:
+        infos = socket.getaddrinfo(clean_host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f"Blocked disallowed network address (DNS error): {host}") from exc
+    if not infos:
+        raise ValueError(f"Blocked disallowed network address (empty DNS): {host}")
+
+    first_valid_ip = None
+    for info in infos:
+        addr_str = str(info[4][0]).split("%", 1)[0]
+        try:
+            resolved_ip = ipaddress.ip_address(addr_str)
+        except ValueError:
+            continue
+        if _is_disallowed_ip_address(resolved_ip, allow_private=allow_private):
+            raise ValueError(f"Blocked disallowed network address: {host} -> {addr_str}")
+        if first_valid_ip is None:
+            first_valid_ip = addr_str
+    if first_valid_ip is None:
+        raise ValueError(f"Blocked disallowed network address: {host}")
+    return first_valid_ip
+
+
+class _PinnedIPHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection с валидацией DNS в момент connect() и подключением по проверенному IP."""
+
+    def __init__(
+        self,
+        host,
+        port=None,
+        timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
+        source_address=None,
+        blocksize=8192,
+        *,
+        allow_private=False,
+    ):
+        super().__init__(host, port=port, timeout=timeout, source_address=source_address, blocksize=blocksize)
+        self._allow_private = bool(allow_private)
+
+    def connect(self):
+        pinned_ip = _resolve_and_validate_ip(self.host, self.port, allow_private=self._allow_private)
+        self.sock = self._create_connection((pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _PinnedIPHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection с подключением по проверенному IP и сохранением исходного hostname для TLS SNI."""
+
+    def __init__(
+        self,
+        host,
+        port=None,
+        *,
+        timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
+        source_address=None,
+        context=None,
+        blocksize=8192,
+        allow_private=False,
+    ):
+        super().__init__(
+            host,
+            port=port,
+            timeout=timeout,
+            source_address=source_address,
+            context=context,
+            blocksize=blocksize,
+        )
+        self._allow_private = bool(allow_private)
+
+    def connect(self):
+        pinned_ip = _resolve_and_validate_ip(self.host, self.port, allow_private=self._allow_private)
+        sock = self._create_connection((pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            server_hostname = self._tunnel_host
+            self.sock = sock
+            self._tunnel()
+        else:
+            server_hostname = self.host
+        self.sock = self._context.wrap_socket(sock, server_hostname=server_hostname)
+
+
+class _PinnedIPHTTPHandler(urllib.request.HTTPHandler):
+    """HTTPHandler, использующий _PinnedIPHTTPConnection для защиты от DNS rebinding."""
+
+    def __init__(self, *, allow_private=False):
+        super().__init__()
+        self._allow_private = bool(allow_private)
+
+    def http_open(self, req):
+        allow_priv = bool(getattr(req, "_fbc_allow_private", self._allow_private))
+        return self.do_open(_PinnedIPHTTPConnection, req, allow_private=allow_priv)
+
+
+class _PinnedIPHTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPSHandler, использующий _PinnedIPHTTPSConnection с сохранением _context и TLS SNI."""
+
+    def __init__(self, *, context=None, allow_private=False):
+        super().__init__(context=context)
+        self._allow_private = bool(allow_private)
+
+    def https_open(self, req):
+        allow_priv = bool(getattr(req, "_fbc_allow_private", self._allow_private))
+        return self.do_open(
+            _PinnedIPHTTPSConnection,
+            req,
+            context=self._context,
+            allow_private=allow_priv,
+        )
 
 
 def safe_urlopen(
@@ -415,7 +546,7 @@ def safe_urlopen(
     allowed_hosts=None,
     allow_private_ips=False,
 ):
-    """Безопасная обёртка над urllib.request с проверкой URL, SSRF-диапазонов IP, редиректов, доверенных хостов и TLS-контекста."""
+    """Безопасная обёртка над urllib.request с проверкой URL, SSRF-диапазонов IP, DNS rebinding, редиректов, доверенных хостов и TLS-контекста."""
     url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
     if not is_safe_http_url(url, allow_relative=False, require_https=require_https):
         raise ValueError(f"Unsupported URL scheme: {url}")
@@ -432,7 +563,8 @@ def safe_urlopen(
             allowed_hosts=allowed_hosts,
             allow_private_ips=allow_private_ips,
         ),
-        urllib.request.HTTPSHandler(context=context or _build_ssl_context()),
+        _PinnedIPHTTPHandler(allow_private=allow_private_ips),
+        _PinnedIPHTTPSHandler(context=context or _build_ssl_context(), allow_private=allow_private_ips),
     ]
     opener = urllib.request.build_opener(*handlers)
     return opener.open(req, timeout=timeout)

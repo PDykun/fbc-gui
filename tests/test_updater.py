@@ -673,6 +673,46 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual(len(https_handlers), 1)
         self.assertIs(https_handlers[0]._context, fake_ctx)
 
+    def test_pinned_ip_connections_prevent_dns_rebinding_and_preserve_tls_sni(self):
+        import ssl
+
+        from core.updater import _PinnedIPHTTPConnection, _PinnedIPHTTPSConnection
+
+        public_ip = ".".join(("93", "184", "216", "34"))
+        private_ip = ".".join(("127", "0", "0", "1"))
+        fake_sock = mock.Mock()
+        wrapped_sock = mock.Mock()
+        fake_ctx = mock.Mock(spec=ssl.SSLContext)
+        fake_ctx.wrap_socket.return_value = wrapped_sock
+
+        # HTTPS: connects to pinned public IP while keeping original hostname for TLS SNI
+        conn = _PinnedIPHTTPSConnection("api.example.org", 443, context=fake_ctx, allow_private=False)
+        with (
+            mock.patch(
+                "core.updater.socket.getaddrinfo",
+                return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (public_ip, 443))],
+            ),
+            mock.patch.object(conn, "_create_connection", return_value=fake_sock) as create_mock,
+        ):
+            conn.connect()
+
+        create_mock.assert_called_once_with((public_ip, 443), conn.timeout, conn.source_address)
+        fake_ctx.wrap_socket.assert_called_once_with(fake_sock, server_hostname="api.example.org")
+        self.assertIs(conn.sock, wrapped_sock)
+
+        # DNS rebinding at connect() time to 127.0.0.1 is blocked before socket creation
+        rebind_conn = _PinnedIPHTTPConnection("rebind.example.org", 80, allow_private=False)
+        with (
+            mock.patch(
+                "core.updater.socket.getaddrinfo",
+                return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (private_ip, 80))],
+            ),
+            mock.patch.object(rebind_conn, "_create_connection") as blocked_create,
+        ):
+            with self.assertRaises(ValueError):
+                rebind_conn.connect()
+        blocked_create.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
