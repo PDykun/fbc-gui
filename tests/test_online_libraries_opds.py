@@ -385,7 +385,7 @@ class TestOnlineLibraryDownloadManager(unittest.TestCase):
 
         saved_path = summary.tasks[0].local_path
         self.assertTrue(os.path.isfile(saved_path))
-        self.assertTrue(saved_path.endswith(os.path.join("Author Alpha", "Cycle One", "01 - Book One.fb2.zip")))
+        self.assertTrue(saved_path.endswith(os.path.join("Alpha Author", "Cycle One", "01 - Book One.fb2.zip")))
 
         indexed = self.index.get_book("opds_dl", "b1")
         assert indexed is not None

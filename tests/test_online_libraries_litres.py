@@ -379,7 +379,7 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             saved = idx.get_book("litres_main", "2002")
             self.assertIsNotNone(saved)
             self.assertEqual(saved.local_format, "fb2.zip")
-            self.assertTrue(saved.local_path.endswith(os.path.join("Иван Петров", "Полюс", "01 - Северный ветер.fb2.zip")))
+            self.assertTrue(saved.local_path.endswith(os.path.join("Петров Иван", "Полюс", "01 - Северный ветер.fb2.zip")))
             self.assertTrue(os.path.isfile(saved.local_path))
 
     def test_download_rejects_html_login_redirect_and_untrusted_host(self):

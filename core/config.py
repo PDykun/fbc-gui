@@ -16,6 +16,9 @@ except ImportError:
     HAS_KEYRING = False
 
 from core.config_defaults import (
+    DEFAULT_ONLINE_PATH_TEMPLATE as DEFAULT_ONLINE_PATH_TEMPLATE,
+)
+from core.config_defaults import (
     DEFAULT_OUTPUT_NAME_TEMPLATE as DEFAULT_OUTPUT_NAME_TEMPLATE,
 )
 from core.config_defaults import (
@@ -376,7 +379,7 @@ def load_app_settings(settings_path, app_settings):
             app_settings["online_libraries_dir"] = ""
             changed = True
         if not isinstance(app_settings.get("online_libraries_path_template"), str) or not app_settings.get("online_libraries_path_template", "").strip():
-            app_settings["online_libraries_path_template"] = "{author}/{series}/{serno} - {title}"
+            app_settings["online_libraries_path_template"] = DEFAULT_ONLINE_PATH_TEMPLATE
             changed = True
         if str(app_settings.get("online_libraries_sidebar_collapsed", "false")).strip().lower() not in ("true", "false"):
             app_settings["online_libraries_sidebar_collapsed"] = "false"

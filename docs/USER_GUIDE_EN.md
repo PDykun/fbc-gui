@@ -363,7 +363,24 @@ The left edge of the **Library** tab features a **collapsible icon-rail sources 
 - **LitRes (`litres.ru`):** access your purchased DRM-free text books via the built-in browser sign-in (**Sign in via Browser (LitRes)...**) or a browser session (`SID` / cookie stored securely in OS Keychain / `keyring`). Supports downloading in all formats supported by FBC GUI (**FB2**, **FB2.ZIP**, **FB3**, **EPUB**, **AZW3**, **MOBI**, **PRC**, **AZW**, **DOCX**, **TXT**, **MD**) with automatic safe unpacking of ZIP-wrapped books; source settings let you choose a preferred download format (with automatic fallback to other available formats), books per page (1–200, default 50), and maximum catalog pages per sync (1–10000, default 100). Each book shows its download-availability status (**Allowed**, **Read online only**, **DRM only**, **Subscribers only**, **Purchase required**, **In cloud**) with hover tooltips; restricted titles are skipped, while audiobooks and comics are filtered out in v1.
 - **Author.Today (`author.today`):** connect your personal library via the official REST API with email/password sign-in (supports email 2FA verification; Bearer token stored securely in OS Keychain / `keyring`). Downloads only books where the author explicitly enables official file downloads (online-only titles are flagged with the exact restriction reason) and optionally auto-cleans downloaded `.fb2` / `.fb2.zip` files with the built-in **Cleaner**.
 - **OPDS 1.2 / 2.0:** connect public or self-hosted LAN/NAS catalogs (e.g. Calibre-Web, Kavita with opt-in local IP access) using `None / Basic / Bearer` authentication.
-- **Storage Layout, Downloads & HTML Export:** downloaded books are stored under `online_libraries/<source_id>/` (or a per-source custom folder) using the default `{author}/{series}/{serno} - {title}` template (falling back to `{author}/{title}`, or matching your Settings filename tokens). Supports cancellable background catalog sync to `online_libraries_cache.sqlite`, search and status filtering (**All / In Cloud / Downloaded / DRM / ✓ On reader**), live `✓ ` highlighting for books already present on the connected e-reader, an **Open on Website** context menu action, **Select Undownloaded** and **Export HTML...** actions to export undownloaded titles with clickable website links for manual downloading, downloading selected or all available books, queuing downloaded books to the Converter, and direct **Send to Reader** delivery.
+- **Storage Layout, Downloads & HTML Export:** by default, books in local folder libraries and online libraries are organized using the `{author_last} {author_first} {author_middle}/{series}/{serno} - {title}` template (under `online_libraries/<source_id>/` or a per-source custom folder; you can customize the template or use your Settings filename builder). Supports cancellable background catalog sync to `online_libraries_cache.sqlite`, search and status filtering (**All / In Cloud / Downloaded / DRM / ✓ On reader**), live `✓ ` highlighting for books already present on the connected e-reader, an **Open on Website** context menu action, **Select Undownloaded** and **Export HTML...** actions to export undownloaded titles with clickable website links for manual downloading, downloading selected or all available books, queuing downloaded books to the Converter, and direct **Send to Reader** delivery.
+
+#### Available Library Path Template Tags
+The path template controls folder layout and file naming when downloading from online libraries and when organizing files in local folder libraries. Use `/` to separate subfolders; the last segment defines the filename (the file extension is appended automatically). Empty tags and dangling separators (extra spaces or dashes) are cleaned up automatically, an empty `{series}` folder is omitted, and a completely empty author segment falls back to `Unknown Author`.
+
+| Tag | Description |
+| :--- | :--- |
+| `{author}` | Full display name of the author (or multiple authors separated by commas) |
+| `{author_last}` | Last name of the primary author (or full name for single-word names) |
+| `{author_first}` | First name of the primary author (if present) |
+| `{author_middle}` | Middle name / patronymic of the primary author (if present) |
+| `{series}` | Book series name (subfolder is skipped when empty) |
+| `{serno}` | Zero-padded series number (`01`, `02`, `10`) |
+| `{serno_raw}` | Raw series number without leading zeros (`1`, `2`, `10`) |
+| `{title}` | Book title |
+| `{format}` | Lowercase file format/extension (`fb2`, `fb2.zip`, `epub`, `cbz`, etc.) |
+| `{remote_id}` | Book identifier within the source |
+| `{year}` | Publication year (if present in metadata) |
 
 ## 9. Auto-Updates, Themes & Keyboard Shortcuts
 

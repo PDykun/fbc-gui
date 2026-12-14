@@ -77,7 +77,7 @@ def build_format_priority(preferred_format: str = "") -> tuple[str, ...]:
         return DEFAULT_FORMAT_PRIORITY
     head = ("fb2", "fb2.zip") if pref == "fb2" else (pref,)
     return tuple(dict.fromkeys(head + DEFAULT_FORMAT_PRIORITY))
-DEFAULT_PATH_TEMPLATE = "{author}/{series}/{serno} - {title}"
+DEFAULT_PATH_TEMPLATE = "{author_last} {author_first} {author_middle}/{series}/{serno} - {title}"
 DEFAULT_STORAGE_SUBDIR = "online_libraries"
 DEFAULT_LITRES_URL = "https://www.litres.ru"
 DEFAULT_AUTHOR_TODAY_URL = "https://author.today"

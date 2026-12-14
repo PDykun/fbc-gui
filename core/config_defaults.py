@@ -11,6 +11,8 @@ from core.fb2_processor import (
 )
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
 
+DEFAULT_ONLINE_PATH_TEMPLATE = "{author_last} {author_first} {author_middle}/{series}/{serno} - {title}"
+
 DEFAULT_OUTPUT_NAME_TEMPLATE = build_fbc_output_name_template(DEFAULT_FILENAME_TOKENS)
 
 DEFAULT_TITLE_META_TEMPLATE = build_fbc_output_name_template(
@@ -342,7 +344,7 @@ def get_default_app_settings():
         "user_state_db_path": "",
         "online_libraries": [],
         "online_libraries_dir": "",
-        "online_libraries_path_template": "{author}/{series}/{serno} - {title}",
+        "online_libraries_path_template": DEFAULT_ONLINE_PATH_TEMPLATE,
         "online_libraries_sidebar_collapsed": "false",
         "ai_enabled": "false",
         "ai_allow_local_endpoints": "true",

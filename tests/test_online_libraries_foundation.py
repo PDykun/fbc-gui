@@ -197,52 +197,94 @@ class TestOnlineLibrariesProviderAndCredentials(unittest.TestCase):
 
 class TestOnlineLibrariesPaths(unittest.TestCase):
     def test_validate_path_template(self):
+        self.assertEqual(
+            DEFAULT_PATH_TEMPLATE,
+            "{author_last} {author_first} {author_middle}/{series}/{serno} - {title}",
+        )
         self.assertEqual(validate_path_template(DEFAULT_PATH_TEMPLATE), (True, ""))
+        self.assertEqual(validate_path_template("{author}/{series}/{serno} - {title}"), (True, ""))
         self.assertEqual(validate_path_template("{author_last}/{title}"), (True, ""))
+        self.assertEqual(
+            validate_path_template("{author_last} {author_first} {author_middle}/{year}/{serno_raw} - {title} [{format}] ({remote_id})"),
+            (True, ""),
+        )
         self.assertFalse(validate_path_template("")[0])
         self.assertFalse(validate_path_template("/abs/{title}")[0])
         self.assertFalse(validate_path_template("../{title}")[0])
         self.assertFalse(validate_path_template("{author}/{unknown_tag}")[0])
         self.assertFalse(validate_path_template("{author}/{title")[0])
 
-    def test_default_template_with_and_without_series(self):
-        book_series = RemoteBook(
+    def test_default_template_with_and_without_series_and_middle_name(self):
+        # Автор с именем, отчеством и фамилией + серия и номер
+        book_full_name = RemoteBook(
             source_id="litres",
             remote_id="100",
+            title="Война и мир",
+            authors=("Лев Николаевич Толстой",),
+            series="Русская классика",
+            series_index="1",
+            year="1869",
+        )
+        sub_parts, stem, ext = render_book_relative_path(book_full_name, "fb2.zip")
+        self.assertEqual(sub_parts, ["Толстой Лев Николаевич", "Русская классика"])
+        self.assertEqual(stem, "01 - Война и мир")
+        self.assertEqual(ext, ".fb2.zip")
+
+        # Автор без отчества и без серии (лишний пробел после имени убирается, пустая серия пропускается)
+        book_two_part = RemoteBook(
+            source_id="litres",
+            remote_id="101",
+            title="Пикник на обочине",
+            authors=("Аркадий Стругацкий",),
+            series="",
+            series_index="",
+        )
+        sub_parts2, stem2, ext2 = render_book_relative_path(book_two_part, "epub")
+        self.assertEqual(sub_parts2, ["Стругацкий Аркадий"])
+        self.assertEqual(stem2, "Пикник на обочине")
+        self.assertEqual(ext2, ".epub")
+
+        # Автор из одного слова и серия без номера
+        book_single_word = RemoteBook(
+            source_id="litres",
+            remote_id="102",
+            title="Государство",
+            authors=("Платон",),
+            series="Античная философия",
+            series_index="",
+        )
+        sub_parts3, stem3, _ = render_book_relative_path(book_single_word, "fb2")
+        self.assertEqual(sub_parts3, ["Платон", "Античная философия"])
+        self.assertEqual(stem3, "Государство")
+
+        # Пустой автор -> Unknown Author
+        book_no_author = RemoteBook(
+            source_id="litres",
+            remote_id="103",
+            title="Безымянная рукопись",
+            authors=(),
+        )
+        sub_parts4, stem4, _ = render_book_relative_path(book_no_author, "fb2")
+        self.assertEqual(sub_parts4, ["Unknown Author"])
+        self.assertEqual(stem4, "Безымянная рукопись")
+
+        # Обратная совместимость: плейсхолдер {author} продолжает работать как раньше
+        book_coauthors = RemoteBook(
+            source_id="litres",
+            remote_id="104",
             title="Трудно быть богом",
             authors=("Аркадий и Борис Стругацкие",),
             series="Мир Полудня",
             series_index="1",
         )
-        sub_parts, stem, ext = render_book_relative_path(book_series, "fb2.zip")
-        self.assertEqual(sub_parts, ["Аркадий и Борис Стругацкие", "Мир Полудня"])
-        self.assertEqual(stem, "01 - Трудно быть богом")
-        self.assertEqual(ext, ".fb2.zip")
-
-        book_standalone = RemoteBook(
-            source_id="litres",
-            remote_id="101",
-            title="Пикник на обочине",
-            authors=("Аркадий и Борис Стругацкие",),
-            series="",
-            series_index="",
+        sub_legacy, stem_legacy, ext_legacy = render_book_relative_path(
+            book_coauthors,
+            "fb2.zip",
+            path_template="{author}/{series}/{serno} - {title}",
         )
-        sub_parts2, stem2, ext2 = render_book_relative_path(book_standalone, "epub")
-        self.assertEqual(sub_parts2, ["Аркадий и Борис Стругацкие"])
-        self.assertEqual(stem2, "Пикник на обочине")
-        self.assertEqual(ext2, ".epub")
-
-        book_series_no_num = RemoteBook(
-            source_id="litres",
-            remote_id="102",
-            title="Обитаемый остров",
-            authors=("Аркадий и Борис Стругацкие",),
-            series="Мир Полудня",
-            series_index="",
-        )
-        sub_parts3, stem3, _ = render_book_relative_path(book_series_no_num, "fb2")
-        self.assertEqual(sub_parts3, ["Аркадий и Борис Стругацкие", "Мир Полудня"])
-        self.assertEqual(stem3, "Обитаемый остров")
+        self.assertEqual(sub_legacy, ["Аркадий и Борис Стругацкие", "Мир Полудня"])
+        self.assertEqual(stem_legacy, "01 - Трудно быть богом")
+        self.assertEqual(ext_legacy, ".fb2.zip")
 
     def test_settings_filename_mode_and_windows_max_path_and_collisions(self):
         with tempfile.TemporaryDirectory() as tmp:

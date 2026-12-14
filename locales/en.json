@@ -2108,7 +2108,7 @@
     "fn_mode_template": "Path template (Author / Series / # - Title)",
     "fn_mode_settings": "Use app Settings filename builder",
     "lbl_path_template": "Path template:",
-    "sample_author": "Tolstoy Leo",
+    "sample_author": "Leo Tolstoy",
     "sample_series": "Classics",
     "sample_title": "War and Peace",
     "preview_path": "Preview path: {path}",

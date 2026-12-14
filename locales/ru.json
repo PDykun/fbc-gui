@@ -2108,7 +2108,7 @@
     "fn_mode_template": "Шаблон пути (Автор / Серия / № - Название)",
     "fn_mode_settings": "Как в Настройках программы (конструктор имени файла)",
     "lbl_path_template": "Шаблон пути:",
-    "sample_author": "Толстой Лев",
+    "sample_author": "Лев Николаевич Толстой",
     "sample_series": "Классика",
     "sample_title": "Война и мир",
     "preview_path": "Пример пути: {path}",
