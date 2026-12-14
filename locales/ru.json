@@ -1745,7 +1745,11 @@
     "tip_include_subfolders": "Показывать книги из всех вложенных подпапок выбранной папки",
     "ctx_expand_all": "Развернуть все папки",
     "ctx_collapse_all": "Свернуть все папки",
-    "ctx_show_all_books": "Показать все книги"
+    "ctx_show_all_books": "Показать все книги",
+    "ctx_set_target_folder": "Назначить целевой папкой для загрузки",
+    "tip_target_folder": "Целевая папка для загрузки",
+    "msg_target_folder_set": "Целевая папка для загрузки: {path}",
+    "msg_target_folder_set_rm_web": "Целевая папка сохранена: {path} (применяется при доставке по SSH; USB Web всегда загружает в корень)"
   },
   "lan_server": {
     "dlg_title": "Отдать по Wi-Fi / QR-коду",

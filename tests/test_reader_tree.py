@@ -29,8 +29,10 @@ from core.reader_monitor import (
 )
 from core.remarkable_driver import (
     REMARKABLE_DEFAULT_HOST,
+    _build_xochitl_bundle,
     inspect_remarkable_catalog,
     inspect_remarkable_reader,
+    sync_books_to_remarkable,
 )
 
 
@@ -341,6 +343,38 @@ class TestReaderCatalogInspectors(unittest.TestCase):
         self.assertEqual([b.entry.path for b in books], ["Fiction/Book.epub"])
         self.assertEqual(sorted(f.path for f in folders), ["EmptyDir", "Fiction"])
 
+    def test_remarkable_xochitl_bundle_and_ssh_dispatch_use_parent_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_pdf = os.path.join(tmp, "Dune.pdf")
+            with open(src_pdf, "wb") as fh:
+                fh.write(b"%PDF-1.4\n")
+
+            bundle_dir = os.path.join(tmp, "bundle")
+            os.makedirs(bundle_dir, exist_ok=True)
+            doc_uuid, paths = _build_xochitl_bundle(src_pdf, bundle_dir, parent_id="uuid-fic")
+            meta_path = os.path.join(bundle_dir, f"{doc_uuid}.metadata")
+            self.assertIn(meta_path, paths)
+            with open(meta_path, encoding="utf-8") as fh:
+                meta = json.load(fh)
+            self.assertEqual(meta["parent"], "uuid-fic")
+
+            with mock.patch(
+                "core.remarkable_driver.sync_to_remarkable_ssh",
+                return_value={"copied": ["Dune.pdf"], "skipped": [], "dry_run": True, "transport": "ssh"},
+            ) as ssh_mock:
+                res = sync_books_to_remarkable(
+                    tmp,
+                    settings={
+                        "remarkable_transport": "ssh",
+                        "remarkable_host": REMARKABLE_DEFAULT_HOST,
+                        "remarkable_target_folder_id": "uuid-fic",
+                    },
+                    dry_run=True,
+                )
+            self.assertFalse(res["no_books"])
+            ssh_mock.assert_called_once()
+            self.assertEqual(ssh_mock.call_args.kwargs.get("parent_id"), "uuid-fic")
+
 
 class TestReaderFolderTreeUI(unittest.TestCase):
     @classmethod
@@ -486,11 +520,94 @@ class TestReaderFolderTreeUI(unittest.TestCase):
             host._current_theme_tokens = {"text_secondary": "#525C6E"}
             host._refresh_reader_folder_tree_icons()
 
+            # Индикаторы раскрытия подпапок (+ / -) в дереве и безопасная отрисовка
+            self.assertGreaterEqual(host.reader_folder_tree.indentation(), 18)
+            fresh_root = host.reader_folder_tree.topLevelItem(1)
+            self.assertIsNotNone(fresh_root)
+            assert fresh_root is not None
+            root_idx = host.reader_folder_tree.indexFromItem(fresh_root)
+            self.assertTrue(host.reader_folder_tree.model().hasChildren(root_idx))
+            pix = host.reader_folder_tree.grab()
+            self.assertFalse(pix.isNull())
+
             # Отключение ридера сбрасывает дерево и выбранную папку
             host._on_connected_readers_changed([])
             self.assertEqual(host._reader_selected_folder_key, READER_FOLDER_ALL)
             self.assertEqual(host.reader_table.rowCount(), 0)
         finally:
+            self._cleanup(host)
+
+    def test_set_target_folder_across_reader_types(self):
+        from PyQt6.QtWidgets import QLineEdit
+
+        host = self._make_host()
+        saved_calls: list[bool] = []
+        toasts: list[tuple[str, str]] = []
+        host.device_sync_target_edit = QLineEdit()
+        host.save_app_settings = lambda: saved_calls.append(True)
+        host.show_toast = lambda msg, kind="info": toasts.append((msg, kind))
+        try:
+            # 1. USB-том (folder)
+            with tempfile.TemporaryDirectory() as tmp:
+                fic_abs = os.path.join(tmp, "Fiction")
+                os.makedirs(fic_abs, exist_ok=True)
+                host._connected_readers = [
+                    ReaderConnectionInfo(kind="folder", name="PocketBook", path=tmp, device_id=tmp)
+                ]
+                folders = [_make_folder("Fiction", object_id=fic_abs)]
+                host._populate_reader_folder_tree([], folders)
+                fic_node = find_folder_node(host._reader_folder_tree_nodes, "Fiction")
+                self.assertIsNotNone(fic_node)
+                self.assertTrue(host.set_reader_target_folder(fic_node))
+                self.assertEqual(host.app_settings["device_sync_target"], os.path.abspath(fic_abs))
+                self.assertEqual(host.device_sync_target_edit.text(), os.path.abspath(fic_abs))
+                self.assertEqual(toasts[-1][1], "success")
+
+                # Выделение жирным и тултип в дереве
+                self.assertTrue(host._select_reader_folder_by_key("Fiction"))
+                cur_item = host.reader_folder_tree.currentItem()
+                self.assertIsNotNone(cur_item)
+                assert cur_item is not None
+                self.assertTrue(cur_item.font(0).bold())
+                self.assertIn("Fiction", cur_item.toolTip(0))
+
+            # 2. MTP (Kindle)
+            host._connected_readers = [
+                ReaderConnectionInfo(kind="mtp", name="Kindle", path="", device_id="mtp:1")
+            ]
+            mtp_folders = [_make_folder("documents/books/Sci-Fi", object_id="mtp-sf")]
+            host._populate_reader_folder_tree([], mtp_folders)
+            sf_node = find_folder_node(host._reader_folder_tree_nodes, "documents/books/Sci-Fi")
+            self.assertIsNotNone(sf_node)
+            self.assertTrue(host.set_reader_target_folder(sf_node))
+            self.assertEqual(host.app_settings["device_sync_target"], "documents/books/Sci-Fi")
+            self.assertEqual(host.device_sync_target_edit.text(), "documents/books/Sci-Fi")
+
+            # 3. reMarkable (usb_web -> info toast, ssh -> success toast, root -> очистка ID)
+            host._connected_readers = [
+                ReaderConnectionInfo(kind="remarkable", name="Paper Pro", path="", device_id="usb:rm")
+            ]
+            host.app_settings["remarkable_transport"] = "usb_web"
+            rm_folders = [_make_folder("Reading/Tech", object_id="uuid-tech", storage_id="remarkable")]
+            host._populate_reader_folder_tree([], rm_folders)
+            tech_node = find_folder_node(host._reader_folder_tree_nodes, "Reading/Tech")
+            self.assertIsNotNone(tech_node)
+            self.assertTrue(host.set_reader_target_folder(tech_node))
+            self.assertEqual(host.app_settings["remarkable_target_folder_id"], "uuid-tech")
+            self.assertEqual(host.app_settings["remarkable_target_folder_path"], "Reading/Tech")
+            self.assertEqual(toasts[-1][1], "info")
+
+            host.app_settings["remarkable_transport"] = "ssh"
+            root_node = find_folder_node(host._reader_folder_tree_nodes, READER_FOLDER_ROOT)
+            self.assertIsNotNone(root_node)
+            self.assertTrue(host.set_reader_target_folder(root_node))
+            self.assertEqual(host.app_settings["remarkable_target_folder_id"], "")
+            self.assertEqual(host.app_settings["remarkable_target_folder_path"], "")
+            self.assertEqual(toasts[-1][1], "success")
+            self.assertGreaterEqual(len(saved_calls), 4)
+        finally:
+            host.device_sync_target_edit.close()
+            host.device_sync_target_edit.deleteLater()
             self._cleanup(host)
 
 

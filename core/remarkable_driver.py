@@ -130,7 +130,12 @@ def sync_to_remarkable_usb_web(
     return {"copied": copied, "skipped": skipped, "dry_run": bool(dry_run), "transport": "usb_web"}
 
 
-def _build_xochitl_bundle(book_path: str, bundle_dir: str) -> tuple[str, list[str]]:
+def _build_xochitl_bundle(
+    book_path: str,
+    bundle_dir: str,
+    *,
+    parent_id: str = "",
+) -> tuple[str, list[str]]:
     """Создаёт нативный пакет документа reMarkable xochitl (<uuid>.pdf/.epub, .metadata, .content)."""
     doc_uuid = str(uuid.uuid4())
     fname = os.path.basename(book_path)
@@ -149,7 +154,7 @@ def _build_xochitl_bundle(book_path: str, bundle_dir: str) -> tuple[str, list[st
         "lastOpenedPage": 0,
         "metadatamodified": False,
         "modified": False,
-        "parent": "",
+        "parent": str(parent_id or "").strip(),
         "pinned": False,
         "synced": False,
         "type": "DocumentType",
@@ -185,6 +190,7 @@ def sync_to_remarkable_ssh(
     port: int = 22,
     user: str = "root",
     key_path: str = "",
+    parent_id: str = "",
     dry_run: bool = False,
     progress_callback=None,
     cancel_event=None,
@@ -229,7 +235,7 @@ def sync_to_remarkable_ssh(
         for fp in files:
             if cancel_event is not None and cancel_event.is_set():
                 raise ConversionCancelledError("Отправка на reMarkable по SSH отменена.")
-            _, bundle_paths = _build_xochitl_bundle(fp, tmp_dir)
+            _, bundle_paths = _build_xochitl_bundle(fp, tmp_dir, parent_id=parent_id)
             for bp in bundle_paths:
                 batch_lines.append(f"put {_quote_sftp_arg(bp)} {_quote_sftp_arg(os.path.basename(bp))}")
 
@@ -429,6 +435,7 @@ def sync_books_to_remarkable(
             host=str(cfg.get("remarkable_host") or REMARKABLE_DEFAULT_HOST),
             user=str(cfg.get("remarkable_ssh_user") or "root"),
             key_path=str(cfg.get("remarkable_ssh_key") or ""),
+            parent_id=str(cfg.get("remarkable_target_folder_id") or "").strip(),
             dry_run=dry_run,
             progress_callback=progress_callback,
             cancel_event=cancel_event,

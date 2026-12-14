@@ -303,6 +303,8 @@ def get_default_app_settings():
         "remarkable_cloud_url": "",
         "remarkable_cloud_sync_url": "",
         "remarkable_cloud_token": "",
+        "remarkable_target_folder_id": "",
+        "remarkable_target_folder_path": "",
         "webdav_url": "",
         "webdav_username": "",
         "webdav_password": "",

@@ -1,6 +1,7 @@
 """Страница динамической вкладки «Ридер» (просмотр, дерево папок, удаление и скачивание книг)."""
 
-from PyQt6.QtCore import QObject, Qt
+from PyQt6.QtCore import QObject, QRectF, Qt
+from PyQt6.QtGui import QColor, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -21,6 +22,46 @@ from PyQt6.QtWidgets import (
 
 from core.i18n import tr
 from ui.theme import BadgeButton, FormatComboBox, RoundedRowDelegate
+
+
+class ReaderFolderTreeWidget(QTreeWidget):
+    """Дерево папок ридера с явным векторным индикатором [+] / [-] для папок с подпапками."""
+
+    def drawBranches(self, painter: QPainter, rect, index) -> None:
+        super().drawBranches(painter, rect, index)
+        model = self.model()
+        if model is None or not model.hasChildren(index):
+            return
+        indent = max(14, self.indentation())
+        cell_left = rect.right() - indent + 1
+        cx = cell_left + indent / 2.0
+        cy = rect.top() + rect.height() / 2.0
+        box_size = 11.0
+        half = box_size / 2.0
+        box = QRectF(cx - half, cy - half, box_size, box_size)
+
+        base_color = self.palette().color(QPalette.ColorRole.Text)
+        border_color = QColor(base_color)
+        border_color.setAlpha(155)
+        sign_color = QColor(base_color)
+        sign_color.setAlpha(220)
+
+        painter.save()
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(border_color, 1.1))
+            painter.drawRoundedRect(box, 2.5, 2.5)
+
+            painter.setPen(QPen(sign_color, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            arm = 2.8
+            # Горизонтальная черта (есть и в «+», и в «−»)
+            painter.drawLine(int(round(cx - arm)), int(round(cy)), int(round(cx + arm)), int(round(cy)))
+            if not self.isExpanded(index):
+                # Вертикальная черта для «+» в свёрнутом состоянии
+                painter.drawLine(int(round(cx)), int(round(cy - arm)), int(round(cx)), int(round(cy + arm)))
+        finally:
+            painter.restore()
 
 
 def build_reader_page(win, parent):
@@ -164,10 +205,10 @@ def build_reader_page(win, parent):
     lbl_folders.setObjectName("SectionHeader")
     folder_lay.addWidget(lbl_folders)
 
-    win.reader_folder_tree = QTreeWidget()
+    win.reader_folder_tree = ReaderFolderTreeWidget()
     win.reader_folder_tree.setColumnCount(2)
     win.reader_folder_tree.setHeaderHidden(True)
-    win.reader_folder_tree.setIndentation(14)
+    win.reader_folder_tree.setIndentation(18)
     win.reader_folder_tree.setUniformRowHeights(True)
     win.reader_folder_tree.setAlternatingRowColors(False)
     win.reader_folder_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)

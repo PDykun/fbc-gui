@@ -32,6 +32,7 @@ from core.reader_catalog import (
     book_matches_folder,
     build_reader_folder_tree,
     find_folder_node,
+    normalize_reader_rel_path,
     resolve_reader_capabilities,
 )
 from core.reader_monitor import (
@@ -237,9 +238,81 @@ class ReaderController:
         fallback = "#A6B0C0" if mode == "dark" else "#525C6E"
         return QColor(tokens.get("text_secondary") or fallback)
 
-    def _get_reader_tree_icon(self, kind: str) -> QIcon:
+    def _get_reader_tree_accent_color(self) -> QColor:
+        tokens = getattr(self, "_current_theme_tokens", None) or {}
+        mode = getattr(self, "_current_eff_mode", "dark")
+        fallback = "#5B9BFF" if mode == "dark" else "#2563EB"
+        return QColor(tokens.get("accent") or fallback)
+
+    def _get_reader_tree_icon(self, kind: str, *, is_target: bool = False) -> QIcon:
         icon_name = "books" if kind == "all" else ("trash" if kind == "trash" else "folder")
-        return render_svg_icon(icon_name, self._get_reader_tree_icon_color(), size=15)
+        color = self._get_reader_tree_accent_color() if is_target else self._get_reader_tree_icon_color()
+        return render_svg_icon(icon_name, color, size=15)
+
+    def _is_folder_node_upload_target(self, node: ReaderFolderNode | None) -> bool:
+        if node is None or node.kind not in ("root", "folder"):
+            return False
+        reader = self._get_active_reader()
+        if reader is None:
+            return False
+        settings = getattr(self, "app_settings", None) or {}
+        if reader.kind == "remarkable":
+            target_id = str(settings.get("remarkable_target_folder_id") or "").strip()
+            if node.kind == "root":
+                return target_id == ""
+            return bool(target_id) and target_id == str(node.object_id or "").strip()
+        if reader.kind == "mtp":
+            target_rel = normalize_reader_rel_path(str(settings.get("device_sync_target") or ""))
+            if not target_rel:
+                return False
+            node_rel = (
+                normalize_reader_rel_path(self._get_reader_scan_root())
+                if node.kind == "root"
+                else normalize_reader_rel_path(node.path)
+            )
+            return bool(node_rel) and target_rel.lower() == node_rel.lower()
+        # folder (USB-том)
+        target_raw = str(settings.get("device_sync_target") or "").strip()
+        if not target_raw or not reader.path:
+            return False
+        if node.kind == "root":
+            node_abs = reader.path
+        elif node.object_id and os.path.isabs(node.object_id):
+            node_abs = node.object_id
+        else:
+            node_abs = os.path.join(reader.path, node.path)
+        try:
+            return os.path.normcase(os.path.abspath(target_raw)) == os.path.normcase(os.path.abspath(node_abs))
+        except OSError:
+            return False
+
+    def _apply_folder_item_style(
+        self,
+        item: QTreeWidgetItem,
+        node: ReaderFolderNode | None,
+        icon_all: QIcon,
+        icon_folder: QIcon,
+        icon_folder_target: QIcon,
+        icon_trash: QIcon,
+    ) -> None:
+        kind = getattr(node, "kind", "folder")
+        is_target = self._is_folder_node_upload_target(node)
+        if kind == "all":
+            item.setIcon(0, icon_all)
+        elif kind == "trash":
+            item.setIcon(0, icon_trash)
+        else:
+            item.setIcon(0, icon_folder_target if is_target else icon_folder)
+        font = item.font(0)
+        font.setBold(is_target)
+        item.setFont(0, font)
+        item.setFont(1, font)
+        tip_parts: list[str] = []
+        if isinstance(node, ReaderFolderNode) and node.kind == "folder" and node.path:
+            tip_parts.append(node.path)
+        if is_target:
+            tip_parts.append(tr("reader.tip_target_folder"))
+        item.setToolTip(0, " — ".join(tip_parts))
 
     def _get_device_profile_label(self, profile_key: str) -> str:
         prof_key = str(profile_key or "custom").strip().lower()
@@ -602,6 +675,7 @@ class ReaderController:
         include_sub = self._is_reader_subfolders_included()
         icon_all = self._get_reader_tree_icon("all")
         icon_folder = self._get_reader_tree_icon("folder")
+        icon_folder_target = self._get_reader_tree_icon("folder", is_target=True)
         icon_trash = self._get_reader_tree_icon("trash")
 
         selected_item: QTreeWidgetItem | None = None
@@ -614,14 +688,9 @@ class ReaderController:
             it.setData(0, _ROLE_FOLDER_KEY, node.key)
             it.setData(0, _ROLE_FOLDER_NODE, node)
             it.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if node.kind == "all":
-                it.setIcon(0, icon_all)
-            elif node.kind == "trash":
-                it.setIcon(0, icon_trash)
-            else:
-                it.setIcon(0, icon_folder)
-            if node.kind == "folder" and node.path:
-                it.setToolTip(0, node.path)
+            self._apply_folder_item_style(
+                it, node, icon_all, icon_folder, icon_folder_target, icon_trash
+            )
             if parent_item is None:
                 tree.addTopLevelItem(it)
             else:
@@ -660,17 +729,14 @@ class ReaderController:
             return
         icon_all = self._get_reader_tree_icon("all")
         icon_folder = self._get_reader_tree_icon("folder")
+        icon_folder_target = self._get_reader_tree_icon("folder", is_target=True)
         icon_trash = self._get_reader_tree_icon("trash")
 
         def _walk(item: QTreeWidgetItem):
             node = item.data(0, _ROLE_FOLDER_NODE)
-            kind = getattr(node, "kind", "folder")
-            if kind == "all":
-                item.setIcon(0, icon_all)
-            elif kind == "trash":
-                item.setIcon(0, icon_trash)
-            else:
-                item.setIcon(0, icon_folder)
+            self._apply_folder_item_style(
+                item, node, icon_all, icon_folder, icon_folder_target, icon_trash
+            )
             for i in range(item.childCount()):
                 _walk(item.child(i))
 
@@ -730,14 +796,90 @@ class ReaderController:
         self.apply_reader_filter()
         self.on_reader_selection_changed()
 
+    def set_reader_target_folder(self, node: ReaderFolderNode | None) -> bool:
+        """Назначает выбранную папку дерева целевой папкой для загрузки книг на активный ридер."""
+        if node is None or node.kind not in ("root", "folder"):
+            return False
+        reader = self._get_active_reader()
+        if reader is None:
+            return False
+
+        toast_kind = "success"
+        if reader.kind == "remarkable":
+            if node.kind == "root":
+                target_id = ""
+                target_path = ""
+                disp_path = "/"
+            else:
+                target_id = str(node.object_id or "").strip()
+                target_path = normalize_reader_rel_path(node.path)
+                disp_path = target_path or node.name
+            self.app_settings["remarkable_target_folder_id"] = target_id
+            self.app_settings["remarkable_target_folder_path"] = target_path
+            rm_transport = str(self.app_settings.get("remarkable_transport") or "usb_web").strip().lower()
+            if rm_transport == "usb_web":
+                msg = tr("reader.msg_target_folder_set_rm_web", path=disp_path)
+                toast_kind = "info"
+            else:
+                msg = tr("reader.msg_target_folder_set", path=disp_path)
+        elif reader.kind == "mtp":
+            target_rel = (
+                normalize_reader_rel_path(self._get_reader_scan_root())
+                if node.kind == "root"
+                else normalize_reader_rel_path(node.path)
+            )
+            if not target_rel:
+                return False
+            self.app_settings["device_sync_target"] = target_rel
+            if hasattr(self, "device_sync_target_edit"):
+                self.device_sync_target_edit.blockSignals(True)
+                self.device_sync_target_edit.setText(target_rel)
+                self.device_sync_target_edit.blockSignals(False)
+            msg = tr("reader.msg_target_folder_set", path=target_rel)
+        else:
+            if not reader.path:
+                return False
+            if node.kind == "root":
+                target_abs = os.path.abspath(reader.path)
+                disp_path = "/"
+            elif node.object_id and os.path.isabs(node.object_id):
+                target_abs = os.path.abspath(node.object_id)
+                disp_path = node.path or target_abs
+            else:
+                target_abs = os.path.abspath(os.path.join(reader.path, node.path))
+                disp_path = node.path or target_abs
+            self.app_settings["device_sync_target"] = target_abs
+            if hasattr(self, "device_sync_target_edit"):
+                self.device_sync_target_edit.blockSignals(True)
+                self.device_sync_target_edit.setText(target_abs)
+                self.device_sync_target_edit.blockSignals(False)
+            msg = tr("reader.msg_target_folder_set", path=disp_path)
+
+        if hasattr(self, "save_app_settings"):
+            self.save_app_settings()
+        self._refresh_reader_folder_tree_icons()
+        if hasattr(self, "show_toast"):
+            self.show_toast(msg, kind=toast_kind)
+        return True
+
     def on_reader_folder_context_menu(self, pos):
         tree = getattr(self, "reader_folder_tree", None)
         if tree is None or tree.topLevelItemCount() == 0:
             return
         item = tree.itemAt(pos)
+        node = None
         if item is not None:
             tree.setCurrentItem(item)
+            raw_node = item.data(0, _ROLE_FOLDER_NODE)
+            if isinstance(raw_node, ReaderFolderNode):
+                node = raw_node
         menu = QMenu(self)
+        act_set_target = None
+        if node is not None and node.kind in ("root", "folder"):
+            act_set_target = menu.addAction(tr("reader.ctx_set_target_folder"))
+            act_set_target.setCheckable(True)
+            act_set_target.setChecked(self._is_folder_node_upload_target(node))
+            menu.addSeparator()
         act_expand = menu.addAction(tr("reader.ctx_expand_all"))
         act_collapse = menu.addAction(tr("reader.ctx_collapse_all"))
         act_all = None
@@ -745,7 +887,9 @@ class ReaderController:
             menu.addSeparator()
             act_all = menu.addAction(tr("reader.ctx_show_all_books"))
         chosen = menu.exec(tree.viewport().mapToGlobal(pos))
-        if chosen == act_expand:
+        if act_set_target is not None and chosen == act_set_target:
+            self.set_reader_target_folder(node)
+        elif chosen == act_expand:
             tree.expandAll()
         elif chosen == act_collapse:
             tree.collapseAll()

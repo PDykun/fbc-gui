@@ -1745,7 +1745,11 @@
     "tip_include_subfolders": "Show books from all nested subfolders of the selected folder",
     "ctx_expand_all": "Expand all folders",
     "ctx_collapse_all": "Collapse all folders",
-    "ctx_show_all_books": "Show all books"
+    "ctx_show_all_books": "Show all books",
+    "ctx_set_target_folder": "Set as target folder for upload",
+    "tip_target_folder": "Target folder for upload",
+    "msg_target_folder_set": "Target upload folder set to: {path}",
+    "msg_target_folder_set_rm_web": "Target folder saved: {path} (used with SSH delivery; USB Web always uploads to root)"
   },
   "lan_server": {
     "dlg_title": "Share over Wi-Fi / QR Code",
