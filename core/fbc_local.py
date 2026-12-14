@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import platform
@@ -214,13 +215,17 @@ def _save_verified_cache(user_data_dir, entry):
 
 def _matches_verified_cache(user_data_dir, version, md5_hex, sha256_hex):
     cache = _load_verified_cache(user_data_dir)
+    md5_low = str(md5_hex or "").lower()
+    sha_low = str(sha256_hex or "").lower()
     for item in cache.get("verified") or []:
         if not isinstance(item, dict):
             continue
+        item_md5 = str(item.get("md5") or "").lower()
+        item_sha = str(item.get("sha256") or "").lower()
         if (
             item.get("version") == version
-            and item.get("md5") == md5_hex
-            and (not sha256_hex or item.get("sha256") == sha256_hex)
+            and hmac.compare_digest(item_md5, md5_low)
+            and (not sha_low or hmac.compare_digest(item_sha, sha_low))
         ):
             return True
     return False
@@ -241,7 +246,7 @@ def _match_trusted_binary_hash(md5_hex, sha256_hex, user_data_dir=None, *, norma
             continue
         k_sha = str(known.get("sha256") or "").strip().lower()
         k_md5 = str(known.get("md5") or "").strip().lower()
-        if k_sha and k_sha == sha_low and (not k_md5 or not md5_low or k_md5 == md5_low):
+        if k_sha and hmac.compare_digest(k_sha, sha_low) and (not k_md5 or not md5_low or hmac.compare_digest(k_md5, md5_low)):
             return {"version": ver, "source": "known_md5"}
 
     cache = _load_verified_cache(user_data_dir)
@@ -250,7 +255,7 @@ def _match_trusted_binary_hash(md5_hex, sha256_hex, user_data_dir=None, *, norma
             continue
         c_sha = str(item.get("sha256") or "").strip().lower()
         c_md5 = str(item.get("md5") or "").strip().lower()
-        if c_sha and c_sha == sha_low and (not c_md5 or not md5_low or c_md5 == md5_low):
+        if c_sha and hmac.compare_digest(c_sha, sha_low) and (not c_md5 or not md5_low or hmac.compare_digest(c_md5, md5_low)):
             return {"version": str(item.get("version") or ""), "source": "verified_cache"}
 
     return None

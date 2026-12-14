@@ -7,9 +7,11 @@ import ctypes.util
 import os
 import re
 import sys
+import tempfile
 import threading
 from collections.abc import Callable
 
+from core.fs_utils import atomic_replace
 from core.mtp.models import (
     MtpCancelledError,
     MtpDeviceBusyError,
@@ -537,12 +539,13 @@ class _LibMtpBackend(_BaseMtpBackend):
         if os.environ.get("FBC_DISABLE_LIBMTP_RESET_PATCH", "").strip().lower() in ("1", "true", "yes", "on"):
             logger.debug("Патч PTP_USB FORCE_RESET_ON_CLOSE отключён через FBC_DISABLE_LIBMTP_RESET_PATCH")
             return False
-        if libmtp_version is not None and not (
+        if libmtp_version is None or not (
             _LIBMTP_PATCH_MIN_VERSION <= libmtp_version <= _LIBMTP_PATCH_MAX_VERSION
         ):
+            ver_label = "unknown" if libmtp_version is None else ".".join(str(x) for x in libmtp_version)
             logger.warning(
-                "Версия libmtp %s вне проверенного диапазона %s..%s; пропуск патча PTP_USB (0x58)",
-                ".".join(str(x) for x in libmtp_version),
+                "Версия libmtp %s не определена или вне проверенного диапазона %s..%s; пропуск патча PTP_USB (0x58)",
+                ver_label,
                 ".".join(str(x) for x in _LIBMTP_PATCH_MIN_VERSION),
                 ".".join(str(x) for x in _LIBMTP_PATCH_MAX_VERSION),
             )
@@ -756,7 +759,8 @@ class _LibMtpBackend(_BaseMtpBackend):
     ) -> str:
         lib, dev = self._require_open()
         abs_dest = os.path.abspath(dest_path)
-        os.makedirs(os.path.dirname(abs_dest), exist_ok=True)
+        parent_dir = os.path.dirname(abs_dest) or "."
+        os.makedirs(parent_dir, exist_ok=True)
         cancelled = [False]
         c_cb = _LIBMTP_PROGRESS_CB(0)
         if progress_cb is not None:
@@ -766,22 +770,23 @@ class _LibMtpBackend(_BaseMtpBackend):
                     return 1
                 return 0
             c_cb = _LIBMTP_PROGRESS_CB(_wrapped)
-        rc = lib.LIBMTP_Get_File_To_File(dev, int(object_id), abs_dest.encode("utf-8"), c_cb, None)
-        if cancelled[0]:
-            if os.path.isfile(abs_dest):
+        fd, tmp_path = tempfile.mkstemp(prefix=".fbc_mtp_dl_", dir=parent_dir)
+        os.close(fd)
+        try:
+            rc = lib.LIBMTP_Get_File_To_File(dev, int(object_id), tmp_path.encode("utf-8"), c_cb, None)
+            if cancelled[0]:
+                raise MtpCancelledError("Скачивание файла с MTP-устройства отменено.")
+            if rc != 0:
+                raise MtpOperationError(f"Не удалось скачать MTP-объект {object_id} (libmtp rc={rc})")
+            atomic_replace(tmp_path, abs_dest)
+            tmp_path = ""
+            return abs_dest
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
                 try:
-                    os.remove(abs_dest)
+                    os.remove(tmp_path)
                 except OSError:
                     pass
-            raise MtpCancelledError("Скачивание файла с MTP-устройства отменено.")
-        if rc != 0:
-            if os.path.isfile(abs_dest):
-                try:
-                    os.remove(abs_dest)
-                except OSError:
-                    pass
-            raise MtpOperationError(f"Не удалось скачать MTP-объект {object_id} (libmtp rc={rc})")
-        return abs_dest
 
     def create_folder(self, name: str, parent_id: str | None, storage_id: str) -> str:
         lib, dev = self._require_open()

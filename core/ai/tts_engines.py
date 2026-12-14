@@ -615,6 +615,16 @@ def _run_subprocess_cancellable(
                     pass
 
 
+def _validate_cli_voice_name(voice: str) -> str:
+    """Validate a voice name before passing it as a CLI flag argument."""
+    clean = str(voice or "").strip()
+    if not clean:
+        return ""
+    if clean.startswith("-") or any(ch in clean for ch in ("\x00", "\r", "\n")):
+        raise TtsError(f"Unsafe TTS voice name rejected: {clean!r}")
+    return clean
+
+
 def synthesize_text_chunk(
     text: str,
     out_dir: Path,
@@ -826,8 +836,11 @@ def synthesize_text_chunk(
             raise TtsError("piper binary not found in PATH")
         if not eff_model or not os.path.isfile(eff_model):
             raise TtsError(f"Piper .onnx model file not found: {eff_model!r}")
+        resolved_model = str(Path(eff_model).resolve())
+        if resolved_model.startswith("-"):
+            raise TtsError(f"Unsafe Piper model path rejected: {resolved_model!r}")
         out_path = out_dir / f"{chunk_stem}.wav"
-        cmd = [piper_bin, "--model", eff_model, "--output_file", str(out_path)]
+        cmd = [piper_bin, "--model", resolved_model, "--output_file", str(out_path)]
         if abs(eff_speed - 1.0) > 0.02:
             cmd.extend(["--length_scale", f"{1.0 / eff_speed:.2f}"])
         res = run_subproc(cmd, stdin_bytes=text.encode("utf-8"), cancel_event=cancel_event)
@@ -840,11 +853,31 @@ def synthesize_text_chunk(
         out_path = out_dir / f"{chunk_stem}.mp3"
         rate_pct = int(round((eff_speed - 1.0) * 100))
         rate_str = f"{rate_pct:+d}%"
-        use_voice = eff_voice or ("ru-RU-DmitryNeural" if (lang or "ru").startswith("ru") else "en-US-AriaNeural")
+        use_voice = _validate_cli_voice_name(
+            eff_voice or ("ru-RU-DmitryNeural" if (lang or "ru").startswith("ru") else "en-US-AriaNeural")
+        )
         edge_bin = _find_binary("edge-tts")
         if edge_bin:
-            cmd = [edge_bin, "--voice", use_voice, "--rate", rate_str, "--text", text, "--write-media", str(out_path)]
-            res = run_subproc(cmd, cancel_event=cancel_event)
+            txt_file = out_dir / f"{chunk_stem}.txt"
+            txt_file.write_text(text, encoding="utf-8")
+            try:
+                cmd = [
+                    edge_bin,
+                    "--voice",
+                    use_voice,
+                    "--rate",
+                    rate_str,
+                    "--file",
+                    str(txt_file),
+                    "--write-media",
+                    str(out_path),
+                ]
+                res = run_subproc(cmd, cancel_event=cancel_event)
+            finally:
+                try:
+                    txt_file.unlink()
+                except OSError:
+                    pass
             if res.returncode != 0 or not out_path.is_file():
                 err_txt = (res.stderr or b"").decode("utf-8", errors="replace").strip()
                 raise TtsError(f"edge-tts failed (exit {res.returncode}): {err_txt}")
@@ -867,7 +900,7 @@ def synthesize_text_chunk(
         out_path = out_dir / f"{chunk_stem}.aiff"
         cmd = [say_bin, "-o", str(out_path)]
         if eff_voice:
-            cmd.extend(["-v", eff_voice])
+            cmd.extend(["-v", _validate_cli_voice_name(eff_voice)])
         if abs(eff_speed - 1.0) > 0.02:
             cmd.extend(["-r", str(int(round(180 * eff_speed)))])
         res = run_subproc(cmd, stdin_bytes=text.encode("utf-8"), cancel_event=cancel_event)
@@ -914,7 +947,7 @@ def synthesize_text_chunk(
     out_path = out_dir / f"{chunk_stem}.wav"
     cmd = [espeak_bin, "-w", str(out_path)]
     if eff_voice:
-        cmd.extend(["-v", eff_voice])
+        cmd.extend(["-v", _validate_cli_voice_name(eff_voice)])
     if abs(eff_speed - 1.0) > 0.02:
         cmd.extend(["-s", str(int(round(165 * eff_speed)))])
     res = run_subproc(cmd, stdin_bytes=text.encode("utf-8"), cancel_event=cancel_event)

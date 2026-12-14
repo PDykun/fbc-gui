@@ -89,12 +89,12 @@ class TestRemarkableDriver(unittest.TestCase):
 
             def fake_run(cmd, **kwargs):
                 captured_input["cmd"] = cmd
-                captured_input["stdin"] = kwargs.get("input", "")
+                captured_input["stdin"] = kwargs.get("input_text", "")
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             with (
                 mock.patch("core.remarkable_driver.shutil.which", return_value="/usr/bin/sftp"),
-                mock.patch("core.remarkable_driver.subprocess.run", side_effect=fake_run),
+                mock.patch("core.remarkable_driver._run_subprocess_cancellable", side_effect=fake_run),
             ):
                 res = sync_to_remarkable_ssh([epub_path], host=REMARKABLE_DEFAULT_HOST, user="reader")
 

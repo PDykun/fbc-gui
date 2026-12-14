@@ -6,12 +6,14 @@ import re
 import sqlite3
 
 __all__ = [
+    "MAX_FTS_TOKENS",
     "build_fts_match_expr",
     "escape_like_pattern",
     "has_fts5_support",
     "has_like_wildcards",
 ]
 
+MAX_FTS_TOKENS = 16
 _FTS_TOKEN_RE = re.compile(r"[\w]+", re.UNICODE)
 _PROBE_TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _FTS_ALLOWED_FIELDS = frozenset({"author", "title", "series", "genres"})
@@ -39,11 +41,13 @@ def has_like_wildcards(text: str | None) -> bool:
     return ("%" in s) or ("_" in s) or ("\\" in s)
 
 
-def build_fts_match_expr(query: str | None, field: str = "all") -> str:
-    """Строит безопасное FTS5 MATCH-выражение с префиксным поиском по токенам."""
+def build_fts_match_expr(query: str | None, field: str = "all", *, max_tokens: int = MAX_FTS_TOKENS) -> str:
+    """Строит безопасное FTS5 MATCH-выражение с префиксным поиском и ограничением числа токенов."""
     tokens = [t for t in _FTS_TOKEN_RE.findall(str(query or "").strip()) if t]
     if not tokens:
         return ""
+    limit = max(1, int(max_tokens or MAX_FTS_TOKENS))
+    tokens = tokens[:limit]
     col_prefix = f"{field}:" if field in _FTS_ALLOWED_FIELDS else ""
     parts = [f'{col_prefix}"{tok}"*' for tok in tokens]
     return " AND ".join(parts)

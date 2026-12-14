@@ -1,6 +1,8 @@
+import hmac
 import json
 import os
 import re
+import stat
 import tarfile
 import tempfile
 import urllib.error
@@ -227,7 +229,9 @@ def verify_binary_against_github(
     # 1. Проверка по встроенным эталонным MD5/SHA256
     known = KNOWN_FBC_HASHES.get((version, plat_key))
     if known:
-        if known.get("md5") == md5_hex and (not known.get("sha256") or known.get("sha256") == sha256_hex):
+        k_md5 = str(known.get("md5") or "").lower()
+        k_sha = str(known.get("sha256") or "").lower()
+        if hmac.compare_digest(k_md5, md5_hex) and (not k_sha or hmac.compare_digest(k_sha, sha256_hex)):
             return {"verified": True, "source": "known_md5", "reason": ""}
         return {"verified": False, "source": "known_md5", "reason": "hash_mismatch"}
 
@@ -259,9 +263,9 @@ def verify_binary_against_github(
     bin_name = get_fbc_binary_name(os_name).lower()
     expected_bin = checksums.get(bin_name)
     if expected_bin:
-        if expected_bin.get("md5") and expected_bin["md5"] != md5_hex:
+        if expected_bin.get("md5") and not hmac.compare_digest(str(expected_bin["md5"]).lower(), md5_hex):
             return {"verified": False, "source": "github_md5", "reason": "hash_mismatch"}
-        if expected_bin.get("sha256") and expected_bin["sha256"] != sha256_hex:
+        if expected_bin.get("sha256") and not hmac.compare_digest(str(expected_bin["sha256"]).lower(), sha256_hex):
             return {"verified": False, "source": "github_sha256", "reason": "hash_mismatch"}
         _save_verified_cache(
             user_data_dir,
@@ -297,11 +301,14 @@ def _extract_fbc_from_archive(archive_path, dest_bin_path, bin_name, *, max_byte
     if low.endswith(".zip"):
         with zipfile.ZipFile(archive_path, "r") as zf:
             match = None
-            for name in zf.namelist():
-                if name.endswith("/"):
+            for info in zf.infolist():
+                name = info.filename
+                if info.is_dir() or name.endswith("/"):
+                    continue
+                if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
                     continue
                 if os.path.basename(name.replace("\\", "/")).lower() == target_lower:
-                    match = name
+                    match = info
                     break
             if not match:
                 raise RuntimeError(f"Binary {bin_name} not found inside archive")
@@ -363,11 +370,11 @@ def download_and_install_fbc(
         release = fetch_rel(version=target_version, timeout=15)
     except urllib.error.HTTPError as e:
         code = e.code
+        try:
+            e.close()
+        except Exception as close_err:
+            logger.debug("Не удалось закрыть HTTP-ответ %s: %s", code, close_err)
         if code == 404 and target_version != "latest":
-            try:
-                e.close()
-            except Exception as close_err:
-                logger.debug("Не удалось закрыть HTTP-ответ 404: %s", close_err)
             release = fetch_rel(version="latest", timeout=15)
         else:
             raise

@@ -20,6 +20,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from functools import lru_cache
 
@@ -43,6 +45,95 @@ _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 class CbrExtractorNotFoundError(RuntimeError):
     """В системе не найден ни один поддерживаемый распаковщик RAR (bsdtar/unar/7z/unrar)."""
+
+
+class CbrCancelledError(RuntimeError):
+    """Операция распаковки/конвертации .cbr отменена пользователем."""
+
+
+def _run_subprocess_cancellable(
+    cmd: list[str],
+    *,
+    cancel_event=None,
+    timeout: int = DEFAULT_EXTRACT_TIMEOUT_SEC,
+) -> subprocess.CompletedProcess:
+    """Запускает подпроцесс с поддержкой cancel_event, таймаута и параллельного слива stdout/stderr."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise CbrCancelledError("Распаковка .cbr отменена.")
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=_subprocess_creationflags(),
+    )
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+
+    def _drain(stream, sink: list[bytes]) -> None:
+        if stream is None:
+            return
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                sink.append(chunk)
+        except Exception:
+            pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    deadline = time.monotonic() + max(1, int(timeout))
+    try:
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+            if cancel_event is not None and cancel_event.is_set():
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+                raise CbrCancelledError("Распаковка .cbr отменена.")
+            if time.monotonic() >= deadline:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            time.sleep(0.05)
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+
+    stdout_text = b"".join(out_chunks).decode("utf-8", errors="replace")
+    stderr_text = b"".join(err_chunks).decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout_text, stderr_text)
 
 
 class CbrSecurityError(ValueError):
@@ -359,6 +450,7 @@ def _prevalidate_rar_entries(
     max_entry_bytes: int,
     max_total_bytes: int,
     timeout: int,
+    cancel_event=None,
 ) -> None:
     """Предварительно проверяет оглавление RAR-архива до распаковки (имена, symlink, лимиты размера)."""
     abs_cbr = os.path.abspath(cbr_path)
@@ -377,14 +469,10 @@ def _prevalidate_rar_entries(
     if not cmd:
         return
 
-    proc = subprocess.run(
+    proc = _run_subprocess_cancellable(
         cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        cancel_event=cancel_event,
         timeout=min(60, max(10, int(timeout))),
-        creationflags=_subprocess_creationflags(),
     )
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
@@ -512,8 +600,11 @@ def extract_cbr_to_dir(
     max_total_bytes: int = MAX_CBR_TOTAL_BYTES,
     timeout: int = DEFAULT_EXTRACT_TIMEOUT_SEC,
     extractor: tuple[str, str] | None = None,
+    cancel_event=None,
 ) -> list[str]:
     """Безопасно распаковывает файл ``.cbr`` в ``dest_dir`` и возвращает список относительных POSIX-путей."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise CbrCancelledError("Распаковка .cbr отменена.")
     if not cbr_path or not os.path.isfile(cbr_path):
         raise FileNotFoundError(f"Файл комикса не найден: {cbr_path}")
 
@@ -545,6 +636,7 @@ def extract_cbr_to_dir(
         max_entry_bytes=max_entry_bytes,
         max_total_bytes=max_total_bytes,
         timeout=timeout,
+        cancel_event=cancel_event,
     )
 
     os.makedirs(dest_dir, exist_ok=True)
@@ -563,14 +655,10 @@ def extract_cbr_to_dir(
         raise ValueError(f"Неизвестный распаковщик CBR: {backend}")
 
     try:
-        proc = subprocess.run(
+        proc = _run_subprocess_cancellable(
             cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            cancel_event=cancel_event,
             timeout=max(10, int(timeout)),
-            creationflags=_subprocess_creationflags(),
         )
     except subprocess.TimeoutExpired as exc:
         raise TimeoutError(f"Превышен таймаут распаковки .cbr ({timeout} с).") from exc
@@ -625,6 +713,7 @@ def convert_cbr_to_cbz(
     max_total_bytes: int = MAX_CBR_TOTAL_BYTES,
     timeout: int = DEFAULT_EXTRACT_TIMEOUT_SEC,
     extractor: tuple[str, str] | None = None,
+    cancel_event=None,
 ) -> str:
     """Атомарно перепаковывает ``.cbr`` в чистый ``.cbz`` (изображения + ``ComicInfo.xml``) с проверкой целостности."""
     target_cbz = (
@@ -647,6 +736,7 @@ def convert_cbr_to_cbz(
             max_total_bytes=max_total_bytes,
             timeout=timeout,
             extractor=extractor,
+            cancel_event=cancel_event,
         )
 
         image_files: list[str] = []

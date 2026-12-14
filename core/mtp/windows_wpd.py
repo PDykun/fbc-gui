@@ -285,12 +285,14 @@ class _WpdBackend(_BaseMtpBackend):
         if hr < 0:
             return []
         result = []
-        for i in range(count.value):
-            if arr[i]:
-                try:
+        try:
+            for i in range(count.value):
+                if arr[i]:
                     result.append(ctypes.wstring_at(arr[i]))
-                finally:
-                    self._ole32.CoTaskMemFree(ctypes.c_void_p(arr[i]))
+        finally:
+            for j in range(count.value):
+                if arr[j]:
+                    self._ole32.CoTaskMemFree(ctypes.c_void_p(arr[j]))
         return result
 
     def _build_client_info(self) -> ctypes.c_void_p:
@@ -389,12 +391,14 @@ class _WpdBackend(_BaseMtpBackend):
                 hr = next_fn(enum_ptr, batch_size, arr, ctypes.byref(fetched))
                 if hr < 0 or fetched.value == 0:
                     break
-                for i in range(fetched.value):
-                    if arr[i]:
-                        try:
+                try:
+                    for i in range(fetched.value):
+                        if arr[i]:
                             ids.append(ctypes.wstring_at(arr[i]))
-                        finally:
-                            self._ole32.CoTaskMemFree(ctypes.c_void_p(arr[i]))
+                finally:
+                    for j in range(fetched.value):
+                        if arr[j]:
+                            self._ole32.CoTaskMemFree(ctypes.c_void_p(arr[j]))
                 if fetched.value < batch_size:
                     break
         finally:

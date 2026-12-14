@@ -57,6 +57,15 @@ def measure_audio_duration_ms(audio_path: Path, *, ffprobe_bin: str = "") -> int
     probe = ffprobe_bin or _tts_hook("find_ffprobe_binary", find_ffprobe_binary)()
     if probe:
         try:
+            run_kwargs: dict[str, Any] = {
+                "stdin": subprocess.DEVNULL,
+                "capture_output": True,
+                "text": True,
+                "timeout": 15,
+                "check": False,
+            }
+            if os.name == "nt":
+                run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res = subprocess.run(
                 [
                     probe,
@@ -68,10 +77,7 @@ def measure_audio_duration_ms(audio_path: Path, *, ffprobe_bin: str = "") -> int
                     "default=noprint_wrappers=1:nokey=1",
                     str(audio_path),
                 ],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
+                **run_kwargs,
             )
             if res.returncode == 0 and res.stdout.strip():
                 sec = float(res.stdout.strip())

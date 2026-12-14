@@ -302,18 +302,21 @@ class _InpxQueryMixin:
             if has_fts5 and not has_wildcards and fts_parts:
                 fts_query = " AND ".join(fts_parts)
                 where_sql = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
-                total = conn.execute(
-                    f"SELECT COUNT(*) AS cnt FROM books_fts f JOIN books b ON b.id = f.rowid "
-                    f"WHERE books_fts MATCH ?{where_sql}",
-                    [fts_query] + params,
-                ).fetchone()["cnt"]
-                rows = conn.execute(
-                    f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid "
-                    f"WHERE books_fts MATCH ?{where_sql} "
-                    f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low LIMIT ?",
-                    [fts_query] + params + [lim],
-                ).fetchall()
-                return {"items": [dict(r) for r in rows], "total": int(total), "truncated": int(total) > len(rows)}
+                try:
+                    total = conn.execute(
+                        f"SELECT COUNT(*) AS cnt FROM books_fts f JOIN books b ON b.id = f.rowid "
+                        f"WHERE books_fts MATCH ?{where_sql}",
+                        [fts_query] + params,
+                    ).fetchone()["cnt"]
+                    rows = conn.execute(
+                        f"SELECT b.* FROM books_fts f JOIN books b ON b.id = f.rowid "
+                        f"WHERE books_fts MATCH ?{where_sql} "
+                        f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low LIMIT ?",
+                        [fts_query] + params + [lim],
+                    ).fetchall()
+                    return {"items": [dict(r) for r in rows], "total": int(total), "truncated": int(total) > len(rows)}
+                except sqlite3.OperationalError as e:
+                    logger.debug("INPX FTS5 advanced search failed (%s); falling back to LIKE", e)
 
             if q_title:
                 where_clauses.append("b.title_low LIKE ? ESCAPE '\\'")
@@ -362,25 +365,28 @@ class _InpxQueryMixin:
                 fts_expr = _build_fts_match_expr(q, field=field)
                 if fts_expr:
                     where_sql = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
-                    count_sql = (
-                        f"SELECT COUNT(*) AS cnt FROM books_fts f "
-                        f"JOIN books b ON b.id = f.rowid "
-                        f"WHERE books_fts MATCH ?{where_sql}"
-                    )
-                    total = conn.execute(count_sql, [fts_expr] + params).fetchone()["cnt"]
-                    rows_sql = (
-                        f"SELECT b.* FROM books_fts f "
-                        f"JOIN books b ON b.id = f.rowid "
-                        f"WHERE books_fts MATCH ?{where_sql} "
-                        f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
-                        f"LIMIT ? OFFSET ?"
-                    )
-                    rows = conn.execute(rows_sql, [fts_expr] + params + [lim, off]).fetchall()
-                    return {
-                        "items": [dict(r) for r in rows],
-                        "total": int(total),
-                        "truncated": int(total) > (off + len(rows)),
-                    }
+                    try:
+                        count_sql = (
+                            f"SELECT COUNT(*) AS cnt FROM books_fts f "
+                            f"JOIN books b ON b.id = f.rowid "
+                            f"WHERE books_fts MATCH ?{where_sql}"
+                        )
+                        total = conn.execute(count_sql, [fts_expr] + params).fetchone()["cnt"]
+                        rows_sql = (
+                            f"SELECT b.* FROM books_fts f "
+                            f"JOIN books b ON b.id = f.rowid "
+                            f"WHERE books_fts MATCH ?{where_sql} "
+                            f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
+                            f"LIMIT ? OFFSET ?"
+                        )
+                        rows = conn.execute(rows_sql, [fts_expr] + params + [lim, off]).fetchall()
+                        return {
+                            "items": [dict(r) for r in rows],
+                            "total": int(total),
+                            "truncated": int(total) > (off + len(rows)),
+                        }
+                    except sqlite3.OperationalError as e:
+                        logger.debug("INPX FTS5 search failed (%s); falling back to LIKE", e)
 
             if q:
                 like_val = f"%{_escape_like_pattern(q.lower())}%"

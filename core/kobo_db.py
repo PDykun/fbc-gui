@@ -10,15 +10,16 @@
 from __future__ import annotations
 
 import os
-import re
-import shutil
 import sqlite3
+import tempfile
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import UTC, datetime
 
+from core.epub_xml_utils import EpubError, _safe_parse_xml
 from core.fb2_genres import get_genre_label, normalize_genre_list
+from core.fs_utils import atomic_replace
 from core.i18n import tr
 from core.logger import get_logger
 from core.zip_security import read_zip_entry_streaming, validate_zip_entries_count
@@ -27,7 +28,6 @@ logger = get_logger("kobo_db")
 
 KOBO_SHELF_MODES = ("off", "series", "genre", "series_and_genre")
 
-_XML_FORBIDDEN_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _MAX_OPF_BYTES = 2 * 1024 * 1024  # 2 MB
 
 
@@ -79,11 +79,11 @@ def _kobo_utc_timestamp() -> str:
 
 
 def _safe_parse_xml_bytes(raw: bytes) -> ET.Element | None:
-    if not raw or _XML_FORBIDDEN_RE.search(raw):
+    if not raw:
         return None
     try:
-        return ET.fromstring(raw)
-    except ET.ParseError:
+        return _safe_parse_xml(raw)
+    except (EpubError, ET.ParseError, ValueError):
         return None
 
 
@@ -519,19 +519,35 @@ def sync_kobo_database(
         result["shelves_created"] = planned_shelves
         return result
 
-    # Резервная копия перед изменением базы Kobo (одна ротируемая копия)
     backup_path = sqlite_path + ".fbc.bak"
-    try:
-        shutil.copy2(sqlite_path, backup_path)
-    except OSError as e:
-        logger.warning("Не удалось создать резервную копию KoboReader.sqlite (%s): %s", backup_path, e)
-
     conn = None
     try:
         conn = sqlite3.connect(sqlite_path, timeout=15.0)
         chk = conn.execute("PRAGMA quick_check").fetchone()
         if not chk or str(chk[0]).lower() != "ok":
             raise RuntimeError(f"KoboReader.sqlite failed integrity check: {chk}")
+
+        # Консистентная онлайн-резервная копия через sqlite3.Connection.backup() (включая WAL-данные)
+        bak_dir = os.path.dirname(os.path.abspath(backup_path)) or "."
+        tmp_bak = ""
+        try:
+            fd, tmp_bak = tempfile.mkstemp(prefix=".kobo_bak_", suffix=".sqlite", dir=bak_dir)
+            os.close(fd)
+            bconn = sqlite3.connect(tmp_bak, timeout=15.0)
+            try:
+                conn.backup(bconn)
+            finally:
+                bconn.close()
+            atomic_replace(tmp_bak, backup_path)
+            tmp_bak = ""
+        except (OSError, sqlite3.Error) as e:
+            logger.warning("Не удалось создать резервную копию KoboReader.sqlite (%s): %s", backup_path, e)
+        finally:
+            if tmp_bak and os.path.exists(tmp_bak):
+                try:
+                    os.remove(tmp_bak)
+                except OSError:
+                    pass
 
         content_cols = _table_columns(conn, "content")
         shelf_cols = _table_columns(conn, "Shelf")
@@ -583,6 +599,10 @@ def sync_kobo_database(
         return result
     finally:
         if conn is not None:
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error as e:
+                logger.debug("Не удалось выполнить wal_checkpoint(TRUNCATE) для KoboReader.sqlite: %s", e)
             try:
                 conn.close()
             except Exception:

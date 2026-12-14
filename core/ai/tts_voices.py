@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -190,6 +191,14 @@ def save_voice_profile(
         else:
             tmp_wav = root / f".{slug}.tmp.wav"
             try:
+                run_kwargs: dict = {
+                    "stdin": subprocess.DEVNULL,
+                    "capture_output": True,
+                    "timeout": 60,
+                    "check": False,
+                }
+                if os.name == "nt":
+                    run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 res = subprocess.run(
                     [
                         ff,
@@ -204,9 +213,7 @@ def save_voice_profile(
                         "pcm_s16le",
                         str(tmp_wav),
                     ],
-                    capture_output=True,
-                    timeout=60,
-                    check=False,
+                    **run_kwargs,
                 )
                 if res.returncode != 0 or not tmp_wav.is_file():
                     err = (res.stderr or b"").decode("utf-8", errors="replace").strip()

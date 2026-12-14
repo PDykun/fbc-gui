@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -58,6 +59,118 @@ def _validate_host(host: str) -> str:
     if not clean or clean.startswith("-") or not _SAFE_HOST_RE.fullmatch(clean):
         raise ValueError(f"Некорректный адрес reMarkable: {host!r}")
     return clean
+
+
+def _subprocess_creationflags() -> int:
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
+
+
+def _run_subprocess_cancellable(
+    cmd: list[str],
+    *,
+    input_text: str | None = None,
+    cancel_event=None,
+    timeout: int = 30,
+    cancel_exc: type[Exception] = MtpCancelledError,
+    cancel_message: str = "Операция reMarkable по SSH отменена.",
+) -> subprocess.CompletedProcess:
+    """Запускает подпроцесс SSH/SFTP с поддержкой cancel_event, таймаута и CREATE_NO_WINDOW."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise cancel_exc(cancel_message)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=_subprocess_creationflags(),
+    )
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+
+    def _drain(stream, sink: list[bytes]) -> None:
+        if stream is None:
+            return
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                sink.append(chunk)
+        except Exception:
+            pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def _feed(stream, payload: bytes) -> None:
+        if stream is None:
+            return
+        try:
+            stream.write(payload)
+            stream.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+    t_in = None
+    t_out.start()
+    t_err.start()
+    if input_text is not None and proc.stdin is not None:
+        t_in = threading.Thread(target=_feed, args=(proc.stdin, input_text.encode("utf-8")), daemon=True)
+        t_in.start()
+
+    deadline = time.monotonic() + max(1, int(timeout))
+    try:
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+            if cancel_event is not None and cancel_event.is_set():
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+                raise cancel_exc(cancel_message)
+            if time.monotonic() >= deadline:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            time.sleep(0.05)
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+        if t_in is not None:
+            t_in.join(timeout=2.0)
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+
+    stdout_text = b"".join(out_chunks).decode("utf-8", errors="replace")
+    stderr_text = b"".join(err_chunks).decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout_text, stderr_text)
 
 
 def _validate_ssh_user(user: str) -> str:
@@ -245,7 +358,6 @@ def sync_to_remarkable_ssh(
     if key_path and os.path.isfile(key_path):
         common_opts.extend(["-i", os.path.abspath(key_path)])
 
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
     with tempfile.TemporaryDirectory(prefix="fbc_rm_ssh_") as tmp_dir:
         batch_lines = [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}"]
         for fp in files:
@@ -256,15 +368,13 @@ def sync_to_remarkable_ssh(
                 batch_lines.append(f"put {_quote_sftp_arg(bp)} {_quote_sftp_arg(os.path.basename(bp))}")
 
         cmd = [sftp_bin, *common_opts, f"{clean_user}@{clean_host}"]
-        proc = subprocess.run(
+        proc = _run_subprocess_cancellable(
             cmd,
-            input="\n".join(batch_lines) + "\n",
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            input_text="\n".join(batch_lines) + "\n",
+            cancel_event=cancel_event,
             timeout=timeout,
-            creationflags=creationflags,
+            cancel_exc=ConversionCancelledError,
+            cancel_message="Отправка на reMarkable по SSH отменена.",
         )
         if proc.returncode != 0:
             err_txt = (proc.stderr or proc.stdout or "").strip() or f"sftp exit code {proc.returncode}"
@@ -521,11 +631,9 @@ def test_remarkable_connection(settings: dict | None = None, timeout: int = 10) 
             if key_path and os.path.isfile(key_path):
                 cmd.extend(["-i", os.path.abspath(key_path)])
             cmd.append(f"{user}@{host}")
-            proc = subprocess.run(
+            proc = _run_subprocess_cancellable(
                 cmd,
-                input="pwd\n",
-                capture_output=True,
-                text=True,
+                input_text="pwd\n",
                 timeout=timeout + 5,
             )
             if proc.returncode == 0:
@@ -845,6 +953,7 @@ def _run_remarkable_sftp_batch(
     port: int = 22,
     key_path: str = "",
     timeout: int = 30,
+    cancel_event=None,
 ) -> subprocess.CompletedProcess:
     sftp_bin = shutil.which("sftp")
     if not sftp_bin:
@@ -860,16 +969,11 @@ def _run_remarkable_sftp_batch(
     if key_path and os.path.isfile(key_path):
         cmd.extend(["-i", os.path.abspath(key_path)])
     cmd.append(f"{user}@{host}")
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
-    proc = subprocess.run(
+    proc = _run_subprocess_cancellable(
         cmd,
-        input="\n".join(batch_lines) + "\n",
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        input_text="\n".join(batch_lines) + "\n",
+        cancel_event=cancel_event,
         timeout=timeout,
-        creationflags=creationflags,
     )
     if proc.returncode != 0:
         err_txt = (proc.stderr or proc.stdout or "").strip() or f"sftp exit code {proc.returncode}"
@@ -885,6 +989,7 @@ def _run_remarkable_ssh_cmd(
     port: int = 22,
     key_path: str = "",
     timeout: int = 20,
+    cancel_event=None,
 ) -> subprocess.CompletedProcess:
     ssh_bin = shutil.which("ssh")
     if not ssh_bin:
@@ -899,15 +1004,10 @@ def _run_remarkable_ssh_cmd(
     if key_path and os.path.isfile(key_path):
         cmd.extend(["-i", os.path.abspath(key_path)])
     cmd.extend([f"{user}@{host}", remote_cmd])
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform.startswith("win") else 0
-    proc = subprocess.run(
+    proc = _run_subprocess_cancellable(
         cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        cancel_event=cancel_event,
         timeout=timeout,
-        creationflags=creationflags,
     )
     if proc.returncode != 0:
         err_txt = (proc.stderr or proc.stdout or "").strip() or f"ssh exit code {proc.returncode}"
@@ -996,6 +1096,7 @@ def _inspect_remarkable_ssh_catalog(
         port=port_num,
         key_path=key_path,
         timeout=timeout,
+        cancel_event=cancel_event,
     )
 
     meta_files: list[str] = []
@@ -1050,6 +1151,7 @@ def _inspect_remarkable_ssh_catalog(
             port=port_num,
             key_path=key_path,
             timeout=max(timeout, 45),
+            cancel_event=cancel_event,
         )
 
         for fname in meta_files:
@@ -1196,6 +1298,7 @@ def download_remarkable_ssh_book(
         port=port_num,
         key_path=key_path,
         timeout=min(20, timeout),
+        cancel_event=cancel_event,
     )
     remote_doc_name = ""
     for line in (proc.stdout or "").splitlines():
@@ -1224,6 +1327,7 @@ def download_remarkable_ssh_book(
             port=port_num,
             key_path=key_path,
             timeout=timeout,
+            cancel_event=cancel_event,
         )
         atomic_replace(tmp_path, abs_dest)
         return abs_dest
@@ -1313,6 +1417,7 @@ def _update_remarkable_metadata_ssh(
             port=port_num,
             key_path=key_path,
             timeout=timeout,
+            cancel_event=cancel_event,
         )
 
         now_ms = str(int(time.time() * 1000))
@@ -1342,6 +1447,7 @@ def _update_remarkable_metadata_ssh(
                 port=port_num,
                 key_path=key_path,
                 timeout=timeout,
+                cancel_event=cancel_event,
             )
     return updated_ids
 
@@ -1429,6 +1535,7 @@ def delete_remarkable_items_ssh(
         port=port_num,
         key_path=key_path,
         timeout=timeout,
+        cancel_event=cancel_event,
     )
     return clean_ids
 

@@ -10,6 +10,7 @@ Pure-Python module (zero PyQt6 imports). Keeps FBC GUI lightweight:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
 import shutil
 import threading
@@ -76,6 +77,7 @@ class PiperVoiceSpec:
     onnx_rel_path: str
     config_rel_path: str
     sha256: str = ""
+    config_sha256: str = ""
     description_ru: str = ""
     description_en: str = ""
 
@@ -605,6 +607,7 @@ def _download_https_file(
     *,
     timeout_sec: float = 60.0,
     expected_sha256: str = "",
+    strict_sha256: bool = True,
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
     label: str = "",
@@ -659,10 +662,11 @@ def _download_https_file(
         want_hash = (expected_sha256 or "").strip().lower()
         if want_hash:
             got_hash = hasher.hexdigest().lower()
-            if got_hash != want_hash:
-                raise TtsInstallerError(
-                    f"SHA-256 mismatch for {dest_path.name}: expected {want_hash[:12]}..., got {got_hash[:12]}..."
-                )
+            if not hmac.compare_digest(got_hash, want_hash):
+                msg = f"SHA-256 mismatch for {dest_path.name}: expected {want_hash[:12]}..., got {got_hash[:12]}..."
+                if strict_sha256:
+                    raise TtsInstallerError(msg)
+                logger.warning("%s; continuing with fallback", msg)
 
         atomic_replace(tmp_path, dest_path)
         return downloaded
@@ -692,6 +696,8 @@ def download_piper_voice(
     cancel_event: threading.Event | None = None,
     timeout_sec: float = 60.0,
     expected_sha256: str = "",
+    expected_config_sha256: str = "",
+    strict_sha256: bool | None = None,
 ) -> InstalledPiperVoice:
     """Download a Piper ONNX model and its JSON config into ``voices_dir``."""
     if isinstance(voice_spec_or_id, PiperVoiceSpec):
@@ -708,12 +714,19 @@ def download_piper_voice(
     onnx_dest = _ensure_within_dir(root, root / f"{safe_id}.onnx")
     cfg_dest = _ensure_within_dir(root, root / f"{safe_id}.onnx.json")
 
-    sha = (expected_sha256 or spec.sha256 or "").strip()
+    explicit_onnx_sha = (expected_sha256 or "").strip()
+    explicit_cfg_sha = (expected_config_sha256 or "").strip()
+    sha = explicit_onnx_sha or (spec.sha256 or "").strip()
+    cfg_sha = explicit_cfg_sha or (spec.config_sha256 or "").strip()
+    eff_strict_onnx = bool(strict_sha256) if strict_sha256 is not None else bool(explicit_onnx_sha)
+    eff_strict_cfg = bool(strict_sha256) if strict_sha256 is not None else bool(explicit_cfg_sha)
+
     size_bytes = _download_https_file(
         spec.onnx_url,
         onnx_dest,
         timeout_sec=timeout_sec,
         expected_sha256=sha,
+        strict_sha256=eff_strict_onnx,
         progress_callback=progress_callback,
         cancel_event=cancel_event,
         label=f"{safe_id}.onnx",
@@ -722,7 +735,8 @@ def download_piper_voice(
         spec.config_url,
         cfg_dest,
         timeout_sec=timeout_sec,
-        expected_sha256="",
+        expected_sha256=cfg_sha,
+        strict_sha256=eff_strict_cfg,
         progress_callback=None,
         cancel_event=cancel_event,
         label=f"{safe_id}.onnx.json",

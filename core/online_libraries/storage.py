@@ -730,25 +730,28 @@ class OnlineLibraryCatalogIndex:
                 fts_expr = _build_fts_match_expr(q)
                 if fts_expr:
                     where_sql = " AND ".join(where)
-                    total = conn.execute(
-                        f"SELECT COUNT(*) AS cnt FROM remote_books_fts f "
-                        f"JOIN remote_books b ON b.id = f.rowid "
-                        f"WHERE remote_books_fts MATCH ? AND {where_sql}",
-                        [fts_expr] + params,
-                    ).fetchone()["cnt"]
-                    rows = conn.execute(
-                        f"SELECT b.* FROM remote_books_fts f "
-                        f"JOIN remote_books b ON b.id = f.rowid "
-                        f"WHERE remote_books_fts MATCH ? AND {where_sql} "
-                        f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
-                        f"LIMIT ? OFFSET ?",
-                        [fts_expr] + params + [lim, off],
-                    ).fetchall()
-                    return {
-                        "items": [_row_to_remote_book(r) for r in rows],
-                        "total": int(total),
-                        "truncated": int(total) > (off + len(rows)),
-                    }
+                    try:
+                        total = conn.execute(
+                            f"SELECT COUNT(*) AS cnt FROM remote_books_fts f "
+                            f"JOIN remote_books b ON b.id = f.rowid "
+                            f"WHERE remote_books_fts MATCH ? AND {where_sql}",
+                            [fts_expr] + params,
+                        ).fetchone()["cnt"]
+                        rows = conn.execute(
+                            f"SELECT b.* FROM remote_books_fts f "
+                            f"JOIN remote_books b ON b.id = f.rowid "
+                            f"WHERE remote_books_fts MATCH ? AND {where_sql} "
+                            f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
+                            f"LIMIT ? OFFSET ?",
+                            [fts_expr] + params + [lim, off],
+                        ).fetchall()
+                        return {
+                            "items": [_row_to_remote_book(r) for r in rows],
+                            "total": int(total),
+                            "truncated": int(total) > (off + len(rows)),
+                        }
+                    except sqlite3.OperationalError as e:
+                        logger.debug("Online catalog FTS5 search failed (%s); falling back to LIKE", e)
 
             if q:
                 like_val = f"%{_escape_like_pattern(q.lower())}%"
@@ -853,25 +856,28 @@ class OnlineLibraryCatalogIndex:
                 fts_expr = _build_fts_match_expr(q)
                 if fts_expr:
                     where_sql = " AND ".join(where)
-                    total = conn.execute(
-                        f"SELECT COUNT(*) AS cnt FROM remote_books_fts f "
-                        f"JOIN remote_books b ON b.id = f.rowid "
-                        f"WHERE remote_books_fts MATCH ? AND {where_sql}",
-                        [fts_expr] + params,
-                    ).fetchone()["cnt"]
-                    rows = conn.execute(
-                        f"SELECT b.* FROM remote_books_fts f "
-                        f"JOIN remote_books b ON b.id = f.rowid "
-                        f"WHERE remote_books_fts MATCH ? AND {where_sql} "
-                        f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
-                        f"LIMIT ? OFFSET ?",
-                        [fts_expr] + params + [lim, off],
-                    ).fetchall()
-                    return {
-                        "items": [(int(r["id"]), _row_to_remote_book(r)) for r in rows],
-                        "total": int(total),
-                        "truncated": int(total) > (off + len(rows)),
-                    }
+                    try:
+                        total = conn.execute(
+                            f"SELECT COUNT(*) AS cnt FROM remote_books_fts f "
+                            f"JOIN remote_books b ON b.id = f.rowid "
+                            f"WHERE remote_books_fts MATCH ? AND {where_sql}",
+                            [fts_expr] + params,
+                        ).fetchone()["cnt"]
+                        rows = conn.execute(
+                            f"SELECT b.* FROM remote_books_fts f "
+                            f"JOIN remote_books b ON b.id = f.rowid "
+                            f"WHERE remote_books_fts MATCH ? AND {where_sql} "
+                            f"ORDER BY b.author_low, b.series_low, b.serno_num, b.title_low "
+                            f"LIMIT ? OFFSET ?",
+                            [fts_expr] + params + [lim, off],
+                        ).fetchall()
+                        return {
+                            "items": [(int(r["id"]), _row_to_remote_book(r)) for r in rows],
+                            "total": int(total),
+                            "truncated": int(total) > (off + len(rows)),
+                        }
+                    except sqlite3.OperationalError as e:
+                        logger.debug("Online catalog FTS5 multi-source search failed (%s); falling back to LIKE", e)
 
             if q:
                 like_val = f"%{_escape_like_pattern(q.lower())}%"

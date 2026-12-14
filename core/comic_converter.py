@@ -574,7 +574,7 @@ def convert_comic_file(
             if not is_zip_renamed_as_cbr(src_path):
                 fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
                 os.close(fd_cbr)
-                convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True)
+                convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True, cancel_event=cancel_event)
                 zip_source_path = tmp_cbz_from_cbr
 
         with zipfile.ZipFile(zip_source_path, "r") as zf:

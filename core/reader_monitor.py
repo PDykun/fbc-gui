@@ -914,6 +914,8 @@ class ReaderDeviceMonitor(QObject):
         if scan_th is not None and scan_th.is_alive() and scan_th is not threading.current_thread():
             scan_th.join(timeout=1.5)
         self._scan_thread = None
+        self._scan_in_progress = False
+        self._rescan_requested = False
 
     def _on_external_usb_event(self) -> None:
         if not self._stopped:
