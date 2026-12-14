@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
-from ui.theme import BadgeButton, RoundedRowDelegate
+from ui.theme import BadgeButton, FormatComboBox, RoundedRowDelegate
 
 
 def build_reader_page(win, parent):
@@ -68,6 +68,24 @@ def build_reader_page(win, parent):
     storage_row.addStretch()
     dev_col.addLayout(storage_row)
 
+    profile_row = QHBoxLayout()
+    profile_row.setSpacing(8)
+    win.lbl_reader_profile_info = QLabel("")
+    win.lbl_reader_profile_info.setObjectName("RowDesc")
+    profile_row.addWidget(win.lbl_reader_profile_info)
+
+    win.reader_preset_combo = FormatComboBox()
+    win.reader_preset_combo.setToolTip(tr("reader.preset_quick_tooltip"))
+    win.reader_preset_combo.setMinimumWidth(115)
+    win.reader_preset_combo.setMaximumWidth(190)
+    win.reader_preset_combo.activated.connect(
+        lambda idx: win.on_quick_preset_selected(win.reader_preset_combo.itemData(idx))
+        if idx >= 0 and hasattr(win, "on_quick_preset_selected") else None
+    )
+    profile_row.addWidget(win.reader_preset_combo)
+    profile_row.addStretch()
+    dev_col.addLayout(profile_row)
+
     top_lay.addLayout(dev_col, 1)
 
     # Правая часть шапки: выбор папки сканирования (для MTP) + Обновить / Отмена
@@ -96,6 +114,30 @@ def build_reader_page(win, parent):
     top_lay.addWidget(win.btn_reader_cancel)
 
     layout.addWidget(top_card)
+
+    # --- Баннер предупреждения о несоответствии подключённого ридера и активного профиля ---
+    win.reader_mismatch_bar = QFrame()
+    win.reader_mismatch_bar.setObjectName("DeviceMismatchBar")
+    win.reader_mismatch_bar.setVisible(False)
+    rm_lay = QHBoxLayout(win.reader_mismatch_bar)
+    rm_lay.setContentsMargins(14, 8, 14, 8)
+    rm_lay.setSpacing(10)
+
+    win.lbl_reader_mismatch = QLabel("")
+    win.lbl_reader_mismatch.setObjectName("DeviceMismatchLabel")
+    win.lbl_reader_mismatch.setWordWrap(True)
+    rm_lay.addWidget(win.lbl_reader_mismatch, 1)
+
+    win.btn_reader_mismatch_switch = QPushButton("")
+    win.btn_reader_mismatch_switch.setObjectName("DeviceMismatchBtn")
+    win.btn_reader_mismatch_switch.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_reader_mismatch_switch.setVisible(False)
+    win.btn_reader_mismatch_switch.clicked.connect(
+        lambda: win.switch_profile_for_connected_device(source="reader")
+        if hasattr(win, "switch_profile_for_connected_device") else None
+    )
+    rm_lay.addWidget(win.btn_reader_mismatch_switch)
+    layout.addWidget(win.reader_mismatch_bar)
 
     # --- Основная карточка контента (SectionCard с панелью фильтров и таблицей как в Конвертере) ---
     table_card = QFrame()

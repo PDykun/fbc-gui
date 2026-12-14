@@ -65,8 +65,97 @@ class PresetsController:
         if hasattr(self, "btn_preset_restore"):
             self.btn_preset_restore.setEnabled(has_builtin)
 
+    def _list_presets_with_profiles(self):
+        presets_dir = getattr(self, "presets_dir", "")
+        if not presets_dir or not os.path.isdir(presets_dir):
+            return []
+        enriched = []
+        for item in list_user_presets(presets_dir):
+            entry = dict(item)
+            prof = ""
+            try:
+                payload = load_preset_file(item["path"])
+                prof = str((payload.get("settings") or {}).get("device_profile") or "").strip().lower()
+            except Exception:
+                prof = ""
+            entry["device_profile"] = prof
+            enriched.append(entry)
+        return enriched
+
+    def _sync_quick_preset_combos(self, selected_name=None, presets=None):
+        active_name = (
+            str(selected_name)
+            if selected_name is not None
+            else str(self.app_settings.get("active_user_preset", "") or "")
+        )
+        combos = [
+            getattr(self, attr, None)
+            for attr in ("converter_preset_combo", "reader_preset_combo")
+        ]
+        combos = [cb for cb in combos if cb is not None]
+        if not combos:
+            return
+        if presets is None:
+            presets_dir = getattr(self, "presets_dir", "")
+            presets = list_user_presets(presets_dir) if presets_dir and os.path.isdir(presets_dir) else []
+        for cb in combos:
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItem(tr("settings.preset_option_none"), self._PRESET_NONE_DATA)
+            target_idx = 0
+            for idx, item in enumerate(presets, start=1):
+                cb.addItem(item["name"], item)
+                if active_name and item["name"] == active_name:
+                    target_idx = idx
+            cb.setCurrentIndex(target_idx)
+            cb.blockSignals(False)
+
+    def apply_preset_by_name(self, preset_name, *, show_alert=True):
+        clean_name = str(preset_name or "").strip()
+        if not clean_name:
+            return self.reset_to_default_preset(show_alert=show_alert)
+        presets_dir = getattr(self, "presets_dir", "")
+        if not presets_dir or not os.path.isdir(presets_dir):
+            return False
+        for item in list_user_presets(presets_dir):
+            if item.get("name") == clean_name and item.get("path"):
+                try:
+                    payload = load_preset_file(item["path"])
+                    if self._apply_preset_payload(payload, selected_name=payload["name"]):
+                        logger.info("Применён пользовательский пресет: %s", payload["name"])
+                        if show_alert:
+                            self._notify_preset_info(
+                                tr("common.success"),
+                                tr("settings.msg_preset_applied", name=payload["name"]),
+                            )
+                        return True
+                    return False
+                except Exception as e:
+                    logger.error("Ошибка применения пресета %s: %s", clean_name, e)
+                    show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")
+                    return False
+        return False
+
+    def on_quick_preset_selected(self, item_data):
+        if item_data == self._PRESET_NONE_DATA:
+            self.reset_to_default_preset()
+            return
+        if not isinstance(item_data, dict) or not item_data.get("path"):
+            return
+        try:
+            payload = load_preset_file(item_data["path"])
+            if self._apply_preset_payload(payload, selected_name=payload["name"]):
+                logger.info("Применён пользовательский пресет (быстрый выбор): %s", payload["name"])
+                self._notify_preset_info(tr("common.success"), tr("settings.msg_preset_applied", name=payload["name"]))
+        except Exception as e:
+            logger.error("Ошибка быстрого применения пресета %s: %s", item_data.get("path"), e)
+            show_themed_message(self, tr("common.error"), tr("settings.err_preset_io", e=e), "error")
+
     def refresh_user_presets_combo(self, selected_name=None):
+        presets_dir = getattr(self, "presets_dir", "")
+        presets = list_user_presets(presets_dir) if presets_dir and os.path.isdir(presets_dir) else []
         if not hasattr(self, "user_preset_combo"):
+            self._sync_quick_preset_combos(selected_name=selected_name, presets=presets)
             return
         cb = self.user_preset_combo
         if selected_name is not None:
@@ -81,7 +170,6 @@ class PresetsController:
         cb.blockSignals(True)
         cb.clear()
         cb.addItem(tr("settings.preset_option_none"), self._PRESET_NONE_DATA)
-        presets = list_user_presets(self.presets_dir)
         target_idx = 0
         for idx, item in enumerate(presets, start=1):
             cb.addItem(item["name"], item)
@@ -90,6 +178,7 @@ class PresetsController:
         cb.setCurrentIndex(target_idx)
         cb.blockSignals(False)
         self._update_preset_buttons_state()
+        self._sync_quick_preset_combos(selected_name=prev_name, presets=presets)
 
     def _build_default_reset_payload(self):
         default_settings = get_default_app_settings()
@@ -203,6 +292,8 @@ class PresetsController:
             merged_css_state = {**get_default_css_ui_state(), **preset_settings["css_ui_state"]}
             atomic_write_text(self.css_path, build_css_content(merged_css_state, self.fonts_dir))
 
+        if active_name and hasattr(self, "_record_active_device_preset_binding"):
+            self._record_active_device_preset_binding(active_name)
         self.save_app_settings()
         self.update_fbc_config_file()
         self._sync_ui_after_preset_apply(active_name)
@@ -230,6 +321,8 @@ class PresetsController:
             settings, css_content = self._current_preset_css_and_settings()
             save_user_preset_file(self.presets_dir, name, settings, css_content)
             self.app_settings["active_user_preset"] = name
+            if hasattr(self, "_record_active_device_preset_binding"):
+                self._record_active_device_preset_binding(name)
             self.save_app_settings()
             self.refresh_user_presets_combo(selected_name=name)
             if hasattr(self, "update_header_status"):

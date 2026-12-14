@@ -1,8 +1,16 @@
-# FBC GUI v2.19.1 (build 387)
+# FBC GUI v2.19.1 (build 388)
 
 ## Русская версия
 
-**Добавлена нативная поддержка ридеров reMarkable во вкладке «Ридер» через USB Web (10.11.99.1) вместо ошибочного подключения по MTP.**
+**Добавлена нативная поддержка ридеров reMarkable во вкладке «Ридер» и комплексное улучшение работы с несколькими ридерами (индикация профиля и пресета, предупреждения о несоответствии, переключение в 1 клик и привязка пресетов к устройствам).**
+
+**Новые возможности и улучшения**
+- **Отображение активного пресета и профиля на вкладке «Ридер» + быстрый выбор пресета**: в шапке вкладки «Ридер» и в баннере «Конвертера» добавлен компактный селектор пресетов, синхронизированный с Настройками.
+- **Обнаружение несоответствия ридера и переключение в 1 клик**: если подключённый физический ридер (например, Kindle) отличается от активного профиля/пресета (например, reMarkable) или конфликтует с выбранным способом доставки, на вкладках «Ридер» и «Конвертер» появляется ненавязчивый баннер предупреждения с кнопкой переключения на подходящий пресет/профиль в один клик.
+- **Привязка пресетов к конкретным ридерам (`device_preset_bindings`)**: приложение запоминает выбранный пользователем пресет для каждого подключённого устройства и семейства ридеров, предлагая именно его при следующем подключении.
+- **Умная проверка перед отправкой на ридер**: перед конвертацией и отправкой по USB/MTP/USB Web проверяется соответствие подключённого устройства активному профилю с предложением переключиться в 1 клик.
+- **Улучшенные подсказки подсветки «На ридере»**: тултипы подсвеченных книг в Конвертере, Библиотеке INPX и сетевых библиотеках указывают имя подключённого ридера и предупреждают о несоответствии активного профиля.
+- **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок**
 - **Поддержка reMarkable во вкладке «Ридер»**: при подключении reMarkable (включая Paper Pro) по USB вкладка «Ридер» автоматически появляется с типом устройства `(reMarkable)` и читает список книг через встроенный USB-веб-интерфейс (`10.11.99.1`), без ошибочной попытки подключения по MTP. Поддерживаются рекурсивный просмотр папок, поиск, подсветка «На ридере» в Конвертере и Библиотеке, а также сохранение копий книг на компьютер.
@@ -11,7 +19,15 @@
 
 ## English Version
 
-**Added native reMarkable support in the Reader tab via USB Web (10.11.99.1) instead of attempting an unsupported MTP connection.**
+**Added native reMarkable support in the Reader tab and a complete multi-device e-reader workflow (profile/preset display, mismatch banners, one-click switching, and per-device preset bindings).**
+
+**New Features & Improvements**
+- **Active Preset & Profile Display + Quick Preset Switcher**: added active preset/profile display in the Reader tab header and a compact preset switcher combo in both the Reader and Converter headers, kept in sync with Settings.
+- **Device Mismatch Detection & One-Click Switching**: when a connected physical e-reader (e.g., Kindle) does not match the active profile/preset (e.g., reMarkable) or conflicts with the selected delivery mode, a subtle warning banner appears in both Reader and Converter tabs with a one-click button to switch to the recommended preset or profile.
+- **Per-Device Preset Bindings (`device_preset_bindings`)**: remembers the user's chosen preset per connected device ID and device family, recommending it first on future connections.
+- **Pre-Send Device Mismatch Guard**: checks physical reader compatibility before converting/sending over USB/MTP/USB Web and offers to switch before sending.
+- **Enhanced "On Reader" Tooltips**: highlighted books in Converter, INPX Library, and Online Libraries now show the connected device name and note profile mismatches.
+- **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes**
 - **reMarkable Support in the Reader Tab**: when a reMarkable tablet (including Paper Pro) is connected over USB, the Reader tab now appears as `(reMarkable)` and loads the book catalog via the built-in USB Web interface (`10.11.99.1`) instead of failing with an MTP error. Supports recursive folder browsing, search, "On reader" highlighting in Converter and Library, and saving copies of books to your computer.

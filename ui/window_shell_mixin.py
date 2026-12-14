@@ -511,6 +511,10 @@ class MainWindowShellMixin:
         else:
             lbl.setText(info_txt)
             lbl.setToolTip(info_txt)
+        if hasattr(self, "_sync_quick_preset_combos"):
+            self._sync_quick_preset_combos(selected_name=self.app_settings.get("active_user_preset", ""))
+        if hasattr(self, "_update_device_mismatch_banners"):
+            self._update_device_mismatch_banners()
 
     def switch_page(self, idx):
         for i, btn in self.nav_buttons.items():

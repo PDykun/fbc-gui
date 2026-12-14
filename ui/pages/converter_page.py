@@ -53,6 +53,16 @@ def _build_converter_banner(win):
     win.lbl_banner_profile_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     b_layout.addWidget(win.lbl_banner_profile_info, 1)
 
+    win.converter_preset_combo = FormatComboBox()
+    win.converter_preset_combo.setToolTip(tr("converter.preset_quick_tooltip"))
+    win.converter_preset_combo.setMinimumWidth(110)
+    win.converter_preset_combo.setMaximumWidth(180)
+    win.converter_preset_combo.activated.connect(
+        lambda idx: win.on_quick_preset_selected(win.converter_preset_combo.itemData(idx))
+        if idx >= 0 and hasattr(win, "on_quick_preset_selected") else None
+    )
+    b_layout.addWidget(win.converter_preset_combo)
+
     win.format_combo = FormatComboBox()
     win.format_combo.setToolTip(tr("converter.format_tooltip"))
     for k in FORMAT_EXT_MAP.keys():
@@ -350,12 +360,40 @@ def _build_selection_action_bar(win):
     return bar
 
 
+def _build_converter_mismatch_bar(win):
+    bar = QFrame()
+    bar.setObjectName("DeviceMismatchBar")
+    bar.setVisible(False)
+    lay = QHBoxLayout(bar)
+    lay.setContentsMargins(14, 8, 14, 8)
+    lay.setSpacing(10)
+
+    win.lbl_converter_mismatch = QLabel("")
+    win.lbl_converter_mismatch.setObjectName("DeviceMismatchLabel")
+    win.lbl_converter_mismatch.setWordWrap(True)
+    lay.addWidget(win.lbl_converter_mismatch, 1)
+
+    win.btn_converter_mismatch_switch = QPushButton("")
+    win.btn_converter_mismatch_switch.setObjectName("DeviceMismatchBtn")
+    win.btn_converter_mismatch_switch.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_converter_mismatch_switch.setVisible(False)
+    win.btn_converter_mismatch_switch.clicked.connect(
+        lambda: win.switch_profile_for_connected_device(source="converter")
+        if hasattr(win, "switch_profile_for_connected_device") else None
+    )
+    lay.addWidget(win.btn_converter_mismatch_switch)
+
+    win.converter_mismatch_bar = bar
+    return bar
+
+
 def build_converter_page(win, parent):
     layout = QVBoxLayout(parent)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(14)
 
     layout.addWidget(_build_converter_banner(win))
+    layout.addWidget(_build_converter_mismatch_bar(win))
 
     content_card = QFrame()
     content_card.setObjectName("SectionCard")

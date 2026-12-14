@@ -28,12 +28,19 @@ from core.reader_monitor import (
     ReaderConnectionInfo,
     ReaderDeviceMonitor,
     delete_mounted_folder_book,
+    detect_connected_readers_passive,
     inspect_mounted_folder_reader,
 )
 from core.remarkable_driver import (
     REMARKABLE_DEFAULT_HOST,
     download_remarkable_usb_web_book,
     inspect_remarkable_reader,
+)
+from core.settings_services import (
+    evaluate_connected_device_compatibility,
+    profile_to_device_family,
+    record_device_preset_binding,
+    resolve_device_family,
 )
 from core.workers import BackgroundTaskWorker
 from ui.dialogs import show_themed_confirm, show_themed_message
@@ -77,6 +84,12 @@ class _NumericTableItem(QTableWidgetItem):
 class ReaderController:
     """Контроллер вкладки «Ридер», событийного монитора подключения и подсветки книг «На ридере»."""
 
+    def _detect_readers_passive(self, cancel_event=None):
+        rm_host = str(
+            (getattr(self, "app_settings", None) or {}).get("remarkable_host") or REMARKABLE_DEFAULT_HOST
+        ).strip()
+        return detect_connected_readers_passive(cancel_event=cancel_event, remarkable_host=rm_host)
+
     def init_reader_monitor(self, start_watcher: bool = True):
         """Запускает пассивный событийный монитор подключения ридеров (0% CPU в простое)."""
         self._connected_readers: list[ReaderConnectionInfo] = []
@@ -87,15 +100,18 @@ class ReaderController:
         self._reader_scan_cancel = None
         self._reader_op_worker = None
         self._reader_op_cancel = None
+        self._last_converter_compat_report = None
+        self._last_reader_compat_report = None
 
         monitor = getattr(self, "_reader_monitor", None)
         if monitor is None:
-            monitor = ReaderDeviceMonitor(parent=self)
+            monitor = ReaderDeviceMonitor(parent=self, detector=self._detect_readers_passive)
             monitor.readers_changed.connect(self._on_connected_readers_changed)
             self._reader_monitor = monitor
         if start_watcher:
             monitor.start(initial_scan=True)
         self._update_reader_nav_visibility()
+        self._update_device_mismatch_banners()
 
     def stop_reader_monitor(self):
         self.cancel_reader_scan()
@@ -198,6 +214,165 @@ class ReaderController:
         fallback = "#4CC38A" if mode == "dark" else "#1F8A56"
         return QColor(tokens.get("status_ok") or fallback)
 
+    def _get_device_profile_label(self, profile_key: str) -> str:
+        prof_key = str(profile_key or "custom").strip().lower()
+        prof_i18n_key = f"settings.opt_profile_{prof_key}"
+        label = tr(prof_i18n_key)
+        return tr("settings.opt_profile_custom") if label == prof_i18n_key else label
+
+    def _get_sync_mode_label(self, mode: str) -> str:
+        mode_key = str(mode or "mtp").strip().lower()
+        i18n_key = f"settings.opt_sync_{mode_key}"
+        label = tr(i18n_key)
+        return mode_key if label == i18n_key else label
+
+    def _record_active_device_preset_binding(self, preset_name: str) -> bool:
+        clean_name = str(preset_name or "").strip()
+        if not clean_name:
+            return False
+        readers = getattr(self, "_connected_readers", None) or []
+        if not readers:
+            return False
+        active_fam = profile_to_device_family(self.app_settings.get("device_profile", "custom"))
+        if not active_fam:
+            return False
+        candidates = []
+        active = self._get_active_reader()
+        if active is not None:
+            candidates.append(active)
+        for r in readers:
+            if r not in candidates:
+                candidates.append(r)
+        for dev in candidates:
+            if resolve_device_family(dev) == active_fam:
+                return record_device_preset_binding(self.app_settings, dev, clean_name)
+        return False
+
+    def _format_mismatch_report(self, report, *, page_prefix: str) -> tuple[str, str]:
+        preset_name = (
+            (self.app_settings.get("active_user_preset") or "").strip()
+            or tr("settings.preset_option_none")
+        )
+        if report.reason == "sync_mode_mismatch":
+            msg = tr(
+                f"{page_prefix}.mismatch_sync_mode",
+                device=report.connected_device_name,
+                mode=self._get_sync_mode_label(report.active_sync_mode),
+            )
+        else:
+            msg = tr(
+                f"{page_prefix}.mismatch_profile",
+                device=report.connected_device_name,
+                profile=self._get_device_profile_label(report.active_profile),
+                preset=preset_name,
+            )
+        btn_txt = ""
+        if report.recommended_kind == "preset" and report.recommended_label:
+            btn_txt = tr(f"{page_prefix}.btn_switch_target", target=report.recommended_label)
+        elif report.recommended_kind == "profile" and report.recommended_value:
+            btn_txt = tr(
+                f"{page_prefix}.btn_switch_target",
+                target=self._get_device_profile_label(report.recommended_value),
+            )
+        return msg, btn_txt
+
+    def _update_device_mismatch_banners(self):
+        settings = getattr(self, "app_settings", None) or {}
+        preset_name = (settings.get("active_user_preset") or "").strip() or tr("settings.preset_option_none")
+        device_label = self._get_device_profile_label(settings.get("device_profile", "custom"))
+        if hasattr(self, "lbl_reader_profile_info"):
+            self.lbl_reader_profile_info.setText(
+                tr("reader.profile_info", preset=preset_name, device=device_label)
+            )
+
+        readers = getattr(self, "_connected_readers", None) or []
+        presets = self._list_presets_with_profiles() if hasattr(self, "_list_presets_with_profiles") else []
+
+        conv_report = evaluate_connected_device_compatibility(
+            readers,
+            settings,
+            available_presets=presets,
+        )
+        self._last_converter_compat_report = conv_report
+        if hasattr(self, "converter_mismatch_bar"):
+            if conv_report.status == "mismatch":
+                msg, btn_txt = self._format_mismatch_report(conv_report, page_prefix="converter")
+                if hasattr(self, "lbl_converter_mismatch"):
+                    self.lbl_converter_mismatch.setText(msg)
+                if hasattr(self, "btn_converter_mismatch_switch"):
+                    self.btn_converter_mismatch_switch.setText(btn_txt)
+                    self.btn_converter_mismatch_switch.setVisible(bool(btn_txt))
+                self.converter_mismatch_bar.setVisible(True)
+            else:
+                self.converter_mismatch_bar.setVisible(False)
+
+        active = self._get_active_reader()
+        if active is not None:
+            reader_report = evaluate_connected_device_compatibility(
+                readers,
+                settings,
+                active_device=active,
+                available_presets=presets,
+            )
+        else:
+            reader_report = evaluate_connected_device_compatibility([], settings)
+        prev_reader_status = getattr(getattr(self, "_last_reader_compat_report", None), "status", None)
+        self._last_reader_compat_report = reader_report
+        if hasattr(self, "reader_mismatch_bar"):
+            if reader_report.status == "mismatch":
+                msg, btn_txt = self._format_mismatch_report(reader_report, page_prefix="reader")
+                if hasattr(self, "lbl_reader_mismatch"):
+                    self.lbl_reader_mismatch.setText(msg)
+                if hasattr(self, "btn_reader_mismatch_switch"):
+                    self.btn_reader_mismatch_switch.setText(btn_txt)
+                    self.btn_reader_mismatch_switch.setVisible(bool(btn_txt))
+                self.reader_mismatch_bar.setVisible(True)
+            else:
+                self.reader_mismatch_bar.setVisible(False)
+
+        if prev_reader_status != reader_report.status and getattr(self, "_reader_book_match_keys", None):
+            self._refresh_reader_highlights_everywhere()
+
+    def switch_profile_for_connected_device(self, source: str = "converter", *, show_toast: bool = True) -> bool:
+        readers = getattr(self, "_connected_readers", None) or []
+        presets = self._list_presets_with_profiles() if hasattr(self, "_list_presets_with_profiles") else []
+        active = self._get_active_reader() if source == "reader" else None
+        report = evaluate_connected_device_compatibility(
+            readers,
+            self.app_settings,
+            active_device=active,
+            available_presets=presets,
+        )
+        if report.recommended_kind == "preset" and report.recommended_value:
+            if hasattr(self, "apply_preset_by_name"):
+                return bool(self.apply_preset_by_name(report.recommended_value, show_alert=show_toast))
+            return False
+        if report.recommended_kind == "profile" and report.recommended_value:
+            if hasattr(self, "on_device_profile_changed"):
+                self.on_device_profile_changed(report.recommended_value)
+                if show_toast:
+                    target_lbl = self._get_device_profile_label(report.recommended_value)
+                    msg = tr("reader.msg_profile_switched", target=target_lbl)
+                    if hasattr(self, "show_toast"):
+                        self.show_toast(msg, kind="success")
+                    else:
+                        show_themed_message(self, tr("common.success"), msg, "info")
+                return True
+        return False
+
+    def get_reader_highlight_tooltip(self) -> str:
+        active = self._get_active_reader()
+        if active is None:
+            return tr("reader.tooltip_on_reader")
+        rep = getattr(self, "_last_reader_compat_report", None)
+        if rep is not None and rep.status == "mismatch":
+            return tr(
+                "reader.tooltip_on_reader_mismatch",
+                device=active.name,
+                profile=self._get_device_profile_label(rep.active_profile),
+            )
+        return tr("reader.tooltip_on_reader_device", device=active.name)
+
     def _refresh_reader_highlights_everywhere(self):
         if hasattr(self, "_refresh_converter_reader_highlights"):
             self._refresh_converter_reader_highlights()
@@ -229,6 +404,7 @@ class ReaderController:
             self.reader_connected.emit(list(self._connected_readers))
         self._update_reader_nav_visibility()
         self._sync_reader_device_selector()
+        self._update_device_mismatch_banners()
 
         if not self._connected_readers:
             self.cancel_reader_scan(cancel_ops=False)
@@ -312,6 +488,9 @@ class ReaderController:
 
     def on_reader_page_opened(self):
         self._sync_reader_device_selector()
+        if hasattr(self, "_sync_quick_preset_combos"):
+            self._sync_quick_preset_combos(selected_name=self.app_settings.get("active_user_preset", ""))
+        self._update_device_mismatch_banners()
         if hasattr(self, "chk_reader_highlight"):
             self.chk_reader_highlight.blockSignals(True)
             self.chk_reader_highlight.setChecked(self.is_reader_highlight_enabled())
@@ -321,6 +500,7 @@ class ReaderController:
 
     def on_reader_device_selected(self, _index: int):
         self._sync_reader_device_selector()
+        self._update_device_mismatch_banners()
         self.refresh_reader_books(force=True)
 
     def on_reader_scope_changed(self, _index: int):

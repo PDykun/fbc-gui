@@ -23,9 +23,11 @@ from core.i18n import tr
 from core.logger import get_logger
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER
 from core.settings_services import (
+    NETWORK_SYNC_MODES,
     build_sync_book_metadata_map,
     collect_existing_queue_output_files,
     collect_unconverted_queue_items,
+    evaluate_connected_device_compatibility,
     is_delete_after_send_enabled,
     is_filename_transliterate_enabled,
     partition_items_for_reader_send,
@@ -170,6 +172,8 @@ class DeliverySettingsControllerMixin:
                 tr("settings.dlg_choose_sync_dir") if mode == "folder" else tr("settings.tip_choose_sync_dir_mtp")
             )
         self.refresh_settings_visibility()
+        if hasattr(self, "_update_device_mismatch_banners"):
+            self._update_device_mismatch_banners()
 
     def on_device_sync_target_changed(self, val: Any) -> None:
         self.app_settings["device_sync_target"] = str(val or "").strip()
@@ -496,6 +500,69 @@ class DeliverySettingsControllerMixin:
         compat_fn = _resolve_symbol("check_sync_format_compatibility")
         confirm_fn = _resolve_symbol("show_themed_confirm")
         access_fn = _resolve_symbol("check_directory_access")
+
+        # Ранняя проверка несоответствия подключённого физического ридера и активного профиля
+        connected_readers = getattr(self, "_connected_readers", None) or []
+        rm_transport = str(self.app_settings.get("remarkable_transport", "usb_web")).strip().lower()
+        is_local_send = mode not in NETWORK_SYNC_MODES and not (mode == "remarkable" and rm_transport != "usb_web")
+        if connected_readers and is_local_send:
+            presets = self._list_presets_with_profiles() if hasattr(self, "_list_presets_with_profiles") else []
+            dev_report = evaluate_connected_device_compatibility(
+                connected_readers,
+                self.app_settings,
+                available_presets=presets,
+            )
+            if dev_report.status == "mismatch":
+                prof_lbl = (
+                    self._get_device_profile_label(profile)
+                    if hasattr(self, "_get_device_profile_label")
+                    else profile
+                )
+                target_lbl = ""
+                if dev_report.recommended_kind == "preset" and dev_report.recommended_label:
+                    target_lbl = dev_report.recommended_label
+                elif dev_report.recommended_kind == "profile" and dev_report.recommended_value:
+                    target_lbl = (
+                        self._get_device_profile_label(dev_report.recommended_value)
+                        if hasattr(self, "_get_device_profile_label")
+                        else dev_report.recommended_value
+                    )
+                if target_lbl and hasattr(self, "switch_profile_for_connected_device"):
+                    confirmed = confirm_fn(
+                        self._widget_parent(),
+                        tr("settings.sync_device_mismatch_title"),
+                        tr(
+                            "settings.sync_device_mismatch_msg",
+                            device=dev_report.connected_device_name,
+                            profile=prof_lbl,
+                            mode=self._sync_mode_display_name(mode),
+                            target=target_lbl,
+                        ),
+                        tr("settings.sync_device_mismatch_switch_btn"),
+                        icon_type="warning",
+                    )
+                    if not confirmed:
+                        return
+                    if not self.switch_profile_for_connected_device(source="converter", show_toast=False):
+                        return
+                    mode = str(self.app_settings.get("device_sync_mode", "mtp")).strip().lower()
+                    cur_fmt = str(self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT)).strip().lower()
+                    profile = str(self.app_settings.get("device_profile", "custom")).strip().lower()
+                else:
+                    confirmed = confirm_fn(
+                        self._widget_parent(),
+                        tr("settings.sync_device_mismatch_title"),
+                        tr(
+                            "settings.sync_device_mismatch_msg_generic",
+                            device=dev_report.connected_device_name,
+                            profile=prof_lbl,
+                            mode=self._sync_mode_display_name(mode),
+                        ),
+                        tr("settings.sync_device_mismatch_continue_btn"),
+                        icon_type="warning",
+                    )
+                    if not confirmed:
+                        return
 
         compat = compat_fn(mode, cur_fmt, device_profile=profile)
         if not compat["compatible"]:

@@ -410,6 +410,19 @@ def load_app_settings(settings_path, app_settings):
         if not isinstance(raw_hidden_cols, list):
             app_settings["converter_hidden_columns"] = []
             changed = True
+        raw_bindings = app_settings.get("device_preset_bindings")
+        if not isinstance(raw_bindings, dict):
+            app_settings["device_preset_bindings"] = {}
+            changed = True
+        else:
+            cleaned_bindings = {
+                str(k).strip(): str(v).strip()
+                for k, v in raw_bindings.items()
+                if str(k or "").strip() and str(v or "").strip()
+            }
+            if cleaned_bindings != raw_bindings:
+                app_settings["device_preset_bindings"] = cleaned_bindings
+                changed = True
         for layout_key in (
             "window_geometry",
             "converter_header_state",

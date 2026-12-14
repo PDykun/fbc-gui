@@ -1285,3 +1285,35 @@ QPushButton#SourceRailToggleBtn:hover {
     background-color: {{hover_overlay}};
     color: {{text_primary}};
 }
+
+/* Баннер предупреждения о несоответствии подключённого ридера и активного профиля */
+QFrame#DeviceMismatchBar {
+    background-color: rgba({{status_warn_rgb}}, 0.12);
+    border: 1px solid rgba({{status_warn_rgb}}, 0.42);
+    border-radius: 10px;
+}
+
+QLabel#DeviceMismatchLabel {
+    color: {{text_primary}};
+    font-size: 12px;
+    font-weight: 500;
+    background: transparent;
+}
+
+QPushButton#DeviceMismatchBtn {
+    background-color: rgba({{status_warn_rgb}}, 0.18);
+    border: 1px solid rgba({{status_warn_rgb}}, 0.48);
+    color: {{status_warn}};
+    border-radius: 7px;
+    min-height: 26px;
+    max-height: 26px;
+    padding: 0px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#DeviceMismatchBtn:hover {
+    background-color: rgba({{status_warn_rgb}}, 0.28);
+    border-color: {{status_warn}};
+    color: {{text_strong}};
+}

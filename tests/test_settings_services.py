@@ -15,9 +15,12 @@ from core.settings_services import (
     build_sync_book_metadata_map,
     collect_existing_queue_output_files,
     collect_unconverted_queue_items,
+    evaluate_connected_device_compatibility,
+    find_recommended_switch_target,
     is_delete_after_send_enabled,
     is_filename_transliterate_enabled,
     partition_items_for_reader_send,
+    record_device_preset_binding,
     resolve_color_profile_grayscale_sync,
     resolve_device_sync_source_dir,
     should_reset_device_profile_on_format_change,
@@ -211,6 +214,50 @@ class TestSettingsServices(unittest.TestCase):
             plan_lib = partition_items_for_reader_send([lib_item], settings, "epub")
             self.assertEqual(len(plan_lib.pending_items), 1)
             self.assertEqual(plan_lib.existing_files, [])
+
+    def test_device_compatibility_and_preset_bindings(self) -> None:
+        kindle = {"kind": "mtp", "name": "Kindle Scribe", "device_id": "usb:1949:0001:S1", "device_family": "kindle"}
+        rm = {"kind": "remarkable", "name": "Paper Pro", "device_id": "usb:04b3:4010:R1", "device_family": "remarkable"}
+        presets = [
+            {"name": "Kindle Scribe KFX", "device_profile": "kindle_scribe_2025"},
+            {"name": "Kindle Paperwhite", "device_profile": "kindle"},
+            {"name": "reMarkable Paper Pro", "device_profile": "remarkable"},
+        ]
+
+        settings = {"device_profile": "remarkable", "device_sync_mode": "remarkable", "device_preset_bindings": {}}
+        rep = evaluate_connected_device_compatibility([kindle], settings, available_presets=presets)
+        self.assertEqual(rep.status, "mismatch")
+        self.assertEqual(rep.reason, "profile_mismatch")
+        self.assertEqual(rep.recommended_kind, "preset")
+        self.assertEqual(rep.recommended_value, "Kindle Scribe KFX")
+
+        self.assertTrue(record_device_preset_binding(settings, kindle, "Kindle Paperwhite"))
+        kind, val, _lbl = find_recommended_switch_target(kindle, settings, available_presets=presets)
+        self.assertEqual((kind, val), ("preset", "Kindle Paperwhite"))
+
+        rep_both = evaluate_connected_device_compatibility([kindle, rm], settings, available_presets=presets)
+        self.assertEqual(rep_both.status, "match")
+
+        rep_reader = evaluate_connected_device_compatibility(
+            [kindle, rm], settings, active_device=kindle, available_presets=presets
+        )
+        self.assertEqual(rep_reader.status, "mismatch")
+
+        rep_custom = evaluate_connected_device_compatibility(
+            [kindle], {"device_profile": "custom", "device_sync_mode": "mtp"}
+        )
+        self.assertEqual(rep_custom.status, "neutral")
+
+        rep_custom_conflict = evaluate_connected_device_compatibility(
+            [kindle], {"device_profile": "custom", "device_sync_mode": "remarkable"}
+        )
+        self.assertEqual(rep_custom_conflict.status, "mismatch")
+        self.assertEqual(rep_custom_conflict.reason, "sync_mode_mismatch")
+
+        rep_webdav = evaluate_connected_device_compatibility(
+            [rm], {"device_profile": "remarkable", "device_sync_mode": "webdav"}
+        )
+        self.assertEqual(rep_webdav.status, "match")
 
 
 if __name__ == "__main__":

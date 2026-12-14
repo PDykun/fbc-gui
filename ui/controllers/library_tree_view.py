@@ -286,7 +286,11 @@ class LibraryTreeViewMixin:
             reader_color = (
                 self._get_reader_highlight_color() if hasattr(self, "_get_reader_highlight_color") else None
             )
-            reader_tip = tr("reader.tooltip_on_reader")
+            reader_tip = (
+                self.get_reader_highlight_tooltip()
+                if hasattr(self, "get_reader_highlight_tooltip")
+                else tr("reader.tooltip_on_reader")
+            )
             status_colors = self._get_tracker_status_colors()
             try:
                 store = self._get_user_state_store() if hasattr(self, "_get_user_state_store") else None

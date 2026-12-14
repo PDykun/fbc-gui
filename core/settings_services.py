@@ -107,7 +107,313 @@ class ReaderSendPlan:
     source_dir: str
 
 
+@dataclass(frozen=True, slots=True)
+class DeviceCompatibilityReport:
+    """Результат проверки соответствия подключённого физического ридера активному профилю и режиму доставки."""
+
+    status: str  # "match" | "mismatch" | "neutral"
+    reason: str = ""  # "" | "profile_mismatch" | "sync_mode_mismatch"
+    connected_device_name: str = ""
+    connected_family: str = ""
+    active_profile: str = "custom"
+    active_sync_mode: str = "mtp"
+    recommended_kind: str = ""  # "preset" | "profile" | ""
+    recommended_value: str = ""
+    recommended_label: str = ""
+
+
+NETWORK_SYNC_MODES: frozenset[str] = frozenset({"webdav", "sftp", "koreader"})
+
+_PROFILE_TO_FAMILY: dict[str, str] = {
+    "kindle": "kindle",
+    "kindle_scribe_2024": "kindle",
+    "kindle_scribe_2025": "kindle",
+    "kindle_scribe_colorsoft": "kindle",
+    "kobo": "kobo",
+    "pocketbook": "pocketbook",
+    "onyx_boox": "onyx_boox",
+    "remarkable": "remarkable",
+}
+
+_FAMILY_TO_DEFAULT_PROFILE: dict[str, str] = {
+    "kindle": "kindle",
+    "kobo": "kobo",
+    "pocketbook": "pocketbook",
+    "onyx_boox": "onyx_boox",
+    "remarkable": "remarkable",
+}
+
+_FAMILY_TO_SYNC_MODES: dict[str, tuple[str, ...]] = {
+    "kindle": ("mtp", "usb", "folder"),
+    "remarkable": ("remarkable",),
+    "kobo": ("usb", "folder"),
+    "pocketbook": ("usb", "folder"),
+    "onyx_boox": ("mtp", "usb", "folder"),
+}
+
+
 # --- Профили устройств и цветовые профили ---
+
+
+def profile_to_device_family(profile_key: str | None) -> str:
+    """Возвращает нормализованное семейство ридера для профиля устройства (или '' для custom/pdf)."""
+    key = str(profile_key or "custom").strip().lower()
+    return _PROFILE_TO_FAMILY.get(key, "")
+
+
+def family_to_default_profile(family: str | None) -> str:
+    """Возвращает профиль устройства по умолчанию для указанного семейства ридера."""
+    fam = str(family or "").strip().lower()
+    return _FAMILY_TO_DEFAULT_PROFILE.get(fam, "")
+
+
+def family_to_sync_modes(family: str | None) -> tuple[str, ...]:
+    """Возвращает совместимые способы локальной доставки для указанного семейства ридера."""
+    fam = str(family or "").strip().lower()
+    return _FAMILY_TO_SYNC_MODES.get(fam, ("mtp", "usb", "folder"))
+
+
+def _extract_device_attr(device: Any, attr: str, default: str = "") -> str:
+    if device is None:
+        return default
+    if isinstance(device, Mapping):
+        return str(device.get(attr, default) or default).strip()
+    return str(getattr(device, attr, default) or default).strip()
+
+
+def resolve_device_family(device: Any) -> str:
+    """Возвращает нормализованное семейство ридера из ReaderConnectionInfo или словаря."""
+    fam = _extract_device_attr(device, "device_family").lower()
+    if fam and fam != "unknown":
+        return fam
+    kind = _extract_device_attr(device, "kind").lower()
+    name = _extract_device_attr(device, "name").lower()
+    if kind == "remarkable" or "remarkable" in name:
+        return "remarkable"
+    if any(tok in name for tok in ("kindle", "scribe", "paperwhite", "amazon")):
+        return "kindle"
+    if "kobo" in name:
+        return "kobo"
+    if "pocketbook" in name:
+        return "pocketbook"
+    if "boox" in name or "onyx" in name:
+        return "onyx_boox"
+    if "tolino" in name:
+        return "tolino"
+    return ""
+
+
+def resolve_device_binding_key(device: Any) -> str:
+    """Возвращает устойчивый ключ для привязки «устройство → пресет»."""
+    dev_id = _extract_device_attr(device, "device_id")
+    if dev_id:
+        return dev_id
+    fam = resolve_device_family(device)
+    return f"family:{fam}" if fam else ""
+
+
+def record_device_preset_binding(
+    app_settings: MutableMapping[str, Any],
+    device: Any,
+    preset_name: str,
+) -> bool:
+    """Сохраняет привязку подключённого ридера (и его семейства) к выбранному пользовательскому пресету."""
+    clean_preset = str(preset_name or "").strip()
+    if not clean_preset or device is None:
+        return False
+    bindings = app_settings.get("device_preset_bindings")
+    if not isinstance(bindings, dict):
+        bindings = {}
+        app_settings["device_preset_bindings"] = bindings
+    changed = False
+    dev_key = resolve_device_binding_key(device)
+    if dev_key and bindings.get(dev_key) != clean_preset:
+        bindings[dev_key] = clean_preset
+        changed = True
+    fam = resolve_device_family(device)
+    if fam:
+        fam_key = f"family:{fam}"
+        if bindings.get(fam_key) != clean_preset:
+            bindings[fam_key] = clean_preset
+            changed = True
+    return changed
+
+
+def find_recommended_switch_target(
+    device: Any,
+    app_settings: Mapping[str, Any],
+    available_presets: Sequence[Mapping[str, Any]] | None = None,
+) -> tuple[str, str, str]:
+    """Подбирает лучший вариант переключения (пользовательский пресет или профиль) для подключённого ридера.
+
+    Возвращает кортеж (target_kind, target_value, display_label), где target_kind ∈ {'preset', 'profile', ''}.
+    """
+    fam = resolve_device_family(device)
+    presets = [p for p in (available_presets or ()) if isinstance(p, Mapping) and str(p.get("name") or "").strip()]
+    presets_by_name = {str(p["name"]).strip(): p for p in presets}
+
+    # 1. Приоритет — сохранённая привязка конкретного устройства или его семейства к пресету
+    bindings = app_settings.get("device_preset_bindings")
+    if isinstance(bindings, Mapping):
+        for bkey in (resolve_device_binding_key(device), f"family:{fam}" if fam else ""):
+            if not bkey:
+                continue
+            bound_name = str(bindings.get(bkey) or "").strip()
+            if bound_name and bound_name in presets_by_name:
+                return ("preset", bound_name, bound_name)
+
+    # 2. Подходящий пользовательский/встроенный пресет по семейству устройства (с учётом модели в имени)
+    if fam and presets:
+        dev_name_low = _extract_device_attr(device, "name").lower()
+        matching_presets: list[tuple[int, str]] = []
+        for p in presets:
+            pname = str(p.get("name") or "").strip()
+            p_prof = str(p.get("device_profile") or "").strip().lower()
+            p_fam = profile_to_device_family(p_prof)
+            if not p_fam:
+                # Фоллбэк по названию пресета, если device_profile не передан в метаданных списка
+                low_pn = pname.lower()
+                if fam == "kindle" and "kindle" in low_pn:
+                    p_fam = "kindle"
+                elif fam == "remarkable" and "remarkable" in low_pn:
+                    p_fam = "remarkable"
+                elif fam == "kobo" and "kobo" in low_pn:
+                    p_fam = "kobo"
+                elif fam == "pocketbook" and "pocketbook" in low_pn:
+                    p_fam = "pocketbook"
+                elif fam == "onyx_boox" and ("boox" in low_pn or "onyx" in low_pn):
+                    p_fam = "onyx_boox"
+            if p_fam != fam:
+                continue
+            score = 1
+            low_pn = pname.lower()
+            if "colorsoft" in dev_name_low and "colorsoft" in low_pn:
+                score += 4
+            elif "scribe" in dev_name_low and "scribe" in low_pn:
+                score += 3
+            elif "paperwhite" in dev_name_low and "paperwhite" in low_pn:
+                score += 2
+            elif "paper pro" in dev_name_low and "paper pro" in low_pn:
+                score += 2
+            matching_presets.append((score, pname))
+        if matching_presets:
+            matching_presets.sort(key=lambda pair: (-pair[0], pair[1].lower()))
+            best_name = matching_presets[0][1]
+            return ("preset", best_name, best_name)
+
+    # 3. Фоллбэк — встроенный профиль устройства
+    def_prof = family_to_default_profile(fam)
+    if def_prof:
+        dev_name_low = _extract_device_attr(device, "name").lower()
+        if fam == "kindle" and "colorsoft" in dev_name_low:
+            def_prof = "kindle_scribe_colorsoft"
+        elif fam == "kindle" and "scribe" in dev_name_low:
+            def_prof = "kindle_scribe_2025"
+        return ("profile", def_prof, def_prof)
+    return ("", "", "")
+
+
+def _evaluate_single_device(
+    device: Any,
+    app_settings: Mapping[str, Any],
+    available_presets: Sequence[Mapping[str, Any]] | None = None,
+) -> DeviceCompatibilityReport:
+    active_profile = str(app_settings.get("device_profile", "custom") or "custom").strip().lower()
+    active_sync_mode = str(app_settings.get("device_sync_mode", "mtp") or "mtp").strip().lower()
+    active_family = profile_to_device_family(active_profile)
+    dev_name = _extract_device_attr(device, "name")
+    dev_family = resolve_device_family(device)
+
+    def _mismatch(reason: str) -> DeviceCompatibilityReport:
+        rec_kind, rec_val, rec_label = find_recommended_switch_target(
+            device, app_settings, available_presets=available_presets
+        )
+        return DeviceCompatibilityReport(
+            status="mismatch",
+            reason=reason,
+            connected_device_name=dev_name,
+            connected_family=dev_family,
+            active_profile=active_profile,
+            active_sync_mode=active_sync_mode,
+            recommended_kind=rec_kind,
+            recommended_value=rec_val,
+            recommended_label=rec_label,
+        )
+
+    if not dev_family:
+        return DeviceCompatibilityReport(
+            status="neutral",
+            connected_device_name=dev_name,
+            connected_family="",
+            active_profile=active_profile,
+            active_sync_mode=active_sync_mode,
+        )
+
+    if active_family:
+        if dev_family != active_family:
+            return _mismatch("profile_mismatch")
+        if active_sync_mode not in NETWORK_SYNC_MODES and active_sync_mode not in family_to_sync_modes(dev_family):
+            return _mismatch("sync_mode_mismatch")
+        return DeviceCompatibilityReport(
+            status="match",
+            connected_device_name=dev_name,
+            connected_family=dev_family,
+            active_profile=active_profile,
+            active_sync_mode=active_sync_mode,
+        )
+
+    # Универсальные профили (custom / pdf): предупреждаем только при явном конфликте способа доставки
+    if active_sync_mode not in NETWORK_SYNC_MODES:
+        if dev_family == "remarkable" and active_sync_mode in ("mtp", "usb"):
+            return _mismatch("sync_mode_mismatch")
+        if dev_family != "remarkable" and active_sync_mode == "remarkable":
+            return _mismatch("sync_mode_mismatch")
+
+    return DeviceCompatibilityReport(
+        status="neutral",
+        connected_device_name=dev_name,
+        connected_family=dev_family,
+        active_profile=active_profile,
+        active_sync_mode=active_sync_mode,
+    )
+
+
+def evaluate_connected_device_compatibility(
+    connected_devices: Sequence[Any],
+    app_settings: Mapping[str, Any],
+    *,
+    active_device: Any = None,
+    available_presets: Sequence[Mapping[str, Any]] | None = None,
+) -> DeviceCompatibilityReport:
+    """Оценивает соответствие подключённых физических ридеров активному профилю и режиму доставки.
+
+    - Если передан active_device (вкладка «Ридер»), проверка выполняется строго для него.
+    - Иначе (вкладка «Конвертер»): если хотя бы одно подключённое устройство совместимо, возвращается match.
+    """
+    active_profile = str(app_settings.get("device_profile", "custom") or "custom").strip().lower()
+    active_sync_mode = str(app_settings.get("device_sync_mode", "mtp") or "mtp").strip().lower()
+    if active_device is not None:
+        return _evaluate_single_device(active_device, app_settings, available_presets=available_presets)
+
+    devices = [d for d in (connected_devices or ()) if d is not None]
+    if not devices:
+        return DeviceCompatibilityReport(
+            status="neutral",
+            active_profile=active_profile,
+            active_sync_mode=active_sync_mode,
+        )
+
+    reports = [
+        _evaluate_single_device(d, app_settings, available_presets=available_presets)
+        for d in devices
+    ]
+    for rep in reports:
+        if rep.status == "match":
+            return rep
+    for rep in reports:
+        if rep.status == "mismatch":
+            return rep
+    return reports[0]
 
 
 def should_reset_device_profile_on_format_change(app_settings: Mapping[str, Any], fmt_val: str) -> bool:

@@ -276,7 +276,12 @@ class QueueTableViewMixin(QueueTableMenusMixin):
             removed_cnt = int((clean_summary or {}).get("total_removed", 0) or 0)
             tooltip_parts.append(f"✦ {tr('converter.tooltip_cleaned', count=removed_cnt)}")
         if on_reader:
-            tooltip_parts.append(tr("reader.tooltip_on_reader"))
+            reader_tip = (
+                self.get_reader_highlight_tooltip()
+                if hasattr(self, "get_reader_highlight_tooltip")
+                else tr("reader.tooltip_on_reader")
+            )
+            tooltip_parts.append(reader_tip)
         it = QTableWidgetItem(txt)
         it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
         if (
@@ -310,7 +315,12 @@ class QueueTableViewMixin(QueueTableMenusMixin):
                 if it_target is not None:
                     if on_reader and hasattr(self, "_get_reader_highlight_color"):
                         it_target.setForeground(self._get_reader_highlight_color())
-                        it_target.setToolTip(tr("reader.tooltip_on_reader"))
+                        reader_tip = (
+                            self.get_reader_highlight_tooltip()
+                            if hasattr(self, "get_reader_highlight_tooltip")
+                            else tr("reader.tooltip_on_reader")
+                        )
+                        it_target.setToolTip(reader_tip)
                     else:
                         it_target.setData(Qt.ItemDataRole.ForegroundRole, None)
                         it_target.setToolTip("")

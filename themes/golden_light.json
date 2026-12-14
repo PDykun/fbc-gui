@@ -34,6 +34,7 @@
   "accent_on_primary_hover": "#FBF9F4",
   "status_ok": "#287D52",
   "status_warn": "#A86A14",
+  "status_warn_rgb": "168, 106, 20",
   "status_err": "#BA3B37",
   "status_err_rgb": "186, 59, 55",
   "border_subtle": "rgba(58, 46, 30, 0.11)",

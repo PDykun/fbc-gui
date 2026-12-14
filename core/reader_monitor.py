@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import ctypes
 import inspect
+import ipaddress
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -45,6 +47,34 @@ _AMAZON_VID = 0x1949
 _READER_NAME_TOKENS = ("kindle", "kobo", "pocketbook", "boox", "onyx", "tolino")
 
 
+def classify_reader_family(
+    name: str,
+    kind: str = "",
+    vendor_name: str = "",
+    vendor_id: int = 0,
+) -> str:
+    """Определяет нормализованное семейство ридера (kindle/remarkable/kobo/pocketbook/onyx_boox/tolino/unknown)."""
+    k = str(kind or "").strip().lower()
+    combined = f"{vendor_name} {name}".lower()
+    if k == "remarkable" or "remarkable" in combined:
+        return "remarkable"
+    if (
+        any(tok in combined for tok in ("kindle", "scribe", "paperwhite"))
+        or vendor_id == _AMAZON_VID
+        or "amazon" in str(vendor_name or "").lower()
+    ):
+        return "kindle"
+    if "kobo" in combined:
+        return "kobo"
+    if "pocketbook" in combined:
+        return "pocketbook"
+    if "boox" in combined or "onyx" in combined:
+        return "onyx_boox"
+    if "tolino" in combined:
+        return "tolino"
+    return "unknown"
+
+
 @dataclass(frozen=True)
 class ReaderConnectionInfo:
     """Описание подключённого физического ридера (MTP, смонтированный USB-том или reMarkable)."""
@@ -55,6 +85,12 @@ class ReaderConnectionInfo:
     path: str = ""
     vendor_id: int = 0
     product_id: int = 0
+    device_family: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.device_family:
+            fam = classify_reader_family(self.name, kind=self.kind, vendor_id=self.vendor_id)
+            object.__setattr__(self, "device_family", fam)
 
     @property
     def identity_key(self) -> tuple[str, str]:
@@ -132,16 +168,51 @@ def _detect_macos_usb_readers_via_ioreg() -> list[ReaderConnectionInfo]:
                 device_id=dev_id,
                 vendor_id=vid,
                 product_id=pid,
+                device_family=classify_reader_family(name, kind=kind, vendor_name=vend, vendor_id=vid),
             )
         )
     return found
 
 
+def _is_private_ipv4_host(host: str) -> bool:
+    clean = str(host or "").strip()
+    if not clean:
+        return False
+    try:
+        addr = ipaddress.ip_address(clean)
+    except ValueError:
+        return False
+    return addr.version == 4 and (addr.is_private or addr.is_link_local)
+
+
+def _detect_windows_remarkable_usb(
+    host: str = "10.11.99.1",
+    timeout: float = 0.35,
+) -> ReaderConnectionInfo | None:
+    """Пассивно проверяет доступность USB-веб-интерфейса reMarkable (по умолчанию 10.11.99.1:80) на Windows."""
+    clean_host = str(host or "10.11.99.1").strip() or "10.11.99.1"
+    if not _is_private_ipv4_host(clean_host):
+        return None
+    try:
+        with socket.create_connection((clean_host, 80), timeout=timeout):
+            pass
+    except OSError:
+        return None
+    return ReaderConnectionInfo(
+        kind="remarkable",
+        name=f"reMarkable ({clean_host})",
+        device_id=f"remarkable:{clean_host}",
+        path=clean_host,
+        device_family="remarkable",
+    )
+
+
 def detect_connected_readers_passive(
     platform_name: str | None = None,
     cancel_event: threading.Event | None = None,
+    remarkable_host: str = "10.11.99.1",
 ) -> list[ReaderConnectionInfo]:
-    """Пассивно определяет подключённые физические ридеры (USB-тома и MTP) без захвата MTP-сессии."""
+    """Пассивно определяет подключённые физические ридеры (USB-тома, MTP и reMarkable) без захвата MTP-сессии."""
     if cancel_event is not None and cancel_event.is_set():
         return []
     plat = (platform_name or sys.platform).lower()
@@ -157,19 +228,22 @@ def detect_connected_readers_passive(
         mounted_kinds.add(kind)
         path = str(item.get("path") or "")
         if path and os.path.isdir(path):
+            item_name = str(item.get("name") or os.path.basename(path))
+            fam = kind if kind in ("kindle", "kobo", "pocketbook", "onyx_boox", "tolino", "remarkable") else classify_reader_family(item_name)
             results.append(
                 ReaderConnectionInfo(
                     kind="folder",
-                    name=str(item.get("name") or os.path.basename(path)),
+                    name=item_name,
                     device_id=path,
                     path=path,
+                    device_family=fam,
                 )
             )
 
     if cancel_event is not None and cancel_event.is_set():
         return []
 
-    # 2. MTP-ридеры (без открытия сессии)
+    # 2. MTP-ридеры (без открытия сессии) и reMarkable USB
     if plat == "darwin":
         for usb_dev in _detect_macos_usb_readers_via_ioreg():
             # Если устройство уже смонтировано как USB-флешка (старый Kindle / Kobo / PocketBook),
@@ -188,18 +262,30 @@ def detect_connected_readers_passive(
         try:
             for mtp_dev in list_mtp_devices(lock_timeout=0.5):
                 low_name = mtp_dev.display_name.lower()
-                if any(tok in low_name for tok in _READER_NAME_TOKENS) or "amazon" in mtp_dev.manufacturer.lower():
+                low_mfr = mtp_dev.manufacturer.lower()
+                if "remarkable" in low_name or "remarkable" in low_mfr:
+                    continue
+                if any(tok in low_name for tok in _READER_NAME_TOKENS) or "amazon" in low_mfr:
                     results.append(
                         ReaderConnectionInfo(
                             kind="mtp",
                             name=mtp_dev.display_name,
                             device_id=mtp_dev.device_id,
+                            device_family=classify_reader_family(
+                                mtp_dev.display_name,
+                                kind="mtp",
+                                vendor_name=mtp_dev.manufacturer,
+                            ),
                         )
                     )
         except MtpDeviceBusyError:
             raise
         except Exception as e:
             logger.debug("Пассивная проверка WPD-устройств пропущена: %s", e)
+        if cancel_event is None or not cancel_event.is_set():
+            rm_dev = _detect_windows_remarkable_usb(remarkable_host)
+            if rm_dev is not None:
+                results.append(rm_dev)
 
     return results
 

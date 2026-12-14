@@ -223,6 +223,7 @@ def get_default_app_settings():
         "theme_mode": "auto",
         "language": "",
         "active_user_preset": "",
+        "device_preset_bindings": {},
         "device_profile": "custom",
         "output_format": DEFAULT_OUTPUT_FORMAT,
         "screen_width": "1264",
