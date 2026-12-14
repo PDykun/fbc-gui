@@ -29,6 +29,7 @@ from core.ai.client import (
     resolve_ai_secret,
 )
 from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes, ai_http_json, allow_local_endpoints
+from core.image_optimizer import open_raster_image_safely
 from core.logger import get_logger
 
 logger = get_logger("cover_ai")
@@ -47,6 +48,7 @@ __all__ = [
 ]
 
 MAX_AI_IMAGE_PIXELS = 40_000_000  # ~6324x6324 safeguard against decompression bombs
+DEFAULT_COVER_AI_TTL_SEC = 30 * 24 * 3600  # 30 days TTL for generated AI cover backgrounds
 
 AI_STYLES: dict[str, dict[str, str]] = {
     "auto": {
@@ -269,25 +271,30 @@ def _validate_and_normalize_png(raw_bytes: bytes) -> bytes:
     """Validate decoded image bytes with Pillow pixel cap and normalize to RGB PNG."""
     if not raw_bytes:
         raise CoverAiError("Image provider returned empty response")
-    prev_max = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_AI_IMAGE_PIXELS
+    img = None
     try:
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            w, h = img.size
-            if w < 64 or h < 64:
-                raise CoverAiError(f"Generated image is too small: {w}x{h}")
-            if w * h > MAX_AI_IMAGE_PIXELS:
-                raise CoverAiError(f"Generated image exceeds pixel limit: {w}x{h}")
-            rgb = img.convert("RGB")
-            out = io.BytesIO()
-            rgb.save(out, format="PNG", optimize=True)
-            return out.getvalue()
+        img = open_raster_image_safely(raw_bytes, max_pixels=MAX_AI_IMAGE_PIXELS, load=True)
+        if img is None:
+            raise CoverAiError("Image provider returned empty response")
+        w, h = img.size
+        if w < 64 or h < 64:
+            raise CoverAiError(f"Generated image is too small: {w}x{h}")
+        if w * h > MAX_AI_IMAGE_PIXELS:
+            raise CoverAiError(f"Generated image exceeds pixel limit: {w}x{h}")
+        rgb = img.convert("RGB")
+        out = io.BytesIO()
+        rgb.save(out, format="PNG", optimize=True)
+        return out.getvalue()
     except CoverAiError:
         raise
     except Exception as e:
         raise CoverAiError(f"Invalid image data from provider: {e}") from e
     finally:
-        Image.MAX_IMAGE_PIXELS = prev_max
+        if img is not None:
+            try:
+                img.close()
+            except Exception:
+                pass
 
 
 def _generate_a1111(
@@ -641,6 +648,7 @@ def generate_cover_background(
                     png_bytes,
                     content_type="image/png",
                     meta={"provider": provider, "model": model, "seed": eff_seed, "prompt": clean_prompt[:300]},
+                    ttl_sec=DEFAULT_COVER_AI_TTL_SEC,
                 )
         except Exception as e:
             logger.debug("Ошибка записи AI-кэша обложек: %s", e)

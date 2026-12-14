@@ -187,8 +187,10 @@ def ai_http_ndjson_stream(
     allow_local: bool = False,
     on_event=None,
     cancel_event=None,
+    max_bytes: int = DEFAULT_AI_MAX_RESPONSE_BYTES,
+    max_events: int = 10000,
 ) -> list[dict]:
-    """Выполняет потоковый HTTP-запрос NDJSON (например, Ollama /api/pull) с SSRF-защитой и отменой."""
+    """Выполняет потоковый HTTP-запрос NDJSON (например, Ollama /api/pull) с SSRF-защитой, лимитами и отменой."""
     _check_cancel(cancel_event)
 
     clean_url = str(url or "").strip()
@@ -223,6 +225,9 @@ def ai_http_ndjson_stream(
     ctx = _build_ssl_context() if clean_url.lower().startswith("https://") else None
     max_redirects = 0 if allow_local else 3
 
+    byte_limit = max(1024, int(max_bytes))
+    event_limit = max(1, int(max_events))
+    total_bytes = 0
     events: list[dict] = []
     try:
         with safe_urlopen(
@@ -239,6 +244,9 @@ def ai_http_ndjson_stream(
                 raw_line = resp.readline(65536)
                 if not raw_line:
                     break
+                total_bytes += len(raw_line)
+                if total_bytes > byte_limit:
+                    raise AiHttpError(f"NDJSON stream exceeds size limit ({byte_limit} bytes)", status_code=status)
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line:
                     continue
@@ -249,6 +257,11 @@ def ai_http_ndjson_stream(
                 if isinstance(evt, dict):
                     if evt.get("error"):
                         raise AiHttpError(str(evt.get("error")), status_code=status)
+                    if len(events) >= event_limit:
+                        raise AiHttpError(
+                            f"NDJSON stream exceeds event limit ({event_limit} events)",
+                            status_code=status,
+                        )
                     events.append(evt)
                     if on_event is not None:
                         on_event(evt)

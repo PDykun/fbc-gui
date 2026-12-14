@@ -69,7 +69,7 @@ def _is_disallowed_ip_address(ip_obj, *, allow_private=False):
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
         return True
     if not allow_private:
-        if ip.is_loopback or ip.is_private or ip.is_reserved:
+        if not ip.is_global:
             return True
     return False
 
@@ -431,10 +431,9 @@ def safe_urlopen(
             max_redirects=max_redirects,
             allowed_hosts=allowed_hosts,
             allow_private_ips=allow_private_ips,
-        )
+        ),
+        urllib.request.HTTPSHandler(context=context or _build_ssl_context()),
     ]
-    if context is not None:
-        handlers.append(urllib.request.HTTPSHandler(context=context))
     opener = urllib.request.build_opener(*handlers)
     return opener.open(req, timeout=timeout)
 

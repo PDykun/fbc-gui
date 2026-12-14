@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -38,6 +39,9 @@ logger = get_logger("network_delivery")
 
 _SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,253}$")
 _SAFE_USER_RE = re.compile(r"^[A-Za-z0-9._@+-]{1,128}$")
+
+# Максимальный размер одного файла при сетевой отправке в память (WebDAV PUT / KOReader HTTP)
+MAX_NETWORK_UPLOAD_BYTES = 512 * 1024 * 1024
 
 # Стандартные порты UDP-рассылки KOReader / Calibre Wireless Device
 KOREADER_DISCOVERY_PORTS = (54982, 48123, 39001, 44044, 59678)
@@ -221,8 +225,16 @@ def sync_books_to_webdav(
             continue
 
         if not dry_run:
+            if local_size > MAX_NETWORK_UPLOAD_BYTES:
+                raise ValueError(
+                    f"Файл '{fname}' превышает лимит сетевой отправки ({MAX_NETWORK_UPLOAD_BYTES} байт)."
+                )
             with open(fp, "rb") as fh:
-                payload = fh.read()
+                payload = fh.read(MAX_NETWORK_UPLOAD_BYTES + 1)
+            if len(payload) > MAX_NETWORK_UPLOAD_BYTES:
+                raise ValueError(
+                    f"Файл '{fname}' превышает лимит сетевой отправки ({MAX_NETWORK_UPLOAD_BYTES} байт)."
+                )
             put_headers = dict(headers)
             put_headers["Content-Type"] = _guess_mime(fp)
             put_headers["Content-Length"] = str(len(payload))
@@ -408,14 +420,25 @@ def _send_calibre_packet(sock: socket.socket, opcode: int, payload: dict) -> Non
     sock.sendall(frame)
 
 
-def _recv_exact(sock: socket.socket, n: int, cancel_event=None) -> bytes:
+def _recv_exact(
+    sock: socket.socket,
+    n: int,
+    cancel_event=None,
+    *,
+    deadline: float | None = None,
+) -> bytes:
     buf = bytearray()
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 30.0)
     while len(buf) < n:
         if cancel_event is not None and cancel_event.is_set():
             raise ConversionCancelledError("Передача KOReader отменена.")
+        if time.monotonic() > eff_deadline:
+            raise TimeoutError("Превышен таймаут ожидания данных от KOReader.")
         try:
             chunk = sock.recv(n - len(buf))
         except TimeoutError:
+            if time.monotonic() > eff_deadline:
+                raise TimeoutError("Превышен таймаут ожидания данных от KOReader.") from None
             continue
         if not chunk:
             raise ConnectionError("KOReader разорвал соединение.")
@@ -423,14 +446,25 @@ def _recv_exact(sock: socket.socket, n: int, cancel_event=None) -> bytes:
     return bytes(buf)
 
 
-def _recv_calibre_packet(sock: socket.socket, cancel_event=None, max_bytes: int = 2 * 1024 * 1024) -> tuple[int, dict]:
+def _recv_calibre_packet(
+    sock: socket.socket,
+    cancel_event=None,
+    max_bytes: int = 2 * 1024 * 1024,
+    *,
+    deadline: float | None = None,
+) -> tuple[int, dict]:
     digits = bytearray()
+    eff_deadline = deadline if deadline is not None else (time.monotonic() + 30.0)
     while True:
         if cancel_event is not None and cancel_event.is_set():
             raise ConversionCancelledError("Передача KOReader отменена.")
+        if time.monotonic() > eff_deadline:
+            raise TimeoutError("Превышен таймаут ожидания ответа от KOReader.")
         try:
             b = sock.recv(1)
         except TimeoutError:
+            if time.monotonic() > eff_deadline:
+                raise TimeoutError("Превышен таймаут ожидания ответа от KOReader.") from None
             continue
         if not b:
             raise ConnectionError("KOReader разорвал соединение.")
@@ -448,7 +482,7 @@ def _recv_calibre_packet(sock: socket.socket, cancel_event=None, max_bytes: int 
     length = int(digits.decode("ascii"))
     if length <= 0 or length > max_bytes:
         raise ValueError(f"Недопустимый размер пакета KOReader: {length}")
-    rest = _recv_exact(sock, length - 1, cancel_event=cancel_event)
+    rest = _recv_exact(sock, length - 1, cancel_event=cancel_event, deadline=eff_deadline)
     data = json.loads((first_json_byte + rest).decode("utf-8", errors="replace"))
     if not isinstance(data, list) or len(data) < 2:
         raise ValueError("Некорректный формат ответа KOReader.")
@@ -514,8 +548,16 @@ def _sync_koreader_http_push(
             raise ConversionCancelledError("Отправка KOReader отменена.")
         fname = os.path.basename(fp)
         if not dry_run:
+            if os.path.getsize(fp) > MAX_NETWORK_UPLOAD_BYTES:
+                raise ValueError(
+                    f"Файл '{fname}' превышает лимит сетевой отправки ({MAX_NETWORK_UPLOAD_BYTES} байт)."
+                )
             with open(fp, "rb") as fh:
-                payload = fh.read()
+                payload = fh.read(MAX_NETWORK_UPLOAD_BYTES + 1)
+            if len(payload) > MAX_NETWORK_UPLOAD_BYTES:
+                raise ValueError(
+                    f"Файл '{fname}' превышает лимит сетевой отправки ({MAX_NETWORK_UPLOAD_BYTES} байт)."
+                )
             body, ctype = _build_multipart_body("file", fname, payload, _guess_mime(fp))
             headers = {
                 "Content-Type": ctype,
@@ -637,18 +679,23 @@ def sync_books_to_koreader(
                 "validExtensions": ["epub", "pdf", "azw3", "mobi", "fb2", "cbz", "cbr"],
             },
         )
-        op, init_resp = _recv_calibre_packet(client_sock, cancel_event=cancel_event)
+        packet_timeout = max(15.0, float(timeout))
+        op, init_resp = _recv_calibre_packet(
+            client_sock, cancel_event=cancel_event, deadline=time.monotonic() + packet_timeout
+        )
         if op != _OP_OK:
             raise RuntimeError(f"KOReader отклонил инициализацию (opcode={op}).")
 
         if password:
             expected_hash = hashlib.sha1((password + challenge).encode("utf-8")).hexdigest()
             got_hash = str(init_resp.get("passwordHash") or "").strip().lower()
-            if got_hash != expected_hash.lower():
+            if not hmac.compare_digest(got_hash, expected_hash.lower()):
                 raise RuntimeError("Неверный пароль KOReader Wireless Connection.")
 
         _send_calibre_packet(client_sock, _OP_GET_DEVICE_INFORMATION, {})
-        _recv_calibre_packet(client_sock, cancel_event=cancel_event)
+        _recv_calibre_packet(
+            client_sock, cancel_event=cancel_event, deadline=time.monotonic() + packet_timeout
+        )
 
         for idx, fp in enumerate(files, start=1):
             if cancel_event is not None and cancel_event.is_set():
@@ -701,7 +748,9 @@ def sync_books_to_koreader(
                         break
                     client_sock.sendall(chunk)
 
-            ack_op, _ = _recv_calibre_packet(client_sock, cancel_event=cancel_event)
+            ack_op, _ = _recv_calibre_packet(
+                client_sock, cancel_event=cancel_event, deadline=time.monotonic() + packet_timeout
+            )
             if ack_op != _OP_OK:
                 raise RuntimeError(f"KOReader не подтвердил получение '{fname}' (opcode={ack_op}).")
             copied.append(fname)

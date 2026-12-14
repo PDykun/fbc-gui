@@ -277,6 +277,41 @@ class TestNetworkDeliveryDrivers(unittest.TestCase):
             self.assertEqual(received["bytes"], payload)
             self.assertEqual(received["meta"]["metadata"]["title"], "Test Title")
 
+    def test_recv_calibre_packet_times_out_on_silent_peer_with_deadline(self):
+        import time
+
+        class _SilentSocket:
+            def __init__(self):
+                self.timeouts = []
+
+            def settimeout(self, t):
+                self.timeouts.append(t)
+
+            def recv(self, _n):
+                time.sleep(0.03)
+                raise TimeoutError("recv timeout")
+
+        sock = _SilentSocket()
+        deadline = time.monotonic() + 0.05
+        with self.assertRaises(TimeoutError):
+            _recv_calibre_packet(sock, deadline=deadline)
+
+    def test_webdav_rejects_oversized_book_before_reading(self):
+        import urllib.parse
+
+        with tempfile.TemporaryDirectory() as tmp:
+            big_book = os.path.join(tmp, "huge.epub")
+            with open(big_book, "wb") as fh:
+                fh.write(b"1234567890")
+            dav_url = urllib.parse.urlunsplit(("https", "nas.local", "/dav/books", "", ""))
+            with (
+                mock.patch("core.network_delivery.MAX_NETWORK_UPLOAD_BYTES", 5),
+                mock.patch("core.network_delivery.is_allowed_network_target", return_value=True),
+                mock.patch("core.network_delivery.safe_urlopen", return_value=_DummyHTTPResponse(b"", status=201)),
+            ):
+                with self.assertRaises(ValueError):
+                    sync_books_to_webdav(tmp, dav_url)
+
 
 class TestEcosystemIntegration(unittest.TestCase):
     def test_keyring_scrubs_new_ecosystem_secrets(self):

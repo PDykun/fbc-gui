@@ -619,6 +619,60 @@ class TestUpdater(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handler.redirect_request(req, None, 302, "Found", {}, target_url)
 
+    def test_cgnat_and_non_global_ips_blocked_when_allow_private_false(self):
+        import urllib.parse
+
+        from core.updater import is_allowed_network_target
+
+        def _url(host):
+            return urllib.parse.urlunsplit(("https", host, "/check", "", ""))
+
+        for ip_str in (
+            ".".join(("100", "64", "0", "1")),
+            ".".join(("192", "0", "0", "1")),
+            ".".join(("198", "18", "0", "1")),
+        ):
+            self.assertFalse(
+                is_allowed_network_target(_url(ip_str), allow_private=False, resolve_dns=False),
+                ip_str,
+            )
+            self.assertTrue(
+                is_allowed_network_target(_url(ip_str), allow_private=True, resolve_dns=False),
+                ip_str,
+            )
+
+    def test_safe_urlopen_always_attaches_https_handler_with_ssl_context(self):
+        import ssl
+        import urllib.parse
+        import urllib.request
+
+        from core.updater import safe_urlopen
+
+        target_url = urllib.parse.urlunsplit(("http", "example.invalid", "/redirect", "", ""))
+        fake_ctx = ssl.create_default_context()
+        captured_handlers = []
+
+        class _FakeOpener:
+            def open(self, req, timeout=15):
+                return _MockResponse(b"ok")
+
+        def _fake_build_opener(*handlers):
+            captured_handlers.extend(handlers)
+            return _FakeOpener()
+
+        with (
+            mock.patch("core.updater.socket.getaddrinfo", return_value=_FAKE_PUBLIC_DNS),
+            mock.patch("core.updater._build_ssl_context", return_value=fake_ctx) as ctx_mock,
+            mock.patch("core.updater.urllib.request.build_opener", side_effect=_fake_build_opener),
+        ):
+            with safe_urlopen(target_url, require_https=False, context=None) as resp:
+                self.assertEqual(resp.read(), b"ok")
+
+        ctx_mock.assert_called_once()
+        https_handlers = [h for h in captured_handlers if isinstance(h, urllib.request.HTTPSHandler)]
+        self.assertEqual(len(https_handlers), 1)
+        self.assertIs(https_handlers[0]._context, fake_ctx)
+
 
 if __name__ == "__main__":
     unittest.main()

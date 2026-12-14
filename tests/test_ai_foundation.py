@@ -67,6 +67,42 @@ class TestAiHttpSecurity(unittest.TestCase):
         with self.assertRaises(AiCancelledError):
             ai_http_json("http://localhost:11434/api/tags", allow_local=True, cancel_event=ev)
 
+    def test_ndjson_stream_enforces_max_bytes_and_max_events(self):
+        import urllib.parse
+
+        from core.ai.http import ai_http_ndjson_stream
+
+        url = urllib.parse.urlunsplit(("http", "localhost:11434", "/api/pull", "", ""))
+
+        class _FakeStreamResp:
+            def __init__(self, lines: list[bytes]):
+                self._lines = list(lines)
+
+            def __iter__(self):
+                return iter(self._lines)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_val, exc_tb):
+                return False
+
+        big_lines = [b'{"status":"pulling","data":"' + b"a" * 80 + b'"}\n'] * 3
+        with (
+            patch("core.ai.http.is_allowed_network_target", return_value=True),
+            patch("core.ai.http.safe_urlopen", return_value=_FakeStreamResp(big_lines)),
+        ):
+            with self.assertRaises(AiHttpError):
+                list(ai_http_ndjson_stream(url, allow_local=True, max_bytes=120))
+
+        many_lines = [b'{"status":"ok"}\n'] * 5
+        with (
+            patch("core.ai.http.is_allowed_network_target", return_value=True),
+            patch("core.ai.http.safe_urlopen", return_value=_FakeStreamResp(many_lines)),
+        ):
+            with self.assertRaises(AiHttpError):
+                list(ai_http_ndjson_stream(url, allow_local=True, max_events=3))
+
 
 class TestAiCache(unittest.TestCase):
     def test_cache_crud_stats_and_clear(self):

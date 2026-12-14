@@ -15,14 +15,16 @@ from core.logger import get_logger
 logger = get_logger("ai_cache")
 
 DEFAULT_AI_CACHE_FILENAME = "ai_cache.sqlite"
-AI_CACHE_SCHEMA_VERSION = 1
+AI_CACHE_SCHEMA_VERSION = 2
+DEFAULT_AI_CACHE_MAX_BYTES = 512 * 1024 * 1024  # 512 МБ по умолчанию
 
 
 class AiCache:
     """Потокобезопасный пересобираемый кэш для ответов LLM, AI-фонов и промежуточных данных."""
 
-    def __init__(self, db_path: str) -> None:
+    def __init__(self, db_path: str, *, max_bytes: int | None = DEFAULT_AI_CACHE_MAX_BYTES) -> None:
         self.db_path = os.path.abspath(str(db_path))
+        self.max_bytes: int | None = max(0, int(max_bytes)) if max_bytes is not None else None
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._ensure_open()
@@ -38,7 +40,10 @@ class AiCache:
             parent = os.path.dirname(self.db_path)
             if parent:
                 os.makedirs(parent, exist_ok=True)
+            is_new = not os.path.exists(self.db_path) or os.path.getsize(self.db_path) == 0
             conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+            if is_new:
+                conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA busy_timeout=5000")
@@ -51,16 +56,58 @@ class AiCache:
                     payload BLOB NOT NULL,
                     meta_json TEXT NOT NULL DEFAULT '{}',
                     created_at INTEGER NOT NULL,
-                    expires_at INTEGER
+                    expires_at INTEGER,
+                    last_accessed INTEGER NOT NULL DEFAULT 0
                 )
                 """
             )
+            cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(ai_cache)").fetchall()}
+            if "last_accessed" not in cols:
+                conn.execute("ALTER TABLE ai_cache ADD COLUMN last_accessed INTEGER NOT NULL DEFAULT 0")
+                conn.execute("UPDATE ai_cache SET last_accessed = created_at WHERE last_accessed = 0")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_cache_kind ON ai_cache(kind)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_cache_expires ON ai_cache(expires_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_cache_lru ON ai_cache(last_accessed, created_at)")
             conn.execute(f"PRAGMA user_version = {AI_CACHE_SCHEMA_VERSION}")
             conn.commit()
             self._conn = conn
             return conn
+
+    def _incremental_vacuum_locked(self, conn: sqlite3.Connection, pages: int | None = 64) -> None:
+        try:
+            if pages is None:
+                conn.execute("PRAGMA incremental_vacuum").fetchall()
+            else:
+                conn.execute(f"PRAGMA incremental_vacuum({max(1, int(pages))})").fetchall()
+        except sqlite3.Error:
+            pass
+
+    def _evict_to_budget_locked(self, conn: sqlite3.Connection) -> int:
+        if self.max_bytes is None or self.max_bytes <= 0:
+            return 0
+        row = conn.execute("SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM ai_cache").fetchone()
+        total = int(row[0] or 0) if row else 0
+        if total <= self.max_bytes:
+            return 0
+        rows = conn.execute(
+            """
+            SELECT cache_key, LENGTH(payload)
+            FROM ai_cache
+            ORDER BY COALESCE(NULLIF(last_accessed, 0), created_at) ASC, created_at ASC
+            """
+        ).fetchall()
+        to_delete: list[tuple[str]] = []
+        for key, sz in rows:
+            if total <= self.max_bytes:
+                break
+            to_delete.append((str(key),))
+            total -= int(sz or 0)
+        if to_delete:
+            conn.executemany("DELETE FROM ai_cache WHERE cache_key = ?", to_delete)
+            conn.commit()
+            self._incremental_vacuum_locked(conn)
+            return len(to_delete)
+        return 0
 
     def close(self) -> None:
         with self._lock:
@@ -118,19 +165,30 @@ class AiCache:
             conn = self._ensure_open()
             conn.execute(
                 """
-                INSERT INTO ai_cache (cache_key, kind, content_type, payload, meta_json, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO ai_cache (cache_key, kind, content_type, payload, meta_json, created_at, expires_at, last_accessed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(cache_key) DO UPDATE SET
                     kind = excluded.kind,
                     content_type = excluded.content_type,
                     payload = excluded.payload,
                     meta_json = excluded.meta_json,
                     created_at = excluded.created_at,
-                    expires_at = excluded.expires_at
+                    expires_at = excluded.expires_at,
+                    last_accessed = excluded.last_accessed
                 """,
-                (str(cache_key), str(kind), str(content_type), sqlite3.Binary(raw_bytes), meta_json, now, expires_at),
+                (
+                    str(cache_key),
+                    str(kind),
+                    str(content_type),
+                    sqlite3.Binary(raw_bytes),
+                    meta_json,
+                    now,
+                    expires_at,
+                    now,
+                ),
             )
             conn.commit()
+            self._evict_to_budget_locked(conn)
 
     def get(self, cache_key: str) -> dict[str, Any] | None:
         now = int(time.time())
@@ -150,7 +208,16 @@ class AiCache:
             if expires_at is not None and int(expires_at) <= now:
                 conn.execute("DELETE FROM ai_cache WHERE cache_key = ?", (str(cache_key),))
                 conn.commit()
+                self._incremental_vacuum_locked(conn)
                 return None
+            try:
+                conn.execute(
+                    "UPDATE ai_cache SET last_accessed = ? WHERE cache_key = ?",
+                    (now, str(cache_key)),
+                )
+                conn.commit()
+            except sqlite3.Error:
+                pass
             try:
                 meta = json.loads(row[4]) if row[4] else {}
             except Exception:
@@ -214,7 +281,10 @@ class AiCache:
             conn = self._ensure_open()
             cur = conn.execute("DELETE FROM ai_cache WHERE cache_key = ?", (str(cache_key),))
             conn.commit()
-            return cur.rowcount > 0
+            if cur.rowcount > 0:
+                self._incremental_vacuum_locked(conn)
+                return True
+            return False
 
     def clear(self, kind: str | None = None) -> int:
         with self._lock:
@@ -224,7 +294,10 @@ class AiCache:
             else:
                 cur = conn.execute("DELETE FROM ai_cache")
             conn.commit()
-            return int(cur.rowcount or 0)
+            deleted = int(cur.rowcount or 0)
+            if deleted > 0:
+                self._incremental_vacuum_locked(conn, pages=None)
+            return deleted
 
     def prune_expired(self) -> int:
         now = int(time.time())
@@ -235,7 +308,10 @@ class AiCache:
                 (now,),
             )
             conn.commit()
-            return int(cur.rowcount or 0)
+            deleted = int(cur.rowcount or 0)
+            if deleted > 0:
+                self._incremental_vacuum_locked(conn)
+            return deleted
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
