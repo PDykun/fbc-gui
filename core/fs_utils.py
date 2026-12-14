@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import ntpath
 import os
 import re
 import shutil
@@ -259,7 +260,9 @@ def to_win_extended_path(path: str, *, platform_name: str | None = None) -> str:
         return raw
     if raw.startswith(("\\\\?\\", "\\\\.\\")):
         return raw
-    norm = raw.replace("/", "\\")
+    norm = ntpath.normpath(raw.replace("/", "\\"))
+    if not norm.startswith("\\\\") and not _WIN_DRIVE_RE.match(norm) and sys.platform.startswith("win"):
+        norm = ntpath.abspath(norm)
     if norm.startswith("\\\\"):
         return "\\\\?\\UNC\\" + norm.lstrip("\\")
     if _WIN_DRIVE_RE.match(norm):

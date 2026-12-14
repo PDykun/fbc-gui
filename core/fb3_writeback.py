@@ -33,7 +33,7 @@ from core.fb3_importer import (
     _parse_opc_rels,
     _rels_path_for_part,
 )
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_replace, prepare_windows_io_path
 from core.zip_security import (
     ZipReadBudget,
     ZipSecurityError,
@@ -474,22 +474,28 @@ def save_fb3_metadata_to_source(
     orig_meta: dict | None = None,
 ) -> str:
     """Атомарно обновляет метаданные (description.xml) и обложку внутри исходного .fb3."""
-    if not fb3_path or not os.path.isfile(fb3_path):
+    if not fb3_path:
+        raise FileNotFoundError(f"FB3 file not found: {fb3_path}")
+    if cover_modified and not cover_bytes:
+        raise ValueError("cover_bytes is required when cover_modified=True")
+    src_io = prepare_windows_io_path(fb3_path)
+    if not os.path.isfile(src_io):
         raise FileNotFoundError(f"FB3 file not found: {fb3_path}")
 
     orig_mode = None
     if os.name != "nt":
         try:
-            orig_mode = stat.S_IMODE(os.stat(fb3_path).st_mode)
+            orig_mode = stat.S_IMODE(os.stat(src_io).st_mode)
         except OSError:
             orig_mode = 0o644
 
     parent_dir = os.path.dirname(os.path.abspath(fb3_path)) or "."
-    fd, tmp_fb3 = tempfile.mkstemp(prefix=".fbc_save_", suffix=".fb3", dir=parent_dir)
+    fd, tmp_fb3 = tempfile.mkstemp(prefix=".fbc_save_", suffix=".fb3", dir=prepare_windows_io_path(parent_dir))
     os.close(fd)
+    tmp_io = prepare_windows_io_path(tmp_fb3)
 
     try:
-        with zipfile.ZipFile(fb3_path, "r") as zin:
+        with zipfile.ZipFile(src_io, "r") as zin:
             validate_zip_entries_count(zin, max_entries=_MAX_ZIP_ENTRIES)
             budget = ZipReadBudget(
                 max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
@@ -538,7 +544,7 @@ def save_fb3_metadata_to_source(
             removed_low = {p.lower() for p in removed_paths}
             written_low: set[str] = set()
 
-            with zipfile.ZipFile(tmp_fb3, "w") as zout:
+            with zipfile.ZipFile(tmp_io, "w") as zout:
                 for info in zin.infolist():
                     norm_name = _norm_zip_path(info.filename)
                     if not norm_name:
@@ -567,28 +573,44 @@ def save_fb3_metadata_to_source(
                         zout.writestr(orig_key, new_data, compress_type=zipfile.ZIP_DEFLATED)
                         written_low.add(norm_low)
 
-        with zipfile.ZipFile(tmp_fb3, "r") as zchk:
+        with zipfile.ZipFile(tmp_io, "r") as zchk:
             bad_member = zchk.testzip()
             if bad_member is not None:
                 raise Fb3Error(f"FB3 integrity check failed ({bad_member})")
 
+        try:
+            with open(tmp_io, "r+b") as sync_fh:
+                sync_fh.flush()
+                os.fsync(sync_fh.fileno())
+        except OSError:
+            pass
+
         if orig_mode is not None:
             try:
-                os.chmod(tmp_fb3, orig_mode)
+                os.chmod(tmp_io, orig_mode)
             except OSError:
                 pass
-        atomic_replace(tmp_fb3, fb3_path)
+        atomic_replace(tmp_io, src_io)
         logger.info("Метаданные/обложка сохранены в исходный FB3: %s", fb3_path)
         return fb3_path
     except Fb3Error:
-        if os.path.exists(tmp_fb3):
-            os.remove(tmp_fb3)
+        if os.path.exists(tmp_io):
+            try:
+                os.remove(tmp_io)
+            except OSError:
+                pass
         raise
     except (EpubError, ZipSecurityError, zipfile.BadZipFile, ET.ParseError) as exc:
-        if os.path.exists(tmp_fb3):
-            os.remove(tmp_fb3)
+        if os.path.exists(tmp_io):
+            try:
+                os.remove(tmp_io)
+            except OSError:
+                pass
         raise Fb3Error(str(exc)) from exc
     except Exception:
-        if os.path.exists(tmp_fb3):
-            os.remove(tmp_fb3)
+        if os.path.exists(tmp_io):
+            try:
+                os.remove(tmp_io)
+            except OSError:
+                pass
         raise

@@ -3,9 +3,9 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
+import time
 
 try:
     import keyring
@@ -309,8 +309,58 @@ def save_app_settings(settings_path, app_settings):
     try:
         payload = json.dumps(data_to_save, ensure_ascii=False, indent=2)
         atomic_write_text(settings_path, payload)
+        return True
     except Exception as e:
         logger.exception("Ошибка сохранения settings.json (%s): %s", settings_path, e)
+        return False
+
+
+_LEGACY_SECRET_BACKUP_RE = re.compile(
+    r'("(?:smtp_password|google_books_api_key|opds_password|comicvine_api_key|metron_password|'
+    r'remarkable_cloud_token|webdav_password|koreader_password|lan_server_password|'
+    r'ai_llm_api_key|ai_image_api_key|password|api_key|token|access_token|refresh_token)"'
+    r'\s*:\s*")([^"\\]*(?:\\.[^"\\]*)*)(")',
+    re.IGNORECASE,
+)
+
+
+def _backup_corrupt_settings_file(settings_path: str) -> str:
+    """Создаёт .corrupt.<ts>.bak с правами 0o600 (POSIX) и маскированием legacy-секретов."""
+    ts = int(time.time())
+    backup_path = f"{settings_path}.corrupt.{ts}.bak"
+    counter = 1
+    while os.path.exists(backup_path):
+        backup_path = f"{settings_path}.corrupt.{ts}.{counter}.bak"
+        counter += 1
+    with open(settings_path, "rb") as src_fh:
+        raw_bytes = src_fh.read()
+    redacted_text = _LEGACY_SECRET_BACKUP_RE.sub(r"\1[REDACTED]\3", raw_bytes.decode("utf-8", errors="replace"))
+    out_bytes = redacted_text.encode("utf-8")
+    if os.name != "nt":
+        fd = os.open(backup_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as dst_fh:
+                dst_fh.write(out_bytes)
+                dst_fh.flush()
+                try:
+                    os.fsync(dst_fh.fileno())
+                except OSError:
+                    pass
+        except Exception:
+            try:
+                os.remove(backup_path)
+            except OSError:
+                pass
+            raise
+        try:
+            os.chmod(backup_path, 0o600)
+        except OSError:
+            pass
+    else:
+        with open(backup_path, "wb") as dst_fh:
+            dst_fh.write(out_bytes)
+            dst_fh.flush()
+    return backup_path
 
 
 def load_app_settings(settings_path, app_settings):
@@ -324,11 +374,10 @@ def load_app_settings(settings_path, app_settings):
                 raise ValueError("settings.json root is not a JSON object")
         except Exception as e:
             logger.warning("Повреждённый settings.json (%s): %s; создаётся резервная копия", settings_path, e)
-            backup_path = f"{settings_path}.bak"
             try:
-                shutil.copy2(settings_path, backup_path)
+                _backup_corrupt_settings_file(settings_path)
             except Exception as bak_err:
-                logger.warning("Не удалось создать резервную копию %s: %s", backup_path, bak_err)
+                logger.warning("Не удалось создать резервную копию %s: %s", settings_path, bak_err)
         changed = False
         for field_name, saver_fn, loader_fn, label in (
             ("smtp_password", _save_smtp_password_secure, _load_smtp_password_secure, "SMTP-пароль"),

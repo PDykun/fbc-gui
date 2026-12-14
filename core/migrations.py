@@ -68,6 +68,7 @@ class MigrationReport:
     copied_presets: list[str] = field(default_factory=list)
     enriched_files: list[EnrichedFileEntry] = field(default_factory=list)
     applied_migrations: list[str] = field(default_factory=list)
+    failed_migrations: list[str] = field(default_factory=list)
 
     def get_or_create_entry(self, path: str, display_name: str, category: str) -> EnrichedFileEntry:
         norm = os.path.normcase(os.path.abspath(path))
@@ -217,16 +218,18 @@ def load_migration_state(user_data_dir: str) -> dict:
         return default_state
 
 
-def save_migration_state(user_data_dir: str, state: dict) -> None:
+def save_migration_state(user_data_dir: str, state: dict) -> bool:
     if not user_data_dir:
-        return
+        return False
     state_path = os.path.join(user_data_dir, MIGRATION_STATE_FILENAME)
     try:
         os.makedirs(user_data_dir, exist_ok=True)
         payload = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
         atomic_write_text(state_path, payload)
+        return True
     except Exception as e:
         logger.warning("Не удалось сохранить %s: %s", state_path, e)
+        return False
 
 
 def rotate_migration_backups(backups_root: str, max_keep: int = MAX_BACKUP_BUILDS) -> None:
@@ -734,12 +737,13 @@ def run_startup_migrations(
             applied_set.add(mig_id)
             report.applied_migrations.append(mig_id)
         except Exception as e:
+            report.failed_migrations.append(mig_id)
             logger.exception("Ошибка выполнения миграции %s: %s", mig_id, e)
 
     report.backup_dir = backup_mgr.finalize()
 
     state["schema_version"] = MIGRATION_STATE_SCHEMA
-    state["last_migrated_build"] = max(from_build, to_build)
+    state["last_migrated_build"] = from_build if report.failed_migrations else max(from_build, to_build)
     state["applied_migrations"] = sorted(applied_set)
     state["builtin_preset_baselines"] = new_baselines
     save_migration_state(user_data_dir, state)

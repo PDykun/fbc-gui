@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import signal
 import sys
 import tempfile
@@ -39,6 +40,7 @@ from core.fb2_processor import (
     simulate_fbc_target,
 )
 from core.fbc_manager import resolve_local_fbc
+from core.fs_utils import atomic_write_bytes
 from core.i18n import LOCALE, init_locale
 from core.logger import get_logger, init_logging
 from core.version import __app_name__, __build__, __version__
@@ -95,11 +97,17 @@ def load_cli_runtime(data_dir: str = "", fbc_override: str = "") -> dict:
     if not os.path.isfile(cfg_path):
         bundled_cfg = os.path.join(repo_dir, "config.yaml")
         if os.path.isfile(bundled_cfg):
-            cfg_path = bundled_cfg
+            try:
+                shutil.copy2(bundled_cfg, cfg_path)
+            except OSError:
+                cfg_path = bundled_cfg
     if not os.path.isfile(css_path):
         bundled_css = os.path.join(repo_dir, "ebook_styles.css")
         if os.path.isfile(bundled_css):
-            css_path = bundled_css
+            try:
+                shutil.copy2(bundled_css, css_path)
+            except OSError:
+                css_path = bundled_css
 
     migrate_fbc_config_211(cfg_path, css_path)
     app_settings = get_default_app_settings()
@@ -335,7 +343,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 err_count += 1
                 _safe_print(f"[ERR] {src_path}: {e}", file=sys.stderr)
 
-    print(f"Done: converted={ok_count}, skipped={skipped_count}, errors={err_count}")
+    _safe_print(f"Done: converted={ok_count}, skipped={skipped_count}, errors={err_count}")
     return 0 if err_count == 0 else 1
 
 
@@ -494,6 +502,7 @@ def run_watch_pass_headless(
                                 claimed_outputs=claimed,
                                 image_color_profile=merged.get("image_color_profile", "none"),
                                 jpeg_quality=int(merged.get("jpeg_quality_level", "95") or 95),
+                                image_color_profile_custom=merged.get("image_color_profile_custom"),
                             )
                             created_all.extend(created)
                 except Exception as e:
@@ -537,7 +546,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
     while not cancel_event.is_set():
         res = run_watch_pass_headless(rt, state_store, cancel_event=cancel_event)
         if res["converted"] or res["errors"] or args.once:
-            print(
+            _safe_print(
                 f"Watch pass: rules={res['rules_checked']}, converted={res['converted']}, errors={res['errors']}"
             )
         if args.once:
@@ -605,10 +614,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
         actual_port = srv.start(bind_host=args.bind, port=port, fallback_random_port=False)
         ips = get_lan_ipv4_addresses()
         host_ip = ips[0] if ips else "127.0.0.1"
-        print(f"FBC Headless Server listening on {args.bind}:{actual_port}")
-        print(f"Web Shelf: {srv.build_base_url(host_ip)}")
+        _safe_print(f"FBC Headless Server listening on {args.bind}:{actual_port}")
+        _safe_print(f"Web Shelf: {srv.build_base_url(host_ip)}")
         if srv.opds_enabled:
-            print(f"OPDS 1.2 : {srv.build_opds_url(host_ip)}")
+            _safe_print(f"OPDS 1.2 : {srv.build_opds_url(host_ip)}")
         while not cancel_event.is_set():
             cancel_event.wait(0.5)
     finally:
@@ -628,18 +637,25 @@ def cmd_ai_check(args: argparse.Namespace) -> int:
 
     if target in ("llm", "all"):
         ok, details = test_llm_connection(settings)
-        print(f"[{'OK' if ok else 'FAIL'}] LLM: {details}")
+        _safe_print(f"[{'OK' if ok else 'FAIL'}] LLM: {details}")
         all_ok = all_ok and ok
 
     if target in ("image", "all"):
         ok, details = test_image_connection(settings)
-        print(f"[{'OK' if ok else 'FAIL'}] Image AI: {details}")
+        _safe_print(f"[{'OK' if ok else 'FAIL'}] Image AI: {details}")
         all_ok = all_ok and ok
 
     if target == "tts":
         ok, details = test_tts_connection(settings)
-        print(f"[{'OK' if ok else 'FAIL'}] TTS: {details}")
+        _safe_print(f"[{'OK' if ok else 'FAIL'}] TTS: {details}")
         all_ok = all_ok and ok
+    elif target == "all":
+        tts_enabled = str(settings.get("ai_tts_enabled", "false")).strip().lower() == "true"
+        if not tts_enabled:
+            _safe_print("[SKIP] TTS: disabled in settings")
+        else:
+            ok, details = test_tts_connection(settings)
+            _safe_print(f"[{'OK' if ok else 'WARN'}] TTS: {details}")
 
     return 0 if all_ok else 1
 
@@ -733,10 +749,10 @@ def cmd_xray(args: argparse.Namespace) -> int:
                 xml_bytes = chunk_xml
                 break
     except Exception as e:
-        print(f"Error: failed to load book '{args.book}': {e}", file=sys.stderr)
+        _safe_print(f"Error: failed to load book '{args.book}': {e}", file=sys.stderr)
         return 1
     if not xml_bytes:
-        print(f"Error: failed to load book: {args.book}", file=sys.stderr)
+        _safe_print(f"Error: failed to load book: {args.book}", file=sys.stderr)
         return 1
 
     cache_path = os.path.join(rt["base_dir"], DEFAULT_AI_CACHE_FILENAME)
@@ -748,7 +764,7 @@ def cmd_xray(args: argparse.Namespace) -> int:
         use_llm=use_llm,
         cache_path=cache_path,
     )
-    print(
+    _safe_print(
         f"X-Ray: {len(glossary.entities)} entries "
         f"({glossary.chapters_analyzed} chapter(s), mode={'LLM' if glossary.used_llm else 'offline'})"
     )
@@ -763,19 +779,17 @@ def cmd_xray(args: argparse.Namespace) -> int:
             difficulty=args.difficulty,
             cache_path=cache_path,
         )
-        print(f"Word Wise: {len(wordwise.hints)} rare word(s) (src={wordwise.source_lang})")
+        _safe_print(f"Word Wise: {len(wordwise.hints)} rare word(s) (src={wordwise.source_lang})")
 
     if args.kindle_asc:
         saved = export_kindle_xray_sqlite(glossary, args.kindle_asc, asin=args.asin)
-        print(f"Kindle X-Ray SQLite saved: {saved}")
+        _safe_print(f"Kindle X-Ray SQLite saved: {saved}")
 
     if args.out_fb2:
         out_xml = inject_xray_and_wordwise_into_fb2(xml_bytes, glossary=glossary, wordwise=wordwise, lang=args.lang)
         out_path = os.path.abspath(args.out_fb2)
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        with open(out_path, "wb") as f:
-            f.write(out_xml)
-        print(f"FB2 with glossary saved: {out_path}")
+        atomic_write_bytes(out_path, out_xml)
+        _safe_print(f"FB2 with glossary saved: {out_path}")
 
     return 0
 

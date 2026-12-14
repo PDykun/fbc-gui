@@ -29,7 +29,7 @@ from core.epub_xml_utils import (
 from core.fb2.common import logger
 from core.fb2.xml_io import serialize_xml_with_namespaces
 from core.fb2_genres import normalize_genre_list
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_replace, prepare_windows_io_path
 from core.zip_security import ZipReadBudget, ZipSecurityError, read_zip_entry_streaming
 
 
@@ -241,6 +241,8 @@ def _update_opf_metadata_and_cover(
     # 10. Обложка
     replacements: dict[str, bytes] = {}
     removed_paths: set[str] = set()
+    if cover_modified and not cover_bytes:
+        raise ValueError("cover_bytes is required when cover_modified=True")
     if cover_modified and cover_bytes and manifest_el is not None:
         norm_mime = (cover_mime or "image/jpeg").strip().lower()
         if norm_mime == "image/jpg":
@@ -307,23 +309,29 @@ def save_epub_metadata_to_source(
     orig_meta: dict | None = None,
 ) -> str:
     """Атомарно обновляет метаданные OPF и обложку внутри .epub (с mimetype первым и ZIP_STORED)."""
-    if not epub_path or not os.path.isfile(epub_path):
+    if not epub_path:
+        raise FileNotFoundError(f"EPUB file not found: {epub_path}")
+    if cover_modified and not cover_bytes:
+        raise ValueError("cover_bytes is required when cover_modified=True")
+    src_io = prepare_windows_io_path(epub_path)
+    if not os.path.isfile(src_io):
         raise FileNotFoundError(f"EPUB file not found: {epub_path}")
 
     orig_mode = None
     if os.name != "nt":
         try:
-            orig_mode = stat.S_IMODE(os.stat(epub_path).st_mode)
+            orig_mode = stat.S_IMODE(os.stat(src_io).st_mode)
         except OSError:
             orig_mode = 0o644
 
     parent_dir = os.path.dirname(os.path.abspath(epub_path)) or "."
-    fd, tmp_epub = tempfile.mkstemp(prefix=".fbc_save_", suffix=".epub", dir=parent_dir)
+    fd, tmp_epub = tempfile.mkstemp(prefix=".fbc_save_", suffix=".epub", dir=prepare_windows_io_path(parent_dir))
     os.close(fd)
+    tmp_io = prepare_windows_io_path(tmp_epub)
 
     try:
         _, max_single, max_total = _effective_zip_limits()
-        with zipfile.ZipFile(epub_path, "r") as zin:
+        with zipfile.ZipFile(src_io, "r") as zin:
             budget = ZipReadBudget(
                 max_total_bytes=max_total,
                 max_entry_bytes=max_single,
@@ -351,7 +359,7 @@ def save_epub_metadata_to_source(
             mimetype_bytes = _read_zip_member(zin, index, "mimetype", budget=budget) or b"application/epub+zip"
             written_paths: set[str] = set()
 
-            with zipfile.ZipFile(tmp_epub, "w") as zout:
+            with zipfile.ZipFile(tmp_io, "w") as zout:
                 # Стандарт EPUB OCF: mimetype обязан идти первым и без сжатия (ZIP_STORED)
                 mt_info = zipfile.ZipInfo("mimetype")
                 mt_info.compress_type = zipfile.ZIP_STORED
@@ -379,20 +387,30 @@ def save_epub_metadata_to_source(
                         zout.writestr(new_path, new_data, compress_type=zipfile.ZIP_DEFLATED)
                         written_paths.add(new_path)
 
-        with zipfile.ZipFile(tmp_epub, "r") as zchk:
+        with zipfile.ZipFile(tmp_io, "r") as zchk:
             bad_member = zchk.testzip()
             if bad_member is not None:
                 raise EpubError(f"EPUB integrity check failed ({bad_member})")
 
+        try:
+            with open(tmp_io, "r+b") as sync_fh:
+                sync_fh.flush()
+                os.fsync(sync_fh.fileno())
+        except OSError:
+            pass
+
         if orig_mode is not None:
             try:
-                os.chmod(tmp_epub, orig_mode)
+                os.chmod(tmp_io, orig_mode)
             except OSError:
                 pass
-        atomic_replace(tmp_epub, epub_path)
+        atomic_replace(tmp_io, src_io)
         logger.info("Метаданные/обложка сохранены в исходный EPUB: %s", epub_path)
         return epub_path
     except Exception:
-        if os.path.exists(tmp_epub):
-            os.remove(tmp_epub)
+        if os.path.exists(tmp_io):
+            try:
+                os.remove(tmp_io)
+            except OSError:
+                pass
         raise

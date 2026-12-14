@@ -140,6 +140,25 @@ class TestFbcCliCommands(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIn("Watch pass: rules=0", buf.getvalue())
 
+    def test_load_cli_runtime_copies_config_yaml_to_base_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = fbc_cli.load_cli_runtime(data_dir=tmp)
+            expected_cfg = os.path.join(os.path.abspath(tmp), "config.yaml")
+            self.assertEqual(rt["fbc_config"], expected_cfg)
+            self.assertTrue(os.path.isfile(expected_cfg))
+
+    def test_ai_check_all_skips_unconfigured_tts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                patch("fbc_cli.test_llm_connection", return_value=(True, "Ollama OK")),
+                patch("fbc_cli.test_image_connection", return_value=(True, "ComfyUI OK")),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = fbc_cli.main(["--data-dir", tmp, "ai-check", "--target", "all"])
+            self.assertEqual(rc, 0)
+            self.assertIn("[SKIP] TTS:", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

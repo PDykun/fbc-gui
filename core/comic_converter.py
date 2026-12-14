@@ -566,17 +566,17 @@ def convert_comic_file(
 
     tmp_cbz_from_cbr: str | None = None
     zip_source_path = src_path
-    if src_path.lower().endswith(".cbr"):
-        from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
-
-        if not is_zip_renamed_as_cbr(src_path):
-            fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
-            os.close(fd_cbr)
-            convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True)
-            zip_source_path = tmp_cbz_from_cbr
-
     processed_pages: list[tuple[bytes, str, int, int]] = []
     try:
+        if src_path.lower().endswith(".cbr"):
+            from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
+
+            if not is_zip_renamed_as_cbr(src_path):
+                fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
+                os.close(fd_cbr)
+                convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True)
+                zip_source_path = tmp_cbz_from_cbr
+
         with zipfile.ZipFile(zip_source_path, "r") as zf:
             infos = validate_zip_entries_count(zf)
             max_entry = MAX_COMIC_COVER_BYTES * 4

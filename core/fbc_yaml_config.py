@@ -138,17 +138,17 @@ def _normalize_stylesheet_path(cfg_path, css_path):
     return str(css_path).replace("\\", "/")
 
 
-def migrate_fbc_config_211(cfg_path, css_path):
+def migrate_fbc_config_211(cfg_path, css_path) -> bool:
     """Обновляет существующий config.yaml для совместимости с fb2cng 2.1.1."""
     if not os.path.exists(cfg_path):
-        return
+        return False
     try:
         yaml = _create_yaml()
         with open(cfg_path, encoding="utf-8") as f:
             orig_text = f.read()
         data = yaml.load(io.StringIO(orig_text))
         if not isinstance(data, CommentedMap):
-            return
+            return False
 
         doc = data.get("document")
         if not isinstance(doc, CommentedMap):
@@ -195,8 +195,10 @@ def migrate_fbc_config_211(cfg_path, css_path):
         new_text = buf.getvalue()
         if new_text != orig_text:
             atomic_write_text(cfg_path, new_text)
+        return True
     except Exception as e:
         logger.exception("Ошибка миграции config.yaml: %s", e)
+        return False
 
 
 migrate_fbc_config_192 = migrate_fbc_config_211
@@ -292,16 +294,16 @@ def sync_settings_from_fbc_config(fbc_config_path, app_settings):
         logger.exception("Ошибка чтения FBC_CONFIG: %s", e)
 
 
-def update_fbc_config_file(fbc_config_path, css_path, app_settings):
+def update_fbc_config_file(fbc_config_path, css_path, app_settings) -> bool:
     """Записывает настройки секций images, azw3, kfx, markdown, footnotes, dropcaps и текста в config.yaml."""
     if not os.path.exists(fbc_config_path):
-        return
+        return False
     try:
         yaml = _create_yaml()
         with open(fbc_config_path, encoding="utf-8") as f:
             data = yaml.load(f)
         if not isinstance(data, CommentedMap):
-            return
+            return False
 
         doc = data.get("document")
         if not isinstance(doc, CommentedMap):
@@ -411,8 +413,10 @@ def update_fbc_config_file(fbc_config_path, css_path, app_settings):
         buf = io.StringIO()
         yaml.dump(data, buf)
         atomic_write_text(fbc_config_path, buf.getvalue())
+        return True
     except Exception as e:
         logger.exception("Ошибка сохранения FBC_CONFIG: %s", e)
+        return False
 
 
 def cleanup_stale_temp_dirs(
