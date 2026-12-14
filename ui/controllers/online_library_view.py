@@ -833,9 +833,13 @@ class OnlineLibraryViewMixin:
             else undownloaded_visible
         )
 
+        checked_cnt = len(self._online_checked_rids)
         clear_btn = getattr(self, "online_lib_clear_checks_btn", None)
         if clear_btn is not None:
-            clear_btn.setVisible(bool(self._online_checked_rids))
+            clear_btn.setVisible(checked_cnt > 0)
+            clear_btn.setText(tr("library.btn_clear_checks"))
+            if hasattr(clear_btn, "set_badge_count"):
+                clear_btn.set_badge_count(checked_cnt)
 
         sel_undl_btn = getattr(self, "online_lib_select_undownloaded_btn", None)
         if sel_undl_btn is not None:
@@ -848,29 +852,23 @@ class OnlineLibraryViewMixin:
         dl_sel_btn = getattr(self, "online_lib_download_sel_btn", None)
         if dl_sel_btn is not None:
             dl_sel_btn.setEnabled((not busy) and to_dl > 0)
-            dl_sel_btn.setText(
-                tr("online_lib.btn_download_sel_count", count=to_dl)
-                if to_dl > 0
-                else tr("online_lib.btn_download_sel")
-            )
+            dl_sel_btn.setText(tr("online_lib.btn_download_sel"))
+            if hasattr(dl_sel_btn, "set_badge_count"):
+                dl_sel_btn.set_badge_count(to_dl)
 
         add_btn = getattr(self, "online_lib_add_conv_btn", None)
         if add_btn is not None:
             add_btn.setEnabled(downloaded_sel > 0)
-            add_btn.setText(
-                tr("library.btn_add_to_converter", count=downloaded_sel)
-                if downloaded_sel > 0
-                else tr("library.btn_add_to_converter_empty")
-            )
+            add_btn.setText(tr("library.btn_add_to_converter_empty"))
+            if hasattr(add_btn, "set_badge_count"):
+                add_btn.set_badge_count(downloaded_sel)
 
         send_btn = getattr(self, "online_lib_send_reader_btn", None)
         if send_btn is not None:
             send_btn.setEnabled((not busy) and downloaded_sel > 0)
-            send_btn.setText(
-                tr("library.btn_send_to_reader", count=downloaded_sel)
-                if downloaded_sel > 0
-                else tr("library.btn_send_to_reader_empty")
-            )
+            send_btn.setText(tr("library.btn_send_to_reader_empty"))
+            if hasattr(send_btn, "set_badge_count"):
+                send_btn.set_badge_count(downloaded_sel)
 
     def _show_online_tree_context_menu(self, pos) -> None:
         tree = getattr(self, "online_lib_tree", None)

@@ -561,10 +561,13 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win._refresh_online_library_view_on_show()
             win._select_library_source("litres_send_test")
 
-            # Initially disabled
+            # Initially disabled with zero badges
             self.assertFalse(win.online_lib_send_reader_btn.isEnabled())
+            self.assertEqual(win.online_lib_send_reader_btn.badge_count, 0)
+            self.assertEqual(win.online_lib_add_conv_btn.badge_count, 0)
+            self.assertEqual(win.online_lib_download_sel_btn.badge_count, 0)
 
-            # Check only the downloaded book -> button enabled with count 1
+            # Check only the downloaded book -> buttons enabled with badge count 1 and clean labels
             for i in range(win.online_lib_tree.topLevelItemCount()):
                 it = win.online_lib_tree.topLevelItem(i)
                 if "Reader Ready Book" in it.text(0):
@@ -572,7 +575,24 @@ class TestOnlineLibrariesUI(unittest.TestCase):
                     break
 
             self.assertTrue(win.online_lib_send_reader_btn.isEnabled())
-            self.assertEqual(win.online_lib_send_reader_btn.text(), tr("library.btn_send_to_reader", count=1))
+            self.assertEqual(win.online_lib_send_reader_btn.text(), tr("library.btn_send_to_reader_empty"))
+            self.assertEqual(win.online_lib_send_reader_btn.badge_count, 1)
+            self.assertEqual(win.online_lib_add_conv_btn.text(), tr("library.btn_add_to_converter_empty"))
+            self.assertEqual(win.online_lib_add_conv_btn.badge_count, 1)
+            self.assertEqual(win.online_lib_clear_checks_btn.badge_count, 1)
+            self.assertEqual(win.online_lib_download_sel_btn.badge_count, 0)
+
+            # Checking the cloud book updates Download Selected badge without altering downloaded badges
+            for i in range(win.online_lib_tree.topLevelItemCount()):
+                it = win.online_lib_tree.topLevelItem(i)
+                if "Cloud Only Book" in it.text(0):
+                    it.setCheckState(0, Qt.CheckState.Checked)
+                    break
+            self.assertTrue(win.online_lib_download_sel_btn.isEnabled())
+            self.assertEqual(win.online_lib_download_sel_btn.text(), tr("online_lib.btn_download_sel"))
+            self.assertEqual(win.online_lib_download_sel_btn.badge_count, 1)
+            self.assertEqual(win.online_lib_clear_checks_btn.badge_count, 2)
+            self.assertEqual(win.online_lib_send_reader_btn.badge_count, 1)
 
             # Trigger Send to Reader and wait for FileImportWorker to finish
             win._send_online_books_to_reader()

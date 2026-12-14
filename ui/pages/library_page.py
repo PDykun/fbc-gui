@@ -340,7 +340,7 @@ def _build_online_library_view(win):
     bot_row.setContentsMargins(0, 0, 0, 0)
     bot_row.setSpacing(8)
 
-    win.online_lib_clear_checks_btn = QPushButton(tr("library.btn_clear_checks"))
+    win.online_lib_clear_checks_btn = BadgeButton(tr("library.btn_clear_checks"))
     win.online_lib_clear_checks_btn.setObjectName("SecondaryButton")
     win.online_lib_clear_checks_btn.setProperty("variant", "secondary")
     win.online_lib_clear_checks_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -368,7 +368,7 @@ def _build_online_library_view(win):
 
     bot_row.addStretch(1)
 
-    win.online_lib_download_sel_btn = QPushButton(tr("online_lib.btn_download_sel"))
+    win.online_lib_download_sel_btn = BadgeButton(tr("online_lib.btn_download_sel"))
     win.online_lib_download_sel_btn.setObjectName("AccentButton")
     win.online_lib_download_sel_btn.setProperty("variant", "primary")
     win.online_lib_download_sel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -383,7 +383,7 @@ def _build_online_library_view(win):
     win.online_lib_download_all_btn.clicked.connect(win._download_all_online_books)
     bot_row.addWidget(win.online_lib_download_all_btn)
 
-    win.online_lib_add_conv_btn = QPushButton(tr("library.btn_add_to_converter_empty"))
+    win.online_lib_add_conv_btn = BadgeButton(tr("library.btn_add_to_converter_empty"))
     win.online_lib_add_conv_btn.setObjectName("SecondaryButton")
     win.online_lib_add_conv_btn.setProperty("variant", "secondary")
     win.online_lib_add_conv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -391,7 +391,7 @@ def _build_online_library_view(win):
     win.online_lib_add_conv_btn.clicked.connect(win._add_online_books_to_converter)
     bot_row.addWidget(win.online_lib_add_conv_btn)
 
-    win.online_lib_send_reader_btn = QPushButton(tr("library.btn_send_to_reader_empty"))
+    win.online_lib_send_reader_btn = BadgeButton(tr("library.btn_send_to_reader_empty"))
     win.online_lib_send_reader_btn.setObjectName("SecondaryButton")
     win.online_lib_send_reader_btn.setProperty("variant", "secondary")
     win.online_lib_send_reader_btn.setCursor(Qt.CursorShape.PointingHandCursor)
