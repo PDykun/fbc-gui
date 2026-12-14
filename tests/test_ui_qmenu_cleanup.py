@@ -74,7 +74,8 @@ class TestUiQMenuAndIpcCleanup(unittest.TestCase):
             "ui/controllers/library_tree_view.py",
             "ui/controllers/online_library_controller.py",
             "ui/controllers/online_library_view.py",
-            "ui/controllers/reader_controller.py",
+            "ui/controllers/reader_tree_controller.py",
+            "ui/controllers/reader_transfer_controller.py",
             "ui/controllers/tray_controller.py",
         ):
             with open(os.path.join(repo_root, rel), encoding="utf-8") as fh:
