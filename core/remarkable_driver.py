@@ -28,6 +28,7 @@ from core.mtp import (
     MtpCancelledError,
     MtpDeviceInfo,
     MtpEntry,
+    MtpStorageInfo,
     normalize_book_match_key,
 )
 from core.network_delivery import _build_multipart_body, _quote_sftp_arg
@@ -919,6 +920,55 @@ _SFTP_LS_LINE_RE = re.compile(
 )
 
 
+def _parse_df_k_output(stdout: str) -> tuple[int, int]:
+    """Разбирает вывод `df -k` и возвращает (total_bytes, free_bytes) или (0, 0)."""
+    lines = [ln.strip() for ln in str(stdout or "").splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return 0, 0
+    # Берём последнюю строку (устойчиво к переносу длинного имени ФС на две строки)
+    parts = lines[-1].split()
+    if len(parts) < 4:
+        return 0, 0
+    # В POSIX `df -k`: [Filesystem] 1K-blocks Used Available Use% Mounted-on
+    nums = [int(tok) for tok in parts if tok.isdigit()]
+    if len(nums) < 3:
+        return 0, 0
+    total_kb, _used_kb, avail_kb = nums[0], nums[1], nums[2]
+    if total_kb <= 0:
+        return 0, 0
+    return total_kb * 1024, max(0, avail_kb * 1024)
+
+
+def get_remarkable_storage_ssh(
+    settings: dict | None = None,
+    *,
+    port: int | None = None,
+    timeout: int = 10,
+) -> MtpStorageInfo | None:
+    """Возвращает информацию о свободном и общем месте на reMarkable по SSH (`df -k`)."""
+    try:
+        host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+        proc = _run_remarkable_ssh_cmd(
+            f"df -k $HOME/{REMARKABLE_XOCHITL_REL_DIR}",
+            host=host,
+            user=user,
+            port=port_num,
+            key_path=key_path,
+            timeout=timeout,
+        )
+        total_b, free_b = _parse_df_k_output(proc.stdout or "")
+        if total_b <= 0:
+            return None
+        return MtpStorageInfo(
+            storage_id="remarkable",
+            description="reMarkable",
+            max_capacity=total_b,
+            free_space=free_b,
+        )
+    except Exception:
+        return None
+
+
 def _inspect_remarkable_ssh_catalog(
     reader_name: str,
     device_id: str,
@@ -930,10 +980,11 @@ def _inspect_remarkable_ssh_catalog(
 ) -> tuple[MtpDeviceInfo, list[MtpBookItem], list[MtpEntry]]:
     """Читает каталог xochitl (книги, папки и Корзину) с reMarkable по SSH/SFTP."""
     host, user, port_num, key_path = _resolve_ssh_conn(settings, port=port)
+    storage_info = get_remarkable_storage_ssh(settings, port=port_num, timeout=min(10, timeout))
     dev_info = MtpDeviceInfo(
         device_id=device_id,
         friendly_name=reader_name or "reMarkable",
-        storages=(),
+        storages=(storage_info,) if storage_info is not None else (),
     )
     if cancel_event is not None and cancel_event.is_set():
         raise MtpCancelledError("Операция сканирования отменена.")

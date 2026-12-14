@@ -21,6 +21,7 @@ class ReaderCapabilities:
     can_manage_folders: bool = False
     can_set_target_folder: bool = False
     can_download_books: bool = True
+    can_upload_books: bool = False
     can_move_books: bool = False
     can_rename_books: bool = False
     has_trash: bool = False
@@ -66,6 +67,7 @@ def resolve_reader_capabilities(
             can_manage_folders=True,
             can_set_target_folder=True,
             can_download_books=True,
+            can_upload_books=True,
             can_move_books=True,
             can_rename_books=True,
             has_trash=False,
@@ -78,6 +80,7 @@ def resolve_reader_capabilities(
             can_manage_folders=True,
             can_set_target_folder=True,
             can_download_books=True,
+            can_upload_books=True,
             can_move_books=False,
             can_rename_books=False,
             has_trash=False,
@@ -92,6 +95,7 @@ def resolve_reader_capabilities(
                 can_manage_folders=True,
                 can_set_target_folder=True,
                 can_download_books=True,
+                can_upload_books=True,
                 can_move_books=True,
                 can_rename_books=True,
                 has_trash=True,
@@ -103,6 +107,7 @@ def resolve_reader_capabilities(
                 can_manage_folders=False,
                 can_set_target_folder=False,
                 can_download_books=False,
+                can_upload_books=False,
                 can_move_books=False,
                 can_rename_books=False,
                 has_trash=False,
@@ -113,6 +118,7 @@ def resolve_reader_capabilities(
             can_manage_folders=False,
             can_set_target_folder=False,
             can_download_books=True,
+            can_upload_books=True,
             can_move_books=False,
             can_rename_books=False,
             has_trash=False,

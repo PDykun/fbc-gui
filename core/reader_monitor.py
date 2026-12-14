@@ -535,6 +535,53 @@ def delete_mounted_folder(reader: ReaderConnectionInfo, folder_rel_path: str, *,
         os.rmdir(folder_abs)
 
 
+def move_mounted_folder(
+    reader: ReaderConnectionInfo,
+    src_rel_path: str,
+    dst_parent_rel_path: str,
+) -> str:
+    """Перемещает папку в другую папку (или корень) смонтированного USB-ридера."""
+    root_abs, src_abs = _resolve_mounted_subpath(reader, src_rel_path)
+    if src_abs == root_abs or not os.path.isdir(src_abs):
+        raise ValueError("Невозможно переместить корневую или отсутствующую папку.")
+    _, dst_parent_abs = _resolve_mounted_subpath(reader, dst_parent_rel_path)
+    if not os.path.isdir(dst_parent_abs):
+        raise FileNotFoundError(f"Целевая папка не найдена: {dst_parent_rel_path or '/'}")
+    if dst_parent_abs == src_abs or os.path.commonpath([src_abs, dst_parent_abs]) == src_abs:
+        raise ValueError("Невозможно переместить папку внутрь самой себя или её подпапки.")
+    dst_abs = os.path.abspath(os.path.join(dst_parent_abs, os.path.basename(src_abs)))
+    if dst_abs == src_abs:
+        return src_abs
+    if os.path.exists(dst_abs):
+        raise FileExistsError(f"Папка или файл «{os.path.basename(src_abs)}» уже существует в целевой папке.")
+    shutil.move(src_abs, dst_abs)
+    return dst_abs
+
+
+def upload_mounted_folder_books(
+    reader: ReaderConnectionInfo,
+    files: Iterable[str],
+    target_rel_path: str = "",
+    *,
+    cancel_event: threading.Event | None = None,
+) -> list[str]:
+    """Копирует локальные файлы книг в указанную папку смонтированного USB-ридера."""
+    _, dest_dir = _resolve_mounted_subpath(reader, target_rel_path)
+    if not os.path.isdir(dest_dir):
+        raise FileNotFoundError(f"Целевая папка не найдена: {target_rel_path or '/'}")
+    copied: list[str] = []
+    for raw_fp in files:
+        if cancel_event is not None and cancel_event.is_set():
+            raise MtpCancelledError("Операция загрузки отменена.")
+        src_abs = os.path.abspath(str(raw_fp or ""))
+        if not src_abs or not os.path.isfile(src_abs):
+            raise FileNotFoundError(f"Файл не найден: {raw_fp}")
+        dst_abs = os.path.abspath(os.path.join(dest_dir, os.path.basename(src_abs)))
+        shutil.copy2(src_abs, dst_abs)
+        copied.append(dst_abs)
+    return copied
+
+
 def move_mounted_folder_book(
     reader: ReaderConnectionInfo,
     book: MtpBookItem,

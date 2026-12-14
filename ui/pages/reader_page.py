@@ -1,6 +1,8 @@
 """Страница динамической вкладки «Ридер» (просмотр, дерево папок, удаление и скачивание книг)."""
 
-from PyQt6.QtCore import QObject, QRectF, Qt
+import json
+
+from PyQt6.QtCore import QByteArray, QMimeData, QObject, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -23,9 +25,87 @@ from PyQt6.QtWidgets import (
 from core.i18n import tr
 from ui.theme import BadgeButton, FormatComboBox, RoundedRowDelegate
 
+READER_BOOKS_MIME_TYPE = "application/x-fbc-reader-books"
+_ROLE_READER_BOOK = Qt.ItemDataRole.UserRole + 10
+_ROLE_FOLDER_KEY = Qt.ItemDataRole.UserRole + 20
+_ROLE_FOLDER_NODE = Qt.ItemDataRole.UserRole + 21
+
+
+class ReaderBookTableWidget(QTableWidget):
+    """Таблица книг ридера с поддержкой перетаскивания (Drag) книг на папки дерева."""
+
+    def mimeTypes(self) -> list[str]:
+        return [READER_BOOKS_MIME_TYPE]
+
+    def mimeData(self, items) -> QMimeData:
+        mime = QMimeData()
+        seen_rows: set[int] = set()
+        book_ids: list[str] = []
+        for it in items or ():
+            row = it.row()
+            if row in seen_rows or self.isRowHidden(row):
+                continue
+            seen_rows.add(row)
+            name_it = self.item(row, 0)
+            bk = name_it.data(_ROLE_READER_BOOK) if name_it is not None else None
+            oid = str(getattr(getattr(bk, "entry", None), "object_id", "") or "").strip()
+            if oid:
+                book_ids.append(oid)
+        mime.setData(READER_BOOKS_MIME_TYPE, QByteArray(json.dumps(book_ids).encode("utf-8")))
+        return mime
+
 
 class ReaderFolderTreeWidget(QTreeWidget):
-    """Дерево папок ридера с явным векторным индикатором [+] / [-] для папок с подпапками."""
+    """Дерево папок ридера с векторным индикатором [+] / [-] и приёмом Drag-and-Drop книг."""
+
+    books_dropped_on_folder = pyqtSignal(list, str)
+
+    def _drop_target_folder_key(self, pos) -> str | None:
+        item = self.itemAt(pos)
+        if item is None:
+            return None
+        node = item.data(0, _ROLE_FOLDER_NODE)
+        kind = getattr(node, "kind", "")
+        if kind not in ("root", "folder"):
+            return None
+        key = item.data(0, _ROLE_FOLDER_KEY)
+        return str(key) if key else None
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasFormat(READER_BOOKS_MIME_TYPE):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasFormat(READER_BOOKS_MIME_TYPE):
+            pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+            if self._drop_target_folder_key(pos) is not None:
+                event.acceptProposedAction()
+            else:
+                event.ignore()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        if not event.mimeData().hasFormat(READER_BOOKS_MIME_TYPE):
+            super().dropEvent(event)
+            return
+        pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+        target_key = self._drop_target_folder_key(pos)
+        if target_key is None:
+            event.ignore()
+            return
+        try:
+            raw = bytes(event.mimeData().data(READER_BOOKS_MIME_TYPE)).decode("utf-8", errors="replace")
+            book_ids = json.loads(raw)
+        except (ValueError, TypeError):
+            book_ids = []
+        if isinstance(book_ids, list) and book_ids:
+            event.acceptProposedAction()
+            self.books_dropped_on_folder.emit([str(x) for x in book_ids if x], target_key)
+        else:
+            event.ignore()
 
     def drawBranches(self, painter: QPainter, rect, index) -> None:
         super().drawBranches(painter, rect, index)
@@ -238,8 +318,12 @@ def build_reader_page(win, parent):
     win.reader_folder_tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     win.reader_folder_tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     win.reader_folder_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    win.reader_folder_tree.setAcceptDrops(True)
+    win.reader_folder_tree.setDropIndicatorShown(True)
     win.reader_folder_tree.currentItemChanged.connect(win.on_reader_folder_selected)
     win.reader_folder_tree.customContextMenuRequested.connect(win.on_reader_folder_context_menu)
+    if hasattr(win, "on_reader_books_dropped_on_folder"):
+        win.reader_folder_tree.books_dropped_on_folder.connect(win.on_reader_books_dropped_on_folder)
 
     fhdr = win.reader_folder_tree.header()
     fhdr.setStretchLastSection(False)
@@ -286,6 +370,15 @@ def build_reader_page(win, parent):
     win.chk_reader_delete_sidecars.setCursor(Qt.CursorShape.PointingHandCursor)
     tools_row.addWidget(win.chk_reader_delete_sidecars)
 
+    win.btn_reader_upload = QPushButton(tr("reader.btn_upload"))
+    win.btn_reader_upload.setObjectName("SecondaryButton")
+    win.btn_reader_upload.setProperty("variant", "secondary")
+    win.btn_reader_upload.setToolTip(tr("reader.tip_upload"))
+    win.btn_reader_upload.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_reader_upload.setVisible(False)
+    win.btn_reader_upload.clicked.connect(lambda: win.upload_books_to_reader_folder())
+    tools_row.addWidget(win.btn_reader_upload)
+
     win.btn_reader_download = QPushButton(tr("reader.btn_download"))
     win.btn_reader_download.setObjectName("SecondaryButton")
     win.btn_reader_download.setProperty("variant", "secondary")
@@ -313,7 +406,9 @@ def build_reader_page(win, parent):
     right_lay.addLayout(tools_row)
 
     # Таблица книг на ридере в стиле главной таблицы Конвертера (RoundedRowDelegate)
-    win.reader_table = QTableWidget()
+    win.reader_table = ReaderBookTableWidget()
+    win.reader_table.setDragEnabled(False)
+    win.reader_table.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
     win.reader_table.setColumnCount(5)
     win.reader_table.setAlternatingRowColors(False)
     win.reader_table.setShowGrid(False)

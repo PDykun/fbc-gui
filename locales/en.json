@@ -1804,7 +1804,20 @@
     "confirm_empty_trash": "Empty Trash and permanently delete {count} item(s)?\nThis action cannot be undone.",
     "status_emptying_trash": "Emptying Trash…",
     "msg_trash_emptied": "Trash emptied ({count} item(s) removed).",
-    "err_empty_trash": "Failed to empty Trash:\n{e}"
+    "err_empty_trash": "Failed to empty Trash:\n{e}",
+    "btn_upload": "Upload…",
+    "tip_upload": "Upload books from your computer into the selected folder on the e-reader",
+    "ctx_upload_here": "Upload books here…",
+    "dlg_upload_books_title": "Select books to upload to e-reader",
+    "dlg_upload_filter_rm": "reMarkable documents (*.pdf *.epub);;All files (*)",
+    "dlg_upload_filter_all": "E-books (*.epub *.kepub.epub *.fb2 *.fb2.zip *.pdf *.mobi *.azw3 *.kfx *.cbz *.cbr);;All files (*)",
+    "status_uploading_books": "Uploading books to e-reader ({count})…",
+    "msg_upload_books_ok": "Uploaded {count} book(s) to e-reader (→ {target})",
+    "err_upload_books": "Failed to upload books to e-reader:\n{e}",
+    "ctx_move_folder": "Move folder…",
+    "dlg_move_folder_title": "Move Folder",
+    "dlg_move_folder_prompt": "Select destination folder for “{name}”:",
+    "msg_folder_moved": "Folder “{name}” moved to “{target}”"
   },
   "lan_server": {
     "dlg_title": "Share over Wi-Fi / QR Code",

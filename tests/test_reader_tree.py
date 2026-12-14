@@ -29,18 +29,22 @@ from core.reader_monitor import (
     delete_mounted_folder,
     inspect_mounted_folder_catalog,
     inspect_mounted_folder_reader,
+    move_mounted_folder,
     move_mounted_folder_book,
     rename_mounted_folder,
     rename_mounted_folder_book,
+    upload_mounted_folder_books,
 )
 from core.remarkable_driver import (
     REMARKABLE_DEFAULT_HOST,
     _build_xochitl_bundle,
+    _parse_df_k_output,
     _parse_ssh_port,
     _resolve_ssh_conn,
     create_remarkable_folder_ssh,
     delete_remarkable_items_ssh,
     download_remarkable_ssh_book,
+    get_remarkable_storage_ssh,
     inspect_remarkable_catalog,
     inspect_remarkable_reader,
     move_remarkable_items_ssh,
@@ -1170,6 +1174,246 @@ class TestStage3BookOpsAndRemarkableSettings(unittest.TestCase):
                 reader_page.deleteLater()
             settings_container.close()
             settings_container.deleteLater()
+            host.close()
+            host.deleteLater()
+            app.processEvents()
+
+
+class TestStage4StorageMoveFolderUploadAndDnD(unittest.TestCase):
+    def test_stage4_capabilities_upload_and_df_k_storage_parsing(self):
+        self.assertTrue(resolve_reader_capabilities("folder").can_upload_books)
+        self.assertTrue(resolve_reader_capabilities("mtp").can_upload_books)
+        self.assertTrue(resolve_reader_capabilities("remarkable", {"remarkable_transport": "ssh"}).can_upload_books)
+        self.assertTrue(resolve_reader_capabilities("remarkable", {"remarkable_transport": "usb_web"}).can_upload_books)
+        self.assertFalse(resolve_reader_capabilities("remarkable", {"remarkable_transport": "cloud"}).can_upload_books)
+
+        # Стандартный вывод `df -k`
+        df_std = (
+            "Filesystem           1K-blocks      Used Available Use% Mounted on\n"
+            "/dev/mmcblk2p4        6553600   1553600   5000000  24% /home\n"
+        )
+        self.assertEqual(_parse_df_k_output(df_std), (6553600 * 1024, 5000000 * 1024))
+
+        # Перенесённое длинное имя ФС на отдельную строку
+        df_wrap = (
+            "Filesystem           1K-blocks      Used Available Use% Mounted on\n"
+            "/dev/mapper/very-long-volume-name\n"
+            "                      1048576    248576    800000  24% /home\n"
+        )
+        self.assertEqual(_parse_df_k_output(df_wrap), (1048576 * 1024, 800000 * 1024))
+        self.assertEqual(_parse_df_k_output(""), (0, 0))
+
+        with mock.patch("core.remarkable_driver.shutil.which", return_value="/usr/bin/ssh"), mock.patch(
+            "core.remarkable_driver.subprocess.run",
+            return_value=mock.MagicMock(returncode=0, stdout=df_std, stderr=""),
+        ):
+            st = get_remarkable_storage_ssh({"remarkable_host": "10.11.99.1", "remarkable_ssh_port": "22"})
+            self.assertIsNotNone(st)
+            assert st is not None
+            self.assertEqual(st.max_capacity, 6553600 * 1024)
+            self.assertEqual(st.free_space, 5000000 * 1024)
+
+    def test_mounted_folder_move_and_upload_books(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "Fiction", "Sci-Fi"), exist_ok=True)
+            os.makedirs(os.path.join(tmp, "Archive"), exist_ok=True)
+            reader = ReaderConnectionInfo(kind="folder", name="USB", path=tmp, device_id=tmp)
+
+            # Перемещение подпапки Fiction/Sci-Fi в Archive
+            moved_abs = move_mounted_folder(reader, "Fiction/Sci-Fi", "Archive")
+            self.assertEqual(moved_abs, os.path.join(tmp, "Archive", "Sci-Fi"))
+            self.assertTrue(os.path.isdir(moved_abs))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "Fiction", "Sci-Fi")))
+
+            # Перемещение обратно в корень
+            moved_root = move_mounted_folder(reader, "Archive/Sci-Fi", "")
+            self.assertEqual(moved_root, os.path.join(tmp, "Sci-Fi"))
+            self.assertTrue(os.path.isdir(moved_root))
+
+            # Защита от перемещения в себя / подпапку / path traversal / коллизии
+            os.makedirs(os.path.join(tmp, "Sci-Fi", "Sub"), exist_ok=True)
+            with self.assertRaises(ValueError):
+                move_mounted_folder(reader, "Sci-Fi", "Sci-Fi")
+            with self.assertRaises(ValueError):
+                move_mounted_folder(reader, "Sci-Fi", "Sci-Fi/Sub")
+            with self.assertRaises(ValueError):
+                move_mounted_folder(reader, "../escape", "Archive")
+            os.makedirs(os.path.join(tmp, "Archive", "Sci-Fi"), exist_ok=True)
+            with self.assertRaises(FileExistsError):
+                move_mounted_folder(reader, "Sci-Fi", "Archive")
+
+            # Прямая загрузка книг в подпапку USB-тома
+            with tempfile.TemporaryDirectory() as src_dir:
+                b1 = os.path.join(src_dir, "Hyperion.epub")
+                with open(b1, "wb") as fh:
+                    fh.write(b"epub-data")
+                copied = upload_mounted_folder_books(reader, [b1], "Fiction")
+                self.assertEqual(copied, [os.path.join(tmp, "Fiction", "Hyperion.epub")])
+                self.assertTrue(os.path.isfile(copied[0]))
+
+    def test_stage4_ui_move_folder_upload_dnd_and_epub_download_name(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication, QWidget
+
+        from ui.controllers.reader_controller import ReaderController
+        from ui.pages.reader_page import READER_BOOKS_MIME_TYPE, build_reader_page
+
+        app = QApplication.instance() or QApplication([])
+
+        class _SyncWorker:
+            def __init__(self, fn, parent=None):
+                self._fn = fn
+                self._callbacks = []
+                self.finished_task = self
+                self.finished = mock.MagicMock()
+
+            def connect(self, cb):
+                self._callbacks.append(cb)
+
+            def isRunning(self):
+                return False
+
+            def start(self):
+                try:
+                    res = self._fn()
+                    err = None
+                except Exception as exc:  # noqa: BLE001
+                    res = None
+                    err = exc
+                for cb in list(self._callbacks):
+                    cb(res, err)
+
+            def deleteLater(self):
+                pass
+
+        class _Host(ReaderController, QWidget):
+            def __init__(self):
+                super().__init__()
+                self.app_settings = {
+                    "remarkable_transport": "ssh",
+                    "remarkable_host": "10.11.99.1",
+                    "remarkable_ssh_port": "2222",
+                    "remarkable_ssh_user": "root",
+                    "remarkable_ssh_key": "",
+                    "remarkable_target_folder_id": "dir-sf",
+                    "remarkable_target_folder_path": "Fiction/Sci-Fi",
+                    "remarkable_auto_restart_xochitl": "true",
+                    "device_profile": "remarkable",
+                    "active_user_preset": "",
+                    "reader_highlight_existing": "true",
+                }
+                self._current_theme_tokens = {"text_secondary": "#8892A0", "status_ok": "#4CC38A"}
+                self._current_eff_mode = "dark"
+                self._connected_readers = [
+                    ReaderConnectionInfo(kind="remarkable", name="Paper Pro", path="", device_id="usb:rm")
+                ]
+                self._reader_books = []
+                self._reader_folders = []
+                self._reader_folder_tree_nodes = ()
+                self._reader_selected_folder_key = READER_FOLDER_ALL
+                self._reader_capabilities = resolve_reader_capabilities("remarkable", self.app_settings)
+                self._reader_book_match_keys = set()
+                self._reader_loaded_signature = None
+                self._reader_scan_worker = None
+                self._reader_scan_cancel = None
+                self._reader_op_worker = None
+                self._reader_op_cancel = None
+                self._closing = False
+                self.toasts = []
+                self.refreshed_count = 0
+
+            def save_app_settings(self):
+                pass
+
+            def show_toast(self, msg, kind="info"):
+                self.toasts.append((msg, kind))
+
+            def refresh_reader_books(self, force=True):
+                self.refreshed_count += 1
+
+            def apply_preset_by_name(self, _name, show_alert=True):
+                return False
+
+        host = _Host()
+        page = build_reader_page(host, host)
+        try:
+            host._sync_reader_device_selector()
+            self.assertFalse(host.btn_reader_upload.isHidden())
+            self.assertTrue(host.reader_table.dragEnabled())
+
+            books = [
+                _make_book("Dune", object_id="doc-1", storage_id="remarkable"),
+                _make_book("Old", object_id="doc-tr", parent_id="trash", storage_id="remarkable"),
+            ]
+            folders = [
+                _make_folder("Fiction", object_id="dir-fic", storage_id="remarkable"),
+                _make_folder("Fiction/Sci-Fi", object_id="dir-sf", parent_id="dir-fic", storage_id="remarkable"),
+                _make_folder("Archive", object_id="dir-arch", storage_id="remarkable"),
+            ]
+            host._reader_books = list(books)
+            host._reader_folders = list(folders)
+            host._populate_reader_folder_tree(books, folders)
+            host._populate_reader_table(books)
+
+            # _collect_reader_move_targets с exclude_prefix исключает саму папку и её подпапки
+            targets = host._collect_reader_move_targets(exclude_prefix="Fiction")
+            target_paths = [t[1] for t in targets]
+            self.assertIn("Archive", target_paths)
+            self.assertNotIn("Fiction", target_paths)
+            self.assertNotIn("Fiction/Sci-Fi", target_paths)
+
+            # Перемещение целевой папки обновляет remarkable_target_folder_path
+            sf_node = find_folder_node(host._reader_folder_tree_nodes, "Fiction/Sci-Fi")
+            self.assertIsNotNone(sf_node)
+            with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
+                "ui.controllers.reader_controller.QInputDialog.getItem", return_value=("Archive", True)
+            ), mock.patch(
+                "ui.controllers.reader_controller.move_remarkable_items_ssh", return_value=["dir-sf"]
+            ) as move_dir_mock:
+                self.assertTrue(host.move_reader_folder(sf_node))
+                move_dir_mock.assert_called_once()
+                self.assertEqual(move_dir_mock.call_args.args[0], ["dir-sf"])
+                self.assertEqual(move_dir_mock.call_args.kwargs.get("parent_id"), "dir-arch")
+                self.assertEqual(host.app_settings["remarkable_target_folder_path"], "Archive/Sci-Fi")
+
+            # Прямая загрузка книги в папку Archive по SSH (с parent_id, port и auto_restart_xochitl)
+            arch_node = find_folder_node(host._reader_folder_tree_nodes, "Archive")
+            self.assertIsNotNone(arch_node)
+            with tempfile.TemporaryDirectory() as tmp:
+                pdf_fp = os.path.join(tmp, "NewBook.pdf")
+                with open(pdf_fp, "wb") as fh:
+                    fh.write(b"%PDF-1.4\n")
+                with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
+                    "ui.controllers.reader_controller.sync_to_remarkable_ssh",
+                    return_value={"copied": ["NewBook.pdf"], "skipped": [], "dry_run": False, "transport": "ssh", "ui_restarted": True},
+                ) as up_mock:
+                    self.assertTrue(host.upload_books_to_reader_folder(target_node=arch_node, files=[pdf_fp]))
+                    up_mock.assert_called_once()
+                    self.assertEqual(up_mock.call_args.kwargs.get("parent_id"), "dir-arch")
+                    self.assertEqual(up_mock.call_args.kwargs.get("port"), 2222)
+                    self.assertTrue(up_mock.call_args.kwargs.get("auto_restart_xochitl"))
+
+            # Drag-and-Drop: mimeData таблицы и перенос книги на папку Archive
+            mime = host.reader_table.mimeData([host.reader_table.item(0, 0)])
+            self.assertTrue(mime.hasFormat(READER_BOOKS_MIME_TYPE))
+            decoded_ids = json.loads(bytes(mime.data(READER_BOOKS_MIME_TYPE)).decode("utf-8"))
+            self.assertEqual(decoded_ids, ["doc-1"])
+
+            with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
+                "ui.controllers.reader_controller.move_remarkable_items_ssh", return_value=["doc-1"]
+            ) as dnd_mock:
+                self.assertTrue(host.on_reader_books_dropped_on_folder(decoded_ids, "Archive"))
+                dnd_mock.assert_called_once()
+                self.assertEqual(dnd_mock.call_args.args[0], ["doc-1"])
+                self.assertEqual(dnd_mock.call_args.kwargs.get("parent_id"), "dir-arch")
+
+            # В Корзине drag отключён
+            self.assertTrue(host._select_reader_folder_by_key(READER_FOLDER_TRASH))
+            self.assertFalse(host.reader_table.dragEnabled())
+        finally:
+            if page is not None:
+                page.close()
+                page.deleteLater()
             host.close()
             host.deleteLater()
             app.processEvents()

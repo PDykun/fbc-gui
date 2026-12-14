@@ -1804,7 +1804,20 @@
     "confirm_empty_trash": "Очистить Корзину и удалить навсегда {count} элементов?\nЭто действие нельзя отменить.",
     "status_emptying_trash": "Очистка Корзины…",
     "msg_trash_emptied": "Корзина очищена (удалено элементов: {count}).",
-    "err_empty_trash": "Не удалось очистить Корзину:\n{e}"
+    "err_empty_trash": "Не удалось очистить Корзину:\n{e}",
+    "btn_upload": "Загрузить…",
+    "tip_upload": "Загрузить книги с компьютера в выбранную папку ридера",
+    "ctx_upload_here": "Загрузить книги сюда…",
+    "dlg_upload_books_title": "Выберите книги для загрузки на ридер",
+    "dlg_upload_filter_rm": "Документы reMarkable (*.pdf *.epub);;Все файлы (*)",
+    "dlg_upload_filter_all": "Электронные книги (*.epub *.kepub.epub *.fb2 *.fb2.zip *.pdf *.mobi *.azw3 *.kfx *.cbz *.cbr);;Все файлы (*)",
+    "status_uploading_books": "Загрузка книг на ридер ({count})…",
+    "msg_upload_books_ok": "Загружено книг на ридер: {count} (→ {target})",
+    "err_upload_books": "Не удалось загрузить книги на ридер:\n{e}",
+    "ctx_move_folder": "Переместить папку…",
+    "dlg_move_folder_title": "Переместить папку",
+    "dlg_move_folder_prompt": "Выберите папку назначения для «{name}»:",
+    "msg_folder_moved": "Папка «{name}» перемещена в «{target}»"
   },
   "lan_server": {
     "dlg_title": "Отдать по Wi-Fi / QR-коду",
