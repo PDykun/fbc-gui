@@ -967,6 +967,10 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             fh.write(_make_fb2_bytes("Книга", "Иван", "Иванов"))
 
     def tearDown(self) -> None:
+        from PyQt6.QtCore import QEvent
+
+        self._app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self._app.processEvents()
         self._tmp.cleanup()
 
     def test_dialog_local_folder_mode_and_validation(self) -> None:

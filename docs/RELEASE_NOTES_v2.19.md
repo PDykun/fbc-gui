@@ -1,4 +1,4 @@
-# FBC GUI v2.19 (build 384)
+# FBC GUI v2.19 (build 385)
 
 ## 🇷🇺 Что нового (Русский)
 
@@ -22,6 +22,7 @@
 - **Комплексная внутренняя оптимизация** — проведена масштабная внутренняя оптимизация и стабилизация всех ключевых подсистем (главного окна и элементов интерфейса, очереди конвертера, библиотеки, настроек, сетевых библиотек и Литрес, онлайн-подбора метаданных, инспектора книги, студии и движка обложек, предпросмотра и стилей, импорта и сохранения EPUB, папок автоконвертации, встроенного Wi-Fi/LAN и OPDS-сервера, озвучки аудиокниг и генерации X-Ray/Word Wise) без изменения привычного рабочего процесса.
 
 ### Исправления ошибок
+- **Стабильность выпадающих списков и меню на Windows** — устранено возможное аварийное завершение при открытии скруглённых выпадающих списков и контекстных меню из-за повторного пересоздания окна списка.
 - **Прокрутка и компоновка окна онлайн-подбора обложек и метаданных** — восстановлена плавная прокрутка списка найденных изданий, таблицы сравнения полей и галереи обложек (включая горизонтальную прокрутку колёсиком мыши и кнопки `‹` / `›`), добавлен разделитель между таблицами и компактная сетка источников.
 - **Отображение длинных подсказок в окне настройки сетевой библиотеки** — исправлена обрезка многострочной поясняющей подписи параметров пагинации Литрес и других подсказок в форме настройки источника.
 - **Стабильность переключения тем оформления** — устранено редкое аварийное завершение при смене светлой и тёмной темы в средах без графического экрана.
@@ -50,6 +51,7 @@
 - **Comprehensive Internal Optimization** — streamlined and stabilized all core subsystems (main window and UI controls, converter queue, library catalog, settings, online libraries and LitRes, online metadata lookup, book inspector, Cover Studio and cover generator, styles and preview, EPUB import/write-back, watch folders, built-in Wi-Fi/LAN and OPDS server, audiobook TTS, and X-Ray/Word Wise) while keeping the familiar workflow unchanged.
 
 ### Bug Fixes
+- **Dropdown & Context Menu Stability on Windows** — prevented a potential crash when opening rounded dropdown lists and context menus caused by re-entrant popup window reconfiguration.
 - **Scrolling & Layout in Online Cover and Metadata Lookup** — restored smooth scrolling for the matched editions list, field comparison table, and cover gallery (including mouse-wheel horizontal scrolling and `‹` / `›` navigation buttons), added a resizable splitter between tables, and arranged providers in a compact grid.
 - **Long Hint Text Clipping in Online Library Source Dialog** — fixed vertical clipping of the multi-line LitRes pagination hint and other wrapping hint labels inside the source settings form.
 - **Theme Switching Stability** — resolved a rare crash when toggling light/dark themes in headless environments.

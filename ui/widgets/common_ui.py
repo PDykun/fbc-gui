@@ -250,9 +250,15 @@ class AdaptiveProfileInfoLabel(QLabel):
             self._update_display()
 
 
+_CONFIGURING_POPUP_IDS: set[int] = set()
+
+
 def _configure_rounded_popup_widget(obj):
     """Настраивает прозрачный frameless-контейнер для скруглённого QMenu или QComboBoxPrivateContainer."""
     if obj is None:
+        return
+    obj_id = id(obj)
+    if obj_id in _CONFIGURING_POPUP_IDS:
         return
     is_menu = isinstance(obj, QMenu)
     is_combo_popup = (
@@ -262,22 +268,31 @@ def _configure_rounded_popup_widget(obj):
     )
     if not (is_menu or is_combo_popup):
         return
-    if not obj.isVisible() and not obj.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
-        obj.setWindowFlags(
-            obj.windowFlags()
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.NoDropShadowWindowHint
-        )
-        obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        obj.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-    if is_combo_popup:
-        obj.setFrameShape(QFrame.Shape.NoFrame)
-        obj.setLineWidth(0)
-        obj.setContentsMargins(0, 0, 0, 0)
-        obj.setAutoFillBackground(False)
-        lay = obj.layout()
-        if lay is not None:
-            lay.setContentsMargins(0, 0, 0, 0)
+    _CONFIGURING_POPUP_IDS.add(obj_id)
+    try:
+        if not obj.isVisible():
+            if not obj.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+                obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            if not obj.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground):
+                obj.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+            cur_flags = obj.windowFlags()
+            target_flags = (
+                cur_flags
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.NoDropShadowWindowHint
+            )
+            if target_flags != cur_flags:
+                obj.setWindowFlags(target_flags)
+        if is_combo_popup:
+            obj.setFrameShape(QFrame.Shape.NoFrame)
+            obj.setLineWidth(0)
+            obj.setContentsMargins(0, 0, 0, 0)
+            obj.setAutoFillBackground(False)
+            lay = obj.layout()
+            if lay is not None:
+                lay.setContentsMargins(0, 0, 0, 0)
+    finally:
+        _CONFIGURING_POPUP_IDS.discard(obj_id)
 
 
 class RoundedPopupEventFilter(QObject):
@@ -287,7 +302,7 @@ class RoundedPopupEventFilter(QObject):
     def eventFilter(self, obj, event):
         if event is not None:
             etype = event.type()
-            if etype in (QEvent.Type.Polish, QEvent.Type.PolishRequest, QEvent.Type.ShowToParent):
+            if etype in (QEvent.Type.Polish, QEvent.Type.PolishRequest):
                 _configure_rounded_popup_widget(obj)
             elif etype == QEvent.Type.MouseButtonPress and isinstance(obj, QComboBox):
                 view = obj.view()

@@ -1428,7 +1428,10 @@ class TestUiDialogsSmoke(unittest.TestCase):
             # Проверка реальных комбобоксов MainWindow (FormatComboBox и QComboBox)
             from unittest.mock import patch
 
+            from PyQt6.QtCore import QEvent
+
             import fbc_gui
+            from ui.pages import PAGE_CONVERTER_INDEX, PAGE_STYLES_INDEX
 
             with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
                 fbc_gui.MainWindow, "init_reader_monitor"
@@ -1441,7 +1444,14 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 try:
                     win.show()
                     self._app.processEvents()
-                    for combo in (win.format_combo, win.status_filter_combo, win.font_para_cb):
+                    for page_idx, combo in (
+                        (PAGE_CONVERTER_INDEX, win.format_combo),
+                        (PAGE_CONVERTER_INDEX, win.status_filter_combo),
+                        (PAGE_STYLES_INDEX, win.font_para_cb),
+                    ):
+                        if win.pages.currentIndex() != page_idx:
+                            win.switch_page(page_idx)
+                            self._app.processEvents()
                         combo.showPopup()
                         self._app.processEvents()
                         w_popup = combo.view().window()
@@ -1450,10 +1460,12 @@ class TestUiDialogsSmoke(unittest.TestCase):
                         self.assertEqual(w_img.pixelColor(0, 0).alpha(), 0)
                         self.assertEqual(w_img.pixelColor(20, 20).alpha(), 255)
                         combo.hidePopup()
+                        self._app.processEvents()
                 finally:
                     win._force_quit = True
                     win.close()
                     win.deleteLater()
+                    self._app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                     self._app.processEvents()
         finally:
             self._app.setStyleSheet(prev_qss)

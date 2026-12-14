@@ -157,6 +157,16 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         self.creds = _make_memory_credentials()
 
     def tearDown(self) -> None:
+        from PyQt6.QtCore import QEvent
+
+        for w in list(self._app.topLevelWidgets()):
+            try:
+                if w.isVisible():
+                    w.close()
+            except RuntimeError:
+                pass
+        self._app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self._app.processEvents()
         self._tmpdir.cleanup()
 
     def test_svg_text_button_icon_only_toggle(self) -> None:
