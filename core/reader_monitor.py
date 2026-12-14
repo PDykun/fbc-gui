@@ -40,9 +40,9 @@ from core.mtp import (
 
 logger = get_logger("reader_monitor")
 
-# Известные USB Vendor ID производителей электронных ридеров
+# Известные USB Vendor ID производителей электронных ридеров (MTP / USB Mass Storage)
 _AMAZON_VID = 0x1949
-_READER_NAME_TOKENS = ("kindle", "kobo", "pocketbook", "boox", "onyx", "remarkable", "tolino")
+_READER_NAME_TOKENS = ("kindle", "kobo", "pocketbook", "boox", "onyx", "tolino")
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,9 @@ class ReaderConnectionInfo:
 
 def _is_reader_usb_device(vendor_name: str, product_name: str, vendor_id: int) -> bool:
     combined = f"{vendor_name} {product_name}".lower()
+    # reMarkable использует USB-сеть (10.11.99.1 USB Web / SSH), а не MTP или USB-флешку
+    if "remarkable" in combined:
+        return False
     if any(tok in combined for tok in _READER_NAME_TOKENS):
         return True
     if vendor_id == _AMAZON_VID and product_name:

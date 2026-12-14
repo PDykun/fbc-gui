@@ -7,6 +7,7 @@
 
 ## История релизов / Release Notes
 
+- [v2.19.1](RELEASE_NOTES_v2.19.1.md) — Исправление определения reMarkable при подключении по USB / Fix USB MTP Detection for reMarkable
 - [v2.19](RELEASE_NOTES_v2.19.md) — Оптимизация и архитектурное обновление очереди книг / Converter Queue Optimization & Architecture Refresh
 - [v2.18](RELEASE_NOTES_v2.18.md) — Фундамент интеллектуального слоя (`core/ai/`), настройки «AI и плагины» и Linux / Headless CLI (`fbc_cli.py`) / Intelligent Layer Foundation (`core/ai/`), “AI & Plugins” Settings & Linux / Headless CLI (`fbc_cli.py`)
 - [v2.17](RELEASE_NOTES_v2.17.md) — Усиление безопасности CI, импортёров ZIP/HUFF, проверки `fbc`/хостов и надёжности MTP на Windows / CI, ZIP/HUFF Importer, `fbc`/Host Pinning Security Hardening & Windows MTP Reliability Fixes

@@ -80,5 +80,15 @@ class TestReaderDeviceMonitorTeardown(unittest.TestCase):
             threading.excepthook = orig_excepthook
 
 
+class TestReaderUsbDetection(unittest.TestCase):
+    def test_remarkable_not_detected_as_mtp_usb_device(self):
+        from core.reader_monitor import _is_reader_usb_device
+
+        self.assertFalse(_is_reader_usb_device("reMarkable", "Paper Pro", 0x04B3))
+        self.assertFalse(_is_reader_usb_device("reMarkable AS", "reMarkable 2", 0x04B3))
+        self.assertTrue(_is_reader_usb_device("Amazon", "Kindle Paperwhite", 0x1949))
+        self.assertTrue(_is_reader_usb_device("Kobo", "Kobo Libra Colour", 0x2237))
+
+
 if __name__ == "__main__":
     unittest.main()
