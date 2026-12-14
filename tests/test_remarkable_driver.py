@@ -145,6 +145,103 @@ class TestRemarkableDriver(unittest.TestCase):
             self.assertEqual(res["copied"], ["doc.pdf"])
             self.assertTrue(res["dry_run"])
 
+    def test_usb_web_inspect_recursive_and_download(self):
+        from core.remarkable_driver import (
+            download_remarkable_usb_web_book,
+            inspect_remarkable_reader,
+        )
+
+        root_items = [
+            {
+                "ID": "doc-1",
+                "Type": "DocumentType",
+                "VissibleName": "Война и мир",
+                "fileType": "epub",
+                "ModifiedClient": "2026-12-10T12:00:00Z",
+            },
+            {
+                "ID": "note-1",
+                "Type": "DocumentType",
+                "VissibleName": "Quick sheets",
+                "fileType": "notebook",
+            },
+            {
+                "ID": "dir-1",
+                "Type": "CollectionType",
+                "VissibleName": "Фантастика",
+            },
+        ]
+        sub_items = [
+            {
+                "ID": "doc-2",
+                "Type": "DocumentType",
+                "VissibleName": "Дюна.pdf",
+                "fileType": "pdf",
+                "ModifiedClient": "1734000000000",
+            },
+        ]
+
+        class _ChunkResp:
+            def __init__(self, payload: bytes, status: int = 200):
+                self._payload = payload
+                self._pos = 0
+                self.status = status
+
+            def read(self, n: int = -1) -> bytes:
+                if n < 0:
+                    data = self._payload[self._pos:]
+                    self._pos = len(self._payload)
+                    return data
+                data = self._payload[self._pos:self._pos + n]
+                self._pos += len(data)
+                return data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        def fake_urlopen(req, **kwargs):
+            url = req.full_url
+            if url.endswith("/documents/"):
+                return _ChunkResp(json.dumps(root_items).encode("utf-8"))
+            if url.endswith("/documents/dir-1"):
+                return _ChunkResp(json.dumps(sub_items).encode("utf-8"))
+            if url.endswith("/download/doc-2/placeholder"):
+                return _ChunkResp(b"%PDF-1.7 dune content")
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with mock.patch("core.remarkable_driver.safe_urlopen", side_effect=fake_urlopen):
+            dev_info, books = inspect_remarkable_reader(
+                "Paper Pro",
+                "usb:04b3:4001:RM",
+                settings={"remarkable_transport": "usb_web", "remarkable_host": REMARKABLE_DEFAULT_HOST},
+            )
+            self.assertEqual(dev_info.friendly_name, "Paper Pro")
+            self.assertEqual(len(books), 2)
+            by_id = {b.entry.object_id: b for b in books}
+            self.assertNotIn("note-1", by_id)
+            self.assertEqual(by_id["doc-1"].entry.path, "Война и мир")
+            self.assertEqual(by_id["doc-1"].entry.extension, ".epub")
+            self.assertEqual(by_id["doc-2"].entry.path, "Фантастика/Дюна.pdf")
+            self.assertEqual(by_id["doc-2"].entry.extension, ".pdf")
+            self.assertEqual(by_id["doc-2"].entry.modified_ts, 1734000000)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                out_fp = os.path.join(tmp, "dune.pdf")
+                saved = download_remarkable_usb_web_book("doc-2", out_fp, host=REMARKABLE_DEFAULT_HOST)
+                self.assertEqual(saved, os.path.abspath(out_fp))
+                with open(out_fp, "rb") as fh:
+                    self.assertEqual(fh.read(), b"%PDF-1.7 dune content")
+
+        with self.assertRaises(RuntimeError):
+            inspect_remarkable_reader(
+                "Paper Pro",
+                "usb:04b3:4001:RM",
+                settings={"remarkable_transport": "ssh", "remarkable_host": REMARKABLE_DEFAULT_HOST},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

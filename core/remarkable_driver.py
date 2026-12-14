@@ -14,12 +14,22 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime
 
 from core.device_sync import collect_sync_book_files
 from core.fb2_processor import ConversionCancelledError
+from core.fs_utils import atomic_replace
 from core.logger import get_logger
+from core.mtp import (
+    MtpBookItem,
+    MtpCancelledError,
+    MtpDeviceInfo,
+    MtpEntry,
+    normalize_book_match_key,
+)
 from core.network_delivery import _build_multipart_body, _quote_sftp_arg
 from core.updater import _build_ssl_context, safe_urlopen
 
@@ -484,3 +494,233 @@ def test_remarkable_connection(settings: dict | None = None, timeout: int = 10) 
         return True, "reMarkable Cloud — OK"
     except Exception as e:
         return False, str(e)
+
+
+def _parse_remarkable_modified_ts(raw_val) -> int | None:
+    """Преобразует ModifiedClient (ISO-8601 или epoch сек/мс) в unix timestamp."""
+    if raw_val is None or raw_val == "":
+        return None
+    if isinstance(raw_val, (int, float)):
+        ts = int(raw_val)
+        return ts // 1000 if ts > 10_000_000_000 else ts
+    text = str(raw_val).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        ts = int(text)
+        return ts // 1000 if ts > 10_000_000_000 else ts
+    try:
+        iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+        return int(datetime.fromisoformat(iso).timestamp())
+    except ValueError:
+        return None
+
+
+def _fetch_remarkable_usb_web_folder(
+    host_part: str,
+    folder_id: str = "",
+    *,
+    timeout: int = 15,
+) -> list[dict]:
+    """Читает JSON-список документов/папок из USB-веб-интерфейса reMarkable."""
+    suffix = urllib.parse.quote(folder_id, safe="") if folder_id else ""
+    url = f"http://{host_part}/documents/{suffix}"
+    req = urllib.request.Request(
+        url,
+        method="GET",
+        headers={"Accept": "application/json", "User-Agent": "FBC-GUI"},
+    )
+    try:
+        with safe_urlopen(
+            req,
+            timeout=timeout,
+            require_https=False,
+            allow_private_ips=True,
+        ) as resp:
+            status = int(getattr(resp, "status", 200) or 200)
+            if status >= 400:
+                raise RuntimeError(f"reMarkable USB Web вернул HTTP {status}")
+            raw = resp.read(16 * 1024 * 1024)
+    except urllib.error.URLError as e:
+        raise RuntimeError(
+            f"Не удалось подключиться к USB-веб-интерфейсу reMarkable ({url}): {e}"
+        ) from e
+
+    if not raw or not raw.strip():
+        return []
+    try:
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"Некорректный ответ USB-веб-интерфейса reMarkable: {e}") from e
+    return data if isinstance(data, list) else []
+
+
+def inspect_remarkable_reader(
+    reader_name: str,
+    device_id: str,
+    settings: dict | None = None,
+    *,
+    port: int = 80,
+    cancel_event=None,
+    timeout: int = 15,
+) -> tuple[MtpDeviceInfo, list[MtpBookItem]]:
+    """Читает список книг на подключённом reMarkable через USB-веб-интерфейс в формате MtpBookItem."""
+    cfg = settings if isinstance(settings, dict) else {}
+    transport = str(cfg.get("remarkable_transport") or "usb_web").strip().lower()
+    if transport not in REMARKABLE_TRANSPORTS:
+        transport = "usb_web"
+    if transport != "usb_web":
+        raise RuntimeError(
+            "Просмотр списка книг во вкладке «Ридер» для reMarkable поддерживается в режиме транспорта USB Web (10.11.99.1)."
+        )
+
+    clean_host = _validate_host(str(cfg.get("remarkable_host") or REMARKABLE_DEFAULT_HOST))
+    port_num = int(port or 80)
+    if not (1 <= port_num <= 65535):
+        raise ValueError(f"Некорректный порт: {port}")
+    host_part = f"{clean_host}:{port_num}" if port_num != 80 else clean_host
+
+    dev_info = MtpDeviceInfo(
+        device_id=device_id,
+        friendly_name=reader_name or "reMarkable",
+        storages=(),
+    )
+
+    books: list[MtpBookItem] = []
+    visited_folders: set[str] = set()
+
+    def _walk(folder_id: str, rel_prefix: str) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise MtpCancelledError("Операция сканирования отменена.")
+        if folder_id in visited_folders:
+            return
+        visited_folders.add(folder_id)
+
+        items = _fetch_remarkable_usb_web_folder(host_part, folder_id, timeout=timeout)
+        for item in items:
+            if cancel_event is not None and cancel_event.is_set():
+                raise MtpCancelledError("Операция сканирования отменена.")
+            if not isinstance(item, dict):
+                continue
+            item_id = str(item.get("ID") or item.get("id") or "").strip()
+            if not item_id:
+                continue
+            visible_name = str(
+                item.get("VissibleName")
+                or item.get("VisibleName")
+                or item.get("visibleName")
+                or item_id
+            ).strip()
+            item_type = str(item.get("Type") or item.get("type") or "").strip()
+            if item_type == "CollectionType":
+                sub_prefix = f"{rel_prefix}/{visible_name}" if rel_prefix else visible_name
+                _walk(item_id, sub_prefix)
+                continue
+
+            file_type = str(item.get("fileType") or "").strip().lower()
+            if file_type == "notebook":
+                continue
+
+            ext = ""
+            if file_type in ("pdf", "epub"):
+                ext = f".{file_type}"
+            else:
+                low_name = visible_name.lower()
+                if low_name.endswith(".pdf"):
+                    ext = ".pdf"
+                elif low_name.endswith(".epub"):
+                    ext = ".epub"
+
+            rel_path = f"{rel_prefix}/{visible_name}" if rel_prefix else visible_name
+            raw_size = item.get("sizeInBytes") or item.get("Size") or 0
+            try:
+                size_bytes = max(0, int(raw_size))
+            except (TypeError, ValueError):
+                size_bytes = 0
+            mtime = _parse_remarkable_modified_ts(
+                item.get("ModifiedClient") or item.get("lastModified")
+            )
+
+            entry = MtpEntry(
+                object_id=item_id,
+                parent_id=folder_id,
+                storage_id="remarkable",
+                name=visible_name,
+                path=rel_path,
+                is_dir=False,
+                size=size_bytes,
+                modified_ts=mtime,
+                extension=ext,
+            )
+            books.append(
+                MtpBookItem(
+                    entry=entry,
+                    sidecars=(),
+                    match_key=normalize_book_match_key(visible_name),
+                )
+            )
+
+    _walk("", "")
+    books.sort(key=lambda b: b.entry.path.lower())
+    return dev_info, books
+
+
+def download_remarkable_usb_web_book(
+    doc_id: str,
+    dest_path: str,
+    *,
+    host: str = REMARKABLE_DEFAULT_HOST,
+    port: int = 80,
+    cancel_event=None,
+    timeout: int = 60,
+) -> str:
+    """Скачивает документ с reMarkable через USB-веб-интерфейс (/download/<id>/placeholder)."""
+    clean_id = str(doc_id or "").strip()
+    if not clean_id:
+        raise ValueError("Не указан идентификатор документа reMarkable.")
+    clean_host = _validate_host(host)
+    port_num = int(port or 80)
+    if not (1 <= port_num <= 65535):
+        raise ValueError(f"Некорректный порт: {port}")
+    host_part = f"{clean_host}:{port_num}" if port_num != 80 else clean_host
+    safe_id = urllib.parse.quote(clean_id, safe="")
+    url = f"http://{host_part}/download/{safe_id}/placeholder"
+
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "FBC-GUI"})
+    abs_dest = os.path.abspath(dest_path)
+    dest_dir = os.path.dirname(abs_dest) or "."
+    os.makedirs(dest_dir, exist_ok=True)
+
+    fd, tmp_path = tempfile.mkstemp(prefix=".fbc_rm_dl_", dir=dest_dir)
+    try:
+        try:
+            with os.fdopen(fd, "wb") as out_fh:
+                with safe_urlopen(
+                    req,
+                    timeout=timeout,
+                    require_https=False,
+                    allow_private_ips=True,
+                ) as resp:
+                    status = int(getattr(resp, "status", 200) or 200)
+                    if status >= 400:
+                        raise RuntimeError(f"reMarkable USB Web вернул HTTP {status}")
+                    while True:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise MtpCancelledError("Операция скачивания отменена.")
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out_fh.write(chunk)
+        except urllib.error.URLError as e:
+            raise RuntimeError(
+                f"Не удалось скачать документ с reMarkable ({url}): {e}"
+            ) from e
+        atomic_replace(tmp_path, abs_dest)
+        return abs_dest
+    except BaseException:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise

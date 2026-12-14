@@ -40,16 +40,16 @@ from core.mtp import (
 
 logger = get_logger("reader_monitor")
 
-# Известные USB Vendor ID производителей электронных ридеров (MTP / USB Mass Storage)
+# Известные USB Vendor ID производителей электронных ридеров (MTP / USB Mass Storage / reMarkable)
 _AMAZON_VID = 0x1949
 _READER_NAME_TOKENS = ("kindle", "kobo", "pocketbook", "boox", "onyx", "tolino")
 
 
 @dataclass(frozen=True)
 class ReaderConnectionInfo:
-    """Описание подключённого физического ридера (MTP или смонтированный USB-том)."""
+    """Описание подключённого физического ридера (MTP, смонтированный USB-том или reMarkable)."""
 
-    kind: str  # "mtp" | "folder"
+    kind: str  # "mtp" | "folder" | "remarkable"
     name: str
     device_id: str
     path: str = ""
@@ -59,6 +59,11 @@ class ReaderConnectionInfo:
     @property
     def identity_key(self) -> tuple[str, str]:
         return (self.kind, self.device_id or self.path)
+
+
+def _is_remarkable_usb_device(vendor_name: str, product_name: str) -> bool:
+    combined = f"{vendor_name} {product_name}".lower()
+    return "remarkable" in combined
 
 
 def _is_reader_usb_device(vendor_name: str, product_name: str, vendor_id: int) -> bool:
@@ -109,7 +114,11 @@ def _detect_macos_usb_readers_via_ioreg() -> list[ReaderConnectionInfo]:
         pid = int(m_pid.group(1)) if m_pid else 0
         ser = m_ser.group(1).strip() if m_ser else ""
 
-        if not _is_reader_usb_device(vend, prod, vid):
+        if _is_remarkable_usb_device(vend, prod):
+            kind = "remarkable"
+        elif _is_reader_usb_device(vend, prod, vid):
+            kind = "mtp"
+        else:
             continue
         dev_id = f"usb:{vid:04x}:{pid:04x}:{ser or prod}"
         if dev_id in seen:
@@ -118,7 +127,7 @@ def _detect_macos_usb_readers_via_ioreg() -> list[ReaderConnectionInfo]:
         name = prod or f"{vend} Reader".strip() or "E-Reader"
         found.append(
             ReaderConnectionInfo(
-                kind="mtp",
+                kind=kind,
                 name=name,
                 device_id=dev_id,
                 vendor_id=vid,

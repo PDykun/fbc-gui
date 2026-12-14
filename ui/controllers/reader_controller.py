@@ -30,6 +30,11 @@ from core.reader_monitor import (
     delete_mounted_folder_book,
     inspect_mounted_folder_reader,
 )
+from core.remarkable_driver import (
+    REMARKABLE_DEFAULT_HOST,
+    download_remarkable_usb_web_book,
+    inspect_remarkable_reader,
+)
 from core.workers import BackgroundTaskWorker
 from ui.dialogs import show_themed_confirm, show_themed_message
 from ui.pages import PAGE_CONVERTER_INDEX, PAGE_READER_INDEX
@@ -46,6 +51,16 @@ def _format_ts(ts: int | None) -> str:
         return datetime.fromtimestamp(int(ts)).strftime("%Y-%m-%d %H:%M")
     except (OSError, OverflowError, ValueError):
         return "—"
+
+
+def _reader_proto_label(reader: ReaderConnectionInfo | None) -> str:
+    if reader is None:
+        return "USB"
+    if reader.kind == "mtp":
+        return "MTP"
+    if reader.kind == "remarkable":
+        return "reMarkable"
+    return "USB"
 
 
 class _NumericTableItem(QTableWidgetItem):
@@ -245,7 +260,7 @@ class ReaderController:
         try:
             self.reader_device_combo.clear()
             for r in readers:
-                proto = "MTP" if r.kind == "mtp" else "USB"
+                proto = _reader_proto_label(r)
                 self.reader_device_combo.addItem(f"{r.name} ({proto})", r.identity_key)
             if cur_id is not None:
                 idx = self.reader_device_combo.findData(cur_id)
@@ -257,14 +272,19 @@ class ReaderController:
 
         active = self._get_active_reader()
         if active is not None:
-            proto = "MTP" if active.kind == "mtp" else "USB"
+            proto = _reader_proto_label(active)
             if hasattr(self, "lbl_reader_title"):
                 self.lbl_reader_title.setText(f"{active.name} ({proto})")
             is_mtp = active.kind == "mtp"
+            can_delete = active.kind != "remarkable"
             if hasattr(self, "lbl_reader_scope"):
                 self.lbl_reader_scope.setVisible(is_mtp)
             if hasattr(self, "reader_scope_combo"):
                 self.reader_scope_combo.setVisible(is_mtp)
+            if hasattr(self, "chk_reader_delete_sidecars"):
+                self.chk_reader_delete_sidecars.setVisible(can_delete)
+            if hasattr(self, "btn_reader_delete"):
+                self.btn_reader_delete.setVisible(can_delete)
 
     def _get_active_reader(self) -> ReaderConnectionInfo | None:
         readers = getattr(self, "_connected_readers", None) or []
@@ -348,7 +368,15 @@ class ReaderController:
         reader = self._get_active_reader()
         if reader is None:
             return
-        scan_root = self._get_reader_scan_root() if reader.kind == "mtp" else reader.path
+        cfg_snap = dict(getattr(self, "app_settings", None) or {})
+        if reader.kind == "mtp":
+            scan_root = self._get_reader_scan_root()
+        elif reader.kind == "remarkable":
+            rm_transport = str(cfg_snap.get("remarkable_transport") or "usb_web").strip().lower()
+            rm_host = str(cfg_snap.get("remarkable_host") or REMARKABLE_DEFAULT_HOST).strip()
+            scan_root = f"remarkable:{rm_transport}:{rm_host}"
+        else:
+            scan_root = reader.path
         sig = (reader.identity_key, scan_root)
         if not force and getattr(self, "_reader_loaded_signature", None) == sig and self._reader_books is not None:
             return
@@ -365,6 +393,14 @@ class ReaderController:
         def _work():
             if reader.kind == "folder":
                 dev_info, books = inspect_mounted_folder_reader(reader, cancel_event=cancel_ev)
+                return {"dev_info": dev_info, "books": books, "sig": sig}
+            if reader.kind == "remarkable":
+                dev_info, books = inspect_remarkable_reader(
+                    reader.name,
+                    reader.device_id,
+                    settings=cfg_snap,
+                    cancel_event=cancel_ev,
+                )
                 return {"dev_info": dev_info, "books": books, "sig": sig}
             with MtpSession(device_id=reader.device_id) as mtp:
                 dev_info = mtp.get_device_info()
@@ -422,7 +458,7 @@ class ReaderController:
             return
         if hasattr(self, "lbl_reader_title") and dev_info.display_name:
             active = self._get_active_reader()
-            proto = "MTP" if (active and active.kind == "mtp") else "USB"
+            proto = _reader_proto_label(active)
             self.lbl_reader_title.setText(f"{dev_info.display_name} ({proto})")
         total = dev_info.total_capacity
         free = dev_info.total_free_space
@@ -467,7 +503,8 @@ class ReaderController:
                 self.reader_table.setItem(row, 1, QTableWidgetItem(folder_rel))
                 self.reader_table.setItem(row, 2, QTableWidgetItem(fmt_label))
 
-                it_size = _NumericTableItem(_format_bytes_human(e.size))
+                size_label = "—" if (e.storage_id == "remarkable" and not e.size) else _format_bytes_human(e.size)
+                it_size = _NumericTableItem(size_label)
                 it_size.setData(Qt.ItemDataRole.UserRole, int(e.size or 0))
                 self.reader_table.setItem(row, 3, it_size)
 
@@ -495,14 +532,17 @@ class ReaderController:
             if visible:
                 shown += 1
         if hasattr(self, "lbl_reader_status"):
-            total_bytes = sum(b.entry.size for b in (getattr(self, "_reader_books", None) or []))
+            all_books = getattr(self, "_reader_books", None) or []
+            total_bytes = sum(b.entry.size for b in all_books)
+            active = self._get_active_reader()
+            size_str = "—" if (active and active.kind == "remarkable" and total_bytes == 0) else _format_bytes_human(total_bytes)
             if tokens:
                 self.lbl_reader_status.setText(
-                    tr("reader.status_filtered", shown=shown, total=total, size=_format_bytes_human(total_bytes))
+                    tr("reader.status_filtered", shown=shown, total=total, size=size_str)
                 )
             else:
                 self.lbl_reader_status.setText(
-                    tr("reader.status_ready", count=total, size=_format_bytes_human(total_bytes))
+                    tr("reader.status_ready", count=total, size=size_str)
                 )
 
     def _get_selected_reader_books(self) -> list[MtpBookItem]:
@@ -521,13 +561,15 @@ class ReaderController:
 
     def on_reader_selection_changed(self):
         cnt = len(self._get_selected_reader_books())
+        active = self._get_active_reader()
+        can_delete = active is None or active.kind != "remarkable"
         if hasattr(self, "btn_reader_download"):
             self.btn_reader_download.setEnabled(cnt > 0)
         if hasattr(self, "btn_reader_delete"):
-            self.btn_reader_delete.setEnabled(cnt > 0)
+            self.btn_reader_delete.setEnabled(cnt > 0 and can_delete)
             self.btn_reader_delete.setText(tr("reader.btn_delete_empty"))
             if hasattr(self.btn_reader_delete, "set_badge_count"):
-                self.btn_reader_delete.set_badge_count(cnt)
+                self.btn_reader_delete.set_badge_count(cnt if can_delete else 0)
 
     def on_reader_context_menu(self, pos):
         if not hasattr(self, "reader_table"):
@@ -538,13 +580,15 @@ class ReaderController:
         books = self._get_selected_reader_books()
         if not books:
             return
+        active = self._get_active_reader()
+        can_delete = active is None or active.kind != "remarkable"
         menu = QMenu(self)
         act_dl = menu.addAction(tr("reader.btn_download"))
-        act_del = menu.addAction(tr("reader.btn_delete", count=len(books)))
+        act_del = menu.addAction(tr("reader.btn_delete", count=len(books))) if can_delete else None
         chosen = menu.exec(self.reader_table.viewport().mapToGlobal(pos))
         if chosen == act_dl:
             self.download_selected_reader_books()
-        elif chosen == act_del:
+        elif act_del is not None and chosen == act_del:
             self.delete_selected_reader_books()
 
     # --- Удаление и выгрузка книг с ридера ---
@@ -554,7 +598,7 @@ class ReaderController:
             return
         reader = self._get_active_reader()
         books = self._get_selected_reader_books()
-        if reader is None or not books:
+        if reader is None or not books or reader.kind == "remarkable":
             return
         include_sidecars = (
             self.chk_reader_delete_sidecars.isChecked()
@@ -661,9 +705,15 @@ class ReaderController:
         if reader is None or not books:
             return
 
+        def _default_dl_name(bk: MtpBookItem) -> str:
+            nm = bk.entry.name
+            if reader.kind == "remarkable" and not nm.lower().endswith((".pdf", ".epub")):
+                return nm + ".pdf"
+            return nm
+
         start_dir = self.app_settings.get("custom_output_dir") or os.path.expanduser("~")
         if len(books) == 1:
-            default_fp = os.path.join(start_dir, books[0].entry.name)
+            default_fp = os.path.join(start_dir, _default_dl_name(books[0]))
             dest_path, _ = QFileDialog.getSaveFileName(self, tr("reader.dlg_save_book"), default_fp)
             if not dest_path:
                 return
@@ -672,7 +722,7 @@ class ReaderController:
             dest_dir = QFileDialog.getExistingDirectory(self, tr("reader.dlg_save_folder"), start_dir)
             if not dest_dir:
                 return
-            targets = [(bk, os.path.join(dest_dir, bk.entry.name)) for bk in books]
+            targets = [(bk, os.path.join(dest_dir, _default_dl_name(bk))) for bk in books]
 
         if getattr(self, "_closing", False) or self._is_reader_op_running():
             return
@@ -680,6 +730,7 @@ class ReaderController:
         if active_after is None or active_after.identity_key != reader.identity_key:
             return
 
+        rm_host = str(self.app_settings.get("remarkable_host") or REMARKABLE_DEFAULT_HOST).strip()
         cancel_ev = threading.Event()
         self._reader_op_cancel = cancel_ev
         self._set_reader_busy(True)
@@ -694,6 +745,18 @@ class ReaderController:
                         raise MtpCancelledError("Операция скачивания отменена.")
                     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
                     shutil.copy2(bk.entry.object_id, dst)
+                    saved.append(dst)
+                return saved
+            if reader.kind == "remarkable":
+                for bk, dst in targets:
+                    if cancel_ev.is_set():
+                        raise MtpCancelledError("Операция скачивания отменена.")
+                    download_remarkable_usb_web_book(
+                        bk.entry.object_id,
+                        dst,
+                        host=rm_host,
+                        cancel_event=cancel_ev,
+                    )
                     saved.append(dst)
                 return saved
             with MtpSession(device_id=reader.device_id) as mtp:
