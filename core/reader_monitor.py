@@ -535,6 +535,91 @@ def delete_mounted_folder(reader: ReaderConnectionInfo, folder_rel_path: str, *,
         os.rmdir(folder_abs)
 
 
+def move_mounted_folder_book(
+    reader: ReaderConnectionInfo,
+    book: MtpBookItem,
+    target_rel_path: str,
+) -> str:
+    """Перемещает книгу и её sidecar-файлы/папки в указанную папку смонтированного USB-ридера."""
+    root_abs, dest_dir = _resolve_mounted_subpath(reader, target_rel_path)
+    if not os.path.isdir(dest_dir):
+        raise FileNotFoundError(f"Целевая папка не найдена: {target_rel_path or '/'}")
+    src_abs = os.path.abspath(str(book.entry.object_id or ""))
+    if not src_abs or not os.path.isfile(src_abs):
+        raise FileNotFoundError(f"Файл книги не найден: {book.entry.name}")
+    if os.path.commonpath([root_abs, src_abs]) != root_abs:
+        raise ValueError("Файл книги находится за пределами каталога ридера.")
+
+    dst_abs = os.path.abspath(os.path.join(dest_dir, os.path.basename(src_abs)))
+    if dst_abs == src_abs:
+        return src_abs
+    if os.path.exists(dst_abs):
+        raise FileExistsError(f"Файл «{os.path.basename(src_abs)}» уже существует в целевой папке.")
+
+    shutil.move(src_abs, dst_abs)
+    for sc in book.sidecars:
+        sc_src = os.path.abspath(str(sc.object_id or ""))
+        if not sc_src or not os.path.exists(sc_src):
+            continue
+        if os.path.commonpath([root_abs, sc_src]) != root_abs:
+            continue
+        sc_dst = os.path.abspath(os.path.join(dest_dir, os.path.basename(sc_src)))
+        if sc_dst == sc_src or os.path.exists(sc_dst):
+            continue
+        try:
+            shutil.move(sc_src, sc_dst)
+        except OSError as e:
+            logger.warning("Не удалось переместить sidecar '%s': %s", sc.path, e)
+    return dst_abs
+
+
+def rename_mounted_folder_book(
+    reader: ReaderConnectionInfo,
+    book: MtpBookItem,
+    new_name: str,
+) -> str:
+    """Переименовывает книгу (с сохранением расширения и обновлением sidecar-файлов) на USB-ридере."""
+    clean_name = _validate_folder_segment(new_name)
+    root_abs, _ = _resolve_mounted_subpath(reader, "")
+    src_abs = os.path.abspath(str(book.entry.object_id or ""))
+    if not src_abs or not os.path.isfile(src_abs):
+        raise FileNotFoundError(f"Файл книги не найден: {book.entry.name}")
+    if os.path.commonpath([root_abs, src_abs]) != root_abs:
+        raise ValueError("Файл книги находится за пределами каталога ридера.")
+
+    old_basename = os.path.basename(src_abs)
+    old_ext = book.entry.extension or os.path.splitext(old_basename)[1]
+    if old_ext and not clean_name.lower().endswith(old_ext.lower()):
+        clean_name = f"{clean_name}{old_ext}"
+
+    dst_abs = os.path.abspath(os.path.join(os.path.dirname(src_abs), clean_name))
+    if dst_abs == src_abs:
+        return src_abs
+    if os.path.exists(dst_abs):
+        raise FileExistsError(f"Файл «{clean_name}» уже существует.")
+
+    old_stem = old_basename[: -len(old_ext)] if old_ext and old_basename.lower().endswith(old_ext.lower()) else os.path.splitext(old_basename)[0]
+    new_stem = clean_name[: -len(old_ext)] if old_ext and clean_name.lower().endswith(old_ext.lower()) else os.path.splitext(clean_name)[0]
+
+    os.rename(src_abs, dst_abs)
+    for sc in book.sidecars:
+        sc_src = os.path.abspath(str(sc.object_id or ""))
+        if not sc_src or not os.path.exists(sc_src):
+            continue
+        if os.path.commonpath([root_abs, sc_src]) != root_abs:
+            continue
+        sc_base = os.path.basename(sc_src)
+        sc_ext = sc.extension or os.path.splitext(sc_base)[1]
+        if sc_ext and sc_base.lower() == f"{old_stem}{sc_ext}".lower():
+            sc_dst = os.path.abspath(os.path.join(os.path.dirname(sc_src), f"{new_stem}{sc_ext}"))
+            if sc_dst != sc_src and not os.path.exists(sc_dst):
+                try:
+                    os.rename(sc_src, sc_dst)
+                except OSError as e:
+                    logger.warning("Не удалось переименовать sidecar '%s': %s", sc.path, e)
+    return dst_abs
+
+
 # =============================================================================
 # macOS IOKit USB-уведомления (0% CPU в простое)
 # =============================================================================

@@ -29,20 +29,27 @@ from core.reader_monitor import (
     delete_mounted_folder,
     inspect_mounted_folder_catalog,
     inspect_mounted_folder_reader,
+    move_mounted_folder_book,
     rename_mounted_folder,
+    rename_mounted_folder_book,
 )
 from core.remarkable_driver import (
     REMARKABLE_DEFAULT_HOST,
     _build_xochitl_bundle,
+    _parse_ssh_port,
+    _resolve_ssh_conn,
     create_remarkable_folder_ssh,
     delete_remarkable_items_ssh,
     download_remarkable_ssh_book,
     inspect_remarkable_catalog,
     inspect_remarkable_reader,
+    move_remarkable_items_ssh,
     rename_remarkable_item_ssh,
     restart_remarkable_xochitl_ssh,
     restore_remarkable_items_ssh,
     sync_books_to_remarkable,
+    sync_to_remarkable_ssh,
+    test_remarkable_connection,
 )
 
 
@@ -819,6 +826,353 @@ class TestStage2FolderAndRemarkableSSH(unittest.TestCase):
             ssh_calls = [c.args[0][-1] for c in run_mock.call_args_list if os.path.basename(c.args[0][0]) == "ssh"]
             self.assertTrue(any("rm -rf -- doc-tr doc-tr.*" in cmd for cmd in ssh_calls))
             self.assertTrue(any("systemctl restart xochitl" in cmd for cmd in ssh_calls))
+
+
+class TestStage3BookOpsAndRemarkableSettings(unittest.TestCase):
+    def test_stage3_capabilities_move_and_rename(self):
+        self.assertTrue(resolve_reader_capabilities("folder").can_move_books)
+        self.assertTrue(resolve_reader_capabilities("folder").can_rename_books)
+        self.assertFalse(resolve_reader_capabilities("mtp").can_move_books)
+        self.assertFalse(resolve_reader_capabilities("mtp").can_rename_books)
+
+        rm_ssh = resolve_reader_capabilities("remarkable", {"remarkable_transport": "ssh"})
+        self.assertTrue(rm_ssh.can_move_books)
+        self.assertTrue(rm_ssh.can_rename_books)
+
+        rm_web = resolve_reader_capabilities("remarkable", {"remarkable_transport": "usb_web"})
+        self.assertFalse(rm_web.can_move_books)
+        self.assertFalse(rm_web.can_rename_books)
+
+        rm_cloud = resolve_reader_capabilities("remarkable", {"remarkable_transport": "cloud"})
+        self.assertFalse(rm_cloud.can_move_books)
+        self.assertFalse(rm_cloud.can_rename_books)
+
+    def test_mounted_folder_move_and_rename_book_with_sidecars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "Fiction"), exist_ok=True)
+            book_fp = os.path.join(tmp, "Dune.epub")
+            sidecar_fp = os.path.join(tmp, "Dune.sdr")
+            with open(book_fp, "wb") as fh:
+                fh.write(b"epub")
+            os.makedirs(sidecar_fp, exist_ok=True)
+            with open(os.path.join(sidecar_fp, "meta.lua"), "w", encoding="utf-8") as fh:
+                fh.write("return {}")
+
+            reader = ReaderConnectionInfo(kind="folder", name="USB", path=tmp, device_id=tmp)
+            _dev, books, _folders = inspect_mounted_folder_catalog(reader)
+            self.assertEqual(len(books), 1)
+            bk = books[0]
+            self.assertEqual(len(bk.sidecars), 1)
+
+            # Перемещение книги и сайдкара в подпапку Fiction
+            moved_fp = move_mounted_folder_book(reader, bk, "Fiction")
+            self.assertEqual(moved_fp, os.path.join(tmp, "Fiction", "Dune.epub"))
+            self.assertTrue(os.path.isfile(moved_fp))
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "Fiction", "Dune.sdr")))
+            self.assertFalse(os.path.exists(book_fp))
+
+            # Переименование без указания расширения сохраняет .epub и переименовывает сайдкар
+            _dev, books2, _folders2 = inspect_mounted_folder_catalog(reader)
+            renamed_fp = rename_mounted_folder_book(reader, books2[0], "Dune Messiah")
+            self.assertEqual(renamed_fp, os.path.join(tmp, "Fiction", "Dune Messiah.epub"))
+            self.assertTrue(os.path.isfile(renamed_fp))
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "Fiction", "Dune Messiah.sdr")))
+
+            # Защита от path traversal и коллизий
+            _dev, books3, _folders3 = inspect_mounted_folder_catalog(reader)
+            with self.assertRaises(ValueError):
+                move_mounted_folder_book(reader, books3[0], "../outside")
+            with self.assertRaises(ValueError):
+                rename_mounted_folder_book(reader, books3[0], "../evil")
+            with open(os.path.join(tmp, "Fiction", "Other.epub"), "wb") as fh:
+                fh.write(b"other")
+            with self.assertRaises(FileExistsError):
+                rename_mounted_folder_book(reader, books3[0], "Other")
+
+    def test_remarkable_ssh_port_move_and_auto_restart(self):
+        self.assertEqual(_parse_ssh_port({"remarkable_ssh_port": "2222"}), 2222)
+        self.assertEqual(_parse_ssh_port({"remarkable_ssh_port": ""}), 22)
+        with self.assertRaises(ValueError):
+            _parse_ssh_port({"remarkable_ssh_port": "bad"})
+        with self.assertRaises(ValueError):
+            _parse_ssh_port({"remarkable_ssh_port": "99999"})
+
+        host, user, port, _key = _resolve_ssh_conn(
+            {"remarkable_host": "10.11.99.1", "remarkable_ssh_user": "root", "remarkable_ssh_port": "2222"}
+        )
+        self.assertEqual((host, user, port), ("10.11.99.1", "root", 2222))
+
+        with mock.patch("core.remarkable_driver.shutil.which", return_value="/usr/bin/sftp"), mock.patch(
+            "core.remarkable_driver.subprocess.run"
+        ) as run_mock:
+            run_mock.return_value = mock.MagicMock(returncode=0, stdout="", stderr="")
+            ok, _msg = test_remarkable_connection(
+                {
+                    "remarkable_transport": "ssh",
+                    "remarkable_host": "10.11.99.1",
+                    "remarkable_ssh_port": "2222",
+                }
+            )
+            self.assertTrue(ok)
+            cmd = run_mock.call_args.args[0]
+            self.assertIn("-P", cmd)
+            self.assertIn("2222", cmd)
+
+        # move_remarkable_items_ssh делегирует обновление parent
+        with mock.patch(
+            "core.remarkable_driver._update_remarkable_metadata_ssh",
+            return_value=["doc-1", "doc-2"],
+        ) as upd_mock:
+            moved = move_remarkable_items_ssh(
+                ["doc-1", "doc-2"],
+                parent_id="dir-42",
+                settings={"remarkable_ssh_port": "2222"},
+            )
+            self.assertEqual(moved, ["doc-1", "doc-2"])
+            upd_mock.assert_called_once()
+            self.assertEqual(upd_mock.call_args.args[0], ["doc-1", "doc-2"])
+            sample_meta = {"parent": ""}
+            upd_mock.call_args.args[1](sample_meta, "1700000000000")
+            self.assertEqual(sample_meta["parent"], "dir-42")
+
+        # auto_restart_xochitl вызывается только при реальной загрузке с copied > 0
+        with tempfile.TemporaryDirectory() as tmp:
+            src_pdf = os.path.join(tmp, "Dune.pdf")
+            with open(src_pdf, "wb") as fh:
+                fh.write(b"%PDF-1.4\n")
+
+            with mock.patch("core.remarkable_driver.shutil.which", return_value="/usr/bin/sftp"), mock.patch(
+                "core.remarkable_driver.subprocess.run",
+                return_value=mock.MagicMock(returncode=0, stdout="", stderr=""),
+            ), mock.patch("core.remarkable_driver.restart_remarkable_xochitl_ssh") as restart_mock:
+                res_dry = sync_to_remarkable_ssh(
+                    [src_pdf],
+                    host="10.11.99.1",
+                    port=2222,
+                    dry_run=True,
+                    auto_restart_xochitl=True,
+                )
+                self.assertFalse(res_dry["ui_restarted"])
+                restart_mock.assert_not_called()
+
+                res_real = sync_to_remarkable_ssh(
+                    [src_pdf],
+                    host="10.11.99.1",
+                    port=2222,
+                    dry_run=False,
+                    auto_restart_xochitl=True,
+                )
+                self.assertTrue(res_real["ui_restarted"])
+                restart_mock.assert_called_once()
+                self.assertEqual(restart_mock.call_args.kwargs.get("port"), 2222)
+
+            with mock.patch(
+                "core.remarkable_driver.sync_to_remarkable_ssh",
+                return_value={
+                    "copied": ["Dune.pdf"],
+                    "skipped": [],
+                    "dry_run": False,
+                    "transport": "ssh",
+                    "ui_restarted": True,
+                },
+            ) as ssh_mock:
+                sync_books_to_remarkable(
+                    tmp,
+                    settings={
+                        "remarkable_transport": "ssh",
+                        "remarkable_host": "10.11.99.1",
+                        "remarkable_ssh_port": "2222",
+                        "remarkable_auto_restart_xochitl": "true",
+                    },
+                    dry_run=False,
+                )
+                self.assertEqual(ssh_mock.call_args.kwargs.get("port"), 2222)
+                self.assertTrue(ssh_mock.call_args.kwargs.get("auto_restart_xochitl"))
+
+    def test_stage3_ui_move_rename_empty_trash_and_settings_sync(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+        from ui.controllers.delivery_settings_controller import DeliverySettingsControllerMixin
+        from ui.controllers.reader_controller import ReaderController
+        from ui.pages.reader_page import build_reader_page
+        from ui.pages.settings.delivery import _build_device_sync_section
+
+        app = QApplication.instance() or QApplication([])
+
+        class _SyncWorker:
+            def __init__(self, fn, parent=None):
+                self._fn = fn
+                self._callbacks = []
+                self.finished_task = self
+                self.finished = mock.MagicMock()
+
+            def connect(self, cb):
+                self._callbacks.append(cb)
+
+            def isRunning(self):
+                return False
+
+            def start(self):
+                try:
+                    res = self._fn()
+                    err = None
+                except Exception as exc:  # noqa: BLE001
+                    res = None
+                    err = exc
+                for cb in list(self._callbacks):
+                    cb(res, err)
+
+            def deleteLater(self):
+                pass
+
+        class _Host(ReaderController, DeliverySettingsControllerMixin, QWidget):
+            def __init__(self):
+                super().__init__()
+                self.app_settings = {
+                    "device_sync_mode": "remarkable",
+                    "remarkable_transport": "ssh",
+                    "remarkable_host": "10.11.99.1",
+                    "remarkable_ssh_port": "2222",
+                    "remarkable_ssh_user": "root",
+                    "remarkable_ssh_key": "",
+                    "remarkable_target_folder_id": "dir-1",
+                    "remarkable_target_folder_path": "Books/Sci-Fi",
+                    "remarkable_auto_restart_xochitl": "false",
+                    "device_profile": "remarkable",
+                    "active_user_preset": "",
+                    "reader_highlight_existing": "true",
+                }
+                self._current_theme_tokens = {"text_secondary": "#8892A0", "status_ok": "#4CC38A"}
+                self._current_eff_mode = "dark"
+                self._connected_readers = [
+                    ReaderConnectionInfo(kind="remarkable", name="Paper Pro", path="", device_id="usb:rm")
+                ]
+                self._reader_books = []
+                self._reader_folders = []
+                self._reader_folder_tree_nodes = ()
+                self._reader_selected_folder_key = READER_FOLDER_ALL
+                self._reader_capabilities = resolve_reader_capabilities("remarkable", self.app_settings)
+                self._reader_book_match_keys = set()
+                self._reader_loaded_signature = ("usb:rm", "remarkable:ssh:10.11.99.1")
+                self._reader_scan_worker = None
+                self._reader_scan_cancel = None
+                self._reader_op_worker = None
+                self._reader_op_cancel = None
+                self._closing = False
+                self._settings_rows = []
+                self._settings_cards = []
+                self._settings_sub_conditions = []
+                self.saved_count = 0
+                self.refreshed_count = 0
+                self.toasts = []
+
+            def save_app_settings(self):
+                self.saved_count += 1
+
+            def _schedule_settings_save(self, update_fbc_config=False):
+                self.saved_count += 1
+
+            def refresh_settings_visibility(self):
+                pass
+
+            def show_toast(self, msg, kind="info"):
+                self.toasts.append((msg, kind))
+
+            def refresh_reader_books(self, force=True):
+                self.refreshed_count += 1
+
+            def apply_preset_by_name(self, _name, show_alert=True):
+                return False
+
+        host = _Host()
+        settings_container = QWidget()
+        settings_layout = QVBoxLayout(settings_container)
+        _build_device_sync_section(host, settings_layout)
+        reader_page = build_reader_page(host, host)
+        try:
+            # Настройки reMarkable: порт, целевая папка, кнопка сброса, автоперезапуск
+            self.assertIsInstance(host.remarkable_ssh_port_edit, QLineEdit)
+            self.assertEqual(host.remarkable_ssh_port_edit.text(), "2222")
+            self.assertEqual(host.remarkable_target_folder_edit.text(), "Books/Sci-Fi")
+            self.assertIsInstance(host.btn_rm_reset_target, QPushButton)
+            self.assertTrue(host.btn_rm_reset_target.isEnabled())
+
+            # Сброс целевой папки в корень
+            host.reset_remarkable_target_folder_clicked()
+            self.assertEqual(host.app_settings["remarkable_target_folder_id"], "")
+            self.assertEqual(host.app_settings["remarkable_target_folder_path"], "")
+            self.assertEqual(host.remarkable_target_folder_edit.text(), "/")
+            self.assertFalse(host.btn_rm_reset_target.isEnabled())
+
+            # Переключение автоперезапуска xochitl
+            host.on_remarkable_field_changed("remarkable_auto_restart_xochitl", "true")
+            self.assertEqual(host.app_settings["remarkable_auto_restart_xochitl"], "true")
+
+            # Переключение транспорта reMarkable обновляет capabilities вкладки Ридер и сбрасывает signature
+            host.on_remarkable_field_changed("remarkable_transport", "usb_web")
+            self.assertIsNone(host._reader_loaded_signature)
+            self.assertFalse(host._reader_capabilities.can_move_books)
+
+            host.on_remarkable_field_changed("remarkable_transport", "ssh")
+            self.assertTrue(host._reader_capabilities.can_move_books)
+
+            # Перемещение книги, переименование книги и очистка Корзины через контроллер
+            books = [
+                _make_book("Dune", object_id="doc-1", storage_id="remarkable"),
+                _make_book("Old", object_id="doc-tr", parent_id="trash", storage_id="remarkable"),
+            ]
+            folders = [
+                _make_folder("Sci-Fi", object_id="dir-sf", storage_id="remarkable"),
+                _make_folder("OldDir", object_id="dir-tr", parent_id="trash", storage_id="remarkable"),
+            ]
+            host._reader_books = list(books)
+            host._reader_folders = list(folders)
+            host._populate_reader_folder_tree(books, folders)
+            host._populate_reader_table(books)
+
+            # Выделяем первую видимую книгу (Dune)
+            for r in range(host.reader_table.rowCount()):
+                if not host.reader_table.isRowHidden(r):
+                    host.reader_table.selectRow(r)
+                    break
+            app.processEvents()
+
+            with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
+                "ui.controllers.reader_controller.QInputDialog.getItem", return_value=("Sci-Fi", True)
+            ), mock.patch(
+                "ui.controllers.reader_controller.move_remarkable_items_ssh", return_value=["doc-1"]
+            ) as move_mock:
+                self.assertTrue(host.move_selected_reader_books())
+                move_mock.assert_called_once()
+                self.assertEqual(move_mock.call_args.args[0], ["doc-1"])
+                self.assertEqual(move_mock.call_args.kwargs.get("parent_id"), "dir-sf")
+
+            with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
+                "ui.controllers.reader_controller.QInputDialog.getText", return_value=("Dune (Edited)", True)
+            ), mock.patch("ui.controllers.reader_controller.rename_remarkable_item_ssh") as ren_mock:
+                self.assertTrue(host.rename_selected_reader_book())
+                ren_mock.assert_called_once()
+                self.assertEqual(ren_mock.call_args.args[:2], ("doc-1", "Dune (Edited)"))
+
+            with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
+                "ui.controllers.reader_controller.show_themed_confirm", return_value=True
+            ), mock.patch(
+                "ui.controllers.reader_controller.delete_remarkable_items_ssh", return_value=["doc-tr", "dir-tr"]
+            ) as del_mock:
+                self.assertTrue(host.empty_reader_trash())
+                del_mock.assert_called_once()
+                self.assertEqual(sorted(del_mock.call_args.args[0]), ["dir-tr", "doc-tr"])
+                self.assertTrue(del_mock.call_args.kwargs.get("permanent"))
+        finally:
+            if reader_page is not None:
+                reader_page.close()
+                reader_page.deleteLater()
+            settings_container.close()
+            settings_container.deleteLater()
+            host.close()
+            host.deleteLater()
+            app.processEvents()
 
 
 if __name__ == "__main__":

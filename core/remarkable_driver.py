@@ -199,6 +199,7 @@ def sync_to_remarkable_ssh(
     user: str = "root",
     key_path: str = "",
     parent_id: str = "",
+    auto_restart_xochitl: bool = False,
     dry_run: bool = False,
     progress_callback=None,
     cancel_event=None,
@@ -221,7 +222,13 @@ def sync_to_remarkable_ssh(
             copied.append(fname)
             if progress_callback is not None:
                 progress_callback(idx, total, fname)
-        return {"copied": copied, "skipped": skipped, "dry_run": True, "transport": "ssh"}
+        return {
+            "copied": copied,
+            "skipped": skipped,
+            "dry_run": True,
+            "transport": "ssh",
+            "ui_restarted": False,
+        }
 
     sftp_bin = shutil.which("sftp")
     if not sftp_bin:
@@ -268,7 +275,27 @@ def sync_to_remarkable_ssh(
         if progress_callback is not None:
             progress_callback(idx, total, fname)
 
-    return {"copied": copied, "skipped": skipped, "dry_run": False, "transport": "ssh"}
+    ui_restarted = False
+    if auto_restart_xochitl and copied:
+        restart_remarkable_xochitl_ssh(
+            settings={
+                "remarkable_host": clean_host,
+                "remarkable_ssh_user": clean_user,
+                "remarkable_ssh_key": key_path,
+                "remarkable_ssh_port": str(port_num),
+            },
+            port=port_num,
+            timeout=min(25, timeout),
+        )
+        ui_restarted = True
+
+    return {
+        "copied": copied,
+        "skipped": skipped,
+        "dry_run": False,
+        "transport": "ssh",
+        "ui_restarted": ui_restarted,
+    }
 
 
 def _normalize_cloud_base_url(raw_url: str) -> str:
@@ -438,12 +465,15 @@ def sync_books_to_remarkable(
             cancel_event=cancel_event,
         )
     elif transport == "ssh":
+        auto_restart = str(cfg.get("remarkable_auto_restart_xochitl") or "false").strip().lower() == "true"
         res = sync_to_remarkable_ssh(
             files,
             host=str(cfg.get("remarkable_host") or REMARKABLE_DEFAULT_HOST),
+            port=_parse_ssh_port(cfg),
             user=str(cfg.get("remarkable_ssh_user") or "root"),
             key_path=str(cfg.get("remarkable_ssh_key") or ""),
             parent_id=str(cfg.get("remarkable_target_folder_id") or "").strip(),
+            auto_restart_xochitl=auto_restart,
             dry_run=dry_run,
             progress_callback=progress_callback,
             cancel_event=cancel_event,
@@ -475,14 +505,13 @@ def test_remarkable_connection(settings: dict | None = None, timeout: int = 10) 
             with safe_urlopen(req, timeout=timeout, require_https=False, allow_private_ips=True) as resp:
                 return True, f"reMarkable USB Web ({host}) — HTTP {getattr(resp, 'status', 200)}"
         if transport == "ssh":
-            host = _validate_host(str(cfg.get("remarkable_host") or REMARKABLE_DEFAULT_HOST))
-            user = _validate_ssh_user(str(cfg.get("remarkable_ssh_user") or "root"))
+            host, user, port_num, key_path = _resolve_ssh_conn(cfg)
             sftp_bin = shutil.which("sftp")
             if not sftp_bin:
                 return False, "OpenSSH (sftp) не найден в системе."
-            key_path = str(cfg.get("remarkable_ssh_key") or "")
             cmd = [
                 sftp_bin,
+                "-P", str(port_num),
                 "-b", "-",
                 "-o", f"ConnectTimeout={timeout}",
                 "-o", "StrictHostKeyChecking=accept-new",
@@ -499,7 +528,8 @@ def test_remarkable_connection(settings: dict | None = None, timeout: int = 10) 
                 timeout=timeout + 5,
             )
             if proc.returncode == 0:
-                return True, f"SSH {user}@{host} — OK"
+                port_suffix = f":{port_num}" if port_num != 22 else ""
+                return True, f"SSH {user}@{host}{port_suffix} — OK"
             return False, (proc.stderr or proc.stdout or f"sftp exit {proc.returncode}").strip()
         token = str(cfg.get("remarkable_cloud_token") or "").strip()
         auth_url = str(cfg.get("remarkable_cloud_url") or "").strip()
@@ -785,13 +815,23 @@ def download_remarkable_usb_web_book(
         raise
 
 
-def _resolve_ssh_conn(settings: dict | None = None, *, port: int = 22) -> tuple[str, str, int, str]:
+def _parse_ssh_port(settings: dict | None = None, port: int | None = None) -> int:
+    cfg = settings if isinstance(settings, dict) else {}
+    raw = port if port is not None else (cfg.get("remarkable_ssh_port") or 22)
+    try:
+        port_num = int(str(raw).strip() or "22")
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"Некорректный SSH-порт: {raw!r}") from e
+    if not (1 <= port_num <= 65535):
+        raise ValueError(f"Некорректный SSH-порт: {raw!r}")
+    return port_num
+
+
+def _resolve_ssh_conn(settings: dict | None = None, *, port: int | None = None) -> tuple[str, str, int, str]:
     cfg = settings if isinstance(settings, dict) else {}
     host = _validate_host(str(cfg.get("remarkable_host") or REMARKABLE_DEFAULT_HOST))
     user = _validate_ssh_user(str(cfg.get("remarkable_ssh_user") or "root"))
-    port_num = int(port or 22)
-    if not (1 <= port_num <= 65535):
-        raise ValueError(f"Некорректный SSH-порт: {port}")
+    port_num = _parse_ssh_port(cfg, port=port)
     key_path = str(cfg.get("remarkable_ssh_key") or "").strip()
     return host, user, port_num, key_path
 
@@ -884,7 +924,7 @@ def _inspect_remarkable_ssh_catalog(
     device_id: str,
     settings: dict | None = None,
     *,
-    port: int = 22,
+    port: int | None = None,
     cancel_event=None,
     timeout: int = 30,
 ) -> tuple[MtpDeviceInfo, list[MtpBookItem], list[MtpEntry]]:
@@ -1088,7 +1128,7 @@ def download_remarkable_ssh_book(
     dest_path: str,
     *,
     settings: dict | None = None,
-    port: int = 22,
+    port: int | None = None,
     cancel_event=None,
     timeout: int = 60,
 ) -> str:
@@ -1150,7 +1190,7 @@ def create_remarkable_folder_ssh(
     *,
     parent_id: str = "",
     settings: dict | None = None,
-    port: int = 22,
+    port: int | None = None,
     timeout: int = 20,
 ) -> str:
     """Создаёт папку (CollectionType) в xochitl на reMarkable по SSH/SFTP и возвращает её UUID."""
@@ -1201,7 +1241,7 @@ def _update_remarkable_metadata_ssh(
     mutator,
     *,
     settings: dict | None = None,
-    port: int = 22,
+    port: int | None = None,
     cancel_event=None,
     timeout: int = 30,
 ) -> list[str]:
@@ -1260,7 +1300,7 @@ def rename_remarkable_item_ssh(
     new_name: str,
     *,
     settings: dict | None = None,
-    port: int = 22,
+    port: int | None = None,
     timeout: int = 25,
 ) -> None:
     """Переименовывает папку или книгу (visibleName) в xochitl на reMarkable по SSH/SFTP."""
@@ -1275,12 +1315,38 @@ def rename_remarkable_item_ssh(
     _update_remarkable_metadata_ssh([item_id], _mutate, settings=settings, port=port, timeout=timeout)
 
 
+def move_remarkable_items_ssh(
+    item_ids: list[str],
+    *,
+    parent_id: str = "",
+    settings: dict | None = None,
+    port: int | None = None,
+    cancel_event=None,
+    timeout: int = 30,
+) -> list[str]:
+    """Перемещает элементы xochitl на reMarkable в корень или указанную папку (обновляет parent)."""
+    clean_parent = _validate_xochitl_uuid(parent_id) if str(parent_id or "").strip() else ""
+
+    def _move(data: dict, now_ms: str) -> None:
+        data["parent"] = clean_parent
+        data["lastModified"] = now_ms
+
+    return _update_remarkable_metadata_ssh(
+        item_ids,
+        _move,
+        settings=settings,
+        port=port,
+        cancel_event=cancel_event,
+        timeout=timeout,
+    )
+
+
 def delete_remarkable_items_ssh(
     item_ids: list[str],
     *,
     permanent: bool = False,
     settings: dict | None = None,
-    port: int = 22,
+    port: int | None = None,
     cancel_event=None,
     timeout: int = 30,
 ) -> list[str]:
@@ -1321,20 +1387,14 @@ def restore_remarkable_items_ssh(
     *,
     parent_id: str = "",
     settings: dict | None = None,
-    port: int = 22,
+    port: int | None = None,
     cancel_event=None,
     timeout: int = 30,
 ) -> list[str]:
     """Восстанавливает элементы xochitl из Корзины reMarkable в корень или указанную папку."""
-    clean_parent = _validate_xochitl_uuid(parent_id) if str(parent_id or "").strip() else ""
-
-    def _restore(data: dict, now_ms: str) -> None:
-        data["parent"] = clean_parent
-        data["lastModified"] = now_ms
-
-    return _update_remarkable_metadata_ssh(
+    return move_remarkable_items_ssh(
         item_ids,
-        _restore,
+        parent_id=parent_id,
         settings=settings,
         port=port,
         cancel_event=cancel_event,
@@ -1345,7 +1405,7 @@ def restore_remarkable_items_ssh(
 def restart_remarkable_xochitl_ssh(
     settings: dict | None = None,
     *,
-    port: int = 22,
+    port: int | None = None,
     timeout: int = 20,
 ) -> None:
     """Перезапускает интерфейс xochitl на reMarkable (systemctl restart xochitl) по SSH."""

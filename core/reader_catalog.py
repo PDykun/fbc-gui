@@ -21,6 +21,8 @@ class ReaderCapabilities:
     can_manage_folders: bool = False
     can_set_target_folder: bool = False
     can_download_books: bool = True
+    can_move_books: bool = False
+    can_rename_books: bool = False
     has_trash: bool = False
     requires_ui_reload: bool = False
 
@@ -58,12 +60,26 @@ def resolve_reader_capabilities(
     norm_kind = str(kind or "").strip().lower()
     cfg = settings if isinstance(settings, dict) else {}
 
-    if norm_kind in ("mtp", "folder"):
+    if norm_kind == "folder":
         return ReaderCapabilities(
             can_delete_books=True,
             can_manage_folders=True,
             can_set_target_folder=True,
             can_download_books=True,
+            can_move_books=True,
+            can_rename_books=True,
+            has_trash=False,
+            requires_ui_reload=False,
+        )
+
+    if norm_kind == "mtp":
+        return ReaderCapabilities(
+            can_delete_books=True,
+            can_manage_folders=True,
+            can_set_target_folder=True,
+            can_download_books=True,
+            can_move_books=False,
+            can_rename_books=False,
             has_trash=False,
             requires_ui_reload=False,
         )
@@ -76,6 +92,8 @@ def resolve_reader_capabilities(
                 can_manage_folders=True,
                 can_set_target_folder=True,
                 can_download_books=True,
+                can_move_books=True,
+                can_rename_books=True,
                 has_trash=True,
                 requires_ui_reload=True,
             )
@@ -85,6 +103,8 @@ def resolve_reader_capabilities(
                 can_manage_folders=False,
                 can_set_target_folder=False,
                 can_download_books=False,
+                can_move_books=False,
+                can_rename_books=False,
                 has_trash=False,
                 requires_ui_reload=False,
             )
@@ -93,6 +113,8 @@ def resolve_reader_capabilities(
             can_manage_folders=False,
             can_set_target_folder=False,
             can_download_books=True,
+            can_move_books=False,
+            can_rename_books=False,
             has_trash=False,
             requires_ui_reload=False,
         )

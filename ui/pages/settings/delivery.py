@@ -148,15 +148,31 @@ def _build_device_sync_section(win, s_layout):
         cond=rm_cond,
     )
 
+    rm_host_widget = QWidget()
+    rm_host_layout = QHBoxLayout(rm_host_widget)
+    rm_host_layout.setContentsMargins(0, 0, 0, 0)
+    rm_host_layout.setSpacing(8)
     win.remarkable_host_edit = QLineEdit(str(win.app_settings.get("remarkable_host", "10.11.99.1")))
     win.remarkable_host_edit.setPlaceholderText("10.11.99.1")
-    win.remarkable_host_edit.setMinimumWidth(220)
+    win.remarkable_host_edit.setMinimumWidth(200)
     win.remarkable_host_edit.textChanged.connect(lambda v: win.on_remarkable_field_changed("remarkable_host", v))
+    rm_host_layout.addWidget(win.remarkable_host_edit)
+    lbl_rm_ssh_port = QLabel(tr("settings.lbl_port"))
+    rm_host_layout.addWidget(lbl_rm_ssh_port)
+    win.remarkable_ssh_port_edit = QLineEdit(str(win.app_settings.get("remarkable_ssh_port", "22")))
+    win.remarkable_ssh_port_edit.setProperty("mono", True)
+    win.remarkable_ssh_port_edit.setPlaceholderText("22")
+    win.remarkable_ssh_port_edit.setFixedWidth(64)
+    win.remarkable_ssh_port_edit.textChanged.connect(lambda v: win.on_remarkable_field_changed("remarkable_ssh_port", v))
+    rm_host_layout.addWidget(win.remarkable_ssh_port_edit)
+    rm_ssh_port_cond = lambda: rm_cond() and _cur_rm_transport() == "ssh"  # noqa: E731
+    _register_sub_cond(win, lbl_rm_ssh_port, rm_ssh_port_cond)
+    _register_sub_cond(win, win.remarkable_ssh_port_edit, rm_ssh_port_cond)
     _register_row(
         win, card_sync, "delivery", l_sync,
         tr("settings.lbl_rm_host"),
         tr("settings.desc_rm_host"),
-        win.remarkable_host_edit,
+        rm_host_widget,
         cond=lambda: rm_cond() and _cur_rm_transport() in ("usb_web", "ssh"),
     )
 
@@ -183,6 +199,43 @@ def _build_device_sync_section(win, s_layout):
         tr("settings.lbl_rm_ssh_auth"),
         tr("settings.desc_rm_ssh_auth"),
         rm_ssh_widget,
+        cond=lambda: rm_cond() and _cur_rm_transport() == "ssh",
+    )
+
+    rm_target_widget = QWidget()
+    rm_target_layout = QHBoxLayout(rm_target_widget)
+    rm_target_layout.setContentsMargins(0, 0, 0, 0)
+    rm_target_layout.setSpacing(8)
+    _rm_target_path = str(win.app_settings.get("remarkable_target_folder_path") or "").strip()
+    _rm_target_id = str(win.app_settings.get("remarkable_target_folder_id") or "").strip()
+    win.remarkable_target_folder_edit = QLineEdit(_rm_target_path or "/")
+    win.remarkable_target_folder_edit.setReadOnly(True)
+    win.remarkable_target_folder_edit.setProperty("mono", True)
+    win.remarkable_target_folder_edit.setMinimumWidth(200)
+    rm_target_layout.addWidget(win.remarkable_target_folder_edit)
+    win.btn_rm_reset_target = QPushButton(tr("settings.btn_rm_reset_target"))
+    win.btn_rm_reset_target.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_rm_reset_target.setEnabled(bool(_rm_target_id))
+    win.btn_rm_reset_target.clicked.connect(win.reset_remarkable_target_folder_clicked)
+    rm_target_layout.addWidget(win.btn_rm_reset_target)
+    _register_row(
+        win, card_sync, "delivery", l_sync,
+        tr("settings.lbl_rm_target_folder"),
+        tr("settings.desc_rm_target_folder"),
+        rm_target_widget,
+        cond=lambda: rm_cond() and _cur_rm_transport() == "ssh",
+    )
+
+    win.remarkable_auto_restart_selector = PillSelector(
+        [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],
+        default=str(win.app_settings.get("remarkable_auto_restart_xochitl", "false")),
+        callback=lambda v: win.on_remarkable_field_changed("remarkable_auto_restart_xochitl", v),
+    )
+    _register_row(
+        win, card_sync, "delivery", l_sync,
+        tr("settings.lbl_rm_auto_restart"),
+        tr("settings.desc_rm_auto_restart"),
+        win.remarkable_auto_restart_selector,
         cond=lambda: rm_cond() and _cur_rm_transport() == "ssh",
     )
 

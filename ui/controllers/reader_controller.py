@@ -45,7 +45,9 @@ from core.reader_monitor import (
     delete_mounted_folder_book,
     detect_connected_readers_passive,
     inspect_mounted_folder_catalog,
+    move_mounted_folder_book,
     rename_mounted_folder,
+    rename_mounted_folder_book,
 )
 from core.remarkable_driver import (
     REMARKABLE_DEFAULT_HOST,
@@ -54,6 +56,7 @@ from core.remarkable_driver import (
     download_remarkable_ssh_book,
     download_remarkable_usb_web_book,
     inspect_remarkable_catalog,
+    move_remarkable_items_ssh,
     rename_remarkable_item_ssh,
     restart_remarkable_xochitl_ssh,
     restore_remarkable_items_ssh,
@@ -888,6 +891,8 @@ class ReaderController:
 
         if hasattr(self, "save_app_settings"):
             self.save_app_settings()
+        if reader.kind == "remarkable" and hasattr(self, "_sync_remarkable_target_folder_settings_ui"):
+            self._sync_remarkable_target_folder_settings_ui()
         self._refresh_reader_folder_tree_icons()
         if hasattr(self, "show_toast"):
             self.show_toast(msg, kind=toast_kind)
@@ -917,6 +922,12 @@ class ReaderController:
             act_set_target.setChecked(self._is_folder_node_upload_target(node))
             menu.addSeparator()
 
+        act_empty_trash = None
+        if node is not None and node.kind == "trash" and caps.has_trash:
+            act_empty_trash = menu.addAction(tr("reader.ctx_empty_trash"))
+            act_empty_trash.setEnabled(bool(self._collect_reader_trash_item_ids()))
+            menu.addSeparator()
+
         act_new_folder = None
         act_new_sub = None
         act_rename = None
@@ -929,7 +940,8 @@ class ReaderController:
                 if can_rename:
                     act_rename = menu.addAction(tr("reader.ctx_rename_folder"))
                 act_del_folder = menu.addAction(tr("reader.ctx_delete_folder"))
-            menu.addSeparator()
+            if act_new_folder is not None or act_new_sub is not None or act_rename is not None or act_del_folder is not None:
+                menu.addSeparator()
 
         act_expand = menu.addAction(tr("reader.ctx_expand_all"))
         act_collapse = menu.addAction(tr("reader.ctx_collapse_all"))
@@ -940,6 +952,8 @@ class ReaderController:
         chosen = menu.exec(tree.viewport().mapToGlobal(pos))
         if act_set_target is not None and chosen == act_set_target:
             self.set_reader_target_folder(node)
+        elif act_empty_trash is not None and chosen == act_empty_trash:
+            self.empty_reader_trash()
         elif act_new_folder is not None and chosen == act_new_folder:
             self.create_reader_folder(parent_node=None)
         elif act_new_sub is not None and chosen == act_new_sub:
@@ -1079,6 +1093,8 @@ class ReaderController:
             if was_target:
                 if reader.kind == "remarkable":
                     self.app_settings["remarkable_target_folder_path"] = new_rel
+                    if hasattr(self, "_sync_remarkable_target_folder_settings_ui"):
+                        self._sync_remarkable_target_folder_settings_ui()
                 elif reader.kind == "folder" and new_abs:
                     self.app_settings["device_sync_target"] = new_abs
                 if hasattr(self, "save_app_settings"):
@@ -1156,6 +1172,8 @@ class ReaderController:
                 if reader.kind == "remarkable":
                     self.app_settings["remarkable_target_folder_id"] = ""
                     self.app_settings["remarkable_target_folder_path"] = ""
+                    if hasattr(self, "_sync_remarkable_target_folder_settings_ui"):
+                        self._sync_remarkable_target_folder_settings_ui()
                 else:
                     self.app_settings["device_sync_target"] = ""
                 if hasattr(self, "save_app_settings"):
@@ -1509,6 +1527,16 @@ class ReaderController:
         )
         menu = QMenu(self)
         act_dl = menu.addAction(tr("reader.btn_download")) if can_download else None
+        act_move = (
+            menu.addAction(tr("reader.ctx_move_books", count=len(books)))
+            if (not is_in_trash and caps.can_move_books)
+            else None
+        )
+        act_rename = (
+            menu.addAction(tr("reader.ctx_rename_book"))
+            if (not is_in_trash and caps.can_rename_books and len(books) == 1)
+            else None
+        )
         act_restore = menu.addAction(tr("reader.ctx_restore_books", count=len(books))) if is_in_trash else None
         act_del = None
         if can_delete:
@@ -1516,15 +1544,257 @@ class ReaderController:
                 act_del = menu.addAction(tr("reader.ctx_delete_permanent", count=len(books)))
             else:
                 act_del = menu.addAction(tr("reader.btn_delete", count=len(books)))
-        if act_dl is None and act_restore is None and act_del is None:
+        if act_dl is None and act_move is None and act_rename is None and act_restore is None and act_del is None:
             return
         chosen = menu.exec(self.reader_table.viewport().mapToGlobal(pos))
         if act_dl is not None and chosen == act_dl:
             self.download_selected_reader_books()
+        elif act_move is not None and chosen == act_move:
+            self.move_selected_reader_books()
+        elif act_rename is not None and chosen == act_rename:
+            self.rename_selected_reader_book()
         elif act_restore is not None and chosen == act_restore:
             self.restore_selected_reader_books()
         elif act_del is not None and chosen == act_del:
             self.delete_selected_reader_books()
+
+    def _collect_reader_move_targets(self) -> list[tuple[str, str, str]]:
+        """Возвращает доступные папки назначения: (подпись, rel_path, object_id)."""
+        targets: list[tuple[str, str, str]] = [(tr("reader.folder_root"), "", "")]
+        folders: list[tuple[str, str, str]] = []
+
+        def _walk(nodes):
+            for n in nodes:
+                if n.kind == "folder":
+                    folders.append((n.path, n.path, str(n.object_id or "")))
+                if n.children:
+                    _walk(n.children)
+
+        _walk(getattr(self, "_reader_folder_tree_nodes", ()))
+        folders.sort(key=lambda item: item[0].lower())
+        targets.extend(folders)
+        return targets
+
+    def _collect_reader_trash_item_ids(self) -> list[str]:
+        """Возвращает уникальные object_id всех книг и папок в Корзине."""
+        seen: set[str] = set()
+        result: list[str] = []
+        for bk in getattr(self, "_reader_books", ()) or ():
+            pid = str(getattr(bk.entry, "parent_id", "") or "").strip().lower()
+            oid = str(getattr(bk.entry, "object_id", "") or "").strip()
+            if pid == "trash" and oid and oid not in seen:
+                seen.add(oid)
+                result.append(oid)
+        for fld in getattr(self, "_reader_folders", ()) or ():
+            pid = str(getattr(fld, "parent_id", "") or "").strip().lower()
+            oid = str(getattr(fld, "object_id", "") or "").strip()
+            if pid == "trash" and oid and oid not in seen:
+                seen.add(oid)
+                result.append(oid)
+        return result
+
+    def move_selected_reader_books(self) -> bool:
+        """Перемещает выбранные книги в указанную папку на ридере (USB-том / reMarkable SSH)."""
+        if self._is_reader_op_running():
+            return False
+        reader = self._get_active_reader()
+        books = self._get_selected_reader_books()
+        caps = self._get_active_reader_capabilities()
+        if reader is None or not books or not caps.can_move_books:
+            return False
+        if getattr(self, "_reader_selected_folder_key", "") == READER_FOLDER_TRASH:
+            return False
+
+        targets = self._collect_reader_move_targets()
+        labels = [t[0] for t in targets]
+        chosen_label, ok = QInputDialog.getItem(
+            self,
+            tr("reader.dlg_move_books_title"),
+            tr("reader.dlg_move_books_prompt", count=len(books)),
+            labels,
+            0,
+            False,
+        )
+        if not ok or chosen_label not in labels:
+            return False
+        target_label, target_rel, target_id = targets[labels.index(chosen_label)]
+        if getattr(self, "_closing", False) or self._is_reader_op_running():
+            return False
+
+        cfg_snap = dict(getattr(self, "app_settings", None) or {})
+        cancel_ev = threading.Event()
+        self._reader_op_cancel = cancel_ev
+        self._set_reader_busy(True)
+        if hasattr(self, "lbl_reader_status"):
+            self.lbl_reader_status.setText(tr("reader.status_moving_books", count=len(books)))
+
+        def _work():
+            if reader.kind == "folder":
+                moved = 0
+                for bk in books:
+                    if cancel_ev.is_set():
+                        raise MtpCancelledError("Операция перемещения отменена.")
+                    move_mounted_folder_book(reader, bk, target_rel)
+                    moved += 1
+                return moved
+            if reader.kind == "remarkable":
+                ids = [bk.entry.object_id for bk in books]
+                done = move_remarkable_items_ssh(
+                    ids,
+                    parent_id=target_id,
+                    settings=cfg_snap,
+                    cancel_event=cancel_ev,
+                )
+                return len(done)
+            return 0
+
+        worker = BackgroundTaskWorker(_work, parent=self)
+        self._reader_op_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if getattr(self, "_reader_op_worker", None) is w:
+                self._reader_op_worker = None
+            if getattr(self, "_reader_op_cancel", None) is cancel_ev:
+                self._reader_op_cancel = None
+            if getattr(self, "_closing", False):
+                return
+            self._set_reader_busy(False)
+            if err is not None:
+                if isinstance(err, MtpCancelledError):
+                    if hasattr(self, "lbl_reader_status"):
+                        self.lbl_reader_status.setText(tr("reader.status_cancelled"))
+                    return
+                show_themed_message(self, tr("common.error"), tr("reader.err_move_books", e=err), "error")
+                return
+            if hasattr(self, "show_toast"):
+                self.show_toast(tr("reader.msg_move_books_ok", count=int(res or 0), target=target_label), kind="success")
+            self.refresh_reader_books(force=True)
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return True
+
+    def rename_selected_reader_book(self) -> bool:
+        """Переименовывает выбранную книгу на ридере (USB-том / reMarkable SSH)."""
+        if self._is_reader_op_running():
+            return False
+        reader = self._get_active_reader()
+        books = self._get_selected_reader_books()
+        caps = self._get_active_reader_capabilities()
+        if reader is None or len(books) != 1 or not caps.can_rename_books:
+            return False
+        if getattr(self, "_reader_selected_folder_key", "") == READER_FOLDER_TRASH:
+            return False
+
+        book = books[0]
+        new_name, ok = QInputDialog.getText(
+            self,
+            tr("reader.dlg_rename_book_title"),
+            tr("reader.dlg_rename_book_prompt"),
+            text=book.entry.name,
+        )
+        if not ok:
+            return False
+        clean_name = str(new_name or "").strip()
+        if not clean_name or clean_name == book.entry.name:
+            return False
+        if getattr(self, "_closing", False) or self._is_reader_op_running():
+            return False
+
+        cfg_snap = dict(getattr(self, "app_settings", None) or {})
+        self._set_reader_busy(True)
+
+        def _work():
+            if reader.kind == "folder":
+                new_abs = rename_mounted_folder_book(reader, book, clean_name)
+                return os.path.basename(new_abs)
+            rename_remarkable_item_ssh(book.entry.object_id, clean_name, settings=cfg_snap)
+            return clean_name
+
+        worker = BackgroundTaskWorker(_work, parent=self)
+        self._reader_op_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if getattr(self, "_reader_op_worker", None) is w:
+                self._reader_op_worker = None
+            if getattr(self, "_closing", False):
+                return
+            self._set_reader_busy(False)
+            if err is not None:
+                show_themed_message(self, tr("common.error"), tr("reader.err_rename_book", e=err), "error")
+                return
+            if hasattr(self, "show_toast"):
+                self.show_toast(tr("reader.msg_book_renamed", name=str(res or clean_name)), kind="success")
+            self.refresh_reader_books(force=True)
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return True
+
+    def empty_reader_trash(self) -> bool:
+        """Очищает Корзину reMarkable (безвозвратное удаление всех книг и папок в Корзине)."""
+        if self._is_reader_op_running():
+            return False
+        reader = self._get_active_reader()
+        caps = self._get_active_reader_capabilities()
+        if reader is None or reader.kind != "remarkable" or not caps.has_trash or not caps.can_delete_books:
+            return False
+        trash_ids = self._collect_reader_trash_item_ids()
+        if not trash_ids:
+            return False
+        if not show_themed_confirm(
+            self,
+            tr("common.warning"),
+            tr("reader.confirm_empty_trash", count=len(trash_ids)),
+        ):
+            return False
+        if getattr(self, "_closing", False) or self._is_reader_op_running():
+            return False
+
+        cfg_snap = dict(getattr(self, "app_settings", None) or {})
+        cancel_ev = threading.Event()
+        self._reader_op_cancel = cancel_ev
+        self._set_reader_busy(True)
+        if hasattr(self, "lbl_reader_status"):
+            self.lbl_reader_status.setText(tr("reader.status_emptying_trash"))
+
+        worker = BackgroundTaskWorker(
+            lambda: delete_remarkable_items_ssh(
+                trash_ids,
+                permanent=True,
+                settings=cfg_snap,
+                cancel_event=cancel_ev,
+            ),
+            parent=self,
+        )
+        self._reader_op_worker = worker
+
+        def _on_done(res, err, w=worker):
+            if getattr(self, "_reader_op_worker", None) is w:
+                self._reader_op_worker = None
+            if getattr(self, "_reader_op_cancel", None) is cancel_ev:
+                self._reader_op_cancel = None
+            if getattr(self, "_closing", False):
+                return
+            self._set_reader_busy(False)
+            if err is not None:
+                if isinstance(err, MtpCancelledError):
+                    if hasattr(self, "lbl_reader_status"):
+                        self.lbl_reader_status.setText(tr("reader.status_cancelled"))
+                    return
+                show_themed_message(self, tr("common.error"), tr("reader.err_empty_trash", e=err), "error")
+                return
+            done_count = len(res or ())
+            if hasattr(self, "show_toast"):
+                self.show_toast(tr("reader.msg_trash_emptied", count=done_count), kind="success")
+            self.refresh_reader_books(force=True)
+
+        worker.finished_task.connect(_on_done)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return True
 
     # --- Удаление, восстановление и выгрузка книг с ридера ---
 

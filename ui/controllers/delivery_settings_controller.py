@@ -195,20 +195,62 @@ class DeliverySettingsControllerMixin:
         if key not in (
             "remarkable_transport",
             "remarkable_host",
+            "remarkable_ssh_port",
             "remarkable_ssh_user",
             "remarkable_ssh_key",
+            "remarkable_auto_restart_xochitl",
             "remarkable_cloud_url",
             "remarkable_cloud_sync_url",
             "remarkable_cloud_token",
         ):
             return
         clean = str(val or "") if key == "remarkable_cloud_token" else str(val or "").strip()
+        if key == "remarkable_auto_restart_xochitl":
+            self.app_settings[key] = "true" if clean.lower() == "true" else "false"
+            self.save_app_settings()
+            return
         self.app_settings[key] = clean
         if key == "remarkable_transport":
             self.save_app_settings()
             self.refresh_settings_visibility()
+            if hasattr(self, "_sync_reader_device_selector"):
+                self._sync_reader_device_selector()
+            if hasattr(self, "_reader_loaded_signature"):
+                self._reader_loaded_signature = None
+            from ui.pages import PAGE_READER_INDEX
+
+            if (
+                getattr(self, "pages", None) is not None
+                and self.pages.currentIndex() == PAGE_READER_INDEX
+                and hasattr(self, "refresh_reader_books")
+            ):
+                self.refresh_reader_books(force=True)
         else:
             self._schedule_settings_save(update_fbc_config=False)
+
+    def _sync_remarkable_target_folder_settings_ui(self) -> None:
+        target_path = str(self.app_settings.get("remarkable_target_folder_path") or "").strip()
+        target_id = str(self.app_settings.get("remarkable_target_folder_id") or "").strip()
+        edit = getattr(self, "remarkable_target_folder_edit", None)
+        if edit is not None:
+            try:
+                edit.setText(target_path or "/")
+            except RuntimeError:
+                pass
+        btn = getattr(self, "btn_rm_reset_target", None)
+        if btn is not None:
+            try:
+                btn.setEnabled(bool(target_id))
+            except RuntimeError:
+                pass
+
+    def reset_remarkable_target_folder_clicked(self) -> None:
+        self.app_settings["remarkable_target_folder_id"] = ""
+        self.app_settings["remarkable_target_folder_path"] = ""
+        self._sync_remarkable_target_folder_settings_ui()
+        self.save_app_settings()
+        if hasattr(self, "_refresh_reader_folder_tree_icons"):
+            self._refresh_reader_folder_tree_icons()
 
     def choose_remarkable_ssh_key_clicked(self) -> None:
         start = str(self.app_settings.get("remarkable_ssh_key") or os.path.join(os.path.expanduser("~"), ".ssh")).strip()
