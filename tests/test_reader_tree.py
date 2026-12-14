@@ -1,0 +1,498 @@
+"""Тесты дерева папок вкладки «Ридер», моделей каталога и инспекции папок устройств."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from core.mtp.models import MtpBookItem, MtpDeviceInfo, MtpEntry, MtpStorageInfo
+from core.mtp.session import MtpSession
+from core.reader_catalog import (
+    READER_FOLDER_ALL,
+    READER_FOLDER_ROOT,
+    READER_FOLDER_TRASH,
+    book_folder_path,
+    book_matches_folder,
+    build_reader_folder_tree,
+    filter_reader_books,
+    find_folder_node,
+    normalize_reader_rel_path,
+    resolve_reader_capabilities,
+)
+from core.reader_monitor import (
+    ReaderConnectionInfo,
+    inspect_mounted_folder_catalog,
+    inspect_mounted_folder_reader,
+)
+from core.remarkable_driver import (
+    REMARKABLE_DEFAULT_HOST,
+    inspect_remarkable_catalog,
+    inspect_remarkable_reader,
+)
+
+
+def _make_book(
+    rel_path: str,
+    *,
+    object_id: str | None = None,
+    parent_id: str = "",
+    size: int = 1024,
+    storage_id: str = "disk",
+) -> MtpBookItem:
+    name = os.path.basename(rel_path)
+    ext = os.path.splitext(name)[1].lower()
+    entry = MtpEntry(
+        object_id=object_id or f"id:{rel_path}",
+        parent_id=parent_id,
+        storage_id=storage_id,
+        name=name,
+        path=rel_path,
+        is_dir=False,
+        size=size,
+        extension=ext,
+    )
+    return MtpBookItem(entry=entry, match_key=os.path.splitext(name)[0].lower())
+
+
+def _make_folder(
+    rel_path: str,
+    *,
+    object_id: str = "",
+    parent_id: str = "",
+    storage_id: str = "disk",
+    extension: str = "",
+) -> MtpEntry:
+    name = rel_path.rsplit("/", 1)[-1]
+    return MtpEntry(
+        object_id=object_id or f"dir:{rel_path}",
+        parent_id=parent_id,
+        storage_id=storage_id,
+        name=name,
+        path=rel_path,
+        is_dir=True,
+        extension=extension,
+    )
+
+
+class TestReaderCatalogHeadless(unittest.TestCase):
+    def test_resolve_reader_capabilities_matrix(self):
+        mtp_cap = resolve_reader_capabilities("mtp")
+        self.assertTrue(mtp_cap.can_delete_books)
+        self.assertTrue(mtp_cap.can_set_target_folder)
+        self.assertFalse(mtp_cap.can_manage_folders)
+        self.assertFalse(mtp_cap.has_trash)
+
+        folder_cap = resolve_reader_capabilities("folder")
+        self.assertTrue(folder_cap.can_delete_books)
+        self.assertTrue(folder_cap.can_download_books)
+
+        rm_web = resolve_reader_capabilities("remarkable", {"remarkable_transport": "usb_web"})
+        self.assertFalse(rm_web.can_delete_books)
+        self.assertFalse(rm_web.can_manage_folders)
+        self.assertTrue(rm_web.can_download_books)
+
+        rm_ssh = resolve_reader_capabilities("remarkable", {"remarkable_transport": "ssh"})
+        self.assertTrue(rm_ssh.can_delete_books)
+        self.assertTrue(rm_ssh.can_manage_folders)
+        self.assertTrue(rm_ssh.can_set_target_folder)
+        self.assertTrue(rm_ssh.has_trash)
+        self.assertTrue(rm_ssh.requires_ui_reload)
+
+        rm_cloud = resolve_reader_capabilities("remarkable", {"remarkable_transport": "cloud"})
+        self.assertFalse(rm_cloud.can_delete_books)
+        self.assertFalse(rm_cloud.can_download_books)
+
+    def test_build_folder_tree_preserves_empty_folders_and_counts(self):
+        books = [
+            _make_book("RootBook.epub"),
+            _make_book("Fiction/Dune.epub"),
+            _make_book("Fiction/Sci-Fi/Foundation.epub"),
+            _make_book("Fiction/Sci-Fi/Hyperion.epub"),
+        ]
+        folders = [
+            _make_folder("Fiction", object_id="uuid-fic", parent_id=""),
+            _make_folder("Fiction/Sci-Fi", object_id="uuid-sf", parent_id="uuid-fic"),
+            _make_folder("Archive/EmptySub", object_id="uuid-empty-sub", parent_id="uuid-arch"),
+        ]
+
+        nodes = build_reader_folder_tree(books, folders, include_trash=True)
+        self.assertEqual([n.key for n in nodes], [READER_FOLDER_ALL, READER_FOLDER_ROOT, READER_FOLDER_TRASH])
+
+        all_node, root_node, trash_node = nodes
+        self.assertEqual(all_node.total_book_count, 4)
+        self.assertEqual(root_node.direct_book_count, 1)
+        self.assertEqual(root_node.total_book_count, 4)
+        self.assertEqual(trash_node.kind, "trash")
+
+        # Дети корня отсортированы по имени без учёта регистра
+        self.assertEqual([c.name for c in root_node.children], ["Archive", "Fiction"])
+
+        arch_node = find_folder_node(nodes, "Archive")
+        self.assertIsNotNone(arch_node)
+        assert arch_node is not None
+        self.assertEqual(arch_node.total_book_count, 0)
+        self.assertEqual([c.key for c in arch_node.children], ["Archive/EmptySub"])
+        self.assertEqual(arch_node.children[0].object_id, "uuid-empty-sub")
+
+        fic_node = find_folder_node(nodes, "Fiction")
+        self.assertIsNotNone(fic_node)
+        assert fic_node is not None
+        self.assertEqual(fic_node.object_id, "uuid-fic")
+        self.assertEqual(fic_node.direct_book_count, 1)
+        self.assertEqual(fic_node.total_book_count, 3)
+
+        sf_node = find_folder_node(nodes, "Fiction/Sci-Fi")
+        self.assertIsNotNone(sf_node)
+        assert sf_node is not None
+        self.assertEqual(sf_node.direct_book_count, 2)
+        self.assertEqual(sf_node.total_book_count, 2)
+
+    def test_folder_matching_and_filtering(self):
+        self.assertEqual(normalize_reader_rel_path("/Fiction\\Sci-Fi/./"), "Fiction/Sci-Fi")
+
+        b_root = _make_book("RootBook.epub")
+        b_fic = _make_book("Fiction/Dune.epub")
+        b_sf = _make_book("Fiction/Sci-Fi/Foundation.epub")
+        b_trash = _make_book("Old.pdf", parent_id="trash")
+        books = [b_root, b_fic, b_sf, b_trash]
+
+        self.assertEqual(book_folder_path(b_root), "")
+        self.assertEqual(book_folder_path(b_sf), "Fiction/Sci-Fi")
+
+        self.assertTrue(book_matches_folder(b_sf, READER_FOLDER_ALL))
+        self.assertTrue(book_matches_folder(b_root, READER_FOLDER_ROOT))
+        self.assertFalse(book_matches_folder(b_fic, READER_FOLDER_ROOT))
+        self.assertTrue(book_matches_folder(b_trash, READER_FOLDER_TRASH))
+        self.assertFalse(book_matches_folder(b_root, READER_FOLDER_TRASH))
+
+        self.assertTrue(book_matches_folder(b_sf, "Fiction", include_subfolders=True))
+        self.assertFalse(book_matches_folder(b_sf, "Fiction", include_subfolders=False))
+        self.assertTrue(book_matches_folder(b_fic, "Fiction", include_subfolders=False))
+
+        filtered_rec = filter_reader_books(books, "Fiction", include_subfolders=True)
+        self.assertEqual([b.entry.name for b in filtered_rec], ["Dune.epub", "Foundation.epub"])
+
+        filtered_direct = filter_reader_books(books, "Fiction", include_subfolders=False)
+        self.assertEqual([b.entry.name for b in filtered_direct], ["Dune.epub"])
+
+        filtered_search = filter_reader_books(books, "Fiction", include_subfolders=True, search_query="found")
+        self.assertEqual([b.entry.name for b in filtered_search], ["Foundation.epub"])
+
+
+class TestReaderCatalogInspectors(unittest.TestCase):
+    def test_inspect_mounted_folder_catalog_preserves_empty_and_skips_sidecar_and_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "Fiction", "Sci-Fi"), exist_ok=True)
+            os.makedirs(os.path.join(tmp, "EmptyFolder", "NestedEmpty"), exist_ok=True)
+            os.makedirs(os.path.join(tmp, ".hidden_dir"), exist_ok=True)
+            os.makedirs(os.path.join(tmp, "Dune.sdr"), exist_ok=True)
+
+            with open(os.path.join(tmp, "Dune.epub"), "wb") as f:
+                f.write(b"epub-root")
+            with open(os.path.join(tmp, "Fiction", "Sci-Fi", "Foundation.epub"), "wb") as f:
+                f.write(b"epub-sub")
+
+            reader = ReaderConnectionInfo(
+                kind="folder",
+                name="PocketBook",
+                path=tmp,
+                device_id=tmp,
+            )
+            dev_info, books, folders = inspect_mounted_folder_catalog(reader)
+            self.assertEqual(dev_info.friendly_name, "PocketBook")
+            self.assertEqual(sorted(b.entry.path for b in books), ["Dune.epub", "Fiction/Sci-Fi/Foundation.epub"])
+
+            folder_paths = sorted(f.path for f in folders)
+            self.assertIn("EmptyFolder", folder_paths)
+            self.assertIn("EmptyFolder/NestedEmpty", folder_paths)
+            self.assertIn("Fiction", folder_paths)
+            self.assertIn("Fiction/Sci-Fi", folder_paths)
+            self.assertNotIn(".hidden_dir", folder_paths)
+            self.assertNotIn("Dune.sdr", folder_paths)
+
+            # Обратная совместимость inspect_mounted_folder_reader
+            dev2, books2 = inspect_mounted_folder_reader(reader)
+            self.assertEqual(dev2.friendly_name, "PocketBook")
+            self.assertEqual(len(books2), 2)
+
+    def test_inspect_remarkable_catalog_includes_empty_collections(self):
+        root_items = [
+            {
+                "ID": "doc-1",
+                "Type": "DocumentType",
+                "VissibleName": "RootDoc",
+                "fileType": "pdf",
+            },
+            {
+                "ID": "dir-empty",
+                "Type": "CollectionType",
+                "VissibleName": "Empty Shelf",
+            },
+            {
+                "ID": "dir-fic",
+                "Type": "CollectionType",
+                "VissibleName": "Fiction",
+            },
+        ]
+        fic_items = [
+            {
+                "ID": "doc-2",
+                "Type": "DocumentType",
+                "VissibleName": "Dune",
+                "fileType": "epub",
+            },
+            {
+                "ID": "dir-sub",
+                "Type": "CollectionType",
+                "VissibleName": "Classic",
+            },
+        ]
+
+        class _Resp:
+            def __init__(self, payload: bytes):
+                self._payload = payload
+
+            def read(self, n: int = -1) -> bytes:
+                return self._payload if n < 0 else self._payload[:n]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        def fake_urlopen(req, **kwargs):
+            url = req.full_url
+            if url.endswith("/documents/"):
+                return _Resp(json.dumps(root_items).encode("utf-8"))
+            if url.endswith("/documents/dir-empty"):
+                return _Resp(b"[]")
+            if url.endswith("/documents/dir-fic"):
+                return _Resp(json.dumps(fic_items).encode("utf-8"))
+            if url.endswith("/documents/dir-sub"):
+                return _Resp(b"[]")
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with mock.patch("core.remarkable_driver.safe_urlopen", side_effect=fake_urlopen):
+            dev_info, books, folders = inspect_remarkable_catalog(
+                "Paper Pro",
+                "usb:rm",
+                settings={"remarkable_transport": "usb_web", "remarkable_host": REMARKABLE_DEFAULT_HOST},
+            )
+            self.assertEqual(dev_info.friendly_name, "Paper Pro")
+            self.assertEqual(len(books), 2)
+            by_path = {f.path: f for f in folders}
+            self.assertEqual(sorted(by_path.keys()), ["Empty Shelf", "Fiction", "Fiction/Classic"])
+            self.assertEqual(by_path["Empty Shelf"].object_id, "dir-empty")
+            self.assertEqual(by_path["Fiction/Classic"].object_id, "dir-sub")
+            self.assertEqual(by_path["Fiction/Classic"].parent_id, "dir-fic")
+
+            # Обратная совместимость inspect_remarkable_reader
+            _d2, b2 = inspect_remarkable_reader(
+                "Paper Pro",
+                "usb:rm",
+                settings={"remarkable_transport": "usb_web", "remarkable_host": REMARKABLE_DEFAULT_HOST},
+            )
+            self.assertEqual(len(b2), 2)
+
+    def test_mtp_session_list_books_and_folders(self):
+        entries = [
+            _make_folder("Fiction", object_id="o-fic", storage_id="s1"),
+            _make_folder("EmptyDir", object_id="o-emp", storage_id="s1"),
+            _make_folder("Book.sdr", object_id="o-sdr", storage_id="s1", extension=".sdr"),
+            MtpEntry(
+                object_id="o-b1",
+                parent_id="o-fic",
+                storage_id="s1",
+                name="Book.epub",
+                path="Fiction/Book.epub",
+                is_dir=False,
+                size=2048,
+                extension=".epub",
+            ),
+        ]
+
+        class _FakeBackend:
+            def open(self, device_id=None):
+                pass
+
+            def close(self):
+                pass
+
+            def get_device_info(self):
+                return MtpDeviceInfo(
+                    device_id="mtp:1",
+                    friendly_name="Kindle",
+                    storages=(MtpStorageInfo(storage_id="s1", description="Internal"),),
+                )
+
+            def resolve_path(self, storage_id, rel_path):
+                return "root-id"
+
+            def list_children(self, storage_id, parent_id):
+                return []
+
+        session = MtpSession(backend=_FakeBackend())
+        with mock.patch.object(session, "list_entries", return_value=entries):
+            books, folders = session.list_books_and_folders("documents/books", recursive=True)
+        self.assertEqual([b.entry.path for b in books], ["Fiction/Book.epub"])
+        self.assertEqual(sorted(f.path for f in folders), ["EmptyDir", "Fiction"])
+
+
+class TestReaderFolderTreeUI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication
+
+        cls._app = QApplication.instance() or QApplication([])
+
+    def _make_host(self):
+        from PyQt6.QtWidgets import QWidget
+
+        from ui.controllers.reader_controller import ReaderController
+        from ui.pages.reader_page import build_reader_page
+
+        class _Host(ReaderController, QWidget):
+            def __init__(self):
+                super().__init__()
+                self.app_settings = {
+                    "device_profile": "custom",
+                    "active_user_preset": "",
+                    "reader_highlight_existing": "true",
+                    "device_sync_target": "documents/books",
+                }
+                self._current_theme_tokens = {"text_secondary": "#8892A0", "status_ok": "#4CC38A"}
+                self._current_eff_mode = "dark"
+                self._connected_readers = [
+                    ReaderConnectionInfo(
+                        kind="folder",
+                        name="PocketBook",
+                        path="/tmp/pb",
+                        device_id="/tmp/pb",
+                    )
+                ]
+                self._reader_books = []
+                self._reader_folders = []
+                self._reader_folder_tree_nodes = ()
+                self._reader_selected_folder_key = READER_FOLDER_ALL
+                self._reader_capabilities = resolve_reader_capabilities("folder")
+                self._reader_book_match_keys = set()
+                self._reader_loaded_signature = None
+                self._reader_scan_worker = None
+                self._reader_scan_cancel = None
+                self._reader_op_worker = None
+                self._reader_op_cancel = None
+                self._closing = False
+
+            def apply_preset_by_name(self, _name, show_alert=True):
+                return False
+
+            def save_app_settings(self):
+                pass
+
+        host = _Host()
+        page = build_reader_page(host, host)
+        host._page = page
+        return host
+
+    def _cleanup(self, host):
+        if hasattr(host, "_page") and host._page is not None:
+            host._page.close()
+            host._page.deleteLater()
+        host.close()
+        host.deleteLater()
+        self._app.processEvents()
+
+    def _visible_book_names(self, host) -> list[str]:
+        names = []
+        for r in range(host.reader_table.rowCount()):
+            if not host.reader_table.isRowHidden(r):
+                it = host.reader_table.item(r, 0)
+                if it is not None:
+                    names.append(it.text())
+        return names
+
+    def test_tree_navigation_subfolders_toggle_search_and_theme_icons(self):
+        host = self._make_host()
+        try:
+            books = [
+                _make_book("RootBook.epub", size=100),
+                _make_book("Fiction/Dune.epub", size=200),
+                _make_book("Fiction/Sci-Fi/Foundation.epub", size=300),
+            ]
+            folders = [
+                _make_folder("Fiction"),
+                _make_folder("Fiction/Sci-Fi"),
+                _make_folder("EmptyFolder"),
+            ]
+            host._reader_books = list(books)
+            host._reader_folders = list(folders)
+            host._populate_reader_folder_tree(books, folders)
+            host._populate_reader_table(books)
+
+            # По умолчанию выбраны «Все книги»
+            self.assertEqual(host._reader_selected_folder_key, READER_FOLDER_ALL)
+            self.assertEqual(len(self._visible_book_names(host)), 3)
+
+            # Узел Root (/) раскрыт по умолчанию
+            root_item = host.reader_folder_tree.topLevelItem(1)
+            self.assertIsNotNone(root_item)
+            assert root_item is not None
+            self.assertTrue(root_item.isExpanded())
+            self.assertEqual(root_item.text(1), "1")
+
+            # Выбор корня показывает только RootBook.epub
+            self.assertTrue(host._select_reader_folder_by_key(READER_FOLDER_ROOT))
+            self.assertEqual(self._visible_book_names(host), ["RootBook.epub"])
+
+            # Выбор папки Fiction с подпапками показывает 2 книги
+            self.assertTrue(host._select_reader_folder_by_key("Fiction"))
+            self.assertEqual(self._visible_book_names(host), ["Dune.epub", "Foundation.epub"])
+
+            # Отключение «Включать подпапки» оставляет только Dune.epub и обновляет счётчик в дереве
+            host.chk_reader_subfolders.setChecked(False)
+            self.assertEqual(self._visible_book_names(host), ["Dune.epub"])
+            fic_item = host.reader_folder_tree.currentItem()
+            self.assertIsNotNone(fic_item)
+            assert fic_item is not None
+            self.assertEqual(fic_item.text(1), "1")
+
+            # Включение обратно + поиск внутри выбранной папки
+            host.chk_reader_subfolders.setChecked(True)
+            self.assertEqual(fic_item.text(1), "2")
+            host.reader_search_edit.setText("found")
+            self.assertEqual(self._visible_book_names(host), ["Foundation.epub"])
+
+            # Выбор пустой папки показывает 0 книг
+            host.reader_search_edit.setText("")
+            self.assertTrue(host._select_reader_folder_by_key("EmptyFolder"))
+            self.assertEqual(self._visible_book_names(host), [])
+
+            # Обновление дерева после удаления книги сохраняет выбранную папку, если она существует
+            self.assertTrue(host._select_reader_folder_by_key("Fiction"))
+            remaining = [books[0], books[2]]
+            host._reader_books = list(remaining)
+            host._populate_reader_folder_tree(remaining, folders)
+            host._populate_reader_table(remaining)
+            self.assertEqual(host._reader_selected_folder_key, "Fiction")
+            self.assertEqual(self._visible_book_names(host), ["Foundation.epub"])
+
+            # Обновление иконок при смене темы
+            host._current_eff_mode = "light"
+            host._current_theme_tokens = {"text_secondary": "#525C6E"}
+            host._refresh_reader_folder_tree_icons()
+
+            # Отключение ридера сбрасывает дерево и выбранную папку
+            host._on_connected_readers_changed([])
+            self.assertEqual(host._reader_selected_folder_key, READER_FOLDER_ALL)
+            self.assertEqual(host.reader_table.rowCount(), 0)
+        finally:
+            self._cleanup(host)
+
+
+if __name__ == "__main__":
+    unittest.main()

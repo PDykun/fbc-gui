@@ -1,4 +1,4 @@
-"""Контроллер динамической вкладки «Ридер» (MTP/USB) и подсветки книг «На ридере»."""
+"""Контроллер динамической вкладки «Ридер» (MTP/USB/reMarkable), дерева папок и подсветки «На ридере»."""
 
 import os
 import shutil
@@ -6,8 +6,8 @@ import threading
 from datetime import datetime
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QFileDialog, QMenu, QTableWidgetItem
+from PyQt6.QtGui import QColor, QIcon
+from PyQt6.QtWidgets import QFileDialog, QMenu, QTableWidgetItem, QTreeWidgetItem
 
 from core.fb2_processor import DEFAULT_OUTPUT_FORMAT, simulate_fbc_target
 from core.fs_utils import format_bytes_human as _format_bytes_human
@@ -17,6 +17,7 @@ from core.mtp import (
     MtpBookItem,
     MtpCancelledError,
     MtpDeviceInfo,
+    MtpEntry,
     MtpPathNotFoundError,
     MtpSession,
     MtpStorageInfo,
@@ -24,17 +25,26 @@ from core.mtp import (
 from core.mtp import (
     matches_reader_keys as _matches_reader_keys,
 )
+from core.reader_catalog import (
+    READER_FOLDER_ALL,
+    ReaderCapabilities,
+    ReaderFolderNode,
+    book_matches_folder,
+    build_reader_folder_tree,
+    find_folder_node,
+    resolve_reader_capabilities,
+)
 from core.reader_monitor import (
     ReaderConnectionInfo,
     ReaderDeviceMonitor,
     delete_mounted_folder_book,
     detect_connected_readers_passive,
-    inspect_mounted_folder_reader,
+    inspect_mounted_folder_catalog,
 )
 from core.remarkable_driver import (
     REMARKABLE_DEFAULT_HOST,
     download_remarkable_usb_web_book,
-    inspect_remarkable_reader,
+    inspect_remarkable_catalog,
 )
 from core.settings_services import (
     evaluate_connected_device_compatibility,
@@ -45,10 +55,13 @@ from core.settings_services import (
 from core.workers import BackgroundTaskWorker
 from ui.dialogs import show_themed_confirm, show_themed_message
 from ui.pages import PAGE_CONVERTER_INDEX, PAGE_READER_INDEX
+from ui.svg_icons import render_svg_icon
 
 logger = get_logger("app")
 
 _ROLE_READER_BOOK = Qt.ItemDataRole.UserRole + 10
+_ROLE_FOLDER_KEY = Qt.ItemDataRole.UserRole + 20
+_ROLE_FOLDER_NODE = Qt.ItemDataRole.UserRole + 21
 
 
 def _format_ts(ts: int | None) -> str:
@@ -94,6 +107,10 @@ class ReaderController:
         """Запускает пассивный событийный монитор подключения ридеров (0% CPU в простое)."""
         self._connected_readers: list[ReaderConnectionInfo] = []
         self._reader_books: list[MtpBookItem] = []
+        self._reader_folders: list[MtpEntry] = []
+        self._reader_folder_tree_nodes: tuple[ReaderFolderNode, ...] = ()
+        self._reader_selected_folder_key: str = READER_FOLDER_ALL
+        self._reader_capabilities: ReaderCapabilities = ReaderCapabilities()
         self._reader_book_match_keys: set[str] = set()
         self._reader_loaded_signature: tuple | None = None
         self._reader_scan_worker = None
@@ -213,6 +230,16 @@ class ReaderController:
         mode = getattr(self, "_current_eff_mode", "dark")
         fallback = "#4CC38A" if mode == "dark" else "#1F8A56"
         return QColor(tokens.get("status_ok") or fallback)
+
+    def _get_reader_tree_icon_color(self) -> QColor:
+        tokens = getattr(self, "_current_theme_tokens", None) or {}
+        mode = getattr(self, "_current_eff_mode", "dark")
+        fallback = "#A6B0C0" if mode == "dark" else "#525C6E"
+        return QColor(tokens.get("text_secondary") or fallback)
+
+    def _get_reader_tree_icon(self, kind: str) -> QIcon:
+        icon_name = "books" if kind == "all" else ("trash" if kind == "trash" else "folder")
+        return render_svg_icon(icon_name, self._get_reader_tree_icon_color(), size=15)
 
     def _get_device_profile_label(self, profile_key: str) -> str:
         prof_key = str(profile_key or "custom").strip().lower()
@@ -409,8 +436,13 @@ class ReaderController:
         if not self._connected_readers:
             self.cancel_reader_scan(cancel_ops=False)
             self._reader_books = []
+            self._reader_folders = []
+            self._reader_folder_tree_nodes = ()
+            self._reader_selected_folder_key = READER_FOLDER_ALL
+            self._reader_capabilities = ReaderCapabilities()
             self._reader_book_match_keys = set()
             self._reader_loaded_signature = None
+            self._populate_reader_folder_tree([], [])
             self._populate_reader_table([])
             if hasattr(self, "lbl_reader_title"):
                 self.lbl_reader_title.setText(tr("reader.title_empty"))
@@ -451,8 +483,12 @@ class ReaderController:
             proto = _reader_proto_label(active)
             if hasattr(self, "lbl_reader_title"):
                 self.lbl_reader_title.setText(f"{active.name} ({proto})")
+            self._reader_capabilities = resolve_reader_capabilities(
+                active.kind,
+                getattr(self, "app_settings", None),
+            )
             is_mtp = active.kind == "mtp"
-            can_delete = active.kind != "remarkable"
+            can_delete = active.kind != "remarkable" and self._reader_capabilities.can_delete_books
             if hasattr(self, "lbl_reader_scope"):
                 self.lbl_reader_scope.setVisible(is_mtp)
             if hasattr(self, "reader_scope_combo"):
@@ -507,7 +543,216 @@ class ReaderController:
         if hasattr(self, "pages") and self.pages.currentIndex() == PAGE_READER_INDEX:
             self.refresh_reader_books(force=True)
 
-    # --- Фоновая загрузка списка книг с ридера ---
+    # --- Дерево папок и навигация по папкам ридера ---
+
+    def _is_reader_subfolders_included(self) -> bool:
+        chk = getattr(self, "chk_reader_subfolders", None)
+        return chk.isChecked() if chk is not None else True
+
+    def _get_selected_reader_folder(self) -> ReaderFolderNode | None:
+        key = getattr(self, "_reader_selected_folder_key", READER_FOLDER_ALL)
+        nodes = getattr(self, "_reader_folder_tree_nodes", ())
+        return find_folder_node(nodes, key)
+
+    def _node_display_label(self, node: ReaderFolderNode) -> str:
+        if node.kind == "all":
+            return tr("reader.folder_all")
+        if node.kind == "root":
+            return tr("reader.folder_root")
+        return node.name
+
+    def _node_display_count(self, node: ReaderFolderNode, include_subfolders: bool) -> int:
+        if node.kind == "all":
+            return node.total_book_count
+        if node.kind == "root":
+            return node.direct_book_count
+        return node.total_book_count if include_subfolders else node.direct_book_count
+
+    def _populate_reader_folder_tree(
+        self,
+        books: list[MtpBookItem],
+        folders: list[MtpEntry] | None = None,
+    ):
+        tree = getattr(self, "reader_folder_tree", None)
+        nodes = build_reader_folder_tree(books, folders or ())
+        self._reader_folder_tree_nodes = nodes
+
+        cur_key = getattr(self, "_reader_selected_folder_key", READER_FOLDER_ALL)
+        if find_folder_node(nodes, cur_key) is None:
+            cur_key = READER_FOLDER_ALL
+            self._reader_selected_folder_key = cur_key
+
+        if tree is None:
+            return
+
+        expanded_keys: set[str] = set()
+        had_items = tree.topLevelItemCount() > 0
+
+        def _collect_expanded(item: QTreeWidgetItem):
+            if item.isExpanded():
+                k = item.data(0, _ROLE_FOLDER_KEY)
+                if k:
+                    expanded_keys.add(str(k))
+            for i in range(item.childCount()):
+                _collect_expanded(item.child(i))
+
+        for idx in range(tree.topLevelItemCount()):
+            _collect_expanded(tree.topLevelItem(idx))
+
+        include_sub = self._is_reader_subfolders_included()
+        icon_all = self._get_reader_tree_icon("all")
+        icon_folder = self._get_reader_tree_icon("folder")
+        icon_trash = self._get_reader_tree_icon("trash")
+
+        selected_item: QTreeWidgetItem | None = None
+
+        def _add_node(node: ReaderFolderNode, parent_item: QTreeWidgetItem | None) -> QTreeWidgetItem:
+            nonlocal selected_item
+            cnt = self._node_display_count(node, include_sub)
+            label = self._node_display_label(node)
+            it = QTreeWidgetItem([label, str(cnt)])
+            it.setData(0, _ROLE_FOLDER_KEY, node.key)
+            it.setData(0, _ROLE_FOLDER_NODE, node)
+            it.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            if node.kind == "all":
+                it.setIcon(0, icon_all)
+            elif node.kind == "trash":
+                it.setIcon(0, icon_trash)
+            else:
+                it.setIcon(0, icon_folder)
+            if node.kind == "folder" and node.path:
+                it.setToolTip(0, node.path)
+            if parent_item is None:
+                tree.addTopLevelItem(it)
+            else:
+                parent_item.addChild(it)
+            if node.key == cur_key:
+                selected_item = it
+            for child in node.children:
+                _add_node(child, it)
+            if not had_items:
+                if node.kind == "root":
+                    it.setExpanded(True)
+            elif node.key in expanded_keys:
+                it.setExpanded(True)
+            return it
+
+        tree.blockSignals(True)
+        try:
+            tree.clear()
+            for top_node in nodes:
+                _add_node(top_node, None)
+            if selected_item is not None:
+                tree.setCurrentItem(selected_item)
+                # Раскрываем родителей выбранного узла, чтобы он оставался видимым
+                par = selected_item.parent()
+                while par is not None:
+                    par.setExpanded(True)
+                    par = par.parent()
+            elif tree.topLevelItemCount() > 0:
+                tree.setCurrentItem(tree.topLevelItem(0))
+        finally:
+            tree.blockSignals(False)
+
+    def _refresh_reader_folder_tree_icons(self):
+        tree = getattr(self, "reader_folder_tree", None)
+        if tree is None or tree.topLevelItemCount() == 0:
+            return
+        icon_all = self._get_reader_tree_icon("all")
+        icon_folder = self._get_reader_tree_icon("folder")
+        icon_trash = self._get_reader_tree_icon("trash")
+
+        def _walk(item: QTreeWidgetItem):
+            node = item.data(0, _ROLE_FOLDER_NODE)
+            kind = getattr(node, "kind", "folder")
+            if kind == "all":
+                item.setIcon(0, icon_all)
+            elif kind == "trash":
+                item.setIcon(0, icon_trash)
+            else:
+                item.setIcon(0, icon_folder)
+            for i in range(item.childCount()):
+                _walk(item.child(i))
+
+        for idx in range(tree.topLevelItemCount()):
+            _walk(tree.topLevelItem(idx))
+
+    def _update_reader_folder_tree_counts(self):
+        tree = getattr(self, "reader_folder_tree", None)
+        if tree is None or tree.topLevelItemCount() == 0:
+            return
+        include_sub = self._is_reader_subfolders_included()
+
+        def _walk(item: QTreeWidgetItem):
+            node = item.data(0, _ROLE_FOLDER_NODE)
+            if isinstance(node, ReaderFolderNode):
+                item.setText(1, str(self._node_display_count(node, include_sub)))
+            for i in range(item.childCount()):
+                _walk(item.child(i))
+
+        for idx in range(tree.topLevelItemCount()):
+            _walk(tree.topLevelItem(idx))
+
+    def _select_reader_folder_by_key(self, folder_key: str) -> bool:
+        tree = getattr(self, "reader_folder_tree", None)
+        if tree is None:
+            self._reader_selected_folder_key = folder_key
+            self.apply_reader_filter()
+            return True
+
+        def _find(item: QTreeWidgetItem) -> QTreeWidgetItem | None:
+            if item.data(0, _ROLE_FOLDER_KEY) == folder_key:
+                return item
+            for i in range(item.childCount()):
+                res = _find(item.child(i))
+                if res is not None:
+                    return res
+            return None
+
+        for idx in range(tree.topLevelItemCount()):
+            target = _find(tree.topLevelItem(idx))
+            if target is not None:
+                tree.setCurrentItem(target)
+                return True
+        return False
+
+    def on_reader_folder_selected(self, current, _previous=None):
+        if current is None:
+            self._reader_selected_folder_key = READER_FOLDER_ALL
+        else:
+            key = current.data(0, _ROLE_FOLDER_KEY)
+            self._reader_selected_folder_key = str(key) if key else READER_FOLDER_ALL
+        self.apply_reader_filter()
+        self.on_reader_selection_changed()
+
+    def on_reader_subfolders_toggled(self, _checked: bool):
+        self._update_reader_folder_tree_counts()
+        self.apply_reader_filter()
+        self.on_reader_selection_changed()
+
+    def on_reader_folder_context_menu(self, pos):
+        tree = getattr(self, "reader_folder_tree", None)
+        if tree is None or tree.topLevelItemCount() == 0:
+            return
+        item = tree.itemAt(pos)
+        if item is not None:
+            tree.setCurrentItem(item)
+        menu = QMenu(self)
+        act_expand = menu.addAction(tr("reader.ctx_expand_all"))
+        act_collapse = menu.addAction(tr("reader.ctx_collapse_all"))
+        act_all = None
+        if getattr(self, "_reader_selected_folder_key", READER_FOLDER_ALL) != READER_FOLDER_ALL:
+            menu.addSeparator()
+            act_all = menu.addAction(tr("reader.ctx_show_all_books"))
+        chosen = menu.exec(tree.viewport().mapToGlobal(pos))
+        if chosen == act_expand:
+            tree.expandAll()
+        elif chosen == act_collapse:
+            tree.collapseAll()
+        elif act_all is not None and chosen == act_all:
+            self._select_reader_folder_by_key(READER_FOLDER_ALL)
+
+    # --- Фоновая загрузка списка книг и папок с ридера ---
 
     def cancel_reader_scan(self, _checked=False, *, cancel_ops: bool = True):
         attrs = ("_reader_scan_cancel", "_reader_op_cancel") if cancel_ops else ("_reader_scan_cancel",)
@@ -572,27 +817,27 @@ class ReaderController:
 
         def _work():
             if reader.kind == "folder":
-                dev_info, books = inspect_mounted_folder_reader(reader, cancel_event=cancel_ev)
-                return {"dev_info": dev_info, "books": books, "sig": sig}
+                dev_info, books, folders = inspect_mounted_folder_catalog(reader, cancel_event=cancel_ev)
+                return {"dev_info": dev_info, "books": books, "folders": folders, "sig": sig}
             if reader.kind == "remarkable":
-                dev_info, books = inspect_remarkable_reader(
+                dev_info, books, folders = inspect_remarkable_catalog(
                     reader.name,
                     reader.device_id,
                     settings=cfg_snap,
                     cancel_event=cancel_ev,
                 )
-                return {"dev_info": dev_info, "books": books, "sig": sig}
+                return {"dev_info": dev_info, "books": books, "folders": folders, "sig": sig}
             with MtpSession(device_id=reader.device_id) as mtp:
                 dev_info = mtp.get_device_info()
                 try:
-                    books = mtp.list_books(scan_root, recursive=True, cancel_event=cancel_ev)
+                    books, folders = mtp.list_books_and_folders(scan_root, recursive=True, cancel_event=cancel_ev)
                 except MtpPathNotFoundError:
                     # Если целевая подпапка (например documents/books) ещё не создана — пробуем documents
                     if scan_root != "documents":
-                        books = mtp.list_books("documents", recursive=True, cancel_event=cancel_ev)
+                        books, folders = mtp.list_books_and_folders("documents", recursive=True, cancel_event=cancel_ev)
                     else:
-                        books = []
-                return {"dev_info": dev_info, "books": books, "sig": sig}
+                        books, folders = [], []
+                return {"dev_info": dev_info, "books": books, "folders": folders, "sig": sig}
 
         worker = BackgroundTaskWorker(_work, parent=self)
         self._reader_scan_worker = worker
@@ -616,16 +861,23 @@ class ReaderController:
 
             dev_info = res["dev_info"]
             books = res["books"]
+            folders = res.get("folders") or []
             logger.info(
-                "Ридер '%s': загружено книг=%d (корень='%s')",
+                "Ридер '%s': загружено книг=%d, папок=%d (корень='%s')",
                 dev_info.display_name if dev_info else reader.name,
                 len(books),
+                len(folders),
                 scan_root,
             )
+            prev_sig = getattr(self, "_reader_loaded_signature", None)
             self._reader_loaded_signature = res["sig"]
+            if prev_sig != res["sig"]:
+                self._reader_selected_folder_key = READER_FOLDER_ALL
             self._reader_books = list(books)
+            self._reader_folders = list(folders)
             self._reader_book_match_keys = {b.match_key for b in books if b.match_key}
             self._update_reader_storage_ui(dev_info)
+            self._populate_reader_folder_tree(self._reader_books, self._reader_folders)
             self._populate_reader_table(books)
             self._refresh_reader_highlights_everywhere()
 
@@ -701,22 +953,37 @@ class ReaderController:
             return
         query = (self.reader_search_edit.text() if hasattr(self, "reader_search_edit") else "").strip().lower()
         tokens = [t for t in query.split() if t]
+        folder_key = getattr(self, "_reader_selected_folder_key", READER_FOLDER_ALL) or READER_FOLDER_ALL
+        include_sub = self._is_reader_subfolders_included()
+        folder_filtered = folder_key != READER_FOLDER_ALL
+
         total = self.reader_table.rowCount()
         shown = 0
+        shown_bytes = 0
         for r in range(total):
             it_name = self.reader_table.item(r, 0)
             it_dir = self.reader_table.item(r, 1)
-            hay = f"{it_name.text() if it_name else ''} {it_dir.text() if it_dir else ''}".lower()
-            visible = all(tok in hay for tok in tokens)
+            bk = it_name.data(_ROLE_READER_BOOK) if it_name is not None else None
+            visible = True
+            if folder_filtered and isinstance(bk, MtpBookItem):
+                visible = book_matches_folder(bk, folder_key, include_subfolders=include_sub)
+            if visible and tokens:
+                hay = f"{it_name.text() if it_name else ''} {it_dir.text() if it_dir else ''}".lower()
+                visible = all(tok in hay for tok in tokens)
             self.reader_table.setRowHidden(r, not visible)
             if visible:
                 shown += 1
+                if isinstance(bk, MtpBookItem):
+                    shown_bytes += int(bk.entry.size or 0)
+
         if hasattr(self, "lbl_reader_status"):
             all_books = getattr(self, "_reader_books", None) or []
-            total_bytes = sum(b.entry.size for b in all_books)
+            total_bytes = sum(int(b.entry.size or 0) for b in all_books)
             active = self._get_active_reader()
-            size_str = "—" if (active and active.kind == "remarkable" and total_bytes == 0) else _format_bytes_human(total_bytes)
-            if tokens:
+            is_filtered = bool(tokens) or folder_filtered
+            disp_bytes = shown_bytes if is_filtered else total_bytes
+            size_str = "—" if (active and active.kind == "remarkable" and disp_bytes == 0) else _format_bytes_human(disp_bytes)
+            if is_filtered:
                 self.lbl_reader_status.setText(
                     tr("reader.status_filtered", shown=shown, total=total, size=size_str)
                 )
@@ -848,6 +1115,7 @@ class ReaderController:
             if dev_info is not None:
                 self._update_reader_storage_ui(dev_info)
             if ids or dev_info is not None:
+                self._populate_reader_folder_tree(self._reader_books, getattr(self, "_reader_folders", []))
                 self._populate_reader_table(self._reader_books)
                 self._refresh_reader_highlights_everywhere()
 

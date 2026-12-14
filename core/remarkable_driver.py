@@ -555,7 +555,7 @@ def _fetch_remarkable_usb_web_folder(
     return data if isinstance(data, list) else []
 
 
-def inspect_remarkable_reader(
+def inspect_remarkable_catalog(
     reader_name: str,
     device_id: str,
     settings: dict | None = None,
@@ -563,8 +563,8 @@ def inspect_remarkable_reader(
     port: int = 80,
     cancel_event=None,
     timeout: int = 15,
-) -> tuple[MtpDeviceInfo, list[MtpBookItem]]:
-    """Читает список книг на подключённом reMarkable через USB-веб-интерфейс в формате MtpBookItem."""
+) -> tuple[MtpDeviceInfo, list[MtpBookItem], list[MtpEntry]]:
+    """Читает список книг и папок (включая пустые) на reMarkable через USB-веб-интерфейс."""
     cfg = settings if isinstance(settings, dict) else {}
     transport = str(cfg.get("remarkable_transport") or "usb_web").strip().lower()
     if transport not in REMARKABLE_TRANSPORTS:
@@ -587,6 +587,7 @@ def inspect_remarkable_reader(
     )
 
     books: list[MtpBookItem] = []
+    folders: list[MtpEntry] = []
     visited_folders: set[str] = set()
 
     def _walk(folder_id: str, rel_prefix: str) -> None:
@@ -612,8 +613,24 @@ def inspect_remarkable_reader(
                 or item_id
             ).strip()
             item_type = str(item.get("Type") or item.get("type") or "").strip()
+            mtime = _parse_remarkable_modified_ts(
+                item.get("ModifiedClient") or item.get("lastModified")
+            )
             if item_type == "CollectionType":
                 sub_prefix = f"{rel_prefix}/{visible_name}" if rel_prefix else visible_name
+                folders.append(
+                    MtpEntry(
+                        object_id=item_id,
+                        parent_id=folder_id,
+                        storage_id="remarkable",
+                        name=visible_name,
+                        path=sub_prefix,
+                        is_dir=True,
+                        size=0,
+                        modified_ts=mtime,
+                        extension="",
+                    )
+                )
                 _walk(item_id, sub_prefix)
                 continue
 
@@ -637,9 +654,6 @@ def inspect_remarkable_reader(
                 size_bytes = max(0, int(raw_size))
             except (TypeError, ValueError):
                 size_bytes = 0
-            mtime = _parse_remarkable_modified_ts(
-                item.get("ModifiedClient") or item.get("lastModified")
-            )
 
             entry = MtpEntry(
                 object_id=item_id,
@@ -662,6 +676,28 @@ def inspect_remarkable_reader(
 
     _walk("", "")
     books.sort(key=lambda b: b.entry.path.lower())
+    folders.sort(key=lambda f: f.path.lower())
+    return dev_info, books, folders
+
+
+def inspect_remarkable_reader(
+    reader_name: str,
+    device_id: str,
+    settings: dict | None = None,
+    *,
+    port: int = 80,
+    cancel_event=None,
+    timeout: int = 15,
+) -> tuple[MtpDeviceInfo, list[MtpBookItem]]:
+    """Читает список книг на подключённом reMarkable через USB-веб-интерфейс в формате MtpBookItem."""
+    dev_info, books, _ = inspect_remarkable_catalog(
+        reader_name,
+        device_id,
+        settings=settings,
+        port=port,
+        cancel_event=cancel_event,
+        timeout=timeout,
+    )
     return dev_info, books
 
 

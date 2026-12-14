@@ -155,6 +155,8 @@ class MainWindowShellMixin:
                 refresh_widget_halos(self, qss, eff_mode)
                 if hasattr(self, "_refresh_reader_highlights_everywhere"):
                     self._refresh_reader_highlights_everywhere()
+                if hasattr(self, "_refresh_reader_folder_tree_icons"):
+                    self._refresh_reader_folder_tree_icons()
                 cur_lib_book = getattr(self, "_lib_current_book", None)
                 if cur_lib_book is not None and hasattr(self, "_render_book_details_html"):
                     self._render_book_details_html(

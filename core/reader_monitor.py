@@ -294,12 +294,12 @@ def detect_connected_readers_passive(
 # Унифицированное чтение/удаление книг для смонтированных USB-ридеров
 # =============================================================================
 
-def inspect_mounted_folder_reader(
+def inspect_mounted_folder_catalog(
     reader: ReaderConnectionInfo,
     extensions: Iterable[str] = MTP_DEFAULT_BOOK_EXTENSIONS,
     cancel_event: threading.Event | None = None,
-) -> tuple[MtpDeviceInfo, list[MtpBookItem]]:
-    """Читает объём памяти и список книг из смонтированной папки USB-ридера в формате MtpBookItem."""
+) -> tuple[MtpDeviceInfo, list[MtpBookItem], list[MtpEntry]]:
+    """Читает объём памяти, список книг и список папок (включая пустые) смонтированного USB-ридера."""
     root_dir = os.path.abspath(reader.path)
     total_cap = free_sp = 0
     try:
@@ -328,6 +328,7 @@ def inspect_mounted_folder_reader(
         if e
     )
     all_entries: list[MtpEntry] = []
+    folder_entries: list[MtpEntry] = []
 
     if cancel_event is not None and cancel_event.is_set():
         raise MtpCancelledError("Операция сканирования отменена.")
@@ -361,6 +362,23 @@ def inspect_mounted_folder_reader(
                 )
             else:
                 kept_dirs.append(dname)
+                try:
+                    dmtime = int(os.stat(full_p).st_mtime)
+                except OSError:
+                    dmtime = None
+                folder_entries.append(
+                    MtpEntry(
+                        object_id=full_p,
+                        parent_id=cur_root,
+                        storage_id=root_dir,
+                        name=dname,
+                        path=rel_p,
+                        is_dir=True,
+                        size=0,
+                        modified_ts=dmtime,
+                        extension="",
+                    )
+                )
         dirs[:] = kept_dirs
 
         for fname in sorted(files):
@@ -419,6 +437,21 @@ def inspect_mounted_folder_reader(
             )
         )
     books.sort(key=lambda b: b.entry.path.lower())
+    folder_entries.sort(key=lambda f: f.path.lower())
+    return dev_info, books, folder_entries
+
+
+def inspect_mounted_folder_reader(
+    reader: ReaderConnectionInfo,
+    extensions: Iterable[str] = MTP_DEFAULT_BOOK_EXTENSIONS,
+    cancel_event: threading.Event | None = None,
+) -> tuple[MtpDeviceInfo, list[MtpBookItem]]:
+    """Читает объём памяти и список книг из смонтированной папки USB-ридера в формате MtpBookItem."""
+    dev_info, books, _ = inspect_mounted_folder_catalog(
+        reader,
+        extensions=extensions,
+        cancel_event=cancel_event,
+    )
     return dev_info, books
 
 

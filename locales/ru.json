@@ -1737,7 +1737,15 @@
     "mismatch_profile": "Подключён ридер «{device}», но активен профиль «{profile}» (пресет: {preset}).",
     "mismatch_sync_mode": "Подключён ридер «{device}», но выбран несовместимый способ доставки «{mode}».",
     "btn_switch_target": "Переключить на «{target}»",
-    "msg_profile_switched": "Активный профиль переключён на «{target}»"
+    "msg_profile_switched": "Активный профиль переключён на «{target}»",
+    "folders_header": "ПАПКИ",
+    "folder_all": "Все книги",
+    "folder_root": "Корень (/)",
+    "chk_include_subfolders": "Включая подпапки",
+    "tip_include_subfolders": "Показывать книги из всех вложенных подпапок выбранной папки",
+    "ctx_expand_all": "Развернуть все папки",
+    "ctx_collapse_all": "Свернуть все папки",
+    "ctx_show_all_books": "Показать все книги"
   },
   "lan_server": {
     "dlg_title": "Отдать по Wi-Fi / QR-коду",

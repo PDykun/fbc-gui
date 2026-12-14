@@ -941,7 +941,7 @@ class TestMtpBrowser(unittest.TestCase):
             host = _FakeFolderReaderHost()
             try:
                 with patch(
-                    "ui.controllers.reader_controller.inspect_mounted_folder_reader",
+                    "ui.controllers.reader_controller.inspect_mounted_folder_catalog",
                     side_effect=MtpCancelledError("cancelled"),
                 ):
                     host.refresh_reader_books(force=True)

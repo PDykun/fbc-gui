@@ -1737,7 +1737,15 @@
     "mismatch_profile": "Connected reader is '{device}', but the active profile is '{profile}' (preset: {preset}).",
     "mismatch_sync_mode": "Connected reader is '{device}', but an incompatible delivery mode '{mode}' is selected.",
     "btn_switch_target": "Switch to '{target}'",
-    "msg_profile_switched": "Switched active profile to '{target}'"
+    "msg_profile_switched": "Switched active profile to '{target}'",
+    "folders_header": "FOLDERS",
+    "folder_all": "All books",
+    "folder_root": "Root (/)",
+    "chk_include_subfolders": "Include subfolders",
+    "tip_include_subfolders": "Show books from all nested subfolders of the selected folder",
+    "ctx_expand_all": "Expand all folders",
+    "ctx_collapse_all": "Collapse all folders",
+    "ctx_show_all_books": "Show all books"
   },
   "lan_server": {
     "dlg_title": "Share over Wi-Fi / QR Code",

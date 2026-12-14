@@ -245,15 +245,15 @@ class MtpSession:
         results.sort(key=lambda e: (e.path.lower(), not e.is_dir))
         return results
 
-    def list_books(
+    def list_books_and_folders(
         self,
         root_path: str = "documents",
         recursive: bool = True,
         extensions: Iterable[str] = MTP_DEFAULT_BOOK_EXTENSIONS,
         storage_id: str | None = None,
         cancel_event: threading.Event | None = None,
-    ) -> list[MtpBookItem]:
-        """Возвращает книги на устройстве с привязкой соседних ``.apnx`` и папок ``.sdr``."""
+    ) -> tuple[list[MtpBookItem], list[MtpEntry]]:
+        """Возвращает книги (с привязкой ``.apnx``/``.sdr``) и список обычных папок (включая пустые)."""
         book_exts = _normalize_extensions(extensions) or MTP_DEFAULT_BOOK_EXTENSIONS
         all_entries = self.list_entries(
             root_path=root_path,
@@ -267,6 +267,7 @@ class MtpSession:
         # Группируем по родительскому каталогу для точной привязки sidecar-файлов/папок
         sidecars_by_dir_stem: dict[tuple[str, str], list[MtpEntry]] = {}
         book_entries: list[MtpEntry] = []
+        folder_entries: list[MtpEntry] = []
         book_counts_by_dir_stem: dict[tuple[str, str], int] = {}
 
         for entry in all_entries:
@@ -275,6 +276,8 @@ class MtpSession:
             if entry.is_dir:
                 if entry.extension in MTP_SIDECAR_DIR_EXTENSIONS:
                     sidecars_by_dir_stem.setdefault(key, []).append(entry)
+                else:
+                    folder_entries.append(entry)
             elif entry.extension in book_exts:
                 book_entries.append(entry)
                 book_counts_by_dir_stem[key] = book_counts_by_dir_stem.get(key, 0) + 1
@@ -294,6 +297,25 @@ class MtpSession:
                 )
             )
         books.sort(key=lambda b: b.entry.path.lower())
+        folder_entries.sort(key=lambda f: f.path.lower())
+        return books, folder_entries
+
+    def list_books(
+        self,
+        root_path: str = "documents",
+        recursive: bool = True,
+        extensions: Iterable[str] = MTP_DEFAULT_BOOK_EXTENSIONS,
+        storage_id: str | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> list[MtpBookItem]:
+        """Возвращает книги на устройстве с привязкой соседних ``.apnx`` и папок ``.sdr``."""
+        books, _ = self.list_books_and_folders(
+            root_path=root_path,
+            recursive=recursive,
+            extensions=extensions,
+            storage_id=storage_id,
+            cancel_event=cancel_event,
+        )
         return books
 
     def delete_object(

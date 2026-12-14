@@ -1,4 +1,4 @@
-"""Страница динамической вкладки «Ридер» (просмотр, удаление и скачивание книг с MTP/USB ридера)."""
+"""Страница динамической вкладки «Ридер» (просмотр, дерево папок, удаление и скачивание книг)."""
 
 from PyQt6.QtCore import QObject, Qt
 from PyQt6.QtWidgets import (
@@ -12,8 +12,11 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QProgressBar,
     QPushButton,
+    QSplitter,
     QTableWidget,
+    QTreeWidget,
     QVBoxLayout,
+    QWidget,
 )
 
 from core.i18n import tr
@@ -139,14 +142,62 @@ def build_reader_page(win, parent):
     rm_lay.addWidget(win.btn_reader_mismatch_switch)
     layout.addWidget(win.reader_mismatch_bar)
 
-    # --- Основная карточка контента (SectionCard с панелью фильтров и таблицей как в Конвертере) ---
+    # --- Основная карточка контента (QSplitter: дерево папок слева + таблица книг справа) ---
     table_card = QFrame()
     table_card.setObjectName("SectionCard")
     table_lay = QVBoxLayout(table_card)
     table_lay.setContentsMargins(16, 16, 16, 16)
     table_lay.setSpacing(10)
 
-    # Панель поиска, опций и действий
+    win.reader_splitter = QSplitter(Qt.Orientation.Horizontal)
+    win.reader_splitter.setChildrenCollapsible(False)
+    win.reader_splitter.setHandleWidth(6)
+
+    # Левая панель: дерево папок устройства
+    win.reader_folder_panel = QWidget()
+    win.reader_folder_panel.setMinimumWidth(190)
+    folder_lay = QVBoxLayout(win.reader_folder_panel)
+    folder_lay.setContentsMargins(0, 0, 4, 0)
+    folder_lay.setSpacing(8)
+
+    lbl_folders = QLabel(tr("reader.folders_header"))
+    lbl_folders.setObjectName("SectionHeader")
+    folder_lay.addWidget(lbl_folders)
+
+    win.reader_folder_tree = QTreeWidget()
+    win.reader_folder_tree.setColumnCount(2)
+    win.reader_folder_tree.setHeaderHidden(True)
+    win.reader_folder_tree.setIndentation(14)
+    win.reader_folder_tree.setUniformRowHeights(True)
+    win.reader_folder_tree.setAlternatingRowColors(False)
+    win.reader_folder_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    win.reader_folder_tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    win.reader_folder_tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    win.reader_folder_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    win.reader_folder_tree.currentItemChanged.connect(win.on_reader_folder_selected)
+    win.reader_folder_tree.customContextMenuRequested.connect(win.on_reader_folder_context_menu)
+
+    fhdr = win.reader_folder_tree.header()
+    fhdr.setStretchLastSection(False)
+    fhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    fhdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+    folder_lay.addWidget(win.reader_folder_tree, 1)
+
+    win.chk_reader_subfolders = QCheckBox(tr("reader.chk_include_subfolders"))
+    win.chk_reader_subfolders.setChecked(True)
+    win.chk_reader_subfolders.setToolTip(tr("reader.tip_include_subfolders"))
+    win.chk_reader_subfolders.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.chk_reader_subfolders.toggled.connect(win.on_reader_subfolders_toggled)
+    folder_lay.addWidget(win.chk_reader_subfolders)
+
+    win.reader_splitter.addWidget(win.reader_folder_panel)
+
+    # Правая панель: панель поиска/действий + таблица книг + статус
+    right_panel = QWidget()
+    right_lay = QVBoxLayout(right_panel)
+    right_lay.setContentsMargins(4, 0, 0, 0)
+    right_lay.setSpacing(10)
+
     tools_row = QHBoxLayout()
     tools_row.setContentsMargins(0, 0, 0, 0)
     tools_row.setSpacing(10)
@@ -154,7 +205,7 @@ def build_reader_page(win, parent):
     win.reader_search_edit = QLineEdit()
     win.reader_search_edit.setPlaceholderText(tr("reader.search_placeholder"))
     win.reader_search_edit.setClearButtonEnabled(True)
-    win.reader_search_edit.setMinimumWidth(220)
+    win.reader_search_edit.setMinimumWidth(180)
     win.reader_search_edit.textChanged.connect(win.apply_reader_filter)
     if isinstance(win, QObject):
         win.reader_search_edit.installEventFilter(win)
@@ -186,7 +237,7 @@ def build_reader_page(win, parent):
     win.btn_reader_delete.clicked.connect(win.delete_selected_reader_books)
     tools_row.addWidget(win.btn_reader_delete)
 
-    table_lay.addLayout(tools_row)
+    right_lay.addLayout(tools_row)
 
     # Таблица книг на ридере в стиле главной таблицы Конвертера (RoundedRowDelegate)
     win.reader_table = QTableWidget()
@@ -213,7 +264,7 @@ def build_reader_page(win, parent):
     hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
     hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-    win.reader_table.setColumnWidth(1, 200)
+    win.reader_table.setColumnWidth(1, 180)
 
     win.reader_table.setSortingEnabled(True)
     win.reader_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -225,11 +276,18 @@ def build_reader_page(win, parent):
     if isinstance(win, QObject):
         win.reader_table.installEventFilter(win)
 
-    table_lay.addWidget(win.reader_table, 1)
+    right_lay.addWidget(win.reader_table, 1)
 
     win.lbl_reader_status = QLabel(tr("reader.status_idle"))
     win.lbl_reader_status.setObjectName("RowDesc")
     win.lbl_reader_status.setProperty("mono", True)
-    table_lay.addWidget(win.lbl_reader_status)
+    right_lay.addWidget(win.lbl_reader_status)
+
+    win.reader_splitter.addWidget(right_panel)
+    win.reader_splitter.setStretchFactor(0, 0)
+    win.reader_splitter.setStretchFactor(1, 1)
+    win.reader_splitter.setSizes([240, 760])
+
+    table_lay.addWidget(win.reader_splitter, 1)
 
     layout.addWidget(table_card, 1)

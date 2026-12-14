@@ -1756,8 +1756,8 @@ class TestControllers(unittest.TestCase):
                 patch("ui.controllers.reader_controller.show_themed_confirm", return_value=True),
                 patch("ui.controllers.reader_controller.BackgroundTaskWorker", _ImmediateWorker),
                 patch(
-                    "ui.controllers.reader_controller.inspect_mounted_folder_reader",
-                    side_effect=AssertionError("inspect_mounted_folder_reader must not be called after folder delete"),
+                    "ui.controllers.reader_controller.inspect_mounted_folder_catalog",
+                    side_effect=AssertionError("inspect_mounted_folder_catalog must not be called after folder delete"),
                 ),
             ):
                 host.delete_selected_reader_books()
