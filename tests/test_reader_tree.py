@@ -771,16 +771,16 @@ class TestStage2FolderAndRemarkableSSH(unittest.TestCase):
             "doc-tr.content": {"fileType": "epub"},
         }
 
-        def fake_run(cmd, input=None, **kwargs):
+        def fake_run(cmd, input_text=None, **kwargs):
             proc = mock.MagicMock()
             proc.returncode = 0
             proc.stderr = ""
             if os.path.basename(cmd[0]) == "sftp":
-                if input and "ls -l" in input:
+                if input_text and "ls -l" in input_text:
                     proc.stdout = ls_stdout
                     return proc
-                if input and "get " in input:
-                    for line in input.splitlines():
+                if input_text and "get " in input_text:
+                    for line in input_text.splitlines():
                         if line.startswith("get "):
                             parts = shlex.split(line)
                             if len(parts) == 3:
@@ -797,14 +797,14 @@ class TestStage2FolderAndRemarkableSSH(unittest.TestCase):
                                         fh.write(b"%PDF-1.4")
                     proc.stdout = ""
                     return proc
-                if input and "ls -1" in input:
+                if input_text and "ls -1" in input_text:
                     proc.stdout = "doc-1.pdf\n"
                     return proc
             proc.stdout = ""
             return proc
 
         with mock.patch("core.remarkable_driver.shutil.which", side_effect=lambda b: f"/usr/bin/{b}"), mock.patch(
-            "core.remarkable_driver.subprocess.run", side_effect=fake_run
+            "core.remarkable_driver._run_subprocess_cancellable", side_effect=fake_run
         ) as run_mock:
             dev_info, books, folders = inspect_remarkable_catalog("Paper Pro", "usb:rm", settings=cfg)
             self.assertEqual(dev_info.friendly_name, "Paper Pro")
@@ -907,7 +907,7 @@ class TestStage3BookOpsAndRemarkableSettings(unittest.TestCase):
         self.assertEqual((host, user, port), ("10.11.99.1", "root", 2222))
 
         with mock.patch("core.remarkable_driver.shutil.which", return_value="/usr/bin/sftp"), mock.patch(
-            "core.remarkable_driver.subprocess.run"
+            "core.remarkable_driver._run_subprocess_cancellable"
         ) as run_mock:
             run_mock.return_value = mock.MagicMock(returncode=0, stdout="", stderr="")
             ok, _msg = test_remarkable_connection(
@@ -946,7 +946,7 @@ class TestStage3BookOpsAndRemarkableSettings(unittest.TestCase):
                 fh.write(b"%PDF-1.4\n")
 
             with mock.patch("core.remarkable_driver.shutil.which", return_value="/usr/bin/sftp"), mock.patch(
-                "core.remarkable_driver.subprocess.run",
+                "core.remarkable_driver._run_subprocess_cancellable",
                 return_value=mock.MagicMock(returncode=0, stdout="", stderr=""),
             ), mock.patch("core.remarkable_driver.restart_remarkable_xochitl_ssh") as restart_mock:
                 res_dry = sync_to_remarkable_ssh(
@@ -1204,7 +1204,7 @@ class TestStage4StorageMoveFolderUploadAndDnD(unittest.TestCase):
         self.assertEqual(_parse_df_k_output(""), (0, 0))
 
         with mock.patch("core.remarkable_driver.shutil.which", return_value="/usr/bin/ssh"), mock.patch(
-            "core.remarkable_driver.subprocess.run",
+            "core.remarkable_driver._run_subprocess_cancellable",
             return_value=mock.MagicMock(returncode=0, stdout=df_std, stderr=""),
         ):
             st = get_remarkable_storage_ssh({"remarkable_host": "10.11.99.1", "remarkable_ssh_port": "22"})

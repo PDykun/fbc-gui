@@ -354,14 +354,26 @@ class TestMtpBrowser(unittest.TestCase):
         dev_ptr = ctypes.pointer(dev)
 
         # Чужой VID/PID не должен менять память
-        self.assertFalse(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1111, 0x2222, 2, 7))
+        self.assertFalse(
+            _LibMtpBackend._clear_force_reset_on_close(
+                dev_ptr, 0x1111, 0x2222, 2, 7, libmtp_version=(1, 1, 22)
+            )
+        )
         self.assertEqual(raw.device_entry.device_flags, 0x18008106)
 
         # Точное совпадение снимает только бит DEVICE_FLAG_FORCE_RESET_ON_CLOSE
-        self.assertTrue(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1949, 0x9981, 2, 7))
+        self.assertTrue(
+            _LibMtpBackend._clear_force_reset_on_close(
+                dev_ptr, 0x1949, 0x9981, 2, 7, libmtp_version=(1, 1, 22)
+            )
+        )
         self.assertEqual(raw.device_entry.device_flags, 0x18008106 & ~_LIBMTP_DEVICE_FLAG_FORCE_RESET_ON_CLOSE)
         # Повторный вызов возвращает False (бит уже снят)
-        self.assertFalse(_LibMtpBackend._clear_force_reset_on_close(dev_ptr, 0x1949, 0x9981, 2, 7))
+        self.assertFalse(
+            _LibMtpBackend._clear_force_reset_on_close(
+                dev_ptr, 0x1949, 0x9981, 2, 7, libmtp_version=(1, 1, 22)
+            )
+        )
 
     def test_wpd_com_vtable_slots_match_windows_sdk_headers(self):
         import ctypes

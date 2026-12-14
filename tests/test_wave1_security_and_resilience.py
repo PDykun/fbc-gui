@@ -372,7 +372,7 @@ class TestComicRarPrevalidation(unittest.TestCase):
                 stderr="",
             )
 
-        with patch("core.comic_rar.subprocess.run", side_effect=_fake_run):
+        with patch("core.comic_rar._run_subprocess_cancellable", side_effect=_fake_run):
             _prevalidate_rar_entries(
                 "-evil.cbr",
                 "bsdtar",

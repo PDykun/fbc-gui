@@ -278,9 +278,13 @@ class TestConfig(unittest.TestCase):
                 load_app_settings(sp, st)
             self.assertTrue(any("Повреждённый settings.json" in line for line in cm.output))
 
-            bak_path = f"{sp}.bak"
-            self.assertTrue(os.path.isfile(bak_path))
-            with open(bak_path, encoding="utf-8") as f:
+            bak_files = [
+                os.path.join(td, fn)
+                for fn in os.listdir(td)
+                if fn.startswith("settings.json.corrupt.") and fn.endswith(".bak")
+            ]
+            self.assertEqual(len(bak_files), 1)
+            with open(bak_files[0], encoding="utf-8") as f:
                 self.assertEqual(f.read(), raw_broken)
 
     def test_save_smtp_password_macos_uses_stdin_not_argv(self):
