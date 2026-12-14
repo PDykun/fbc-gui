@@ -629,10 +629,59 @@ def find_duplicate_item_ids(files_data):
     return dup_ids
 
 
-def find_existing_conversion_output(dest_dir, target_filename, *, transliterate=False):
+def _scan_dir_files_cached(dest_dir, dir_entries_cache):
+    """Сканирует dest_dir один раз через os.scandir и кэширует (exact_map, sorted_entries)."""
+    norm_dir = os.path.normcase(os.path.abspath(dest_dir))
+    cached = dir_entries_cache.get(norm_dir)
+    if cached is not None:
+        return cached
+    exact_map: dict[str, str] = {}
+    entries_list: list[tuple[str, str]] = []
+    try:
+        with os.scandir(dest_dir) as it:
+            for de in it:
+                try:
+                    if not de.is_file():
+                        continue
+                except OSError:
+                    continue
+                exact_map[de.name] = de.path
+                entries_list.append((de.name, de.path))
+    except OSError:
+        result = ({}, [])
+        dir_entries_cache[norm_dir] = result
+        return result
+    entries_list.sort(key=lambda item: item[0])
+    result = (exact_map, entries_list)
+    dir_entries_cache[norm_dir] = result
+    return result
+
+
+def find_existing_conversion_output(dest_dir, target_filename, *, transliterate=False, dir_entries_cache=None):
     """Ищет существующий сконвертированный файл с учётом опциональной транслитерации имени."""
     if not dest_dir or not target_filename:
         return None
+    if dir_entries_cache is not None:
+        exact_map, entries_list = _scan_dir_files_cached(dest_dir, dir_entries_cache)
+        exact_hit = exact_map.get(target_filename)
+        if exact_hit:
+            return exact_hit
+        if not transliterate or not entries_list:
+            return None
+        from core.mtp.models import transliterate_cyrillic_variants
+
+        target_stem, target_ext = _split_output_name(target_filename)
+        target_ext_low = target_ext.lower()
+        stem_variants = set(transliterate_cyrillic_variants(target_stem))
+        stem_variants.add(target_stem.lower())
+        for entry_name, entry_path in entries_list:
+            entry_stem, entry_ext = _split_output_name(entry_name)
+            if entry_ext.lower() != target_ext_low:
+                continue
+            if entry_stem.lower() in stem_variants:
+                return entry_path
+        return None
+
     exact_path = os.path.join(dest_dir, target_filename)
     if os.path.isfile(exact_path):
         return exact_path

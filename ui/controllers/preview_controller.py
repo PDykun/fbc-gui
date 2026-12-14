@@ -319,13 +319,20 @@ class PreviewController:
             workers_set.discard(w)
             if getattr(self, "_book_preview_inflight_key", None) == key:
                 self._book_preview_inflight_key = None
+            pending_browser = getattr(self, "_pending_browser_preview_key", None) == key
+            if pending_browser:
+                self._pending_browser_preview_key = None
             if getattr(self, "_closing", False) or rid != getattr(self, "_book_preview_req_id", 0):
                 return
             if err is not None:
                 logger.warning("Ошибка асинхронной загрузки превью книги: %s", err)
+                if pending_browser:
+                    show_themed_message(self, tr("common.error"), tr("preview.err_browser", e=err), "error")
                 return
             self._book_preview_cache = (key, book_preview)
             self.refresh_preview()
+            if pending_browser:
+                self._write_and_open_browser_preview()
 
         worker.finished_task.connect(_on_done)
         worker.finished.connect(worker.deleteLater)
@@ -407,8 +414,7 @@ class PreviewController:
         except Exception as e:
             logger.warning("Ошибка превью: %s", e)
 
-    def open_in_browser(self):
-        self.save_visual_css(show_alert=False)
+    def _write_and_open_browser_preview(self):
         preview_html_path = os.path.join(os.path.dirname(self.css_path), "preview.html")
         try:
             html = self._build_full_preview_html(for_browser=True)
@@ -416,6 +422,19 @@ class PreviewController:
             QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(preview_html_path)))
         except Exception as e:
             show_themed_message(self, tr("common.error"), tr("preview.err_browser", e=e), "error")
+
+    def open_in_browser(self):
+        self.save_visual_css(show_alert=False)
+        mode = getattr(self, "preview_source_mode", "book")
+        selected_data = self._get_selected_book_data() if mode == "book" else None
+        if selected_data is not None:
+            key = self._compute_book_preview_cache_key(selected_data)
+            cache = getattr(self, "_book_preview_cache", None)
+            if cache is None or cache[0] != key:
+                self._pending_browser_preview_key = key
+                self._start_async_book_preview_load(selected_data, key)
+                return
+        self._write_and_open_browser_preview()
 
     def _get_css_ui_state(self):
         return {

@@ -376,11 +376,6 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                 return index.list_genres(lang=lang, hide_deleted=hide_del)
             return []
 
-        if not lang or lang == "all":
-            self._lib_left_req_id = getattr(self, "_lib_left_req_id", 0) + 1
-            self._apply_library_left_rows(mode, _fetch(), filter_txt)
-            return
-
         if hasattr(self, "lbl_lib_results_info"):
             self.lbl_lib_results_info.setText(tr("library.details_loading"))
 
@@ -405,11 +400,37 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         index = self._get_library_index()
 
         if kind == "author":
-            books = index.get_books_by_author(key, lang=lang, hide_deleted=hide_del)
-            self._populate_library_book_tree(books, total=len(books), truncated=False)
+            if hasattr(self, "lbl_lib_results_info"):
+                self.lbl_lib_results_info.setText(tr("library.details_loading"))
+
+            def _on_author_done(books, err):
+                if err is not None:
+                    logger.error("Ошибка загрузки книг автора: %s", err)
+                    return
+                books = books or []
+                self._populate_library_book_tree(books, total=len(books), truncated=False)
+
+            self._run_library_bg_query(
+                "_lib_books_req_id",
+                lambda: index.get_books_by_author(key, lang=lang, hide_deleted=hide_del),
+                _on_author_done,
+            )
         elif kind == "series":
-            books = index.get_books_by_series(key, lang=lang, hide_deleted=hide_del)
-            self._populate_library_book_tree(books, total=len(books), truncated=False)
+            if hasattr(self, "lbl_lib_results_info"):
+                self.lbl_lib_results_info.setText(tr("library.details_loading"))
+
+            def _on_series_done(books, err):
+                if err is not None:
+                    logger.error("Ошибка загрузки книг серии: %s", err)
+                    return
+                books = books or []
+                self._populate_library_book_tree(books, total=len(books), truncated=False)
+
+            self._run_library_bg_query(
+                "_lib_books_req_id",
+                lambda: index.get_books_by_series(key, lang=lang, hide_deleted=hide_del),
+                _on_series_done,
+            )
         elif kind == "genre":
             if hasattr(self, "lbl_lib_results_info"):
                 self.lbl_lib_results_info.setText(tr("library.details_loading"))

@@ -73,6 +73,8 @@ class LanServerController:
         custom_dir = str(self.app_settings.get("custom_output_dir", "") or "")
         fn_translit = str(self.app_settings.get("file_name_transliterate", "false")).strip().lower() == "true"
 
+        dest_dir_cache: dict = {}
+
         for item_id, data in list(getattr(self, "files_data", {}).items()):
             if not isinstance(data, dict):
                 continue
@@ -97,8 +99,13 @@ class LanServerController:
             if not ready_list and data.get("path") and not content_modified and not has_cleaned_overlay:
                 try:
                     dest_dir = resolve_book_output_dir(data, save_mode, custom_dir, self.app_settings)
-                    existing = find_existing_conversion_output(dest_dir, target_filename, transliterate=fn_translit)
-                    if existing and os.path.isfile(existing):
+                    existing = find_existing_conversion_output(
+                        dest_dir,
+                        target_filename,
+                        transliterate=fn_translit,
+                        dir_entries_cache=dest_dir_cache,
+                    )
+                    if existing:
                         ready_list.append(existing)
                 except Exception as e:
                     logger.debug("Не удалось проверить готовый файл для %s: %s", item_id, e)
