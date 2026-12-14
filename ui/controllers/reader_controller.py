@@ -969,29 +969,32 @@ class ReaderController:
         if getattr(self, "_reader_selected_folder_key", READER_FOLDER_ALL) != READER_FOLDER_ALL:
             menu.addSeparator()
             act_all = menu.addAction(tr("reader.ctx_show_all_books"))
-        chosen = menu.exec(tree.viewport().mapToGlobal(pos))
-        if act_set_target is not None and chosen == act_set_target:
-            self.set_reader_target_folder(node)
-        elif act_upload_here is not None and chosen == act_upload_here:
-            self.upload_books_to_reader_folder(target_node=node)
-        elif act_empty_trash is not None and chosen == act_empty_trash:
-            self.empty_reader_trash()
-        elif act_new_folder is not None and chosen == act_new_folder:
-            self.create_reader_folder(parent_node=None)
-        elif act_new_sub is not None and chosen == act_new_sub:
-            self.create_reader_folder(parent_node=node)
-        elif act_rename is not None and chosen == act_rename:
-            self.rename_reader_folder(node)
-        elif act_move_folder is not None and chosen == act_move_folder:
-            self.move_reader_folder(node)
-        elif act_del_folder is not None and chosen == act_del_folder:
-            self.delete_reader_folder(node)
-        elif chosen == act_expand:
-            tree.expandAll()
-        elif chosen == act_collapse:
-            tree.collapseAll()
-        elif act_all is not None and chosen == act_all:
-            self._select_reader_folder_by_key(READER_FOLDER_ALL)
+        try:
+            chosen = menu.exec(tree.viewport().mapToGlobal(pos))
+            if act_set_target is not None and chosen == act_set_target:
+                self.set_reader_target_folder(node)
+            elif act_upload_here is not None and chosen == act_upload_here:
+                self.upload_books_to_reader_folder(target_node=node)
+            elif act_empty_trash is not None and chosen == act_empty_trash:
+                self.empty_reader_trash()
+            elif act_new_folder is not None and chosen == act_new_folder:
+                self.create_reader_folder(parent_node=None)
+            elif act_new_sub is not None and chosen == act_new_sub:
+                self.create_reader_folder(parent_node=node)
+            elif act_rename is not None and chosen == act_rename:
+                self.rename_reader_folder(node)
+            elif act_move_folder is not None and chosen == act_move_folder:
+                self.move_reader_folder(node)
+            elif act_del_folder is not None and chosen == act_del_folder:
+                self.delete_reader_folder(node)
+            elif chosen == act_expand:
+                tree.expandAll()
+            elif chosen == act_collapse:
+                tree.collapseAll()
+            elif act_all is not None and chosen == act_all:
+                self._select_reader_folder_by_key(READER_FOLDER_ALL)
+        finally:
+            menu.deleteLater()
 
     def create_reader_folder(self, parent_node: ReaderFolderNode | None = None) -> bool:
         """Создаёт папку (или подпапку) на активном ридере."""
@@ -1653,19 +1656,22 @@ class ReaderController:
                 act_del = menu.addAction(tr("reader.ctx_delete_permanent", count=len(books)))
             else:
                 act_del = menu.addAction(tr("reader.btn_delete", count=len(books)))
-        if act_dl is None and act_move is None and act_rename is None and act_restore is None and act_del is None:
-            return
-        chosen = menu.exec(self.reader_table.viewport().mapToGlobal(pos))
-        if act_dl is not None and chosen == act_dl:
-            self.download_selected_reader_books()
-        elif act_move is not None and chosen == act_move:
-            self.move_selected_reader_books()
-        elif act_rename is not None and chosen == act_rename:
-            self.rename_selected_reader_book()
-        elif act_restore is not None and chosen == act_restore:
-            self.restore_selected_reader_books()
-        elif act_del is not None and chosen == act_del:
-            self.delete_selected_reader_books()
+        try:
+            if act_dl is None and act_move is None and act_rename is None and act_restore is None and act_del is None:
+                return
+            chosen = menu.exec(self.reader_table.viewport().mapToGlobal(pos))
+            if act_dl is not None and chosen == act_dl:
+                self.download_selected_reader_books()
+            elif act_move is not None and chosen == act_move:
+                self.move_selected_reader_books()
+            elif act_rename is not None and chosen == act_rename:
+                self.rename_selected_reader_book()
+            elif act_restore is not None and chosen == act_restore:
+                self.restore_selected_reader_books()
+            elif act_del is not None and chosen == act_del:
+                self.delete_selected_reader_books()
+        finally:
+            menu.deleteLater()
 
     def _collect_reader_move_targets(self, exclude_prefix: str = "") -> list[tuple[str, str, str]]:
         """Возвращает доступные папки назначения: (подпись, rel_path, object_id)."""

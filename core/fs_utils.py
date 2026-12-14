@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import time
+import unicodedata
 from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
@@ -163,8 +164,14 @@ def ensure_within_dir(
     return cand_real
 
 
+def normalize_nfc(text: str) -> str:
+    """Нормализует Unicode-строку (например, имя файла из macOS NFD) к форме NFC."""
+    return unicodedata.normalize("NFC", str(text or ""))
+
+
 def split_ebook_ext(filename: str) -> tuple[str, str]:
     """Разделяет имя файла на ``(stem, ext)``, сохраняя составные расширения книг."""
+    filename = normalize_nfc(filename)
     low = filename.lower()
     for compound in _COMPOUND_EBOOK_EXTS:
         if low.endswith(compound) and len(filename) > len(compound):

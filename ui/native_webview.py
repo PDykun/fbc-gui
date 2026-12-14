@@ -112,18 +112,72 @@ class MacOSWKWebViewWidget(QWidget):
             cfg.setWebsiteDataStore_(WKWebsiteDataStore.nonPersistentDataStore())
         except Exception as e:
             logger.debug("Не удалось задать nonPersistentDataStore для WKWebView: %s", e)
+
+        js_disabled = False
         try:
             prefs = cfg.defaultWebpagePreferences()
             if prefs is not None and hasattr(prefs, "setAllowsContentJavaScript_"):
                 prefs.setAllowsContentJavaScript_(False)
+                js_disabled = True
         except Exception as e:
-            logger.debug("Не удалось отключить JS в WKWebView: %s", e)
+            logger.debug("Не удалось отключить JS через defaultWebpagePreferences: %s", e)
+        if not js_disabled:
+            try:
+                legacy_prefs = cfg.preferences()
+                if legacy_prefs is not None and hasattr(legacy_prefs, "setJavaScriptEnabled_"):
+                    legacy_prefs.setJavaScriptEnabled_(False)
+                    js_disabled = True
+            except Exception as e:
+                logger.debug("Не удалось отключить JS через legacy WKPreferences: %s", e)
+        if not js_disabled:
+            raise RuntimeError("Не удалось гарантированно отключить JavaScript в WKWebView (fail-closed)")
 
         self._wk_view = WKWebView.alloc().initWithFrame_configuration_(
             NSMakeRect(0, 0, max(100, self.width()), max(100, self.height())),
             cfg,
         )
         self._wk_view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+        self._nav_delegate = self._install_navigation_delegate(objc)
+
+    def _install_navigation_delegate(self, objc):
+        """Устанавливает WKNavigationDelegate, разрешающий только локальный предпросмотр (about:blank и temp-каталог)."""
+        try:
+            from Foundation import NSObject
+            from WebKit import WKNavigationActionPolicyAllow, WKNavigationActionPolicyCancel
+        except Exception:
+            return None
+
+        widget_ref = self
+
+        class _PreviewWKNavigationDelegate(NSObject):
+            def webView_decidePolicyForNavigationAction_decisionHandler_(self, _wv, nav_action, handler):
+                try:
+                    req = nav_action.request()
+                    url = req.URL() if req is not None else None
+                    scheme = str(url.scheme() or "").lower() if url is not None else ""
+                    abs_str = str(url.absoluteString() or "") if url is not None else ""
+                    if abs_str == "about:blank":
+                        handler(WKNavigationActionPolicyAllow)
+                        return
+                    if scheme == "file":
+                        target_path = os.path.realpath(str(url.path() or ""))
+                        root_dir = getattr(widget_ref, "_preview_temp_dir", None)
+                        if root_dir:
+                            real_root = os.path.realpath(root_dir)
+                            if target_path == real_root or target_path.startswith(real_root + os.sep):
+                                handler(WKNavigationActionPolicyAllow)
+                                return
+                    handler(WKNavigationActionPolicyCancel)
+                except Exception:
+                    handler(WKNavigationActionPolicyCancel)
+
+        try:
+            delegate = _PreviewWKNavigationDelegate.alloc().init()
+            self._wk_view.setNavigationDelegate_(delegate)
+            return delegate
+        except Exception as e:
+            logger.debug("Не удалось установить WKNavigationDelegate: %s", e)
+            return None
 
     def _get_host_nsview(self):
         wid = int(self.winId())

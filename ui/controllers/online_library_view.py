@@ -991,5 +991,8 @@ class OnlineLibraryViewMixin:
             act_export = menu.addAction(tr("online_lib.ctx_export_html", count=len(undownloaded)))
             act_export.triggered.connect(lambda _=False: self._export_undownloaded_online_books_html())
 
-        if not menu.isEmpty():
-            menu.exec(tree.viewport().mapToGlobal(pos))
+        try:
+            if not menu.isEmpty():
+                menu.exec(tree.viewport().mapToGlobal(pos))
+        finally:
+            menu.deleteLater()

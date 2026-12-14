@@ -78,15 +78,25 @@ class SingleInstanceManager(QObject):
         if not _has_qt_network() or QLocalSocket is None:
             return False
         sock = QLocalSocket()
-        sock.connectToServer(self.server_name)
-        if not sock.waitForConnected(250):
-            return False
-        payload = json.dumps({"paths": list(paths or [])}, ensure_ascii=False).encode("utf-8")
-        sock.write(payload)
-        sock.flush()
-        sock.waitForBytesWritten(500)
-        sock.disconnectFromServer()
-        return True
+        try:
+            sock.connectToServer(self.server_name)
+            if not sock.waitForConnected(250):
+                return False
+            payload = json.dumps({"paths": list(paths or [])}, ensure_ascii=False).encode("utf-8")
+            sock.write(payload)
+            sock.flush()
+            sock.waitForBytesWritten(500)
+            sock.disconnectFromServer()
+            return True
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+            try:
+                sock.deleteLater()
+            except Exception:
+                pass
 
     def start_server(self):
         """Запускает локальный сервер для приёма файлов от повторных запусков."""
@@ -103,6 +113,10 @@ class SingleInstanceManager(QObject):
                 self.server_name,
                 self._server.errorString(),
             )
+            try:
+                self._server.deleteLater()
+            except Exception:
+                pass
             self._server = None
             return False
         return True
@@ -192,6 +206,14 @@ class SingleInstanceManager(QObject):
 
     def close(self):
         if self._server is not None:
-            self._server.close()
-            QLocalServer.removeServer(self.server_name)
+            srv = self._server
             self._server = None
+            try:
+                srv.close()
+            except Exception:
+                pass
+            try:
+                srv.deleteLater()
+            except Exception:
+                pass
+            QLocalServer.removeServer(self.server_name)

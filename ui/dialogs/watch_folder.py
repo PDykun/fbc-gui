@@ -26,7 +26,12 @@ from core.watch_folder import (
     WATCH_ENRICH_CONFIDENCE_PRESETS,
     normalize_watch_rule,
 )
-from ui.dialogs.common import bind_dialog_submit_shortcut, create_segmented_tabs, show_themed_message
+from ui.dialogs.common import (
+    apply_themed_dialog_style,
+    bind_dialog_submit_shortcut,
+    create_segmented_tabs,
+    show_themed_message,
+)
 from ui.theme import FormatComboBox, PillSelector
 
 
@@ -48,10 +53,7 @@ class WatchFolderRuleDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setAutoFillBackground(True)
         self.setModal(True)
-        if parent is not None:
-            self.setPalette(parent.palette())
-            if parent.styleSheet():
-                self.setStyleSheet(parent.styleSheet())
+        apply_themed_dialog_style(self, parent)
         self.setMinimumWidth(620)
         self._build_ui()
         self._populate()

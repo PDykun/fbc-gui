@@ -450,8 +450,13 @@ class LanServerController:
         try:
             dlg.exec()
         finally:
-            keep_running = dlg.keep_running_on_close
-            self._lan_server_dialog = None
+            keep_running = bool(getattr(dlg, "keep_running_on_close", False))
+            if getattr(self, "_lan_server_dialog", None) is dlg:
+                self._lan_server_dialog = None
+            try:
+                dlg.deleteLater()
+            except RuntimeError:
+                pass
             if not keep_running:
                 self.stop_lan_server()
             else:

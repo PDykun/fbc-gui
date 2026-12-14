@@ -117,7 +117,9 @@ class TrayWatchController:
                 self._tray_icon.hide()
                 self._tray_icon.deleteLater()
                 self._tray_icon = None
-                self._tray_menu = None
+                if self._tray_menu is not None:
+                    self._tray_menu.deleteLater()
+                    self._tray_menu = None
             if sys.platform == "darwin":
                 set_macos_dock_visible(True)
             return
@@ -448,14 +450,17 @@ class TrayWatchController:
         table.setCurrentCell(row, index.column())
 
         menu = QMenu(self)
-        act_edit = menu.addAction(tr("watch.btn_edit"))
-        menu.addSeparator()
-        act_delete = menu.addAction(tr("watch.btn_delete"))
-        chosen = menu.exec(table.viewport().mapToGlobal(pos))
-        if chosen == act_edit:
-            self.edit_watch_folder_clicked()
-        elif chosen == act_delete:
-            self.delete_watch_folder_clicked()
+        try:
+            act_edit = menu.addAction(tr("watch.btn_edit"))
+            menu.addSeparator()
+            act_delete = menu.addAction(tr("watch.btn_delete"))
+            chosen = menu.exec(table.viewport().mapToGlobal(pos))
+            if chosen == act_edit:
+                self.edit_watch_folder_clicked()
+            elif chosen == act_delete:
+                self.delete_watch_folder_clicked()
+        finally:
+            menu.deleteLater()
 
     def edit_watch_folder_clicked(self):
         row = self._selected_watch_row()

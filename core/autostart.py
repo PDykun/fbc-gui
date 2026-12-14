@@ -2,6 +2,7 @@
 
 import os
 import plistlib
+import re
 import sys
 
 from core.fs_utils import atomic_write_bytes
@@ -54,12 +55,14 @@ def get_autostart_program_arguments(
 
 
 def format_windows_run_command(args):
-    """Собирает корректно экранированную командную строку для реестра Windows Run."""
+    """Собирает корректно экранированную командную строку для реестра Windows Run (CommandLineToArgvW)."""
     quoted = []
     for a in args:
         s = str(a)
-        if " " in s or "\t" in s or '"' in s or not s:
-            s = '"' + s.replace('"', '\\"') + '"'
+        if not s or any(ch in s for ch in (" ", "\t", '"')):
+            escaped = re.sub(r'(\\*)"', r'\1\1\\"', s)
+            escaped = re.sub(r'(\\+)$', r'\1\1', escaped)
+            s = f'"{escaped}"'
         quoted.append(s)
     return " ".join(quoted)
 

@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QToolButton, QVBo
 from core.cover_ai import load_cached_ai_background, resolve_ai_cache_path
 from core.cover_studio import TEMPLATES, CoverMetadata, CoverSpec, render_cover_bytes
 from core.i18n import LOCALE, tr
-from ui.dialogs.common import _format_bytes_human
+from ui.dialogs.common import _format_bytes_human, apply_themed_dialog_style
 from ui.dialogs.cover_studio_ai import CoverStudioAiMixin
 from ui.dialogs.cover_studio_controls import (
     _PRIMARY_PALETTE_IDS as _PRIMARY_PALETTE_IDS,
@@ -103,10 +103,7 @@ class CoverStudioDialog(CoverStudioControlsMixin, CoverStudioAiMixin, QDialog):
         self.resize(1040, 710)
         self.setMinimumSize(940, 640)
 
-        if parent is not None:
-            self.setPalette(parent.palette())
-            if parent.styleSheet():
-                self.setStyleSheet(parent.styleSheet())
+        apply_themed_dialog_style(self, parent)
 
         self._closing = False
         self._debounce_timer = QTimer(self)

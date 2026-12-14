@@ -770,11 +770,14 @@ class LibraryTreeViewMixin:
                     if spec.handler is not None:
                         handlers[act] = spec.handler
 
-        _populate(menu, specs)
-        chosen = menu.exec(global_pos)
-        if chosen is not None and chosen in handlers:
-            handlers[chosen]()
-        return chosen
+        try:
+            _populate(menu, specs)
+            chosen = menu.exec(global_pos)
+            if chosen is not None and chosen in handlers:
+                handlers[chosen]()
+            return chosen
+        finally:
+            menu.deleteLater()
 
     def on_library_card_shelves_clicked(self) -> None:
         book = getattr(self, "_lib_current_book", None)

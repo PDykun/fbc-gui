@@ -354,7 +354,13 @@ class ConversionController:
             self._convert_progress_dlg = None
             if getattr(self, "_convert_worker", None) is convert_worker:
                 self._convert_worker = None
-            for sig in (convert_worker.convert_progress, convert_worker.email_progress, convert_worker.finished_all):
+            for sig in (
+                convert_worker.convert_progress,
+                convert_worker.email_progress,
+                convert_worker.finished_all,
+                convert_worker.item_status,
+                convert_worker.item_outputs,
+            ):
                 try:
                     sig.disconnect()
                 except (TypeError, RuntimeError):

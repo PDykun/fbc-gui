@@ -855,21 +855,24 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         rows = [make_online_book_tracker_row(book)]
         parent = self if isinstance(self, QWidget) else None
         menu = QMenu(parent)
-        memberships = build_shelf_membership_list(store, rows)
-        for m in memberships:
-            act = QAction(make_color_dot_icon(m.color_hex), m.name, menu)
-            act.setCheckable(True)
-            act.setChecked(m.checked)
-            target_present = not m.checked
-            act.triggered.connect(
-                lambda _=False, sid=m.shelf_id, p=target_present, b=book: self._apply_online_books_shelf(
-                    [b], sid, p
+        try:
+            memberships = build_shelf_membership_list(store, rows)
+            for m in memberships:
+                act = QAction(make_color_dot_icon(m.color_hex), m.name, menu)
+                act.setCheckable(True)
+                act.setChecked(m.checked)
+                target_present = not m.checked
+                act.triggered.connect(
+                    lambda _=False, sid=m.shelf_id, p=target_present, b=book: self._apply_online_books_shelf(
+                        [b], sid, p
+                    )
                 )
-            )
-            menu.addAction(act)
-        if memberships:
-            menu.addSeparator()
-        act_new = menu.addAction(tr("library.menu_new_shelf"))
-        act_new.triggered.connect(lambda _=False, b=book: self._create_shelf_and_assign_online_books([b]))
-        anchor = btn.mapToGlobal(btn.rect().bottomLeft())
-        menu.exec(anchor)
+                menu.addAction(act)
+            if memberships:
+                menu.addSeparator()
+            act_new = menu.addAction(tr("library.menu_new_shelf"))
+            act_new.triggered.connect(lambda _=False, b=book: self._create_shelf_and_assign_online_books([b]))
+            anchor = btn.mapToGlobal(btn.rect().bottomLeft())
+            menu.exec(anchor)
+        finally:
+            menu.deleteLater()

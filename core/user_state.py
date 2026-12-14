@@ -1053,6 +1053,13 @@ class UserStateStore:
             except Exception as e:
                 logger.warning("Не удалось обогатить метаданные при экспорте CSV: %s", e)
 
+        def _safe_csv_cell(value: object) -> str:
+            txt = "" if value is None else str(value)
+            stripped = txt.lstrip(" \t")
+            if stripped and stripped[0] in ("=", "+", "-", "@", "\t", "\r"):
+                return "'" + txt
+            return txt
+
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
         writer.writerow(CSV_EXPORT_COLUMNS)
@@ -1060,15 +1067,15 @@ class UserStateStore:
             meta = meta_by_key.get(it.book_key) or {}
             date_read = (it.finished_at or "")[:10] if it.finished_at else ""
             writer.writerow([
-                meta.get("title") or it.book_key,
-                meta.get("author") or "",
-                meta.get("series") or "",
-                meta.get("serno") or "",
-                it.status,
+                _safe_csv_cell(meta.get("title") or it.book_key),
+                _safe_csv_cell(meta.get("author") or ""),
+                _safe_csv_cell(meta.get("series") or ""),
+                _safe_csv_cell(meta.get("serno") or ""),
+                _safe_csv_cell(it.status),
                 "" if it.rating is None else str(it.rating),
                 date_read,
-                shelves_map.get(it.book_key, ""),
-                it.user_note or "",
+                _safe_csv_cell(shelves_map.get(it.book_key, "")),
+                _safe_csv_cell(it.user_note or ""),
             ])
         atomic_write_text(filepath, buf.getvalue(), encoding="utf-8")
         return len(items)

@@ -86,10 +86,7 @@ class BookEditDialog(QDialog):
         self.setAutoFillBackground(True)
         self.setModal(True)
         self.setMinimumWidth(780)
-        if parent is not None:
-            self.setPalette(parent.palette())
-            if parent.styleSheet():
-                self.setStyleSheet(parent.styleSheet())
+        apply_themed_dialog_style(self, parent)
 
         self._output_format = output_format
         self._filename_mode = filename_mode
