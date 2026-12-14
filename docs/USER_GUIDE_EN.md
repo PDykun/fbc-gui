@@ -98,7 +98,7 @@ Select a book to inspect its cover and dimensions in the right panel:
 
 ### Running Conversion
 - Choose the target format from the toolbar dropdown (`EPUB2`, `EPUB3`, `KEPUB`, `KEPUB3`, `AZW3`, `KFX`, `AZW8`, `PDF`, `TXT`, `MD`). For `.cbz` and `.cbr` comics, built-in conversion outputs Fixed-Layout `EPUB2` / `EPUB3` / `KEPUB` / `KEPUB3` and multi-page `PDF` (with E Ink optimization, margin trimming, and Manga RTL) without requiring `fb2cng`, and `.cbr` archives can be repackaged to `.cbz` directly from the queue context menu.
-- Click **Convert All** (`Cmd+Enter` / `Ctrl+Enter`) or **Selected (N)** (`Shift+Cmd+Enter` / `Ctrl+Shift+Enter`).
+- Click **Convert** (`Cmd+Enter` / `Ctrl+Enter` for all, or `Shift+Cmd+Enter` / `Ctrl+Shift+Enter` for selected): when rows are checked or selected, only those books are processed (shown on the button's badge); otherwise the entire queue is processed. **Send to Reader** follows the same selection priority and displays a matching count badge.
 - Clicking **Cancel** terminates active `fbc` processes immediately. If any books fail, click **Retry Failed** in the summary dialog.
 
 ## 3. FB2 Structure Inspector & `--debug` Reports

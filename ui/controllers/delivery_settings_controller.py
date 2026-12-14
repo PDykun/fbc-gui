@@ -6,7 +6,7 @@ import os
 import sys
 from typing import Any
 
-from PyQt6.QtCore import QObject, QUrl
+from PyQt6.QtCore import QObject, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFileDialog, QInputDialog, QWidget
 
@@ -91,8 +91,12 @@ class DeliverySettingsControllerMixin:
         )
         email_ready = self.is_email_auto_send_ready()
         self.btn_convert.setText(tr("converter.btn_convert_send") if email_ready else tr("converter.btn_convert"))
+        badge_count = selected_count if selected_count > 0 else 0
         if hasattr(self.btn_convert, "set_badge_count"):
-            self.btn_convert.set_badge_count(selected_count if selected_count > 0 else 0)
+            self.btn_convert.set_badge_count(badge_count)
+        btn_sync = getattr(self, "btn_sync_device", None)
+        if btn_sync is not None and hasattr(btn_sync, "set_badge_count"):
+            btn_sync.set_badge_count(badge_count)
         if hasattr(self, "is_lan_server_running") and self.is_lan_server_running():
             self.sync_lan_server_queue_snapshot()
 
@@ -528,6 +532,27 @@ class DeliverySettingsControllerMixin:
             self.app_settings, getattr(self, "files_data", None) or {}, target_format
         )
 
+    def _collect_active_queue_items_for_reader_send(self) -> list[dict[str, Any]] | None:
+        """Возвращает отмеченные чекбоксами или выделенные строки очереди (как convert_selected), либо None для всей очереди."""
+        files_data = getattr(self, "files_data", None)
+        table = getattr(self, "table", None)
+        if not files_data or table is None or not hasattr(self, "_get_active_visible_rows"):
+            return None
+        active_rows = self._get_active_visible_rows()
+        if not active_rows:
+            return None
+        items: list[dict[str, Any]] = []
+        for r in active_rows:
+            it0 = table.item(r, 0)
+            if it0 is None:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = files_data.get(item_id)
+            if isinstance(data, dict):
+                data["item_id"] = item_id
+                items.append(data)
+        return items or None
+
     def send_to_reader_clicked(self, checked: bool = False, *, target_items: Any = None) -> None:
         """Умная отправка на ридер: проверка формата под устройство → конвертация при необходимости → отправка."""
         if getattr(self, "_device_sync_worker", None) is not None and self._device_sync_worker.isRunning():
@@ -648,8 +673,11 @@ class DeliverySettingsControllerMixin:
             else None
         )
 
-        if target_items is not None:
-            plan = partition_items_for_reader_send(target_items, self.app_settings, cur_fmt)
+        effective_target_items = (
+            target_items if target_items is not None else self._collect_active_queue_items_for_reader_send()
+        )
+        if effective_target_items is not None:
+            plan = partition_items_for_reader_send(effective_target_items, self.app_settings, cur_fmt)
             if not plan.pending_items and not plan.existing_files and not plan.source_dir:
                 return
             if plan.pending_items:

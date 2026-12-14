@@ -816,6 +816,98 @@ class TestControllers(unittest.TestCase):
             self.assertEqual(len(host.converted_calls[0][0]), 1)
             self.assertEqual(host.converted_calls[0][0][0]["archive_entry"], "12345.fb2")
 
+    def test_send_to_reader_respects_checkboxes_selection_and_updates_badge(self):
+        import os
+        import tempfile
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
+
+        from ui.theme import BadgeButton
+
+        _app = QApplication.instance() or QApplication([])
+
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for idx in range(3):
+                fp = os.path.join(td, f"book_{idx}.fb2")
+                with open(fp, "wb") as fh:
+                    fh.write(b"<FictionBook/>")
+                paths.append(fp)
+
+            class _FakeUnifiedSendHost(QueueController, SettingsController):
+                def __init__(self):
+                    self.app_settings = {
+                        "device_sync_mode": "mtp",
+                        "output_format": "kfx",
+                        "device_profile": "kindle",
+                        "save_mode": "source",
+                    }
+                    self.files_data = {
+                        f"id_{i}": {
+                            "path": paths[i],
+                            "archive_entry": None,
+                            "meta": {"title": f"Book {i}", "last": "Author"},
+                        }
+                        for i in range(3)
+                    }
+                    self.table = QTableWidget(3, 9)
+                    self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+                    for i in range(3):
+                        it = QTableWidgetItem(f"book_{i}.fb2")
+                        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                        it.setCheckState(Qt.CheckState.Unchecked)
+                        it.setData(Qt.ItemDataRole.UserRole, f"id_{i}")
+                        self.table.setItem(i, 0, it)
+                    self.btn_convert = BadgeButton("Конвертировать")
+                    self.btn_sync_device = BadgeButton("На ридер")
+                    self.converted_calls = []
+                    self.sync_calls = []
+
+                def _run_conversion(self, items, debug=False, show_summary_on_success=True, device_sync_params=None):
+                    self.converted_calls.append(([it.get("item_id") for it in items], device_sync_params))
+
+                def run_device_sync(self, dry_run=False, source_dir_override="", explicit_files=None, device_id=None):
+                    self.sync_calls.append((dry_run, source_dir_override, explicit_files))
+
+            host = _FakeUnifiedSendHost()
+
+            # 1. Ничего не отмечено и не выделено → бейдж 0, отправляются все 3 книги
+            host.update_convert_button_text()
+            self.assertEqual(host.btn_convert.badge_count, 0)
+            self.assertEqual(host.btn_sync_device.badge_count, 0)
+            host.send_to_reader_clicked()
+            self.assertEqual(len(host.converted_calls), 1)
+            self.assertEqual(set(host.converted_calls[0][0]), {"id_0", "id_1", "id_2"})
+
+            # 2. Выделена одна строка (без чекбоксов) → бейдж 1, отправляется только она
+            host.converted_calls.clear()
+            host.table.selectRow(1)
+            host.update_convert_button_text()
+            self.assertEqual(host.btn_convert.badge_count, 1)
+            self.assertEqual(host.btn_sync_device.badge_count, 1)
+            host.send_to_reader_clicked()
+            self.assertEqual(len(host.converted_calls), 1)
+            self.assertEqual(host.converted_calls[0][0], ["id_1"])
+
+            # 3. Отмечены чекбоксами 0 и 2 (при выделенной строке 1) → приоритет у чекбоксов, бейдж 2
+            host.converted_calls.clear()
+            host.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+            host.table.item(2, 0).setCheckState(Qt.CheckState.Checked)
+            host.update_convert_button_text()
+            self.assertEqual(host.btn_convert.badge_count, 2)
+            self.assertEqual(host.btn_sync_device.badge_count, 2)
+            host.send_to_reader_clicked()
+            self.assertEqual(len(host.converted_calls), 1)
+            self.assertEqual(host.converted_calls[0][0], ["id_0", "id_2"])
+
+            # 4. Явный target_items (например, из Библиотеки) по-прежнему имеет приоритет над выбором в таблице
+            host.converted_calls.clear()
+            host.send_to_reader_clicked(target_items=[host.files_data["id_1"]])
+            self.assertEqual(len(host.converted_calls), 1)
+            self.assertEqual(host.converted_calls[0][0], ["id_1"])
+
     def test_xml_prolog_security_and_single_pass_conversion_optimization(self):
         import os
         import tempfile
