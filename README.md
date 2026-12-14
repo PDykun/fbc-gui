@@ -8,7 +8,7 @@
 
 <br>
 
-**Cross-platform e-book studio: multi-format converter (`FB2`, `FB3`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`), Book Cleaner & Typography/TOC Editor, local INPX library + reading tracker, Wi-Fi/QR & OPDS 1.2 server, native MTP/Kobo/reMarkable/WebDAV/KOReader hub, optional AI X-Ray/Cover Studio & local TTS → `.m4b` audiobooks powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
+**Cross-platform e-book & comic studio: multi-format converter (`FB2`, `FB3`, `EPUB`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`) & built-in Comic/Manga studio (`CBZ`/`CBR` → Fixed-Layout EPUB/KEPUB/PDF + Omnibus), Book Cleaner & Typography/TOC Editor, local INPX/folder & online libraries + reading tracker, Wi-Fi/QR & OPDS 1.2 server, native MTP/Kobo/reMarkable/WebDAV/KOReader hub, optional AI X-Ray/Cover Studio & local TTS → `.m4b` audiobooks powered by [`fb2cng`](https://github.com/rupor-github/fb2cng)**
 
 <p>
   <a href="https://pashka.eu/fbc_gui/"><img src="https://img.shields.io/badge/Website-pashka.eu%2Ffbc__gui-0ea5e9?style=for-the-badge&logo=safari&logoColor=white" alt="Website"></a>
@@ -34,6 +34,7 @@
 [Screenshots](#screenshots) •
 [Why FBC GUI?](#why-fbc-gui) •
 [Key Features](#key-features) •
+[Comics (`CBZ`/`CBR`)](#-comic-books--manga-studio-cbz--cbr) •
 [How It Works](#how-it-works) •
 [Running from Source](#running-from-source) •
 [License](#license--third-party-notices)
@@ -158,7 +159,8 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 | Capability | **FBC GUI** | [freeLib](https://github.com/petrovvlad/freeLib) / [Web](https://github.com/Kwull/freeLib-Web) | [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib) | [Calibre](https://calibre-ebook.com/) | Raw [`fb2cng`](https://github.com/rupor-github/fb2cng) CLI | [Sigil](https://sigil-ebook.com/) / [Kepubify](https://pgaskin.net/kepubify/) / [Audiblez](https://github.com/santinic/audiblez) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Native desktop + Headless CLI** (macOS Silicon/Intel, Windows x64/ARM64, Linux CLI) | ✅ macOS, Win + Linux CLI | ✅ Qt / Docker Web | ❌ Windows only | ✅ Win/Mac/Linux | ✅ CLI binary | ✅ GUI (Sigil) / CLI |
-| **Multi-format input** (`FB2`, `EPUB 2/3`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT` + DRM check) | ✅ All 9 formats | ⚠️ FB2 / EPUB catalog | ⚠️ FB2 / INPX catalog | ✅ Broad support | ❌ FB2 / ZIP only | ⚠️ EPUB only |
+| **Multi-format input** (`FB2`, `FB3`, `EPUB 2/3`, `MOBI/AZW3`, `DOCX`, `MD`, `TXT`, `CBZ/CBR` + DRM check) | ✅ All 10+ formats | ⚠️ FB2 / EPUB catalog | ⚠️ FB2 / INPX catalog | ✅ Broad support | ❌ FB2 / ZIP only | ⚠️ EPUB only |
+| **Comic Books & Manga (`CBZ` / `CBR`)** (Fixed-Layout EPUB/KEPUB/PDF, E Ink, RTL, Omnibus, MangaDex/AniList/ComicVine/Metron) | ✅ Built-in studio | ❌ None | ❌ None | ⚠️ Basic convert (no RTL/Omnibus) | ❌ None | ❌ None |
 | **Local INPX Library, reading tracker & custom shelves** (700k+ books, FTS5, JSON/CSV) | ✅ SQLite FTS5 + `user_state.db` | ✅ Built-in (+ shelves) | ✅ Built-in (+ metabib) | ❌ No native INPX | ❌ None | ❌ None |
 | **Native `fb2cng` output** (`EPUB2/3`, `KEPUB/3`, `AZW3`, `KFX/AZW8`, `PDF`, `TXT`, `MD`) | ✅ All 10 formats | ⚠️ EPUB/AZW3/KEPUB (no KFX) | ⚠️ External scripts | ⚠️ KFX needs plugin + Previewer 3 | ✅ CLI flags | ⚠️ EPUB / KEPUB |
 | **Book Spam Cleaner, Typography Corrector (OCR/yofication) & Interactive TOC Editor** | ✅ Built-in + batch + rules | ❌ None | ❌ None | ⚠️ Manual editor / Polish | ❌ None | ⚠️ Manual code (Sigil) |
@@ -183,7 +185,15 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 - **EPUB 2 / EPUB 3 (`core/epub_importer.py`):** extracts OPF 2.0/3.0 metadata (title, authors, translators, language, publisher, ISBN, description, genres, `belongs-to-collection` & `calibre:series`), 4-level cover discovery, `nav.xhtml` / `toc.ncx` chapter titles, lists, tables, blockquotes, embedded images, and EPUB 3 footnotes (`noteref`/`footnote` → `<body name="notes">`), with DRM detection (`META-INF/rights.xml` & `META-INF/encryption.xml`, allowing standard font obfuscation) and **atomic OCF write-back** (`mimetype` first `ZIP_STORED` + `testzip()`).
 - **MOBI / PRC / AZW / AZW3 (`core/mobi_importer.py`):** binary PalmDB (`BOOK`/`MOBI` & `TEXt`/`REAd`) parser supporting uncompressed, PalmDOC LZ77, and HUFF/CDIC streams, trailing-entry stripping (`extra_data_flags`), EXTH metadata, covers & embedded images (`recindex` / `kindle:embed:`), KF8 `FDST` flows, and automatic DRM detection (`encryption_type != 0`).
 - **DOCX, Markdown & TXT (`core/doc_importer.py`):** parses Word `.docx` metadata (`docProps/core.xml`, `app.xml`), heading styles, formatting, lists, tables, images, and footnotes/endnotes with **atomic write-back to `docProps/core.xml`**; Markdown YAML frontmatter, headings, code blocks, tables, footnotes (`[^1]`), and path-traversal-guarded local images with **atomic YAML frontmatter write-back**; and TXT encoding auto-detection (`UTF-8`, `UTF-16`, `Windows-1251`, `KOI8-R`) with chapter splitting.
-- **Color-coded format badges & unified UI:** compact format badges (`FB2`, `FB2.ZIP`, `EPUB`, `EPUB3`, `MOBI`, `AZW3`, `DOCX`, `MD`, `TXT`) appear in the top-right corner of the **Source File** column; context menus and dialogs are format-neutral (**Book Inspector...**, **Save Metadata to Source File**, **Organize / Rename Source Files...**), while FB2 auto-repair is safely scoped to `.fb2`/`.zip`.
+- **Color-coded format badges & unified UI:** compact format badges (`FB2`, `FB2.ZIP`, `FB3`, `EPUB`, `EPUB3`, `MOBI`, `AZW3`, `DOCX`, `MD`, `TXT`, `CBZ`, `CBR`) appear in the top-right corner of the **Source File** column; context menus and dialogs are format-neutral (**Book Inspector...**, **Save Metadata to Source File**, **Organize / Rename Source Files...**), while FB2 auto-repair is safely scoped to `.fb2`/`.zip`.
+
+### 💥 Comic Books & Manga Studio (`CBZ` & `CBR`)
+- **Native `.cbz` & `.cbr` support without proprietary binaries:** add comic and manga archives via Drag & Drop, the Converter queue, **Local Folder Libraries**, **Local INPX Library** (with cover & summary preview), **Watch Folders**, and the **Headless CLI** (`fbc_cli.py`). `.cbr` archives are safely unpacked using system RAR utilities (`unrar` / `unar` / `bsdtar` / `7z`) with natural page sorting and ZIP/decompression-bomb protection.
+- **Built-in Fixed-Layout Conversion (no `fb2cng` required):** convert `.cbz` and `.cbr` directly into **Fixed-Layout EPUB 2/3**, **KEPUB** (Kobo), and multi-page **PDF** with e-reader screen-size fitting, automatic margin cropping, **E Ink image optimization** (grayscale, dithering & contrast profiles), and **Manga RTL (Right-to-Left)** reading direction (`Auto` or forced).
+- **Metadata, Cover Editing & One-Click `.cbr` → `.cbz` Repackaging:** read and edit `ComicInfo.xml` fields (title, authors, series, volume/issue number, year, genres, summary, Manga RTL flag) and covers (including **Cover Studio** generation) with **atomic write-back** directly into `.cbz`, or repackage `.cbr` files to `.cbz` in one click from the queue or Local Folder Library.
+- **Dedicated Online Comic & Manga Lookup (`MangaDex`, `AniList`, `ComicVine`, `Metron`):** fetch localized RU/EN titles, synopses, series/volume metadata, automatic Manga RTL flags, and exact per-volume/issue covers (preserving original aspect ratio) via keyless **MangaDex** and **AniList** plus opt-in **ComicVine** (free API key) and **Metron** (free account stored in OS keychain), with automatic comic-provider selection for `.cbz`/`.cbr`.
+- **Comic Omnibus Merger:** combine multiple issues or chapters into a single `.cbz`, `.epub`, `.kepub.epub`, or `.pdf` volume with an automatic per-issue Table of Contents.
+- **Libraries, Online Catalogs & Direct E-Reader Delivery:** index and organize comic folders in **Local Folder Libraries** (filter by **Comics**, view page counts & `RTL` badges, track reading status & shelves), optionally browse and download comics in **LitRes** and **OPDS**, and deliver directly to **Kobo** (with `KoboReader.sqlite` series/shelves), **Kindle**, **PocketBook**, **ONYX BOOX**, **KOReader**, and the built-in **Wi-Fi / QR & OPDS 1.2** server.
 
 ### 📖 Local INPX Library Browser (freeLib-Style), Reading Tracker & Custom Shelves
 - **Opt-in Library tab:** enable **Library tab** at the top of Settings to add a dedicated **Library** view next to Converter, with an integrated `.inpx` connection bar (**Choose INPX...**, **Reindex**, and collection status).
@@ -244,13 +254,13 @@ Most e-book preparation workflows force you to stitch together multiple tools ac
 
 ```mermaid
 flowchart LR
-    A[Local INPX Library / FB2 / ZIP / EPUB / MOBI / AZW3 / DOCX / MD / TXT / Watch Folders] --> B[Background Import<br/>Built-in Zero-Dep Importers & Resilient XML Parser]
-    B --> C[Metadata, Online Lookup & Omnibus Studio<br/>Inline Edit • Book Inspector • Undo/Redo • Atomic Write-Back]
+    A[Local INPX & Folder Libraries / FB2 / FB3 / EPUB / MOBI / AZW3 / DOCX / MD / TXT / CBZ / CBR / Watch Folders] --> B[Background Import<br/>Built-in Importers & Resilient XML/Comic Parser]
+    B --> C[Metadata, Online Lookup & Omnibus Studio<br/>Books & Comics • Book Inspector • Undo/Redo • Atomic Write-Back]
     C --> D[Visual CSS, E Ink Optimizer & Template Studio<br/>Base Font Size • 2-Page Live Preview • 8 Device Presets]
-    D --> E{fb2cng Auto-Manager<br/>PATH Search → MD5/SHA256 Verify<br/>→ GitHub Download if needed}
-    E --> F[Parallel fb2cng Workers<br/>EPUB2/3 • KEPUB • AZW3 • KFX • PDF • TXT • MD]
+    D --> E{Conversion Engine<br/>fb2cng Auto-Manager + Built-in CBZ/CBR Converter}
+    E --> F[Parallel Workers<br/>EPUB2/3 • KEPUB • AZW3 • KFX • Fixed-Layout EPUB/PDF • TXT • MD]
     F --> G[Source / Custom Folder]
-    F -. Optional .-> H[Built-in Native USB/MTP • Dynamic Reader Tab • 20 MB SMTP]
+    F -. Optional .-> H[Built-in Native USB/MTP • Kobo/reMarkable • Wi-Fi/OPDS • SMTP]
 ```
 
 ---
