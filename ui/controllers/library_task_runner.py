@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -36,6 +37,7 @@ class LibraryTaskRunner:
     ) -> None:
         self._host = host
         self._bg_worker_factory = bg_worker_factory or (lambda: BackgroundTaskWorker)
+        self._channel_cancel_events: dict[str, threading.Event] = {}
 
     def _parent_qobject(self) -> QObject | None:
         return self._host if isinstance(self._host, QObject) else None
@@ -70,8 +72,11 @@ class LibraryTaskRunner:
         return f"_lib_{channel}_req_id"
 
     def invalidate_channel(self, channel: str) -> int:
-        """Инкрементирует счётчик запросов канала, делая все предыдущие ответы устаревшими."""
+        """Инкрементирует счётчик запросов канала и сигнализирует отмену предыдущей задаче канала."""
         attr = self._req_attr_for_channel(channel)
+        prev_ev = self._channel_cancel_events.pop(attr, None)
+        if prev_ev is not None:
+            prev_ev.set()
         req_id = int(getattr(self._host, attr, 0) or 0) + 1
         setattr(self._host, attr, req_id)
         return req_id
@@ -91,6 +96,7 @@ class LibraryTaskRunner:
         on_done: Callable[[Any, Exception | None], None],
         *,
         allow_during_indexing: bool = False,
+        cancel_event: threading.Event | None = None,
     ) -> bool:
         """Запускает фоновую задачу по схеме latest-wins с защитой от _closing и reentrancy."""
         if self.is_closing():
@@ -100,6 +106,8 @@ class LibraryTaskRunner:
 
         attr = self._req_attr_for_channel(channel)
         req_id = self.invalidate_channel(channel)
+        if cancel_event is not None:
+            self._channel_cancel_events[attr] = cancel_event
         is_preview = channel in _PREVIEW_CHANNELS
         registry = self._get_worker_registry(is_preview)
 
@@ -114,7 +122,14 @@ class LibraryTaskRunner:
                 return
             on_done(res, err)
 
-        def _cleanup(w: Any = worker, preview_flag: bool = is_preview) -> None:
+        def _cleanup(
+            w: Any = worker,
+            preview_flag: bool = is_preview,
+            req_attr: str = attr,
+            ev: threading.Event | None = cancel_event,
+        ) -> None:
+            if ev is not None and self._channel_cancel_events.get(req_attr) is ev:
+                self._channel_cancel_events.pop(req_attr, None)
             reg_attr = "_lib_preview_workers" if preview_flag else "_lib_query_workers"
             reg = getattr(self._host, reg_attr, None)
             if reg is not None:
@@ -143,6 +158,9 @@ class LibraryTaskRunner:
 
         for channel in _CHANNEL_REQ_ATTRS:
             self.invalidate_channel(channel)
+        for ev in list(self._channel_cancel_events.values()):
+            ev.set()
+        self._channel_cancel_events.clear()
 
         workers: list[Any] = []
         seen: set[int] = set()

@@ -298,6 +298,55 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
             self.assertFalse(res_missing.ok)
             self.assertIsNone(res_missing.seven_zip_path)
 
+    def test_library_task_runner_signals_cancel_event_on_supersede_and_drain(self) -> None:
+        import threading
+
+        from ui.controllers.library_task_runner import LibraryTaskRunner
+
+        class _DummySignal:
+            def __init__(self) -> None:
+                self._cbs = []
+
+            def connect(self, cb) -> None:
+                self._cbs.append(cb)
+
+        class _StubWorker:
+            def __init__(self, work, parent=None) -> None:
+                self.work = work
+                self.finished_task = _DummySignal()
+                self.finished = _DummySignal()
+                self._running = False
+
+            def start(self) -> None:
+                self._running = True
+
+            def isRunning(self) -> bool:
+                return self._running
+
+            def wait(self, _ms: int = 0) -> bool:
+                self._running = False
+                return True
+
+            def deleteLater(self) -> None:
+                pass
+
+        host = types.SimpleNamespace(_closing=False)
+        runner = LibraryTaskRunner(host, bg_worker_factory=lambda: _StubWorker)
+
+        ev1 = threading.Event()
+        ev2 = threading.Event()
+        self.assertTrue(runner.run_latest_query("preview", lambda: None, lambda _r, _e: None, cancel_event=ev1))
+        self.assertFalse(ev1.is_set())
+
+        # Starting a newer preview query immediately cancels the previous one
+        self.assertTrue(runner.run_latest_query("preview", lambda: None, lambda _r, _e: None, cancel_event=ev2))
+        self.assertTrue(ev1.is_set())
+        self.assertFalse(ev2.is_set())
+
+        # Draining all workers signals any remaining active cancel event
+        runner.drain_all_workers()
+        self.assertTrue(ev2.is_set())
+
 
 if __name__ == "__main__":
     unittest.main()

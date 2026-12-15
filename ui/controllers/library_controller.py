@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import threading
 from urllib.parse import unquote
 
 from PyQt6.QtCore import QObject, QTimer
@@ -495,9 +496,11 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             _from_filter=True,
         )
 
-    def _run_library_bg_query(self, req_attr, task_fn, on_done):
+    def _run_library_bg_query(self, req_attr, task_fn, on_done, *, cancel_event=None):
         """Выполняет потенциально тяжёлый SQLite-запрос через LibraryTaskRunner с защитой от устаревших ответов."""
-        return self._get_library_task_runner().run_latest_query(req_attr, task_fn, on_done)
+        return self._get_library_task_runner().run_latest_query(
+            req_attr, task_fn, on_done, cancel_event=cancel_event
+        )
 
     def _reload_library_left_list(self):
         if not hasattr(self, "lib_entity_list"):
@@ -788,14 +791,17 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             cur_rid = getattr(self, "_lib_preview_req_id", 0)
             self._apply_book_preview_result(cur_rid, bk, res if err is None else {"found": False})
 
+        cancel_ev = threading.Event() if is_7z else None
         if is_7z:
-            task_fn = lambda p=inpx_path, b=dict(book), sz=seven_zip_path: load_flibrary_preview_details(
-                p, b, seven_zip_path=sz
+            task_fn = (
+                lambda p=inpx_path, b=dict(book), sz=seven_zip_path, ce=cancel_ev: load_flibrary_preview_details(
+                    p, b, seven_zip_path=sz, cancel_event=ce
+                )
             )
         else:
             task_fn = lambda p=inpx_path, b=dict(book): load_book_preview_details(p, b)
 
-        runner.run_latest_query("preview", task_fn, _on_done)
+        runner.run_latest_query("preview", task_fn, _on_done, cancel_event=cancel_ev)
 
     def on_library_detail_link_clicked(self, url):
         scheme = url.scheme()
@@ -867,7 +873,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         self._get_user_state_store().set_status_bulk(series_books, status)
         self._after_library_state_mutated(recheck_filter=True)
 
-    def _resolve_active_library_books(self, inpx_path, rows):
+    def _resolve_active_library_books(self, inpx_path, rows, *, cancel_event=None):
         active_src = self._get_active_inpx_source()
         if is_inpx_7z_source(active_src):
             return resolve_flibrary_book_sources(
@@ -875,6 +881,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                 rows,
                 cache_dir=self._get_flibrary_cache_dir(active_src.source_id),
                 seven_zip_path=str(active_src.seven_zip_path or ""),
+                cancel_event=cancel_event,
             )
         return resolve_book_sources(inpx_path, rows)
 
@@ -892,14 +899,16 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         if len(rows) > 1 or is_7z:
             if hasattr(self, "lbl_lib_results_info"):
                 self.lbl_lib_results_info.setText(tr("library.details_loading"))
+            cancel_ev = threading.Event() if is_7z else None
             self._run_library_bg_query(
                 "_lib_resolve_req_id",
-                lambda p=inpx_path, b=rows: self._resolve_active_library_books(p, b),
+                lambda p=inpx_path, b=rows, ce=cancel_ev: self._resolve_active_library_books(p, b, cancel_event=ce),
                 lambda res, err: (
                     self._start_library_books_to_reader(*(res or ([], [])))
                     if err is None
                     else logger.error("Ошибка поиска файлов библиотеки: %s", err)
                 ),
+                cancel_event=cancel_ev,
             )
             return
         resolved, missing = self._resolve_active_library_books(inpx_path, rows)
@@ -972,14 +981,16 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         if len(rows) > 1 or is_7z:
             if hasattr(self, "lbl_lib_results_info"):
                 self.lbl_lib_results_info.setText(tr("library.details_loading"))
+            cancel_ev = threading.Event() if is_7z else None
             self._run_library_bg_query(
                 "_lib_resolve_req_id",
-                lambda p=inpx_path, b=rows: self._resolve_active_library_books(p, b),
+                lambda p=inpx_path, b=rows, ce=cancel_ev: self._resolve_active_library_books(p, b, cancel_event=ce),
                 lambda res, err: (
                     self._finish_send_library_books_to_converter(*(res or ([], [])))
                     if err is None
                     else logger.error("Ошибка поиска файлов библиотеки: %s", err)
                 ),
+                cancel_event=cancel_ev,
             )
             return
         resolved, missing = self._resolve_active_library_books(inpx_path, rows)
