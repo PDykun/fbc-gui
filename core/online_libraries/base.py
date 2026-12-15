@@ -85,13 +85,20 @@ class OnlineLibraryProvider(ABC):
             available = [k.lower().lstrip(".") for k in book.download_urls if k]
         if not available:
             return None
-        priority = preferred_formats or self.source.format_priority or DEFAULT_FORMAT_PRIORITY
+        priority = tuple(
+            str(f or "").strip().lower().lstrip(".")
+            for f in (preferred_formats or self.source.format_priority or DEFAULT_FORMAT_PRIORITY)
+            if str(f or "").strip()
+        )
+        if not priority:
+            priority = DEFAULT_FORMAT_PRIORITY
         avail_set = set(available)
-        for fmt in priority:
-            norm = str(fmt or "").strip().lower().lstrip(".")
+        for norm in priority:
             if norm in avail_set:
                 return norm
-        return available[0]
+        if priority == DEFAULT_FORMAT_PRIORITY:
+            return available[0]
+        return None
 
 
 _PROVIDER_REGISTRY: dict[str, type[OnlineLibraryProvider]] = {}

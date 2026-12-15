@@ -99,12 +99,23 @@ _LEGACY_DEFAULT_FORMAT_PRIORITIES = (
 
 
 def build_format_priority(preferred_format: str = "") -> tuple[str, ...]:
-    """Строит приоритет скачивания с выбранным форматом на первом месте и фолбэком по всем форматам FBC GUI."""
+    """Строит приоритет скачивания: Авто (все поддерживаемые форматы) или строго выбранный формат."""
     pref = str(preferred_format or "").strip().lower().lstrip(".")
     if not pref or pref == "auto":
         return DEFAULT_FORMAT_PRIORITY
-    head = ("fb2", "fb2.zip") if pref == "fb2" else (pref,)
-    return tuple(dict.fromkeys(head + DEFAULT_FORMAT_PRIORITY))
+    return ("fb2", "fb2.zip") if pref == "fb2" else (pref,)
+
+
+def _migrate_legacy_format_priority(norm_raw: tuple[str, ...]) -> tuple[str, ...]:
+    """Мигрирует старые списки format_priority (когда к выбранному формату дописывался DEFAULT_FORMAT_PRIORITY)."""
+    if not norm_raw or norm_raw in _LEGACY_DEFAULT_FORMAT_PRIORITIES or norm_raw == DEFAULT_FORMAT_PRIORITY:
+        return DEFAULT_FORMAT_PRIORITY
+    first = norm_raw[0]
+    for base_default in (DEFAULT_FORMAT_PRIORITY, *_LEGACY_DEFAULT_FORMAT_PRIORITIES):
+        expected_old = tuple(dict.fromkeys((first,) + base_default))
+        if norm_raw == expected_old and norm_raw != base_default:
+            return ("fb2", "fb2.zip") if first == "fb2" else (first,)
+    return norm_raw
 DEFAULT_PATH_TEMPLATE = "{author_last} {author_first} {author_middle}/{series}/{serno} - {title}"
 DEFAULT_STORAGE_SUBDIR = "online_libraries"
 DEFAULT_LITRES_URL = "https://www.litres.ru"
@@ -321,13 +332,11 @@ class LibrarySourceConfig:
         raw_fmts = clean.get("format_priority")
         if isinstance(raw_fmts, (list, tuple)):
             norm_raw = tuple(
-                str(f).strip().lower().lstrip(".") for f in raw_fmts if str(f or "").strip()
+                dict.fromkeys(
+                    str(f).strip().lower().lstrip(".") for f in raw_fmts if str(f or "").strip()
+                )
             )
-            fmts = (
-                DEFAULT_FORMAT_PRIORITY
-                if (not norm_raw or norm_raw in _LEGACY_DEFAULT_FORMAT_PRIORITIES)
-                else norm_raw
-            )
+            fmts = _migrate_legacy_format_priority(norm_raw)
         else:
             fmts = DEFAULT_FORMAT_PRIORITY
         default_mtypes = (

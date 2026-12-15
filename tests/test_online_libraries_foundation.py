@@ -184,6 +184,18 @@ class TestOnlineLibrariesProviderAndCredentials(unittest.TestCase):
         )
         self.assertEqual(prov.select_best_format(book_ok), "fb2")
         self.assertEqual(prov.select_best_format(book_ok, preferred_formats=("epub", "pdf")), "epub")
+        self.assertIsNone(prov.select_best_format(book_ok, preferred_formats=("fb3",)))
+
+        book_exotic = RemoteBook(
+            source_id="opds_1",
+            remote_id="1b",
+            title="Редкий формат",
+            available_formats=("djvu",),
+        )
+        # В режиме Авто (DEFAULT_FORMAT_PRIORITY) допускается фолбэк на первый доступный формат
+        self.assertEqual(prov.select_best_format(book_exotic), "djvu")
+        # При указании конкретного формата фолбэк запрещён
+        self.assertIsNone(prov.select_best_format(book_exotic, preferred_formats=("fb2", "fb2.zip")))
 
         book_drm = RemoteBook(
             source_id="opds_1",

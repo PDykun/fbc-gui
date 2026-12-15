@@ -20,6 +20,7 @@ from core.online_libraries.base import (
     OnlineLibraryProvider,
 )
 from core.online_libraries.models import (
+    DEFAULT_FORMAT_PRIORITY,
     DEFAULT_PATH_TEMPLATE,
     DownloadTask,
     RemoteBook,
@@ -85,11 +86,18 @@ def _build_candidate_formats(
                 out.append(item)
 
     _add(primary_fmt)
-    for fmt in preferred_formats or ():
+    norm_pref = tuple(
+        str(f or "").strip().lower().lstrip(".")
+        for f in (preferred_formats or ())
+        if str(f or "").strip()
+    )
+    for fmt in norm_pref:
         _add(fmt)
-    for fmt in book.available_formats or ():
-        _add(fmt)
-    if not out:
+    is_auto_mode = (not norm_pref) or (norm_pref == DEFAULT_FORMAT_PRIORITY)
+    if is_auto_mode:
+        for fmt in book.available_formats or ():
+            _add(fmt)
+    if not out and is_auto_mode:
         for fmt in ("fb2.zip", "fb2", "epub", "fb3"):
             _add(fmt)
     return out

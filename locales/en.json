@@ -2248,7 +2248,7 @@
     "tip_allow_private": "Enable for self-hosted OPDS servers on your home network (Calibre-Web, Kavita, NAS)",
     "lbl_preferred_format": "Download format:",
     "fmt_priority_auto": "Auto (FB2 → FB3 → EPUB → AZW3 → MOBI → PRC → ...)",
-    "hint_preferred_format": "If the chosen format is unavailable for a book, FBC GUI automatically falls back to another supported format (FB2, FB3, EPUB, AZW3, MOBI, PRC, AZW, DOCX, TXT, MD).",
+    "hint_preferred_format": "In Auto mode, FBC GUI picks the best available supported format (FB2, FB3, EPUB, AZW3, MOBI, PRC, AZW, DOCX, TXT, MD). When a specific format (e.g. FB3) is selected, only that format is downloaded — if unavailable for a book, it will not fall back to another format.",
     "lbl_storage_mode": "Book storage:",
     "storage_app": "Inside app working folder (online_libraries/)",
     "storage_custom": "Custom folder",

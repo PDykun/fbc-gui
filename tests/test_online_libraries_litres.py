@@ -1051,15 +1051,12 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         )
         self.assertEqual(prov.select_best_format(book_prc_vs_pdf), "prc")
 
-        # Пользовательский приоритет ставит выбранный формат первым и сохраняет фолбэк
-        fb3_prio = build_format_priority("fb3")
-        self.assertEqual(fb3_prio[0], "fb3")
-        self.assertIn("fb2", fb3_prio)
-        epub_prio = build_format_priority("epub")
-        self.assertEqual(epub_prio[0], "epub")
-        self.assertIn("fb3", epub_prio)
-        self.assertIn("prc", epub_prio)
-        self.assertIn("mobi", epub_prio)
+        # Конкретный формат задаётся строго (без фолбэка на fb2/epub); Авто возвращает DEFAULT_FORMAT_PRIORITY
+        self.assertEqual(build_format_priority("fb3"), ("fb3",))
+        self.assertEqual(build_format_priority("epub"), ("epub",))
+        self.assertEqual(build_format_priority("fb2"), ("fb2", "fb2.zip"))
+        self.assertEqual(build_format_priority(""), DEFAULT_FORMAT_PRIORITY)
+        self.assertEqual(build_format_priority("auto"), DEFAULT_FORMAT_PRIORITY)
 
         # Автоматическая миграция старого дефолтного format_priority в LibrarySourceConfig.from_dict
         legacy_cfg = LibrarySourceConfig.from_dict(
@@ -1084,6 +1081,17 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         )
         self.assertEqual(pre_fb3_cfg.format_priority, DEFAULT_FORMAT_PRIORITY)
 
+        # Старая запись с конкретным форматом + DEFAULT_FORMAT_PRIORITY мигрирует к строгому формату
+        migrated_fb3 = LibrarySourceConfig.from_dict(
+            {
+                "source_id": "litres_old_fb3",
+                "provider_type": PROVIDER_LITRES,
+                "name": "Литрес",
+                "format_priority": ["fb3", *DEFAULT_FORMAT_PRIORITY],
+            }
+        )
+        self.assertEqual(migrated_fb3.format_priority, ("fb3",))
+
         # Пользовательский порядок не перезаписывается
         custom_cfg = LibrarySourceConfig.from_dict(
             {
@@ -1096,7 +1104,7 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
         self.assertEqual(custom_cfg.format_priority, ("epub", "mobi"))
 
     def test_download_zip_wrapped_non_fb2_formats_unwraps_safely_and_keeps_native_epub_docx(self):
-        from core.online_libraries import build_format_priority
+        from core.online_libraries import DEFAULT_FORMAT_PRIORITY
 
         prov = self._make_authed_provider()
 
@@ -1222,7 +1230,7 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
                 storage_root=os.path.join(tmp, "books"),
                 max_workers=1,
                 min_request_interval=0.0,
-                preferred_formats=build_format_priority("epub"),
+                preferred_formats=("epub", *DEFAULT_FORMAT_PRIORITY),
             )
             with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
                 summary = mgr.download_books(books)
@@ -1353,6 +1361,133 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             self.assertTrue(s_wrap.local_path.endswith(".fb3"))
             with open(s_wrap.local_path, "rb") as fh:
                 self.assertEqual(fh.read(), native_fb3_bytes)
+
+    def test_specific_format_does_not_fallback_to_other_formats_while_auto_does(self):
+        from core.online_libraries import build_format_priority
+        from core.online_libraries.downloader import build_book_target_path
+
+        prov = self._make_authed_provider()
+        zip_bytes = _make_valid_fb2_zip_bytes()
+
+        # 1. Предзагруженные URL (только fb2.zip и epub, но без fb3)
+        preloaded_book = RemoteBook(
+            source_id="litres_main",
+            remote_id="9951",
+            title="Книга без FB3",
+            authors=("Иван Петров",),
+            available_formats=("fb2.zip", "epub"),
+            download_urls={
+                "fb2.zip": "https://api.lr.test/foundation/api/arts/9951/files/1/download",
+                "epub": "https://api.lr.test/foundation/api/arts/9951/files/2/download",
+            },
+        )
+        # 2. Ленивая книга (без предзагруженных download_urls, /arts/9952/files вернёт fb2.zip и epub)
+        lazy_book = RemoteBook(
+            source_id="litres_main",
+            remote_id="9952",
+            title="Ленивая книга без FB3",
+            authors=("Иван Петров",),
+            available_formats=("fb2.zip", "epub"),
+            download_urls={},
+        )
+
+        download_calls: list[str] = []
+
+        def _fake_open(req, **_kw):
+            u = req.full_url
+            if u.endswith("/arts/9951/files") or u.endswith("/arts/9952/files"):
+                return _FakeResponse(
+                    json.dumps(
+                        {
+                            "payload": {
+                                "data": [
+                                    {"id": 951, "encoding_type": "fb2.zip", "is_drm": False},
+                                    {"id": 952, "encoding_type": "epub", "is_drm": False},
+                                ]
+                            }
+                        }
+                    ).encode("utf-8")
+                )
+            if "/files/" in u and u.endswith("/download"):
+                download_calls.append(u)
+                return _FakeResponse(
+                    zip_bytes,
+                    content_type="application/zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.fb2.zip"'},
+                )
+            raise AssertionError(f"Unexpected URL: {u}")
+
+        fb3_priority = build_format_priority("fb3")
+        auto_priority = build_format_priority("")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Строгий режим: прямой вызов download_book должен упасть с OnlineLibraryError про FB3
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                with self.assertRaises(OnlineLibraryError) as ctx_pre:
+                    prov.download_book(
+                        preloaded_book,
+                        os.path.join(tmp, "pre.fb3"),
+                        preferred_formats=fb3_priority,
+                    )
+                self.assertIn("FB3", str(ctx_pre.exception))
+
+                with self.assertRaises(OnlineLibraryError) as ctx_lazy:
+                    prov.download_book(
+                        lazy_book,
+                        os.path.join(tmp, "lazy.fb3"),
+                        preferred_formats=fb3_priority,
+                    )
+                self.assertIn("FB3", str(ctx_lazy.exception))
+
+            self.assertEqual(download_calls, [])
+
+            # Строгий режим в менеджере загрузок: даже если на диске уже лежит .fb2.zip,
+            # он не должен подхватываться при выборе строгого формата fb3.
+            storage_root = os.path.join(tmp, "books")
+            existing_fb2_path = build_book_target_path(preloaded_book, storage_root, "fb2.zip")
+            os.makedirs(os.path.dirname(existing_fb2_path), exist_ok=True)
+            with open(existing_fb2_path, "wb") as fh:
+                fh.write(zip_bytes)
+
+            idx = OnlineLibraryCatalogIndex(os.path.join(tmp, "online.sqlite"))
+            idx.upsert_books("litres_main", [preloaded_book])
+            strict_mgr = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=storage_root,
+                max_workers=1,
+                min_request_interval=0.0,
+                preferred_formats=fb3_priority,
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                strict_summary = strict_mgr.download_books([preloaded_book])
+
+            self.assertEqual(strict_summary.downloaded, 0)
+            self.assertEqual(strict_summary.skipped, 0)
+            self.assertEqual(strict_summary.failed, 1)
+            self.assertEqual(download_calls, [])
+            saved_after_strict = idx.get_book("litres_main", "9951")
+            self.assertEqual(saved_after_strict.local_path, "")
+
+            # Режим «Авто»: та же книга успешно скачивает fb2.zip
+            os.remove(existing_fb2_path)
+            auto_mgr = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=storage_root,
+                max_workers=1,
+                min_request_interval=0.0,
+                preferred_formats=auto_priority,
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                auto_summary = auto_mgr.download_books([preloaded_book])
+
+            self.assertEqual(auto_summary.downloaded, 1)
+            self.assertEqual(auto_summary.failed, 0)
+            self.assertEqual(len(download_calls), 1)
+            saved_after_auto = idx.get_book("litres_main", "9951")
+            self.assertEqual(saved_after_auto.local_format, "fb2.zip")
+            self.assertTrue(os.path.isfile(saved_after_auto.local_path))
 
 
 if __name__ == "__main__":

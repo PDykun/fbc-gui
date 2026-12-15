@@ -1,4 +1,4 @@
-# FBC GUI v2.20 (build 419)
+# FBC GUI v2.20 (build 420)
 
 ## Русская версия
 
@@ -27,6 +27,7 @@
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок и безопасность**
+- **Строгий выбор формата скачивания в онлайн-библиотеках (включая Литрес)**: при указании конкретного формата в настройках источника (например, FB3 или EPUB) приложение теперь скачивает и подхватывает только этот формат, не выполняя скрытый откат к FB2 или другим доступным форматам при его отсутствии (с понятным сообщением об ошибке). Автоматический подбор лучшего формата по приоритету сохранён для режима **«Авто»**; ранее сохранённые конфигурации источников автоматически переводятся на строгий режим.
 - **Усиление сетевой безопасности и приватности журналов**: заблокированы междоменные перенаправления на локальные адреса и передача учётных заголовков при смене домена, отключены перенаправления при отправке книг по WebDAV и KOReader HTTP, усилена изоляция локальных папок во встроенном OPDS-сервере, а в журналах приложения и аварийных дампах теперь автоматически скрываются токены, пароли и адреса электронной почты и ограничиваются права доступа к файлам журналов.
 - **Надёжность озвучки (TTS), генерации AI-обложек и импорта книг/комиксов**: устранена возможность зависания при большом объёме вывода внешних движков TTS и обеспечена безопасная передача параметров синтеза речи на Windows; исправлена обработка ответов при генерации AI-обложек; усилена проверка повреждённых файлов MOBI и архивов комиксов CBR до распаковки, а сборка омнибусов комиксов теперь корректно сохраняет результат при переносе между разными дисками.
 - **Стабильность локальной библиотеки, поиска и трекера чтения**: повышена устойчивость фонового обновления индекса INPX и сохранность данных трекера чтения, оценок и полок при ошибках импорта или записи на диск; усилена защита полнотекстового поиска от слишком длинных или некорректных запросов с автоматическим резервным поиском; при экспорте трекера чтения в CSV добавлена защита от инъекции табличных формул.
@@ -67,6 +68,7 @@
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes & Security**
+- **Strict Preferred Format Enforcement in Online Libraries (Including LitRes)**: when a specific download format (such as FB3 or EPUB) is selected in online source settings, only that format is now downloaded or matched on disk instead of silently falling back to FB2 or another format when unavailable (reporting a clear error instead). Automatic priority fallback remains active in **Auto** mode, and legacy saved source configs migrate automatically to strict matching.
 - **Network Security & Log Privacy Hardening**: blocked cross-origin redirects to local addresses and stripped credential headers on origin changes, disabled redirects when delivering books over WebDAV and KOReader HTTP, tightened local folder isolation in the built-in OPDS server, and added automatic redaction of tokens, passwords, and email addresses along with stricter file permissions for application and crash logs.
 - **TTS, AI Cover Generation & Book/Comic Import Reliability**: eliminated potential hangs when external TTS engines produce large output and hardened Windows speech synthesis parameter handling; fixed response handling during AI cover generation; strengthened pre-extraction validation for malformed MOBI files and CBR comic archives; and made comic omnibus creation safely handle saving across different drives.
 - **Local Library, Search & Reading Tracker Stability**: improved resilience of background INPX index refreshes and ensured reading tracker statuses, ratings, and shelves are preserved intact if an import or disk write fails; hardened full-text search against overly long or malformed queries with automatic fallback search; and added spreadsheet formula injection protection when exporting reading tracker data to CSV.

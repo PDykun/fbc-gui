@@ -70,6 +70,7 @@ from core.online_libraries.litres_utils import (  # noqa: F401
     parse_cookie_header,
 )
 from core.online_libraries.models import (
+    DEFAULT_FORMAT_PRIORITY,
     DEFAULT_LITRES_PAGE_SIZE,
     DEFAULT_LITRES_URL,
     DEFAULT_MAX_LITRES_PAGES,
@@ -692,6 +693,18 @@ class LitresLibraryProvider(_LitresParserMixin, OnlineLibraryProvider):
                 fmt = self.select_best_format(temp_book, preferred_formats=preferred_formats)
 
         if not fmt or fmt not in download_urls:
+            req_fmts = tuple(
+                str(f or "").strip().lower().lstrip(".")
+                for f in (preferred_formats or self.source.format_priority or DEFAULT_FORMAT_PRIORITY)
+                if str(f or "").strip()
+            )
+            if req_fmts and req_fmts != DEFAULT_FORMAT_PRIORITY and download_urls:
+                req_label = ", ".join(f.upper() for f in req_fmts)
+                avail_label = ", ".join(k.upper() for k in download_urls.keys())
+                raise OnlineLibraryError(
+                    f"У книги «{book.title}» отсутствует выбранный формат ({req_label}); "
+                    f"доступные форматы на Литрес: {avail_label}"
+                )
             raise OnlineLibraryError(f"У книги «{book.title}» нет доступных DRM-free форматов на Литрес")
 
         download_url = download_urls[fmt]
