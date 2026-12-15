@@ -26,6 +26,11 @@ from core.i18n import tr
 from ui.dialogs.common import ItemViewCheckboxProxyStyle
 from ui.svg_icons import SvgIconButton, SvgTextButton
 from ui.theme import BadgeButton, FormatComboBox, PillSelector
+from ui.widgets import (
+    create_book_details_card,
+    create_library_action_bar,
+    create_source_header_card,
+)
 
 LIB_SOURCE_VIEW_LOCAL = 0
 LIB_SOURCE_VIEW_ONLINE = 1
@@ -517,68 +522,60 @@ def build_library_page(win, parent):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(10)
 
-    # 1. Компактная верхняя панель подключения INPX (интегрирована в окно Библиотеки)
-    conn_frame = QFrame()
-    conn_frame.setObjectName("SectionCard")
-    conn_lay = QVBoxLayout(conn_frame)
-    conn_lay.setContentsMargins(12, 8, 12, 8)
-    conn_lay.setSpacing(4)
-
-    title_row = QHBoxLayout()
-    title_row.setContentsMargins(0, 0, 0, 0)
-    title_row.setSpacing(8)
-
+    # 1. Унифицированная 2-строчная шапка источника INPX (единый порядок кнопок с сетевыми/локальными библиотеками)
     win.lbl_lib_source_title = QLabel(tr("online_lib.source_local"))
     win.lbl_lib_source_title.setObjectName("RowTitle")
-    title_row.addWidget(win.lbl_lib_source_title, 1)
+
+    win.btn_lib_reindex = QPushButton(tr("library.btn_reindex"))
+    win.btn_lib_reindex.setObjectName("AccentButton")
+    win.btn_lib_reindex.setProperty("variant", "primary")
+    win.btn_lib_reindex.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_reindex.clicked.connect(win.reindex_library_clicked)
+
+    win.btn_lib_choose_inpx = QPushButton(tr("library.btn_choose_inpx"))
+    win.btn_lib_choose_inpx.setObjectName("SecondaryButton")
+    win.btn_lib_choose_inpx.setProperty("variant", "secondary")
+    win.btn_lib_choose_inpx.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_choose_inpx.clicked.connect(win.choose_library_inpx_clicked)
+
+    win.btn_lib_lan_opds = QPushButton(tr("library.btn_lan_opds"))
+    win.btn_lib_lan_opds.setObjectName("SecondaryButton")
+    win.btn_lib_lan_opds.setProperty("variant", "secondary")
+    win.btn_lib_lan_opds.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.btn_lib_lan_opds.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_lan_opds.setToolTip(tr("library.btn_lan_opds_tip"))
+    win.btn_lib_lan_opds.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="opds"))
 
     win.btn_lib_edit_inpx = QPushButton(tr("online_lib.btn_edit"))
     win.btn_lib_edit_inpx.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_lib_edit_inpx.clicked.connect(win._edit_active_inpx_source)
-    title_row.addWidget(win.btn_lib_edit_inpx)
 
     win.btn_lib_delete_inpx = QPushButton(tr("online_lib.btn_delete"))
     win.btn_lib_delete_inpx.setObjectName("DangerBtn")
     win.btn_lib_delete_inpx.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_lib_delete_inpx.clicked.connect(win._delete_active_inpx_source)
-    title_row.addWidget(win.btn_lib_delete_inpx)
-
-    conn_lay.addLayout(title_row)
-
-    conn_row = QHBoxLayout()
-    conn_row.setContentsMargins(0, 0, 0, 0)
-    conn_row.setSpacing(8)
-
-    lbl_inpx = QLabel("INPX:")
-    lbl_inpx.setObjectName("RowDesc")
-    conn_row.addWidget(lbl_inpx)
-
-    win.lib_inpx_path_edit = QLineEdit(str(win.app_settings.get("library_inpx_path", "")))
-    win.lib_inpx_path_edit.setReadOnly(True)
-    win.lib_inpx_path_edit.setProperty("mono", True)
-    win.lib_inpx_path_edit.setPlaceholderText(tr("library.ph_inpx_path"))
-    conn_row.addWidget(win.lib_inpx_path_edit, 1)
-
-    win.btn_lib_choose_inpx = QPushButton(tr("library.btn_choose_inpx"))
-    win.btn_lib_choose_inpx.setObjectName("AccentButton")
-    win.btn_lib_choose_inpx.setProperty("variant", "primary")
-    win.btn_lib_choose_inpx.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_choose_inpx.clicked.connect(win.choose_library_inpx_clicked)
-    conn_row.addWidget(win.btn_lib_choose_inpx)
-
-    win.btn_lib_reindex = QPushButton(tr("library.btn_reindex"))
-    win.btn_lib_reindex.setObjectName("SecondaryButton")
-    win.btn_lib_reindex.setProperty("variant", "secondary")
-    win.btn_lib_reindex.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_reindex.clicked.connect(win.reindex_library_clicked)
-    conn_row.addWidget(win.btn_lib_reindex)
-
-    conn_lay.addLayout(conn_row)
 
     win.lbl_lib_status = QLabel(tr("library.status_not_configured"))
     win.lbl_lib_status.setObjectName("RowDesc")
     win.lbl_lib_status.setWordWrap(True)
-    conn_lay.addWidget(win.lbl_lib_status)
+
+    conn_frame, _conn_lay = create_source_header_card(
+        win.lbl_lib_source_title,
+        win.lbl_lib_status,
+        right_widgets=[
+            win.btn_lib_reindex,
+            win.btn_lib_choose_inpx,
+            win.btn_lib_lan_opds,
+            win.btn_lib_edit_inpx,
+            win.btn_lib_delete_inpx,
+        ],
+    )
+    # Скрытое поле пути сохраняется для обратной совместимости с контроллером и тестами
+    win.lib_inpx_path_edit = QLineEdit(str(win.app_settings.get("library_inpx_path", "")), conn_frame)
+    win.lib_inpx_path_edit.setReadOnly(True)
+    win.lib_inpx_path_edit.setProperty("mono", True)
+    win.lib_inpx_path_edit.setPlaceholderText(tr("library.ph_inpx_path"))
+    win.lib_inpx_path_edit.setVisible(False)
     layout.addWidget(conn_frame)
 
     # 2. Основной горизонтальный сплиттер в стиле freeLib (Левая навигация | Правое дерево + карточка книги)
@@ -757,15 +754,23 @@ def build_library_page(win, parent):
     filter_row.addStretch(1)
     right_lay.addLayout(filter_row)
 
-    # 2. Строка итогов и действий (счётчик + Добавить в конвертер / На ридер / OPDS)
-    actions_row = QHBoxLayout()
-    actions_row.setContentsMargins(0, 0, 0, 0)
-    actions_row.setSpacing(8)
+    # 2. Единая панель действий над таблицей (На ридер → В конвертер → Снять выбор | счётчик справа)
+    win.btn_lib_send_to_reader = BadgeButton(tr("library.btn_send_to_reader_empty"))
+    win.btn_lib_send_to_reader.setObjectName("AccentButton")
+    win.btn_lib_send_to_reader.setProperty("variant", "primary")
+    win.btn_lib_send_to_reader.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.btn_lib_send_to_reader.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_send_to_reader.setEnabled(False)
+    win.btn_lib_send_to_reader.setToolTip(tr("library.btn_send_to_reader_tip"))
+    win.btn_lib_send_to_reader.clicked.connect(win.send_selected_library_books_to_reader)
 
-    win.lbl_lib_results_info = QLabel("")
-    win.lbl_lib_results_info.setObjectName("RowDesc")
-    win.lbl_lib_results_info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-    actions_row.addWidget(win.lbl_lib_results_info, 1)
+    win.btn_lib_add_to_converter = BadgeButton(tr("library.btn_add_to_converter_empty"))
+    win.btn_lib_add_to_converter.setObjectName("SecondaryButton")
+    win.btn_lib_add_to_converter.setProperty("variant", "secondary")
+    win.btn_lib_add_to_converter.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+    win.btn_lib_add_to_converter.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_add_to_converter.setEnabled(False)
+    win.btn_lib_add_to_converter.clicked.connect(win.add_selected_library_books_to_converter)
 
     win.btn_lib_clear_checks = BadgeButton(tr("library.btn_clear_checks"))
     win.btn_lib_clear_checks.setObjectName("SecondaryButton")
@@ -774,37 +779,18 @@ def build_library_page(win, parent):
     win.btn_lib_clear_checks.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_lib_clear_checks.setVisible(False)
     win.btn_lib_clear_checks.clicked.connect(win.clear_library_checked_books)
-    actions_row.addWidget(win.btn_lib_clear_checks)
 
-    win.btn_lib_add_to_converter = BadgeButton(tr("library.btn_add_to_converter_empty"))
-    win.btn_lib_add_to_converter.setObjectName("AccentButton")
-    win.btn_lib_add_to_converter.setProperty("variant", "primary")
-    win.btn_lib_add_to_converter.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-    win.btn_lib_add_to_converter.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_add_to_converter.setEnabled(False)
-    win.btn_lib_add_to_converter.clicked.connect(win.add_selected_library_books_to_converter)
-    actions_row.addWidget(win.btn_lib_add_to_converter)
+    win.lbl_lib_results_info = QLabel("")
+    win.lbl_lib_results_info.setObjectName("RowDesc")
+    win.lbl_lib_results_info.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+    win.lbl_lib_results_info.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-    win.btn_lib_send_to_reader = BadgeButton(tr("library.btn_send_to_reader_empty"))
-    win.btn_lib_send_to_reader.setObjectName("SecondaryButton")
-    win.btn_lib_send_to_reader.setProperty("variant", "secondary")
-    win.btn_lib_send_to_reader.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-    win.btn_lib_send_to_reader.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_send_to_reader.setEnabled(False)
-    win.btn_lib_send_to_reader.setToolTip(tr("library.btn_send_to_reader_tip"))
-    win.btn_lib_send_to_reader.clicked.connect(win.send_selected_library_books_to_reader)
-    actions_row.addWidget(win.btn_lib_send_to_reader)
-
-    win.btn_lib_lan_opds = QPushButton(tr("library.btn_lan_opds"))
-    win.btn_lib_lan_opds.setObjectName("SecondaryButton")
-    win.btn_lib_lan_opds.setProperty("variant", "secondary")
-    win.btn_lib_lan_opds.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-    win.btn_lib_lan_opds.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_lan_opds.setToolTip(tr("library.btn_lan_opds_tip"))
-    win.btn_lib_lan_opds.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="opds"))
-    actions_row.addWidget(win.btn_lib_lan_opds)
-
-    right_lay.addLayout(actions_row)
+    win.lib_action_bar, _lib_actions_lay = create_library_action_bar(
+        primary_widgets=[win.btn_lib_send_to_reader, win.btn_lib_add_to_converter],
+        secondary_widgets=[win.btn_lib_clear_checks],
+        info_widget=win.lbl_lib_results_info,
+    )
+    right_lay.addWidget(win.lib_action_bar)
 
     # Алфавитная линейка в 2 ряда (RU + * # EN), как в freeLib
     win.lib_alpha_container = QWidget()
@@ -872,17 +858,6 @@ def build_library_page(win, parent):
     win.lib_right_splitter.addWidget(win.lib_book_tree)
 
     # Нижняя панель: трекер + описание книги (слева) + обложка (справа)
-    details_frame = QFrame()
-    details_frame.setObjectName("SectionCard")
-    details_lay = QHBoxLayout(details_frame)
-    details_lay.setContentsMargins(12, 10, 12, 10)
-    details_lay.setSpacing(12)
-
-    details_left = QVBoxLayout()
-    details_left.setContentsMargins(0, 0, 0, 0)
-    details_left.setSpacing(8)
-
-    # Компактная строка управления трекером чтения для выбранной книги
     win.lib_tracker_bar = QWidget()
     tbar_lay = QHBoxLayout(win.lib_tracker_bar)
     tbar_lay.setContentsMargins(0, 0, 0, 0)
@@ -924,16 +899,12 @@ def build_library_page(win, parent):
     tbar_lay.addWidget(win.lib_tracker_note_edit, 1)
 
     win.lib_tracker_bar.setEnabled(False)
-    details_left.addWidget(win.lib_tracker_bar)
 
     win.lib_book_details = QTextBrowser()
     win.lib_book_details.setOpenLinks(False)
     win.lib_book_details.setReadOnly(True)
     win.lib_book_details.setFrameShape(QFrame.Shape.NoFrame)
     win.lib_book_details.anchorClicked.connect(win.on_library_detail_link_clicked)
-    details_left.addWidget(win.lib_book_details, 1)
-
-    details_lay.addLayout(details_left, 1)
 
     win.lib_book_cover = QLabel(tr("library.cover_placeholder"))
     win.lib_book_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -941,8 +912,12 @@ def build_library_page(win, parent):
     win.lib_book_cover.setMaximumWidth(230)
     win.lib_book_cover.setWordWrap(True)
     win.lib_book_cover.setObjectName("RowDesc")
-    details_lay.addWidget(win.lib_book_cover)
 
+    details_frame, _details_lay = create_book_details_card(
+        win.lib_book_details,
+        tracker_bar=win.lib_tracker_bar,
+        cover_widget=win.lib_book_cover,
+    )
     win.lib_right_splitter.addWidget(details_frame)
     win.lib_right_splitter.setSizes([380, 250])
 

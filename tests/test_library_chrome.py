@@ -163,6 +163,65 @@ class TestLibraryChrome(unittest.TestCase):
             card.deleteLater()
             self._app.processEvents()
 
+    def test_inpx_page_uses_unified_header_and_above_table_action_bar(self):
+        from ui.pages.library_page import LIB_SOURCE_VIEW_LOCAL, build_library_page
+
+        class _DummyWin:
+            app_settings = {}
+
+            def __getattr__(self, _name):
+                return lambda *a, **kw: None
+
+        win = _DummyWin()
+        page = QWidget()
+        try:
+            build_library_page(win, page)
+            win.lib_source_stack.setCurrentIndex(LIB_SOURCE_VIEW_LOCAL)
+            page.resize(1100, 720)
+            page.show()
+            self._app.processEvents()
+
+            # Шапка INPX: 2-строчная SectionCard с единым порядком кнопок справа
+            hdr_card = win.lbl_lib_source_title.parentWidget()
+            self.assertEqual(hdr_card.objectName(), "SectionCard")
+            self.assertEqual(hdr_card.layout().count(), 2)
+            top_row = hdr_card.layout().itemAt(0).layout()
+            self.assertEqual(
+                _layout_widgets(top_row),
+                [
+                    win.lbl_lib_source_title,
+                    win.btn_lib_reindex,
+                    win.btn_lib_choose_inpx,
+                    win.btn_lib_lan_opds,
+                    win.btn_lib_edit_inpx,
+                    win.btn_lib_delete_inpx,
+                ],
+            )
+            self.assertEqual(win.btn_lib_reindex.objectName(), "AccentButton")
+            self.assertEqual(win.btn_lib_choose_inpx.objectName(), "SecondaryButton")
+            self.assertTrue(win.lib_inpx_path_edit.isHidden())
+
+            # Панель действий над таблицей: На ридер (Accent) -> В конвертер -> Снять выбор | stretch | счётчик
+            self.assertEqual(win.lib_action_bar.objectName(), "LibraryActionBar")
+            act_lay = win.lib_action_bar.layout()
+            self.assertEqual(
+                _layout_widgets(act_lay),
+                [
+                    win.btn_lib_send_to_reader,
+                    win.btn_lib_add_to_converter,
+                    win.btn_lib_clear_checks,
+                    win.lbl_lib_results_info,
+                ],
+            )
+            self.assertEqual(win.btn_lib_send_to_reader.objectName(), "AccentButton")
+            self.assertEqual(win.btn_lib_add_to_converter.objectName(), "SecondaryButton")
+            # Панель действий расположена строго выше таблицы книг
+            self.assertLess(win.lib_action_bar.y(), win.lib_right_splitter.y())
+        finally:
+            page.close()
+            page.deleteLater()
+            self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

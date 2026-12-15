@@ -205,6 +205,8 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         inpx_path = self._get_active_inpx_path()
         if hasattr(self, "lib_inpx_path_edit"):
             self.lib_inpx_path_edit.setText(inpx_path)
+        if hasattr(self, "lbl_lib_status"):
+            self.lbl_lib_status.setToolTip(inpx_path)
         if not inpx_path:
             self._set_library_status(tr("library.status_not_configured"))
             self._clear_library_views()
@@ -377,6 +379,8 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             self.save_app_settings()
         if hasattr(self, "lib_inpx_path_edit"):
             self.lib_inpx_path_edit.setText(path)
+        if hasattr(self, "lbl_lib_status"):
+            self.lbl_lib_status.setToolTip(path)
         self._start_library_indexing(path)
 
     def reindex_library_clicked(self):
