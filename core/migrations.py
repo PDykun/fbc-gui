@@ -17,6 +17,7 @@ from core.config import (
     update_fbc_config_file,
 )
 from core.css_preview import get_default_css_ui_state, get_monochrome_css_ui_state
+from core.fs_utils import normalize_nfc
 from core.logger import get_logger
 from core.presets import (
     PRESET_FILE_EXT,
@@ -345,7 +346,8 @@ def _migrate_bw_grayscale_luma(ctx: MigrationContext) -> None:
             try:
                 with open(fp, encoding="utf-8") as fh:
                     data = json.load(fh)
-            except Exception:
+            except (OSError, json.JSONDecodeError) as e:
+                logger.debug("Пропущен пресет %s при миграции grayscale: %s", fname, e)
                 continue
             if not isinstance(data, dict) or not isinstance(data.get("settings"), dict):
                 continue
@@ -373,7 +375,8 @@ def _migrate_bw_grayscale_luma(ctx: MigrationContext) -> None:
         try:
             with open(ctx.settings_path, encoding="utf-8-sig") as fh:
                 st_data = json.load(fh)
-        except Exception:
+        except json.JSONDecodeError as e:
+            logger.warning("Повреждён settings.json при миграции grayscale (%s): %s", ctx.settings_path, e)
             st_data = None
         if isinstance(st_data, dict):
             if _is_bw_settings(st_data) and str(st_data.get("grayscale") or "none").strip().lower() == "none":
@@ -402,7 +405,8 @@ def _migrate_split_ai_service_toggles(ctx: MigrationContext) -> None:
     try:
         with open(ctx.settings_path, encoding="utf-8-sig") as fh:
             st_data = json.load(fh)
-    except Exception:
+    except json.JSONDecodeError as e:
+        logger.warning("Повреждён settings.json при миграции AI-переключателей (%s): %s", ctx.settings_path, e)
         return
     if not isinstance(st_data, dict):
         return
@@ -468,7 +472,8 @@ def _migrate_online_libraries_default_path_template(ctx: MigrationContext) -> No
     try:
         with open(ctx.settings_path, encoding="utf-8-sig") as fh:
             st_data = json.load(fh)
-    except Exception:
+    except json.JSONDecodeError as e:
+        logger.warning("Повреждён settings.json при миграции шаблона библиотек (%s): %s", ctx.settings_path, e)
         return
     if not isinstance(st_data, dict):
         return
@@ -625,11 +630,11 @@ def _enrich_custom_presets(
     builtin_names = set()
     if bundled_dir and os.path.isdir(bundled_dir):
         builtin_names = {
-            f.lower() for f in os.listdir(bundled_dir) if f.lower().endswith(PRESET_FILE_EXT)
+            normalize_nfc(f).lower() for f in os.listdir(bundled_dir) if f.lower().endswith(PRESET_FILE_EXT)
         }
 
     for fname in sorted(os.listdir(presets_dir)):
-        if not fname.lower().endswith(PRESET_FILE_EXT) or fname.lower() in builtin_names:
+        if not fname.lower().endswith(PRESET_FILE_EXT) or normalize_nfc(fname).lower() in builtin_names:
             continue
         fp = os.path.join(presets_dir, fname)
         if not os.path.isfile(fp):
@@ -637,7 +642,8 @@ def _enrich_custom_presets(
         try:
             with open(fp, encoding="utf-8") as fh:
                 data = json.load(fh)
-        except Exception:
+        except (OSError, json.JSONDecodeError) as e:
+            logger.debug("Пропущен пользовательский пресет %s при обогащении: %s", fname, e)
             continue
         if not isinstance(data, dict) or not isinstance(data.get("settings"), dict):
             continue

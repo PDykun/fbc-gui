@@ -10,7 +10,7 @@ from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtWidgets import QWidget
 
 from core.i18n import tr
-from core.workers import BackgroundTaskWorker, FileImportWorker, InpxIndexWorker
+from core.workers import BackgroundTaskWorker, FileImportWorker, InpxIndexWorker, stop_qthread_safely
 from ui.dialogs import ImportProgressDialog
 
 _CHANNEL_REQ_ATTRS: dict[str, str] = {
@@ -174,11 +174,7 @@ class LibraryTaskRunner:
             workers.append(single_preview)
 
         for worker in workers:
-            try:
-                if worker.isRunning():
-                    worker.wait(int(timeout_ms))
-            except RuntimeError:
-                pass
+            stop_qthread_safely(worker, timeout_ms=int(timeout_ms), label="library_worker")
 
     def start_indexing(
         self,

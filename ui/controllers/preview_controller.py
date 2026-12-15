@@ -1,3 +1,4 @@
+import collections
 import hashlib
 import os
 
@@ -35,6 +36,7 @@ from ui.pages import PAGE_STYLES_INDEX
 from ui.theme import load_font_preview_info
 
 logger = get_logger("app")
+_MAX_VIGNETTE_ICON_CACHE = 128
 
 
 class PreviewController:
@@ -147,8 +149,8 @@ class PreviewController:
         if not abs_path or not os.path.isfile(abs_path):
             return QIcon()
         cache = getattr(self, "_vignette_icon_cache", None)
-        if cache is None:
-            cache = {}
+        if not isinstance(cache, collections.OrderedDict):
+            cache = collections.OrderedDict()
             self._vignette_icon_cache = cache
         try:
             mtime = os.path.getmtime(abs_path)
@@ -156,6 +158,7 @@ class PreviewController:
             return QIcon()
         cache_key = (abs_path, mtime)
         if cache_key in cache:
+            cache.move_to_end(cache_key)
             return cache[cache_key]
         pm = QPixmap(abs_path)
         if pm.isNull():
@@ -173,6 +176,8 @@ class PreviewController:
             painter.end()
         icon = QIcon(canvas)
         cache[cache_key] = icon
+        while len(cache) > _MAX_VIGNETTE_ICON_CACHE:
+            cache.popitem(last=False)
         return icon
 
     def _build_vignette_slot_options(self):
@@ -326,6 +331,9 @@ class PreviewController:
             return
         installed, errors = install_user_vignettes(files, self._get_vignettes_dir())
         if installed:
+            cache = getattr(self, "_vignette_icon_cache", None)
+            if isinstance(cache, dict):
+                cache.clear()
             self.sync_vignettes_ui_from_settings()
             self.refresh_preview()
             logger.info("Импортированы пользовательские виньетки: %s", ", ".join(installed))

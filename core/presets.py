@@ -163,7 +163,7 @@ def load_preset_file(filepath):
     """Загружает и валидирует файл пресета .fbcpreset.json."""
     if os.path.getsize(filepath) > MAX_PRESET_FILE_BYTES:
         raise ValueError(f"Preset file exceeds maximum allowed size ({MAX_PRESET_FILE_BYTES} bytes)")
-    with open(filepath, encoding="utf-8") as f:
+    with open(filepath, encoding="utf-8-sig") as f:
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError("Preset file must contain a JSON object")
@@ -188,8 +188,12 @@ def load_preset_file(filepath):
             if fallback_custom:
                 clean_css = f"{clean_css.rstrip()}\n\n{CUSTOM_CSS_MARKER}\n{fallback_custom}\n"
 
+    try:
+        schema_ver = int(data.get("schema_version") or PRESET_SCHEMA_VERSION)
+    except (TypeError, ValueError):
+        schema_ver = PRESET_SCHEMA_VERSION
     return {
-        "schema_version": int(data.get("schema_version") or PRESET_SCHEMA_VERSION),
+        "schema_version": schema_ver,
         "name": str(data.get("name") or fallback_name).strip() or "Preset",
         "settings": clean_settings,
         "css_content": clean_css,

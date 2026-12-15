@@ -43,14 +43,27 @@ def _get_home_path_variants():
     )
 
 
+_URL_USERINFO_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s]+:)[^@\s]+(@)")
+_LAN_TOKEN_PATH_RE = re.compile(r"(/s/)[A-Za-z0-9_-]{4,}(?=/|\s|$|[?&#'\"])")
+
 _SECRET_PATTERNS = (
     (re.compile(r"(?i)(Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,;\"']+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(Proxy-Authorization\s*[:=]\s*(?:Bearer|Basic)\s+)[^\s,;\"']+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)(Cookie\s*[:=]\s*)[^\r\n]+"), r"\1[REDACTED]"),
+    (_URL_USERINFO_RE, r"\1[REDACTED]\2"),
+    (_LAN_TOKEN_PATH_RE, r"\1[REDACTED]"),
     (re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?id|password|passwd|secret|token|key)\s*[=:]\s*[\"']?)[^\s&;,\"'\}\]\)]+"), r"\1[REDACTED]"),
     (re.compile(r"\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})"), "[REDACTED]"),
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
 )
+
+
+def redact_url_credentials(text: str) -> str:
+    """Маскирует user:password@ и LAN-токены /s/<token> в URL и строках ошибок."""
+    if not text:
+        return text
+    masked = _URL_USERINFO_RE.sub(r"\1[REDACTED]\2", str(text))
+    return _LAN_TOKEN_PATH_RE.sub(r"\1[REDACTED]", masked)
 
 
 def _restrict_file_permissions(path):

@@ -6,7 +6,10 @@ import subprocess
 import sys
 import threading
 
-from PyQt6.QtWidgets import QSystemTrayIcon
+try:
+    from PyQt6.QtWidgets import QSystemTrayIcon
+except ImportError:
+    QSystemTrayIcon = None  # type: ignore[assignment]
 
 from core.logger import get_logger
 
@@ -83,7 +86,7 @@ def send_system_notification(title, message, *, tray_icon=None, level="info", ti
         if _send_macos_osascript_notification(title_txt, msg_txt):
             return True
 
-    if tray_icon is not None:
+    if tray_icon is not None and QSystemTrayIcon is not None:
         try:
             if tray_icon.isVisible() and tray_icon.supportsMessages():
                 icon_map = {

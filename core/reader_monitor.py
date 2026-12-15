@@ -20,7 +20,20 @@ import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
+try:
+    from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
+    _HAS_PYQT6 = True
+except ImportError:
+    _HAS_PYQT6 = False
+    QFileSystemWatcher = None  # type: ignore[assignment]
+    QTimer = None  # type: ignore[assignment]
+
+    class QObject:  # type: ignore[no-redef]
+        def __init__(self, *args, **kwargs):
+            pass
+
+    def pyqtSignal(*_args, **_kwargs):  # type: ignore[no-redef]
+        return None
 
 from core.device_sync import detect_mounted_readers
 from core.logger import get_logger
@@ -850,6 +863,8 @@ class ReaderDeviceMonitor(QObject):
         parent: QObject | None = None,
         detector: Callable[[], list[ReaderConnectionInfo]] | None = None,
     ):
+        if not _HAS_PYQT6:
+            raise ImportError("ReaderDeviceMonitor требует установленный PyQt6.")
         super().__init__(parent)
         self._detector = detector or detect_connected_readers_passive
         self._current: list[ReaderConnectionInfo] = []

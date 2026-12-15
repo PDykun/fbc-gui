@@ -14,6 +14,7 @@ from core.fb2_processor import (
     should_skip_existing_conversion,
     simulate_fbc_target,
 )
+from core.fs_utils import normalize_nfc
 from core.image_optimizer import resolve_image_display_profile
 
 AI_SETTING_ALLOWED_KEYS: frozenset[str] = frozenset(
@@ -600,21 +601,33 @@ def build_sync_book_metadata_map(
         if is_comic_book_data(data) and p:
             abs_p = os.path.abspath(str(p))
             bname = os.path.basename(abs_p)
+            bname_nfc = normalize_nfc(bname)
+            abs_p_nfc = normalize_nfc(abs_p)
             meta_map[bname] = meta
             meta_map[bname.lower()] = meta
+            meta_map[bname_nfc] = meta
+            meta_map[bname_nfc.lower()] = meta
             meta_map[abs_p] = meta
             meta_map[os.path.normcase(abs_p)] = meta
+            meta_map[abs_p_nfc] = meta
+            meta_map[os.path.normcase(abs_p_nfc)] = meta
             continue
         target_name = simulate_fbc_target(meta, cur_fmt, fn_mode, fn_tokens)
         if not target_name:
             continue
+        target_nfc = normalize_nfc(target_name)
         meta_map[target_name] = meta
         meta_map[target_name.lower()] = meta
+        meta_map[target_nfc] = meta
+        meta_map[target_nfc.lower()] = meta
         if p:
             dest_dir = resolve_item_dest_dir(p, app_settings)
             full_p = os.path.abspath(os.path.join(dest_dir, target_name))
+            full_p_nfc = normalize_nfc(full_p)
             meta_map[full_p] = meta
             meta_map[os.path.normcase(full_p)] = meta
+            meta_map[full_p_nfc] = meta
+            meta_map[os.path.normcase(full_p_nfc)] = meta
     return meta_map
 
 

@@ -14,7 +14,7 @@ from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarStri
 
 from core.config_defaults import DEFAULT_OUTPUT_NAME_TEMPLATE, DEFAULT_TITLE_META_TEMPLATE
 from core.fb2_processor import build_fbc_output_name_template
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_replace, prepare_windows_io_path
 from core.logger import get_logger
 from core.vignettes import (
     VIGNETTE_PACK_NONE,
@@ -99,17 +99,19 @@ def atomic_write_text(filepath, text, encoding="utf-8"):
     """Атомарно записывает текст в файл через временный файл в той же директории и os.replace()."""
     abs_path = os.path.abspath(filepath)
     parent_dir = os.path.dirname(abs_path) or "."
-    os.makedirs(parent_dir, exist_ok=True)
+    io_path = prepare_windows_io_path(abs_path)
+    io_parent = prepare_windows_io_path(parent_dir)
+    os.makedirs(io_parent, exist_ok=True)
     target_mode = None
     if os.name != "nt":
         if os.path.basename(abs_path) == "settings.json":
             target_mode = 0o600
         else:
             try:
-                target_mode = stat.S_IMODE(os.stat(abs_path).st_mode)
+                target_mode = stat.S_IMODE(os.stat(io_path).st_mode)
             except OSError:
                 target_mode = 0o644
-    fd, tmp_path = tempfile.mkstemp(prefix=".fbc_tmp_", suffix=".tmp", dir=parent_dir)
+    fd, tmp_path = tempfile.mkstemp(prefix=".fbc_tmp_", suffix=".tmp", dir=io_parent)
     try:
         with os.fdopen(fd, "w", encoding=encoding) as fh:
             fh.write(text)
@@ -123,7 +125,7 @@ def atomic_write_text(filepath, text, encoding="utf-8"):
                 os.chmod(tmp_path, target_mode)
             except OSError:
                 pass
-        atomic_replace(tmp_path, abs_path)
+        atomic_replace(tmp_path, io_path)
     except Exception:
         try:
             if os.path.exists(tmp_path):

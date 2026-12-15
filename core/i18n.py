@@ -169,14 +169,23 @@ def get_note_border_options():
     return [(tr(f"styles.note_border.{k}"), k) for k in keys]
 
 
+_theme_families_provider = None
+
+
+def register_theme_families_provider(provider) -> None:
+    """Регистрирует поставщик семейств тем из UI без обратного импорта ui.* в core."""
+    global _theme_families_provider
+    _theme_families_provider = provider
+
+
 def get_theme_choices():
-    try:
-        from ui.theme import THEME_REGISTRY
-        families = THEME_REGISTRY.discover_families()
-        if families:
-            return [(fam, fam) for fam in families]
-    except Exception as e:
-        get_logger("i18n").debug("Не удалось получить список тем из реестра: %s", e)
+    if callable(_theme_families_provider):
+        try:
+            families = _theme_families_provider()
+            if families:
+                return [(fam, fam) for fam in families]
+        except Exception as e:
+            get_logger("i18n").debug("Не удалось получить список тем из реестра: %s", e)
     return [
         ("Golden", "Golden"),
         ("Modern", "Modern")

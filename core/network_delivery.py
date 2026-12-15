@@ -32,7 +32,7 @@ import uuid
 
 from core.device_sync import EBOOK_SYNC_EXTENSIONS, collect_sync_book_files
 from core.fb2_processor import ConversionCancelledError
-from core.logger import get_logger
+from core.logger import get_logger, redact_url_credentials
 from core.updater import _build_ssl_context, is_allowed_network_target, is_safe_http_url, safe_urlopen
 
 logger = get_logger("network_delivery")
@@ -102,10 +102,11 @@ def _validate_webdav_url(url: str) -> str:
     clean = str(url or "").strip()
     if not clean:
         raise ValueError("Не указан адрес WebDAV-сервера.")
+    safe_clean = redact_url_credentials(clean)
     if not is_safe_http_url(clean, allow_relative=False, require_https=False):
-        raise ValueError(f"Некорректный WebDAV URL (ожидается http:// или https://): {clean}")
+        raise ValueError(f"Некорректный WebDAV URL (ожидается http:// или https://): {safe_clean}")
     if not is_allowed_network_target(clean, allow_private=True):
-        raise ValueError(f"Запрещённый сетевой адрес WebDAV (link-local/multicast): {clean}")
+        raise ValueError(f"Запрещённый сетевой адрес WebDAV (link-local/multicast): {safe_clean}")
     return clean.rstrip("/")
 
 
@@ -255,7 +256,9 @@ def sync_books_to_webdav(
             except urllib.error.HTTPError as e:
                 raise RuntimeError(f"WebDAV отклонил загрузку '{fname}' (HTTP {e.code}): {e.reason}") from e
             except urllib.error.URLError as e:
-                raise RuntimeError(f"Ошибка соединения с WebDAV ({base_url}): {e}") from e
+                raise RuntimeError(
+                    f"Ошибка соединения с WebDAV ({redact_url_credentials(base_url)}): {redact_url_credentials(str(e))}"
+                ) from e
 
         copied.append(fname)
         if progress_callback is not None:
@@ -813,7 +816,7 @@ def test_network_delivery_connection(mode: str, settings: dict | None = None, ti
                 allowed_hosts=_url_allowed_hosts(base_url),
                 allow_private_ips=True,
             ) as resp:
-                return True, f"WebDAV ({base_url}) — HTTP {getattr(resp, 'status', 200)}"
+                return True, f"WebDAV ({redact_url_credentials(base_url)}) — HTTP {getattr(resp, 'status', 200)}"
 
         if norm_mode == "sftp":
             host = _validate_sftp_host(str(cfg.get("sftp_host") or ""))
@@ -860,7 +863,7 @@ def test_network_delivery_connection(mode: str, settings: dict | None = None, ti
                     allowed_hosts=_url_allowed_hosts(clean),
                     allow_private_ips=True,
                 ) as resp:
-                    return True, f"KOReader HTTP ({clean}) — HTTP {getattr(resp, 'status', 200)}"
+                    return True, f"KOReader HTTP ({redact_url_credentials(clean)}) — HTTP {getattr(resp, 'status', 200)}"
             port = int(cfg.get("koreader_port") or 9090)
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
@@ -870,6 +873,6 @@ def test_network_delivery_connection(mode: str, settings: dict | None = None, ti
                 s.close()
             return True, f"KOReader Wireless Server — порт {port} свободен и готов к приёму"
     except Exception as e:
-        return False, str(e)
+        return False, redact_url_credentials(str(e))
 
     return False, f"Неизвестный режим доставки: {mode}"

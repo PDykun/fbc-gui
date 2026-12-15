@@ -11,7 +11,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from core.logger import get_logger
+from core.logger import get_logger, redact_url_credentials
 from core.metadata_lookup import (
     _basic_auth_header,
     _resolve_opds_url,
@@ -247,7 +247,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
             self._warned_insecure_http_auth = True
             logger.warning(
                 "OPDS-авторизация передаётся по HTTP (%s); по возможности используйте HTTPS",
-                urllib.parse.urlsplit(str(url)).netloc,
+                urllib.parse.urlsplit(str(url)).hostname or redact_url_credentials(str(url)),
             )
         return hdrs
 
@@ -262,7 +262,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
     def _validate_root_url(self) -> str:
         url = str(self.source.url or "").strip()
         if not is_safe_http_url(url, allow_relative=False, require_https=False):
-            raise OnlineLibraryError(f"Некорректный URL OPDS-каталога: {url!r}")
+            raise OnlineLibraryError(f"Некорректный URL OPDS-каталога: {redact_url_credentials(url)!r}")
         return url
 
     def _fetch_bytes(
@@ -274,7 +274,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
         timeout: float | None = None,
     ) -> tuple[bytes, str]:
         if not is_safe_http_url(url, allow_relative=False, require_https=False):
-            raise OnlineLibraryError(f"Небезопасный URL OPDS: {url!r}")
+            raise OnlineLibraryError(f"Небезопасный URL OPDS: {redact_url_credentials(url)!r}")
         req = urllib.request.Request(url, headers=self._build_headers(url, accept=accept))
         parsed = urllib.parse.urlsplit(url)
         ctx = _build_ssl_context() if parsed.scheme.lower() == "https" else None
@@ -293,7 +293,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
                 raise AuthRequiredError(f"OPDS требует авторизацию (HTTP {exc.code})") from exc
             raise OnlineLibraryError(f"Ошибка HTTP {exc.code} при обращении к OPDS") from exc
         except (ValueError, urllib.error.URLError, OSError) as exc:
-            raise OnlineLibraryError(f"Ошибка подключения к OPDS: {exc}") from exc
+            raise OnlineLibraryError(f"Ошибка подключения к OPDS: {redact_url_credentials(str(exc))}") from exc
 
         if len(raw) > max_bytes:
             raise OnlineLibraryError(f"Ответ OPDS превышает лимит размера ({max_bytes} байт)")
@@ -686,7 +686,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
             if cancel_event is not None and cancel_event.is_set():
                 break
             if current_url in visited:
-                logger.debug("OPDS pagination cycle detected at %s; stopping", current_url)
+                logger.debug("OPDS pagination cycle detected at %s; stopping", redact_url_credentials(current_url))
                 break
             visited.add(current_url)
             page_num += 1
@@ -750,7 +750,11 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
                             self._search_template = resolved
                             return resolved
                 except Exception as exc:
-                    logger.debug("OPDS OpenSearch description skipped (%s): %s", href, exc)
+                    logger.debug(
+                        "OPDS OpenSearch description skipped (%s): %s",
+                        redact_url_credentials(href),
+                        redact_url_credentials(str(exc)),
+                    )
 
         if search_links:
             href = search_links[0][1]
@@ -775,7 +779,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
         url = _OPENSEARCH_OPTIONAL_RE.sub("", url)
         url = _OPENSEARCH_PARAM_RE.sub("", url)
         if not is_safe_http_url(url, allow_relative=False, require_https=False):
-            raise OnlineLibraryError(f"Небезопасный URL поиска OPDS: {url!r}")
+            raise OnlineLibraryError(f"Небезопасный URL поиска OPDS: {redact_url_credentials(url)!r}")
         return url
 
     def search_remote(self, query: str, *, limit: int = 100) -> list[RemoteBook]:
@@ -810,7 +814,7 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
         if not download_url:
             raise OnlineLibraryError(f"Не найдена ссылка скачивания формата {fmt} для «{book.title}»")
         if not is_safe_http_url(download_url, allow_relative=False, require_https=False):
-            raise OnlineLibraryError(f"Небезопасная ссылка скачивания: {download_url!r}")
+            raise OnlineLibraryError(f"Небезопасная ссылка скачивания: {redact_url_credentials(download_url)!r}")
 
         req = urllib.request.Request(
             download_url,
@@ -858,7 +862,9 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
         except OnlineLibraryError:
             raise
         except (ValueError, urllib.error.URLError, OSError) as exc:
-            raise OnlineLibraryError(f"Ошибка скачивания «{book.title}»: {exc}") from exc
+            raise OnlineLibraryError(
+                f"Ошибка скачивания «{book.title}»: {redact_url_credentials(str(exc))}"
+            ) from exc
 
         if downloaded == 0:
             raise OnlineLibraryError(f"Сервер вернул пустой файл для «{book.title}»")

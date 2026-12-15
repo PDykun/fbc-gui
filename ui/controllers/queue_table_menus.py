@@ -457,7 +457,14 @@ class QueueTableMenusMixin:
             menu.addSeparator()
             act_show_all = menu.addAction(tr("converter.ctx_show_all_columns"))
 
-        chosen = menu.exec(header.mapToGlobal(pos))
+        try:
+            chosen = menu.exec(header.mapToGlobal(pos))
+        finally:
+            if hasattr(menu, "deleteLater"):
+                try:
+                    menu.deleteLater()
+                except RuntimeError:
+                    pass
         if chosen is None:
             return
         if act_show_all is not None and chosen == act_show_all:
@@ -664,7 +671,14 @@ class QueueTableMenusMixin:
         if "xray" in ai_actions and "audiobook" in ai_actions:
             self._configure_ai_menu_actions(menu, ai_actions["xray"], ai_actions["audiobook"])
 
-        chosen = menu.exec(global_pos)
+        try:
+            chosen = menu.exec(global_pos)
+        finally:
+            if hasattr(menu, "deleteLater"):
+                try:
+                    menu.deleteLater()
+                except RuntimeError:
+                    pass
         if chosen is not None and chosen in handlers:
             handlers[chosen]()
         return chosen

@@ -23,7 +23,7 @@ from core.lan_http_utils import (
     sanitize_cover_mime,
 )
 from core.lan_opds_handler import _LanOpdsHandlerMixin
-from core.logger import get_logger
+from core.logger import get_logger, redact_url_credentials
 from core.zip_security import read_zip_entry_streaming
 
 if TYPE_CHECKING:
@@ -37,8 +37,12 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
     timeout = SOCKET_TIMEOUT_SEC
 
     def log_message(self, format: str, *args) -> None:
-        # Не засоряем stderr; пишем компактно в debug-лог приложения
-        logger.debug("LAN HTTP %s: " + format, self.address_string(), *args)
+        # Не засоряем stderr; пишем компактно в debug-лог приложения с маскировкой токенов
+        try:
+            msg = format % args if args else str(format)
+        except Exception:
+            msg = f"{format} {args}"
+        logger.debug("LAN HTTP %s: %s", self.address_string(), redact_url_credentials(msg))
 
     def _owner(self) -> LanDeliveryServer:
         return self.server.owner  # type: ignore[attr-defined]

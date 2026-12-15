@@ -17,6 +17,15 @@ if TYPE_CHECKING:
 logger = get_logger("user_state")
 
 
+def _safe_int(value: object, default: int | None = 0) -> int | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _safe_csv_cell(value: object) -> str:
     """Нейтрализует ведущие формульные символы CSV (=, +, -, @, TAB, CR)."""
     txt = "" if value is None else str(value)
@@ -94,7 +103,7 @@ def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = 
             except (TypeError, ValueError):
                 old_sid = None
         color = sanitize_shelf_color(sh.get("color_hex"))
-        sort_order = int(sh.get("sort_order") or 0)
+        sort_order = _safe_int(sh.get("sort_order"), 0) or 0
         parsed_shelves.append((old_sid, sname, color, sort_order))
 
     parsed_items: list[ReadingItem] = []
@@ -108,11 +117,10 @@ def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = 
         inc_updated = str(raw.get("updated_at") or "").strip() or utc_now_iso()
         raw_rating = raw.get("rating")
         rating = None
-        if raw_rating is not None and str(raw_rating).strip() != "":
-            r_int = int(raw_rating)
-            if 1 <= r_int <= 5:
-                rating = r_int
-        pct = max(0, min(100, int(raw.get("progress_pct") or 0)))
+        r_int = _safe_int(raw_rating, None)
+        if r_int is not None and 1 <= r_int <= 5:
+            rating = r_int
+        pct = max(0, min(100, _safe_int(raw.get("progress_pct"), 0) or 0))
         parsed_items.append(
             ReadingItem(
                 book_key=bk,

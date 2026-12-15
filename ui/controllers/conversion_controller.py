@@ -266,85 +266,86 @@ class ConversionController:
 
         delete_after_send = bool((device_sync_params or {}).get("delete_after_send", False))
         lib_temp_dir = ""
-        if params["sync_enabled"] and (
-            delete_after_send or any(is_library_book_item(it, self.app_settings) for it in items)
-        ):
-            lib_temp_dir = tempfile.mkdtemp(prefix="fbc_lib_sync_")
-
-        worker_items = [{**it, "meta": copy_meta_dict(it.get("meta") or {})} for it in items]
-        convert_worker = ConversionWorker(
-            items=worker_items,
-            selected_format=params["selected_format"],
-            save_mode=params["save_mode"],
-            custom_dir=params["custom_dir"],
-            title_style_params=params["title_style_params"],
-            compression=params["compression"],
-            email_enabled=params["email_enabled"],
-            app_settings=dict(self.app_settings),
-            debug=debug,
-            no_cover=params["no_cover"],
-            skip_existing=params["skip_existing"],
-            fbc_cmd=fbc_bin,
-            fbc_config=self.fbc_config_path,
-            base_dir=self.base_dir,
-            app_name=self.app_name,
-            app_version=self.app_version,
-            library_temp_dir=lib_temp_dir,
-            temp_for_all=delete_after_send,
-            parent=self,
-        )
-        self._convert_worker = convert_worker
-        convert_worker.convert_progress.connect(progress_dlg.update_conversion)
-        convert_worker.email_progress.connect(progress_dlg.update_email)
-        convert_worker.item_status.connect(self._set_item_status)
-        if hasattr(self, "_set_item_outputs"):
-            convert_worker.item_outputs.connect(self._set_item_outputs)
-        progress_dlg.cancel_requested.connect(convert_worker.cancel)
-
+        convert_worker = None
         result_box = {}
         sync_box = {}
         current_sync_worker = [None]
-
-        def _on_sync_finished(ok, output, dry_run):
-            sync_box["ok"] = ok
-            sync_box["output"] = output
-            sync_box["dry_run"] = dry_run
-            worker = current_sync_worker[0] or getattr(self, "_device_sync_worker", None)
-            sync_box["sent_count"] = int(getattr(worker, "sent_count", 0) or 0) if worker else 0
-            sync_box["error_code"] = getattr(worker, "last_error_code", "") if worker else ""
-            sync_box["error_path"] = getattr(worker, "last_error_path", "") if worker else ""
-            progress_dlg.finish_and_close()
-
-        def _on_finished(success_count, converted_files, convert_errors, email_error, cancelled, failed_items):
-            effective_cancelled = bool(cancelled or progress_dlg._cancelling)
-            result_box.update({
-                "success_count": success_count,
-                "converted_files": converted_files,
-                "convert_errors": convert_errors,
-                "email_error": email_error,
-                "cancelled": effective_cancelled,
-                "failed_items": failed_items,
-            })
-            if getattr(self, "_closing", False):
-                progress_dlg.finish_and_close()
-                return
-            skipped_cnt = int(getattr(convert_worker, "skipped_count", 0) or 0)
-            if params["sync_enabled"] and not effective_cancelled and (
-                converted_files or skipped_cnt > 0 or device_sync_params.get("existing_files")
-            ):
-                current_sync_worker[0] = self._start_device_sync_after_conversion(
-                    device_sync_params, params["save_mode"], params["custom_dir"],
-                    converted_files, progress_dlg, _on_sync_finished,
-                )
-            else:
-                progress_dlg.finish_and_close()
+        skipped_count = 0
 
         from core.workers import stop_qthread_safely
 
-        convert_worker.finished_all.connect(_on_finished)
-        convert_worker.start()
-        skipped_count = 0
         try:
+            if params["sync_enabled"] and (
+                delete_after_send or any(is_library_book_item(it, self.app_settings) for it in items)
+            ):
+                lib_temp_dir = tempfile.mkdtemp(prefix="fbc_lib_sync_")
+
+            worker_items = [{**it, "meta": copy_meta_dict(it.get("meta") or {})} for it in items]
+            convert_worker = ConversionWorker(
+                items=worker_items,
+                selected_format=params["selected_format"],
+                save_mode=params["save_mode"],
+                custom_dir=params["custom_dir"],
+                title_style_params=params["title_style_params"],
+                compression=params["compression"],
+                email_enabled=params["email_enabled"],
+                app_settings=dict(self.app_settings),
+                debug=debug,
+                no_cover=params["no_cover"],
+                skip_existing=params["skip_existing"],
+                fbc_cmd=fbc_bin,
+                fbc_config=self.fbc_config_path,
+                base_dir=self.base_dir,
+                app_name=self.app_name,
+                app_version=self.app_version,
+                library_temp_dir=lib_temp_dir,
+                temp_for_all=delete_after_send,
+                parent=self,
+            )
+            self._convert_worker = convert_worker
+            convert_worker.convert_progress.connect(progress_dlg.update_conversion)
+            convert_worker.email_progress.connect(progress_dlg.update_email)
+            convert_worker.item_status.connect(self._set_item_status)
+            if hasattr(self, "_set_item_outputs"):
+                convert_worker.item_outputs.connect(self._set_item_outputs)
+            progress_dlg.cancel_requested.connect(convert_worker.cancel)
+
+            def _on_sync_finished(ok, output, dry_run):
+                sync_box["ok"] = ok
+                sync_box["output"] = output
+                sync_box["dry_run"] = dry_run
+                worker = current_sync_worker[0] or getattr(self, "_device_sync_worker", None)
+                sync_box["sent_count"] = int(getattr(worker, "sent_count", 0) or 0) if worker else 0
+                sync_box["error_code"] = getattr(worker, "last_error_code", "") if worker else ""
+                sync_box["error_path"] = getattr(worker, "last_error_path", "") if worker else ""
+                progress_dlg.finish_and_close()
+
+            def _on_finished(success_count, converted_files, convert_errors, email_error, cancelled, failed_items):
+                effective_cancelled = bool(cancelled or progress_dlg._cancelling)
+                result_box.update({
+                    "success_count": success_count,
+                    "converted_files": converted_files,
+                    "convert_errors": convert_errors,
+                    "email_error": email_error,
+                    "cancelled": effective_cancelled,
+                    "failed_items": failed_items,
+                })
+                if getattr(self, "_closing", False):
+                    progress_dlg.finish_and_close()
+                    return
+                skipped_cnt = int(getattr(convert_worker, "skipped_count", 0) or 0)
+                if params["sync_enabled"] and not effective_cancelled and (
+                    converted_files or skipped_cnt > 0 or device_sync_params.get("existing_files")
+                ):
+                    current_sync_worker[0] = self._start_device_sync_after_conversion(
+                        device_sync_params, params["save_mode"], params["custom_dir"],
+                        converted_files, progress_dlg, _on_sync_finished,
+                    )
+                else:
+                    progress_dlg.finish_and_close()
+
+            convert_worker.finished_all.connect(_on_finished)
+            convert_worker.start()
             progress_dlg.exec()
             stop_qthread_safely(convert_worker, timeout_ms=3000, label="_convert_worker")
             skipped_count = int(getattr(convert_worker, "skipped_count", 0) or 0)
@@ -352,24 +353,25 @@ class ConversionController:
                 stop_qthread_safely(current_sync_worker[0], timeout_ms=3000, label="_device_sync_worker")
         finally:
             self._convert_progress_dlg = None
-            if getattr(self, "_convert_worker", None) is convert_worker:
-                self._convert_worker = None
-            for sig in (
-                convert_worker.convert_progress,
-                convert_worker.email_progress,
-                convert_worker.finished_all,
-                convert_worker.item_status,
-                convert_worker.item_outputs,
-            ):
+            if convert_worker is not None:
+                if getattr(self, "_convert_worker", None) is convert_worker:
+                    self._convert_worker = None
+                for sig in (
+                    convert_worker.convert_progress,
+                    convert_worker.email_progress,
+                    convert_worker.finished_all,
+                    convert_worker.item_status,
+                    convert_worker.item_outputs,
+                ):
+                    try:
+                        sig.disconnect()
+                    except (TypeError, RuntimeError):
+                        pass
                 try:
-                    sig.disconnect()
-                except (TypeError, RuntimeError):
+                    if not convert_worker.isRunning():
+                        convert_worker.deleteLater()
+                except RuntimeError:
                     pass
-            try:
-                if not convert_worker.isRunning():
-                    convert_worker.deleteLater()
-            except RuntimeError:
-                pass
             if current_sync_worker[0] is not None:
                 sw = current_sync_worker[0]
                 if getattr(self, "_device_sync_worker", None) is sw:

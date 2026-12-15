@@ -291,15 +291,19 @@ class _InpxQueryMixin:
 
         has_wildcards = any(_has_like_wildcards(v) for v in (q_title, q_author, q_series, q_genre) if v)
         fts_parts = []
+        fts_ok = True
         if has_fts5 and not has_wildcards:
             for val, col in ((q_title, "title"), (q_author, "author"), (q_series, "series"), (q_genre, "genres")):
                 if val:
                     expr = _build_fts_match_expr(val, field=col)
                     if expr:
                         fts_parts.append(f"({expr})")
+                    else:
+                        fts_ok = False
+                        break
 
         with self._open_readonly() as conn:
-            if has_fts5 and not has_wildcards and fts_parts:
+            if has_fts5 and not has_wildcards and fts_ok and fts_parts:
                 fts_query = " AND ".join(fts_parts)
                 where_sql = (" AND " + " AND ".join(where_clauses)) if where_clauses else ""
                 try:

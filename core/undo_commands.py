@@ -1,4 +1,14 @@
-from PyQt6.QtGui import QUndoCommand
+try:
+    from PyQt6.QtGui import QUndoCommand
+except ImportError:
+    class QUndoCommand:  # type: ignore[no-redef]
+        """Headless-заглушка QUndoCommand при отсутствии PyQt6."""
+
+        def __init__(self, text=""):
+            self._text = str(text or "")
+
+        def text(self):
+            return self._text
 
 from core.queue_models import BookChange, BookStateSnapshot
 

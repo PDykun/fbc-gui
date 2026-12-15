@@ -500,4 +500,3 @@ class LanServerController:
                 self.stop_lan_server()
             else:
                 self.refresh_lan_server_ui_state()
-            dlg.deleteLater()

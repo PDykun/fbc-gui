@@ -110,6 +110,19 @@ def load_cli_runtime(data_dir: str = "", fbc_override: str = "") -> dict:
                 css_path = bundled_css
 
     migrate_fbc_config_211(cfg_path, css_path)
+    try:
+        from core.migrations import run_startup_migrations
+
+        run_startup_migrations(
+            base_dir,
+            os.path.join(repo_dir, "presets_defaults"),
+            os.path.join(base_dir, "presets"),
+            settings_path=settings_path,
+            fbc_config_path=cfg_path,
+            css_path=css_path,
+        )
+    except Exception as e:
+        logger.debug("CLI startup migrations skipped: %s", e)
     app_settings = get_default_app_settings()
     if os.path.isfile(settings_path):
         load_app_settings(settings_path, app_settings)
@@ -230,7 +243,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
                             out_cbz = convert_cbr_to_cbz(
                                 src_path,
                                 output_dir=dest_dir,
-                                overwrite=not args.skip_existing,
+                                overwrite=True,
                             )
                             ok_count += 1
                             _safe_print(f"[OK] {out_cbz}")
@@ -584,6 +597,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     inpx_index = None
     user_state = None
+    ustate_path = str(settings.get("user_state_db_path") or "").strip() or os.path.join(
+        rt["base_dir"], "user_state.db"
+    )
+    if os.path.isfile(ustate_path):
+        user_state = UserStateStore(ustate_path)
     if inpx_path and os.path.isfile(inpx_path):
         db_name = (
             "library_cache.sqlite"
@@ -591,13 +609,14 @@ def cmd_serve(args: argparse.Namespace) -> int:
             else f"library_cache_{inpx_source_id}.sqlite"
         )
         db_path = os.path.join(rt["base_dir"], db_name)
-        if os.path.isfile(db_path):
-            inpx_index = InpxLibraryIndex(db_path)
-        ustate_path = str(settings.get("user_state_db_path") or "").strip() or os.path.join(
-            rt["base_dir"], "user_state.db"
-        )
-        if os.path.isfile(ustate_path):
-            user_state = UserStateStore(ustate_path)
+        db_existed = os.path.isfile(db_path)
+        inpx_index = InpxLibraryIndex(db_path)
+        if not db_existed or inpx_index.needs_reindex(inpx_path):
+            try:
+                _safe_print(f"Indexing INPX library: {inpx_path}")
+                inpx_index.build_index(inpx_path)
+            except Exception as e:
+                _safe_print(f"Warning: failed to index INPX '{inpx_path}': {e}", file=sys.stderr)
 
     def _ctx_provider():
         return {
@@ -775,39 +794,45 @@ def cmd_xray(args: argparse.Namespace) -> int:
 
     cache_path = os.path.join(rt["base_dir"], DEFAULT_AI_CACHE_FILENAME)
     use_llm = not bool(args.no_llm)
-    glossary = generate_xray_glossary(
-        xml_bytes,
-        rt["app_settings"],
-        lang=args.lang,
-        use_llm=use_llm,
-        cache_path=cache_path,
-    )
-    _safe_print(
-        f"X-Ray: {len(glossary.entities)} entries "
-        f"({glossary.chapters_analyzed} chapter(s), mode={'LLM' if glossary.used_llm else 'offline'})"
-    )
-
-    wordwise = None
-    if args.wordwise:
-        wordwise = generate_wordwise_hints(
+    try:
+        glossary = generate_xray_glossary(
             xml_bytes,
             rt["app_settings"],
-            target_lang=args.lang,
+            lang=args.lang,
             use_llm=use_llm,
-            difficulty=args.difficulty,
             cache_path=cache_path,
         )
-        _safe_print(f"Word Wise: {len(wordwise.hints)} rare word(s) (src={wordwise.source_lang})")
+        _safe_print(
+            f"X-Ray: {len(glossary.entities)} entries "
+            f"({glossary.chapters_analyzed} chapter(s), mode={'LLM' if glossary.used_llm else 'offline'})"
+        )
 
-    if args.kindle_asc:
-        saved = export_kindle_xray_sqlite(glossary, args.kindle_asc, asin=args.asin)
-        _safe_print(f"Kindle X-Ray SQLite saved: {saved}")
+        wordwise = None
+        if args.wordwise:
+            wordwise = generate_wordwise_hints(
+                xml_bytes,
+                rt["app_settings"],
+                target_lang=args.lang,
+                use_llm=use_llm,
+                difficulty=args.difficulty,
+                cache_path=cache_path,
+            )
+            _safe_print(f"Word Wise: {len(wordwise.hints)} rare word(s) (src={wordwise.source_lang})")
 
-    if args.out_fb2:
-        out_xml = inject_xray_and_wordwise_into_fb2(xml_bytes, glossary=glossary, wordwise=wordwise, lang=args.lang)
-        out_path = os.path.abspath(args.out_fb2)
-        atomic_write_bytes(out_path, out_xml)
-        _safe_print(f"FB2 with glossary saved: {out_path}")
+        if args.kindle_asc:
+            saved = export_kindle_xray_sqlite(glossary, args.kindle_asc, asin=args.asin)
+            _safe_print(f"Kindle X-Ray SQLite saved: {saved}")
+
+        if args.out_fb2:
+            out_xml = inject_xray_and_wordwise_into_fb2(
+                xml_bytes, glossary=glossary, wordwise=wordwise, lang=args.lang
+            )
+            out_path = os.path.abspath(args.out_fb2)
+            atomic_write_bytes(out_path, out_xml)
+            _safe_print(f"FB2 with glossary saved: {out_path}")
+    except Exception as e:
+        _safe_print(f"Error: X-Ray failed: {e}", file=sys.stderr)
+        return 1
 
     return 0
 

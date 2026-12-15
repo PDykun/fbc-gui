@@ -127,8 +127,10 @@ def atomic_write_bytes(
     """Атомарно записывает байты в файл через временный файл в той же папке и atomic_replace()."""
     abs_path = os.path.abspath(os.fspath(filepath))
     parent = os.path.dirname(abs_path) or "."
-    os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=parent)
+    io_path = prepare_windows_io_path(abs_path)
+    io_parent = prepare_windows_io_path(parent)
+    os.makedirs(io_parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=io_parent)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
@@ -137,7 +139,7 @@ def atomic_write_bytes(
                 os.fsync(fh.fileno())
             except OSError:
                 pass
-        atomic_replace(tmp_path, abs_path)
+        atomic_replace(tmp_path, io_path)
     except Exception:
         if os.path.exists(tmp_path):
             try:

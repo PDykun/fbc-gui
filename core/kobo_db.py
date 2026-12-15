@@ -20,7 +20,7 @@ from pathlib import Path
 
 from core.epub_xml_utils import EpubError, _safe_parse_xml
 from core.fb2_genres import get_genre_label, normalize_genre_list
-from core.fs_utils import atomic_replace, ensure_within_dir
+from core.fs_utils import atomic_replace, ensure_within_dir, normalize_nfc
 from core.i18n import tr
 from core.logger import get_logger
 from core.zip_security import read_zip_entry_streaming, validate_zip_entries_count
@@ -507,7 +507,18 @@ def sync_kobo_database(
     def _lookup_explicit_meta(book_fp: str) -> dict | None:
         abs_p = os.path.abspath(book_fp)
         bname = os.path.basename(abs_p)
-        for key in (abs_p, os.path.normcase(abs_p), bname, bname.lower()):
+        abs_p_nfc = normalize_nfc(abs_p)
+        bname_nfc = normalize_nfc(bname)
+        for key in (
+            abs_p,
+            os.path.normcase(abs_p),
+            abs_p_nfc,
+            os.path.normcase(abs_p_nfc),
+            bname,
+            bname.lower(),
+            bname_nfc,
+            bname_nfc.lower(),
+        ):
             if key in meta_map and isinstance(meta_map[key], dict):
                 return meta_map[key]
         return None

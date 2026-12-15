@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import LEGACY_THEME_MAP
+from core.i18n import register_theme_families_provider
 from core.logger import get_logger
 
 COLOR_HEX_MAP = {
@@ -243,6 +244,7 @@ class ExternalThemeRegistry:
 
 
 THEME_REGISTRY = ExternalThemeRegistry()
+register_theme_families_provider(lambda: THEME_REGISTRY.discover_families())
 
 
 def init_themes(themes_dir, bundled_dir=""):
