@@ -158,6 +158,11 @@ class LibraryTreeViewMixin:
                     it = QListWidgetItem(f"{label} ({cnt})")
                     it.setData(_ROLE_ENTITY, ("genre", code, label))
                     self.lib_entity_list.addItem(it)
+            elif mode == "compilations":
+                for row in rows:
+                    it = QListWidgetItem(f"{row['title']} ({row['count']})")
+                    it.setData(_ROLE_ENTITY, ("compilation", row["id"], row["title"]))
+                    self.lib_entity_list.addItem(it)
         finally:
             self.lib_entity_list.blockSignals(False)
 

@@ -188,6 +188,8 @@ class LibraryTaskRunner:
         *,
         status_text: str = "",
         before_start: Callable[[], None] | None = None,
+        compilations_path: str = "",
+        seven_zip_path: str = "",
     ) -> bool:
         """Запускает InpxIndexWorker с дренажем всех воркеров, защитой reentrancy и диалогом прогресса."""
         if self.is_closing() or self.is_indexing_running():
@@ -207,7 +209,13 @@ class LibraryTaskRunner:
                 dlg.lbl_status.setText(status_text)
             self._host._inpx_progress_dlg = dlg
 
-        worker = InpxIndexWorker(db_path, inpx_path, parent=self._parent_qobject())
+        worker = InpxIndexWorker(
+            db_path,
+            inpx_path,
+            parent=self._parent_qobject(),
+            compilations_path=compilations_path,
+            seven_zip_path=seven_zip_path,
+        )
         self._host._inpx_index_worker = worker
 
         if dlg is not None:

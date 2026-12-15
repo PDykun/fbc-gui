@@ -728,5 +728,265 @@ class TestFlibraryExtraSourcesStage1(unittest.TestCase):
             dlg_classic.deleteLater()
 
 
+class TestFlibraryStage2ReviewsAndCompilations(unittest.TestCase):
+    def setUp(self) -> None:
+        from core.flibrary_7z import clear_flibrary_reviews_cache
+
+        clear_flibrary_annotations_cache()
+        clear_flibrary_reviews_cache()
+        self._tmp = tempfile.TemporaryDirectory(prefix="fbc_flibrary_s2_")
+        self.root = self._tmp.name
+        self.inpx_path = os.path.join(self.root, "flibusta.inpx")
+        # 3 книги: сборник 900001 и две его части 807908, 807909
+        inp_rows = (
+            "Иванов Иван\x04sf\x04Первая повесть\x04Серия\x041\x04807908\x041000\x041\x040\x04fb2\x042024-01-01\x04ru\x044\x04fb2-0001-0002.7z\n"
+            "Петров Пётр\x04sf\x04Вторая повесть\x04Серия\x042\x04807909\x041200\x042\x040\x04fb2\x042024-01-01\x04ru\x044\x04fb2-0001-0002.7z\n"
+            "Сборник Авторов\x04sf\x04Большой сборник\x04\x040\x04900001\x042200\x043\x040\x04fb2\x042024-01-02\x04ru\x045\x04fb2-0001-0002.7z\n"
+        ).encode()
+        with zipfile.ZipFile(self.inpx_path, "w") as zf:
+            zf.writestr(
+                "structure.info",
+                "AUTHOR;GENRE;TITLE;SERIES;SERNO;FILE;SIZE;LIBID;DEL;EXT;DATE;LANG;LIBRATE;FOLDER",
+            )
+            zf.writestr("fb2-0001-0002.inp", inp_rows)
+            zf.writestr("version.info", "20261215")
+
+    def tearDown(self) -> None:
+        from core.flibrary_7z import clear_flibrary_reviews_cache
+
+        clear_flibrary_annotations_cache()
+        clear_flibrary_reviews_cache()
+        self._tmp.cleanup()
+
+    def test_read_flibrary_review_summary_and_preview_integration(self) -> None:
+        import json
+
+        from core.flibrary_7z import read_flibrary_review_summary
+
+        reviews_dir = os.path.join(self.root, "reviews")
+        os.makedirs(reviews_dir, exist_ok=True)
+        payload = json.dumps(
+            [
+                {"folder": "fb2-0001-0002.7z", "file": "807908.fb2", "sum": 18.0, "count": 4},
+                {"folder": "fb2-0001-0002.7z", "file": "807909.fb2", "sum": 5.0, "count": 0},
+            ]
+        ).encode("utf-8")
+        with zipfile.ZipFile(os.path.join(reviews_dir, "additional.zip"), "w") as zf:
+            zf.writestr("books.json", payload)
+
+        summary = read_flibrary_review_summary(self.inpx_path, "fb2-0001-0002", "807908", ext="fb2")
+        self.assertIsNotNone(summary)
+        assert summary is not None
+        self.assertAlmostEqual(summary["sum"], 18.0)
+        self.assertEqual(summary["count"], 4)
+        self.assertAlmostEqual(summary["average"], 4.5)
+
+        # Zero count returns None
+        self.assertIsNone(read_flibrary_review_summary(self.inpx_path, "fb2-0001-0002", "807909", ext="fb2"))
+
+        # Disabled reviews returns None
+        self.assertIsNone(
+            read_flibrary_review_summary(
+                self.inpx_path,
+                "fb2-0001-0002",
+                "807908",
+                extra_sources_disabled=(FLIBRARY_EXTRA_REVIEWS_DIR,),
+            )
+        )
+
+        # Preview integration includes review_summary even without book .7z (offline)
+        ann_zip = os.path.join(self.root, "annotations.zip")
+        with zipfile.ZipFile(ann_zip, "w") as zf:
+            zf.writestr("fb2-0001-0002.7z", '<folder><file name="807908.fb2"><p>Аннотация.</p></file></folder>')
+        details = load_flibrary_preview_details(
+            self.inpx_path,
+            {"folder": "fb2-0001-0002.7z", "file": "807908", "ext": "fb2", "title": "Первая повесть"},
+        )
+        self.assertIsNotNone(details["review_summary"])
+        self.assertEqual(details["review_summary"]["count"], 4)
+
+    def test_read_flibrary_compilations_zip_and_7z(self) -> None:
+        import json
+
+        from core.flibrary_7z import read_flibrary_compilations
+
+        comp_payload = json.dumps(
+            [
+                {
+                    "folder": "fb2-0001-0002.7z",
+                    "file": "900001.fb2",
+                    "covered": True,
+                    "compilation": [
+                        {"part": 1, "folder": "fb2-0001-0002.7z", "file": "807908.fb2"},
+                        {"part": 2, "folder": "fb2-0001-0002.7z", "file": "807909.fb2"},
+                    ],
+                }
+            ]
+        ).encode("utf-8")
+
+        comp_zip = os.path.join(self.root, "compilations.zip")
+        with zipfile.ZipFile(comp_zip, "w") as zf:
+            zf.writestr("compilations.json", comp_payload)
+
+        parsed_zip = read_flibrary_compilations(comp_zip)
+        self.assertEqual(len(parsed_zip), 1)
+        self.assertEqual(parsed_zip[0]["file"], "900001.fb2")
+        self.assertTrue(parsed_zip[0]["covered"])
+        self.assertEqual(len(parsed_zip[0]["parts"]), 2)
+
+        comp_7z = os.path.join(self.root, "compilations.7z")
+        with open(comp_7z, "wb") as fh:
+            fh.write(b"7z\xbc\xaf\x27\x1c")
+        with (
+            mock.patch("core.flibrary_7z.list_7z_entries", return_value=["compilations.json"]),
+            mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=comp_payload),
+        ):
+            parsed_7z = read_flibrary_compilations(comp_7z, seven_zip_path="/usr/bin/7zz")
+            self.assertEqual(len(parsed_7z), 1)
+            self.assertEqual(parsed_7z[0]["parts"][1]["part"], 2)
+
+    def test_inpx_library_compilations_index_queries_and_backward_compat(self) -> None:
+        import json
+
+        from core.inpx_library import INPX_CACHE_SCHEMA_VERSION, InpxLibraryIndex
+
+        comp_zip = os.path.join(self.root, "compilations.zip")
+        comp_payload = json.dumps(
+            [
+                {
+                    "folder": "fb2-0001-0002.7z",
+                    "file": "900001.fb2",
+                    "covered": True,
+                    "compilation": [
+                        {"part": 2, "folder": "fb2-0001-0002.7z", "file": "807909.fb2"},
+                        {"part": 1, "folder": "fb2-0001-0002.7z", "file": "807908.fb2"},
+                    ],
+                }
+            ]
+        ).encode("utf-8")
+        with zipfile.ZipFile(comp_zip, "w") as zf:
+            zf.writestr("compilations.json", comp_payload)
+
+        db_path = os.path.join(self.root, "lib_index.sqlite")
+        idx = InpxLibraryIndex(db_path=db_path)
+
+        # Classic INPX build without compilations preserves schema v5 and empty compilations
+        idx.build_index(self.inpx_path)
+        self.assertEqual(INPX_CACHE_SCHEMA_VERSION, "5")
+        self.assertFalse(idx.needs_reindex(self.inpx_path))
+        self.assertFalse(idx.has_compilations())
+        self.assertEqual(idx.list_compilations(), [])
+
+        # Adding compilations triggers needs_reindex
+        self.assertTrue(idx.needs_reindex(self.inpx_path, compilations_path=comp_zip))
+        idx.build_index(self.inpx_path, compilations_path=comp_zip)
+        self.assertFalse(idx.needs_reindex(self.inpx_path, compilations_path=comp_zip))
+        self.assertTrue(idx.has_compilations())
+
+        comps = idx.list_compilations()
+        self.assertEqual(len(comps), 1)
+        self.assertEqual(comps[0]["title"], "Большой сборник")
+        self.assertEqual(comps[0]["count"], 2)
+        comp_id = comps[0]["id"]
+
+        books = idx.get_books_by_compilation(comp_id)
+        self.assertEqual([b["file"] for b in books], ["807908", "807909"])
+
+        comp_book_id = comps[0]["book_id"]
+        info_comp = idx.get_book_compilation_info(comp_book_id)
+        self.assertIsNotNone(info_comp)
+        assert info_comp is not None
+        self.assertTrue(info_comp["is_compilation"])
+        self.assertEqual(len(info_comp["parts"]), 2)
+        self.assertEqual(info_comp["parts"][0]["part_no"], 1)
+
+        part1_id = books[0]["id"]
+        info_part = idx.get_book_compilation_info(part1_id)
+        self.assertIsNotNone(info_part)
+        assert info_part is not None
+        self.assertFalse(info_part["is_compilation"])
+        self.assertEqual(len(info_part["member_of"]), 1)
+        self.assertEqual(info_part["member_of"][0]["title"], "Большой сборник")
+
+        # Removing compilations triggers needs_reindex
+        self.assertTrue(idx.needs_reindex(self.inpx_path, compilations_path=""))
+
+    def test_build_book_details_html_renders_reviews_and_compilations_safely(self) -> None:
+        from core.library_services import build_book_details_html
+
+        base_book = {
+            "title": "Книга",
+            "author": "Автор",
+            "genres": "",
+            "series": "",
+            "serno": 0,
+            "lang": "ru",
+            "ext": "fb2",
+            "size": 1024,
+            "date": "2024-01-01",
+            "folder": "fb2-0001-0002.7z",
+            "file": "807908",
+        }
+        tr_stub = lambda key, **kw: f"{key}:{kw.get('count', '')}"  # noqa: E731
+
+        html_comp = build_book_details_html(
+            base_book,
+            {
+                "annotation": "Текст.",
+                "review_summary": {"sum": 18.0, "count": 4, "average": 4.5},
+                "compilation_info": {
+                    "is_compilation": True,
+                    "title": "Сборник <Best>",
+                    "parts_count": 1,
+                    "parts": [{"part_no": 1, "title": "Часть <script>1</script>", "author": "А."}],
+                },
+            },
+            link_color="#3b82f6",
+            tr_fn=tr_stub,
+        )
+        self.assertIn("4.50", html_comp)
+        self.assertIn("4", html_comp)
+        self.assertIn("compilation:Сборник &lt;Best&gt;", html_comp)
+        self.assertNotIn("<script>", html_comp)
+        self.assertIn("&lt;script&gt;", html_comp)
+
+        html_part = build_book_details_html(
+            base_book,
+            {
+                "annotation": "Текст.",
+                "compilation_info": {
+                    "is_compilation": False,
+                    "member_of": [{"title": "Сборник 2"}],
+                },
+            },
+            link_color="#3b82f6",
+            tr_fn=tr_stub,
+        )
+        self.assertIn("compilation:Сборник 2", html_part)
+
+    def test_pill_selector_set_option_visible_qt(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+
+        from ui.widgets.buttons_nav import PillSelector
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        sel = PillSelector(
+            [("Авторы", "authors"), ("Серии", "series"), ("Сборники", "compilations")],
+            default="compilations",
+        )
+        try:
+            self.assertEqual(sel.get(), "compilations")
+            sel.set_option_visible("compilations", False)
+            self.assertTrue(sel._buttons["compilations"].isHidden())
+            self.assertEqual(sel.get(), "authors")
+
+            sel.set_option_visible("compilations", True)
+            self.assertFalse(sel._buttons["compilations"].isHidden())
+        finally:
+            sel.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

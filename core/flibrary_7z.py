@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -54,12 +55,17 @@ MAX_7Z_ENTRY_BYTES = 100 * 1024 * 1024  # 100 МБ на один .fb2
 MAX_SIDECAR_IMAGE_BYTES = 32 * 1024 * 1024  # 32 МБ на одно изображение
 MAX_SIDECAR_TOTAL_BYTES = 256 * 1024 * 1024  # 256 МБ на все изображения одной книги
 MAX_ANNOTATIONS_XML_BYTES = 16 * 1024 * 1024  # 16 МБ на один XML-файл папки аннотаций
+MAX_REVIEWS_ADDITIONAL_BYTES = 128 * 1024 * 1024  # 128 МБ на JSON-сводку отзывов
+MAX_COMPILATIONS_JSON_BYTES = 128 * 1024 * 1024  # 128 МБ на JSON сборников
 MAX_JXL_IMAGE_PIXELS = 80_000_000
 DEFAULT_CACHE_MAX_FILES = 100
 DEFAULT_CACHE_MAX_BYTES = 512 * 1024 * 1024  # 512 МБ
 _ANNOTATIONS_CACHE_MAX_FOLDERS = 8
 _ANNOTATIONS_CACHE_LOCK = threading.Lock()
 _ANNOTATIONS_FOLDER_CACHE: OrderedDict[tuple[str, float, str], dict[str, str]] = OrderedDict()
+_REVIEWS_CACHE_MAX = 4
+_REVIEWS_CACHE_LOCK = threading.Lock()
+_REVIEWS_ADDITIONAL_CACHE: OrderedDict[tuple[str, float], dict[tuple[str, str], tuple[float, int]]] = OrderedDict()
 
 _JXL_CODESTREAM_MAGIC = b"\xff\x0a"
 _JXL_CONTAINER_MAGIC = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"
@@ -739,6 +745,315 @@ def read_flibrary_annotation(
     return cached.get(f"{book_stem}.{clean_ext}".lower()) or cached.get(book_stem.lower()) or ""
 
 
+def clear_flibrary_reviews_cache() -> None:
+    """Очищает LRU-кэш сводок отзывов из ``reviews/additional.zip``."""
+    with _REVIEWS_CACHE_LOCK:
+        _REVIEWS_ADDITIONAL_CACHE.clear()
+
+
+def _parse_reviews_additional_json(json_bytes: bytes) -> dict[tuple[str, str], tuple[float, int]]:
+    """Парсит ``reviews/additional.zip`` (books.json) в словарь ``{(folder_low, file_low): (sum, count)}``."""
+    if not json_bytes:
+        return {}
+    try:
+        payload = json.loads(json_bytes.decode("utf-8", errors="replace"))
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(payload, list):
+        return {}
+    mapping: dict[tuple[str, str], tuple[float, int]] = {}
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        folder = str(item.get("folder") or "").strip().replace("\\", "/").strip("/").lower()
+        file_name = str(item.get("file") or "").strip().replace("\\", "/").lstrip("/").lower()
+        if not folder or not file_name:
+            continue
+        try:
+            cnt = int(item.get("count") or 0)
+            total_sum = float(item.get("sum") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if cnt <= 0:
+            continue
+        val = (total_sum, cnt)
+        mapping[(folder, file_name)] = val
+        for suffix in (".7z", ".zip"):
+            if folder.endswith(suffix):
+                stem_key = (folder[: -len(suffix)], file_name)
+                if stem_key not in mapping:
+                    mapping[stem_key] = val
+                break
+    return mapping
+
+
+def _load_reviews_additional_map(reviews_dir: str) -> dict[tuple[str, str], tuple[float, int]]:
+    if not reviews_dir:
+        return {}
+    dir_abs = os.path.abspath(reviews_dir)
+    zip_path = os.path.join(dir_abs, "additional.zip")
+    io_zip = prepare_windows_io_path(zip_path)
+    if not os.path.isfile(io_zip) or not _is_within_dir(os.path.realpath(dir_abs), zip_path):
+        return {}
+    try:
+        mtime = os.path.getmtime(io_zip)
+    except OSError:
+        return {}
+
+    cache_key = (os.path.normcase(zip_path), mtime)
+    with _REVIEWS_CACHE_LOCK:
+        cached = _REVIEWS_ADDITIONAL_CACHE.get(cache_key)
+        if cached is not None:
+            _REVIEWS_ADDITIONAL_CACHE.move_to_end(cache_key)
+            return cached
+
+    raw_json = b""
+    if zipfile.is_zipfile(io_zip):
+        try:
+            with zipfile.ZipFile(io_zip, "r") as zf:
+                infos = validate_zip_entries_count(zf, max_entries=DEFAULT_MAX_ZIP_ENTRIES)
+                target_info = None
+                for info in infos:
+                    if info.is_dir():
+                        continue
+                    base_low = os.path.basename(info.filename.replace("\\", "/")).lower()
+                    if base_low == "books.json":
+                        target_info = info
+                        break
+                    if target_info is None and base_low.endswith(".json"):
+                        target_info = info
+                if target_info is not None:
+                    raw_json = read_zip_entry_streaming(zf, target_info, max_bytes=MAX_REVIEWS_ADDITIONAL_BYTES)
+        except Exception as exc:
+            logger.debug("Не удалось прочитать %s: %s", zip_path, exc)
+            raw_json = b""
+
+    parsed = _parse_reviews_additional_json(raw_json) if raw_json else {}
+    with _REVIEWS_CACHE_LOCK:
+        _REVIEWS_ADDITIONAL_CACHE[cache_key] = parsed
+        _REVIEWS_ADDITIONAL_CACHE.move_to_end(cache_key)
+        while len(_REVIEWS_ADDITIONAL_CACHE) > _REVIEWS_CACHE_MAX:
+            _REVIEWS_ADDITIONAL_CACHE.popitem(last=False)
+    return parsed
+
+
+def read_flibrary_review_summary(
+    inpx_path: str,
+    archive_stem: str,
+    book_stem: str,
+    *,
+    ext: str = "fb2",
+    folder: str = "",
+    books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
+) -> dict[str, Any] | None:
+    """Возвращает сводку читательских оценок ``{sum, count, average}`` из ``reviews/additional.zip``."""
+    if not book_stem:
+        return None
+    extras = resolve_flibrary_extra_sources(
+        inpx_path,
+        books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+    )
+    rev_info = extras.get(FLIBRARY_EXTRA_REVIEWS_DIR)
+    if rev_info is None or not rev_info.exists or not rev_info.path:
+        return None
+
+    mapping = _load_reviews_additional_map(rev_info.path)
+    if not mapping:
+        return None
+
+    clean_ext = str(ext or "fb2").strip().lstrip(".").lower() or "fb2"
+    file_candidates = [f"{book_stem}.{clean_ext}".lower(), book_stem.lower()]
+    folder_candidates: list[str] = []
+    raw_folder = str(folder or "").strip().replace("\\", "/").strip("/").lower()
+    if raw_folder:
+        folder_candidates.append(raw_folder)
+    if archive_stem:
+        stem_low = archive_stem.strip().lower()
+        for cand in (f"{stem_low}.7z", f"{stem_low}.zip", stem_low):
+            if cand not in folder_candidates:
+                folder_candidates.append(cand)
+
+    for f_key in folder_candidates:
+        for name_key in file_candidates:
+            hit = mapping.get((f_key, name_key))
+            if hit is not None and hit[1] > 0:
+                total_sum, cnt = hit
+                return {
+                    "sum": total_sum,
+                    "count": cnt,
+                    "average": round(total_sum / cnt, 2),
+                }
+    return None
+
+
+def list_7z_entries(
+    archive_path: str,
+    *,
+    seven_zip_path: str = "",
+    timeout_sec: float = DEFAULT_7Z_TIMEOUT_SEC,
+) -> list[str]:
+    """Возвращает список безопасных относительных путей файлов внутри .7z архива через ``7z l -slt``."""
+    if not archive_path or not os.path.isfile(prepare_windows_io_path(archive_path)):
+        return []
+    exe = find_7z_executable(seven_zip_path)
+    if not exe:
+        return []
+    cmd = [exe, "l", "-slt", "-ba", "--", os.path.abspath(archive_path)]
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=max(1.0, float(timeout_sec)),
+            creationflags=_subprocess_creationflags(),
+        )
+    except Exception as exc:
+        logger.debug("Не удалось получить список файлов .7z (%s): %s", archive_path, exc)
+        return []
+    if proc.returncode != 0:
+        return []
+    text = proc.stdout.decode("utf-8", errors="replace")
+    entries: list[str] = []
+    cur_path = ""
+    cur_is_dir = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            if cur_path and not cur_is_dir:
+                try:
+                    entries.append(_validate_7z_entry_name(cur_path))
+                except ValueError:
+                    pass
+            cur_path = ""
+            cur_is_dir = False
+            continue
+        if stripped.startswith("Path = "):
+            cur_path = stripped[7:].strip()
+        elif stripped.startswith("Attributes = "):
+            attrs = stripped[13:].strip()
+            cur_is_dir = "D" in attrs.split()[0] if attrs else False
+        elif stripped.startswith("Folder = +"):
+            cur_is_dir = True
+    if cur_path and not cur_is_dir:
+        try:
+            entries.append(_validate_7z_entry_name(cur_path))
+        except ValueError:
+            pass
+    return entries
+
+
+def read_flibrary_compilations(
+    compilations_path: str,
+    *,
+    seven_zip_path: str = "",
+    cancel_event=None,
+) -> list[dict[str, Any]]:
+    """Читает и валидирует список сборников FLibrary из ``compilations.zip`` или ``compilations.7z``."""
+    if not compilations_path:
+        return []
+    abs_path = os.path.abspath(os.path.expanduser(str(compilations_path).strip()))
+    io_path = prepare_windows_io_path(abs_path)
+    if not os.path.isfile(io_path):
+        return []
+
+    raw_json = b""
+    if zipfile.is_zipfile(io_path):
+        try:
+            with zipfile.ZipFile(io_path, "r") as zf:
+                infos = validate_zip_entries_count(zf, max_entries=DEFAULT_MAX_ZIP_ENTRIES)
+                target_info = None
+                for info in infos:
+                    if info.is_dir():
+                        continue
+                    base_low = os.path.basename(info.filename.replace("\\", "/")).lower()
+                    if base_low == "compilations.json":
+                        target_info = info
+                        break
+                    if target_info is None and base_low.endswith(".json"):
+                        target_info = info
+                if target_info is not None:
+                    raw_json = read_zip_entry_streaming(zf, target_info, max_bytes=MAX_COMPILATIONS_JSON_BYTES)
+        except Exception as exc:
+            logger.debug("Не удалось прочитать ZIP сборников %s: %s", abs_path, exc)
+            return []
+    else:
+        try:
+            raw_json = extract_entry_from_7z(
+                abs_path,
+                "compilations.json",
+                seven_zip_path=seven_zip_path,
+                max_bytes=MAX_COMPILATIONS_JSON_BYTES,
+                cancel_event=cancel_event,
+            )
+        except SevenZipNotFoundError:
+            return []
+        except Exception:
+            raw_json = b""
+        if not raw_json:
+            entries = list_7z_entries(abs_path, seven_zip_path=seven_zip_path)
+            json_entry = next((e for e in entries if e.lower().endswith(".json")), "")
+            if json_entry:
+                try:
+                    raw_json = extract_entry_from_7z(
+                        abs_path,
+                        json_entry,
+                        seven_zip_path=seven_zip_path,
+                        max_bytes=MAX_COMPILATIONS_JSON_BYTES,
+                        cancel_event=cancel_event,
+                    )
+                except Exception as exc:
+                    logger.debug("Не удалось прочитать 7z сборников %s (%s): %s", abs_path, json_entry, exc)
+                    return []
+
+    if not raw_json:
+        return []
+    try:
+        payload = json.loads(raw_json.decode("utf-8", errors="replace"))
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(payload, list):
+        return []
+
+    compilations: list[dict[str, Any]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        c_folder = str(item.get("folder") or "").strip().replace("\\", "/").strip("/")
+        c_file = str(item.get("file") or "").strip().replace("\\", "/").lstrip("/")
+        raw_parts = item.get("compilation")
+        if not c_folder or not c_file or not isinstance(raw_parts, list):
+            continue
+        parts: list[dict[str, Any]] = []
+        for idx, p in enumerate(raw_parts):
+            if not isinstance(p, dict):
+                continue
+            p_folder = str(p.get("folder") or "").strip().replace("\\", "/").strip("/")
+            p_file = str(p.get("file") or "").strip().replace("\\", "/").lstrip("/")
+            if not p_folder or not p_file:
+                continue
+            try:
+                part_no = int(p.get("part", idx))
+            except (TypeError, ValueError):
+                part_no = idx
+            parts.append({"part": part_no, "folder": p_folder, "file": p_file})
+        if not parts:
+            continue
+        parts.sort(key=lambda x: x["part"])
+        compilations.append(
+            {
+                "folder": c_folder,
+                "file": c_file,
+                "covered": bool(item.get("covered", False)),
+                "parts": parts,
+            }
+        )
+    return compilations
+
+
 def _find_sidecar_zip(
     inpx_path: str,
     archive_path: str | None,
@@ -1049,6 +1364,18 @@ def load_flibrary_preview_details(
             )
             if ann:
                 zip_details["annotation"] = ann
+            rev = read_flibrary_review_summary(
+                inpx_path,
+                eff_stem,
+                file_stem,
+                ext=ext,
+                folder=str(book_row.get("folder") or ""),
+                books_dir=books_dir,
+                extra_sources=extra_sources,
+                extra_sources_disabled=extra_sources_disabled,
+            )
+            if rev is not None:
+                zip_details["review_summary"] = rev
             return zip_details
 
         # Архив книги недоступен (оффлайн-режим): всё равно пробуем показать обложку и аннотацию из доп. источников
@@ -1077,6 +1404,18 @@ def load_flibrary_preview_details(
             )
             if ann:
                 result["annotation"] = ann
+        rev = read_flibrary_review_summary(
+            inpx_path,
+            archive_stem,
+            file_stem,
+            ext=ext,
+            folder=str(book_row.get("folder") or ""),
+            books_dir=books_dir,
+            extra_sources=extra_sources,
+            extra_sources_disabled=extra_sources_disabled,
+        )
+        if rev is not None:
+            result["review_summary"] = rev
         return result
 
     entry_name = f"{file_stem}.{ext}"
@@ -1137,6 +1476,19 @@ def load_flibrary_preview_details(
                         result["cover_mime"] = emb_mime
         except Exception as exc:
             logger.debug("Не удалось извлечь аннотацию для %s (%s): %s", entry_name, archive_path, exc)
+
+    rev = read_flibrary_review_summary(
+        inpx_path,
+        archive_stem,
+        file_stem,
+        ext=ext,
+        folder=str(book_row.get("folder") or ""),
+        books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+    )
+    if rev is not None:
+        result["review_summary"] = rev
 
     return result
 

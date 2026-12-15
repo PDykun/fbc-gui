@@ -277,7 +277,7 @@ class InpxLibraryIndex(_InpxQueryMixin):
         except sqlite3.Error:
             return {}
 
-    def needs_reindex(self, inpx_path):
+    def needs_reindex(self, inpx_path, compilations_path=""):
         if not inpx_path or not os.path.isfile(inpx_path):
             return False
         meta = self.get_meta()
@@ -289,18 +289,57 @@ class InpxLibraryIndex(_InpxQueryMixin):
             st = os.stat(inpx_path)
         except OSError:
             return True
-        return (
+        if (
             meta.get("inpx_mtime_ns") != str(st.st_mtime_ns)
             or meta.get("inpx_size") != str(st.st_size)
+        ):
+            return True
+        abs_comp = (
+            os.path.abspath(os.path.expanduser(str(compilations_path or "").strip()))
+            if str(compilations_path or "").strip()
+            else ""
         )
+        if abs_comp and not os.path.isfile(abs_comp):
+            abs_comp = ""
+        prev_comp = meta.get("compilations_path", "")
+        if abs_comp != prev_comp:
+            return True
+        if abs_comp:
+            try:
+                cst = os.stat(abs_comp)
+            except OSError:
+                return True
+            if (
+                meta.get("compilations_mtime_ns") != str(cst.st_mtime_ns)
+                or meta.get("compilations_size") != str(cst.st_size)
+            ):
+                return True
+        return False
 
-    def build_index(self, inpx_path, progress_callback=None, cancel_event=None):
+    def build_index(
+        self,
+        inpx_path,
+        progress_callback=None,
+        cancel_event=None,
+        *,
+        compilations_path="",
+        seven_zip_path="",
+    ):
         """Парсит INPX в изолированный временный SQLite-файл с предвычисленными сводками и атомарно подменяет кэш."""
         if not inpx_path or not os.path.isfile(inpx_path):
             raise FileNotFoundError(f"INPX file not found: {inpx_path}")
 
         abs_inpx = os.path.abspath(inpx_path)
         st = os.stat(abs_inpx)
+        abs_comp = (
+            os.path.abspath(os.path.expanduser(str(compilations_path or "").strip()))
+            if str(compilations_path or "").strip()
+            else ""
+        )
+        if abs_comp and not os.path.isfile(abs_comp):
+            abs_comp = ""
+        comp_st = os.stat(abs_comp) if abs_comp else None
+
         db_dir = os.path.dirname(self.db_path) or "."
         os.makedirs(db_dir, exist_ok=True)
         fd_tmp, tmp_db = tempfile.mkstemp(prefix=".inpx_", suffix=".tmp", dir=db_dir)
@@ -310,6 +349,7 @@ class InpxLibraryIndex(_InpxQueryMixin):
         collection_name = ""
         version_str = ""
         use_fts5 = False
+        compilations_count = 0
 
         try:
             with zipfile.ZipFile(abs_inpx, "r") as zf:
@@ -417,6 +457,27 @@ class InpxLibraryIndex(_InpxQueryMixin):
                         )
                         """
                     )
+                    conn.execute(
+                        """
+                        CREATE TABLE compilations (
+                            id INTEGER PRIMARY KEY,
+                            book_id INTEGER NOT NULL,
+                            title TEXT NOT NULL,
+                            title_low TEXT NOT NULL,
+                            covered INTEGER NOT NULL DEFAULT 0,
+                            parts_count INTEGER NOT NULL DEFAULT 0
+                        )
+                        """
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE compilation_parts (
+                            compilation_id INTEGER NOT NULL,
+                            part_no INTEGER NOT NULL,
+                            book_id INTEGER NOT NULL
+                        )
+                        """
+                    )
 
                     idx_author = field_idx.get("AUTHOR")
                     idx_genre = field_idx.get("GENRE")
@@ -452,6 +513,8 @@ class InpxLibraryIndex(_InpxQueryMixin):
                     genre_map = {}   # genre_code -> [count_active, count_all]
                     lang_map = {}    # lang_code -> [count_active, count_all]
                     next_author_id = 1
+                    book_lookup = {}
+                    book_titles = {}
                     book_batch = []
                     ba_batch = []
                     bg_batch = []
@@ -514,6 +577,19 @@ class InpxLibraryIndex(_InpxQueryMixin):
                                 series, series_low, serno, serno_num, genres_str, lang,
                                 size_b, librate, file_stem, ext, folder, inp_stem, deleted, date_str, libid_str,
                             ))
+                            if abs_comp:
+                                book_titles[book_id] = title or file_stem
+                                raw_fld = (folder or f"{inp_stem}.zip").strip().replace("\\", "/").strip("/").lower()
+                                fld_stem = raw_fld
+                                for sfx in (".7z", ".zip"):
+                                    if fld_stem.endswith(sfx):
+                                        fld_stem = fld_stem[: -len(sfx)]
+                                        break
+                                f_full = f"{file_stem}.{ext}".lower()
+                                f_stem_low = file_stem.lower()
+                                book_lookup.setdefault((raw_fld, f_full), book_id)
+                                book_lookup.setdefault((fld_stem, f_full), book_id)
+                                book_lookup.setdefault((fld_stem, f_stem_low), book_id)
 
                             for a_name in authors_list:
                                 a_low = a_name.lower()
@@ -579,6 +655,78 @@ class InpxLibraryIndex(_InpxQueryMixin):
                             [(k, v[0], v[1]) for k, v in lang_map.items()],
                         )
 
+                    if abs_comp:
+                        from core.flibrary_7z import read_flibrary_compilations
+
+                        raw_comps = read_flibrary_compilations(
+                            abs_comp,
+                            seven_zip_path=seven_zip_path,
+                            cancel_event=cancel_event,
+                        )
+
+                        def _lookup_book_id(folder_raw, file_raw):
+                            f_norm = str(folder_raw or "").strip().replace("\\", "/").strip("/").lower()
+                            n_norm = str(file_raw or "").strip().replace("\\", "/").lstrip("/").lower()
+                            if not f_norm or not n_norm:
+                                return None
+                            bid = book_lookup.get((f_norm, n_norm))
+                            if bid is not None:
+                                return bid
+                            f_stem = f_norm
+                            for sfx in (".7z", ".zip"):
+                                if f_stem.endswith(sfx):
+                                    f_stem = f_stem[: -len(sfx)]
+                                    break
+                            bid = book_lookup.get((f_stem, n_norm))
+                            if bid is not None:
+                                return bid
+                            n_stem = os.path.splitext(n_norm)[0]
+                            return book_lookup.get((f_stem, n_stem))
+
+                        comp_rows = []
+                        cp_rows = []
+                        next_comp_id = 1
+                        for c_item in raw_comps:
+                            comp_bid = _lookup_book_id(c_item.get("folder"), c_item.get("file"))
+                            if comp_bid is None:
+                                continue
+                            part_pairs = []
+                            seen_parts = set()
+                            for p in c_item.get("parts") or ():
+                                p_bid = _lookup_book_id(p.get("folder"), p.get("file"))
+                                if p_bid is None or p_bid in seen_parts:
+                                    continue
+                                seen_parts.add(p_bid)
+                                part_pairs.append((int(p.get("part", 0)), p_bid))
+                            if not part_pairs:
+                                continue
+                            c_title = book_titles.get(comp_bid) or str(c_item.get("file") or "")
+                            cid = next_comp_id
+                            next_comp_id += 1
+                            comp_rows.append(
+                                (
+                                    cid,
+                                    comp_bid,
+                                    c_title,
+                                    c_title.lower(),
+                                    1 if c_item.get("covered") else 0,
+                                    len(part_pairs),
+                                )
+                            )
+                            for part_no, p_bid in part_pairs:
+                                cp_rows.append((cid, part_no, p_bid))
+                        if comp_rows:
+                            conn.executemany(
+                                "INSERT INTO compilations (id, book_id, title, title_low, covered, parts_count) "
+                                "VALUES (?, ?, ?, ?, ?, ?)",
+                                comp_rows,
+                            )
+                            conn.executemany(
+                                "INSERT INTO compilation_parts (compilation_id, part_no, book_id) VALUES (?, ?, ?)",
+                                cp_rows,
+                            )
+                            compilations_count = len(comp_rows)
+
                     if cancel_event is not None and cancel_event.is_set():
                         raise InterruptedError("INPX indexing cancelled")
                     conn.execute("CREATE INDEX idx_books_series_low ON books(series_low)")
@@ -588,6 +736,10 @@ class InpxLibraryIndex(_InpxQueryMixin):
                     conn.execute("CREATE INDEX idx_ba_book ON book_authors(book_id, author_id)")
                     conn.execute("CREATE INDEX idx_bg_genre ON book_genres(genre, book_id)")
                     conn.execute("CREATE INDEX idx_bg_book ON book_genres(book_id, genre)")
+                    conn.execute("CREATE INDEX idx_comp_book ON compilations(book_id)")
+                    conn.execute("CREATE INDEX idx_comp_title ON compilations(title_low)")
+                    conn.execute("CREATE INDEX idx_cp_comp ON compilation_parts(compilation_id, part_no)")
+                    conn.execute("CREATE INDEX idx_cp_book ON compilation_parts(book_id, compilation_id)")
 
                     if cancel_event is not None and cancel_event.is_set():
                         raise InterruptedError("INPX indexing cancelled")
@@ -616,6 +768,10 @@ class InpxLibraryIndex(_InpxQueryMixin):
                         ("version", version_str),
                         ("total_books", str(total_books)),
                         ("has_fts5", "1" if use_fts5 else "0"),
+                        ("compilations_path", abs_comp),
+                        ("compilations_mtime_ns", str(comp_st.st_mtime_ns) if comp_st is not None else ""),
+                        ("compilations_size", str(comp_st.st_size) if comp_st is not None else ""),
+                        ("compilations_count", str(compilations_count)),
                     ]
                     conn.executemany("INSERT INTO meta(key, value) VALUES (?, ?)", meta_rows)
                     conn.execute("ANALYZE")
@@ -627,14 +783,15 @@ class InpxLibraryIndex(_InpxQueryMixin):
                 self.close()
                 atomic_replace(tmp_db, self.db_path)
             logger.info(
-                "Индекс INPX построен: %s (книг FB2: %d, авторов: %d, серий: %d, FTS5=%s)",
-                abs_inpx, total_books, len(author_map), len(series_map), use_fts5,
+                "Индекс INPX построен: %s (книг FB2: %d, авторов: %d, серий: %d, сборников: %d, FTS5=%s)",
+                abs_inpx, total_books, len(author_map), len(series_map), compilations_count, use_fts5,
             )
             return {
                 "inpx_path": abs_inpx,
                 "collection_name": collection_name,
                 "version": version_str,
                 "total_books": total_books,
+                "compilations_count": compilations_count,
                 "has_fts5": use_fts5,
             }
         except Exception:

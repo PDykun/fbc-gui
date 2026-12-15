@@ -235,6 +235,58 @@ def build_book_details_html(
     else:
         series_html = "—"
 
+    extra_meta_lines = ""
+    rev = details.get("review_summary") if details else None
+    if isinstance(rev, Mapping) and int(rev.get("count") or 0) > 0:
+        avg_val = float(rev.get("average") or 0.0)
+        cnt_val = int(rev.get("count") or 0)
+        extra_meta_lines += (
+            f"<br><b>{html.escape(tr_fn('library.detail_reviews'))}</b> "
+            f"★ {avg_val:.2f} ({html.escape(tr_fn('library.detail_reviews_count', count=cnt_val))})"
+        )
+
+    comp_info = details.get("compilation_info") if details else None
+    comp_block_html = ""
+    if isinstance(comp_info, Mapping):
+        if comp_info.get("is_compilation"):
+            parts = comp_info.get("parts") or ()
+            if parts:
+                comp_title = str(comp_info.get("title") or "")
+                parts_count = int(comp_info.get("parts_count") or len(parts))
+                hdr_link = (
+                    f'<a href="compilation:{html.escape(comp_title, quote=True)}" '
+                    f'style="color:{safe_link};text-decoration:none;">'
+                    f"{html.escape(tr_fn('library.detail_compilation_contents', count=parts_count))}</a>"
+                )
+                li_items = "".join(
+                    f"<li>{html.escape(str(p.get('title') or ''))}"
+                    + (
+                        f" <span style='opacity:0.75;'>— {html.escape(str(p.get('author') or ''))}</span>"
+                        if p.get("author")
+                        else ""
+                    )
+                    + "</li>"
+                    for p in parts
+                )
+                comp_block_html = (
+                    f"<div style='margin-top:8px;'><b>{hdr_link}</b>"
+                    f"<ol style='margin:4px 0 6px 18px;padding:0;'>{li_items}</ol></div>"
+                )
+        else:
+            members = comp_info.get("member_of") or ()
+            if members:
+                links = "; ".join(
+                    f'<a href="compilation:{html.escape(str(m.get("title") or ""), quote=True)}" '
+                    f'style="color:{safe_link};text-decoration:none;">'
+                    f"{html.escape(str(m.get('title') or ''))}</a>"
+                    for m in members
+                    if m.get("title")
+                )
+                if links:
+                    extra_meta_lines += (
+                        f"<br><b>{html.escape(tr_fn('library.detail_in_compilations'))}</b> {links}"
+                    )
+
     if details is None:
         anno_html = f'<p style="opacity:0.65;">{html.escape(tr_fn("library.details_loading"))}</p>'
     elif details.get("annotation"):
@@ -273,8 +325,10 @@ def build_book_details_html(
         f"<b>{html.escape(tr_fn('library.detail_author'))}</b> {authors_html}<br>"
         f"<b>{html.escape(tr_fn('library.detail_genre'))}</b> {genres_html}<br>"
         f"<b>{html.escape(tr_fn('library.detail_series'))}</b> {series_html}"
+        f"{extra_meta_lines}"
         f"</div>"
         f"{anno_html}"
+        f"{comp_block_html}"
         f"<div style='margin-top:10px;padding:8px 10px;border-radius:6px;"
         f"background:rgba(127,127,127,0.14);font-size:12px;line-height:1.45;'>"
         f"{'<br>'.join(footer_lines)}"

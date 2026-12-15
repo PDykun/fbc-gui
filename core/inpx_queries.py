@@ -509,3 +509,146 @@ class _InpxQueryMixin:
         except sqlite3.Error as e:
             logger.debug("Не удалось получить автора по id=%s: %s", author_id, e)
             return None
+
+    def has_compilations(self):
+        """Возвращает True, если в индексе есть хотя бы один сборник FLibrary."""
+        if not os.path.isfile(self.db_path):
+            return False
+        try:
+            with self._open_readonly() as conn:
+                row = conn.execute("SELECT 1 FROM compilations LIMIT 1").fetchone()
+                return row is not None
+        except sqlite3.Error:
+            return False
+
+    def list_compilations(self, filter_text="", lang="all", hide_deleted=True, limit=1500, offset=0):
+        """Возвращает список сборников с количеством входящих произведений."""
+        if not os.path.isfile(self.db_path):
+            return []
+        lim = int(limit or 1500)
+        off = max(0, int(offset or 0))
+        lang_f = str(lang or "all").strip().lower()
+        ft = str(filter_text or "").strip().lower()
+        where = []
+        params = []
+        if hide_deleted:
+            where.append("cb.deleted = 0")
+        if lang_f and lang_f != "all":
+            where.append("cb.lang = ?")
+            params.append(lang_f)
+        if ft:
+            where.append("c.title_low LIKE ? ESCAPE '\\'")
+            params.append(f"%{_escape_like_pattern(ft)}%")
+        where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+        sql = (
+            f"SELECT c.id, c.book_id, c.title, c.parts_count "
+            f"FROM compilations c "
+            f"JOIN books cb ON cb.id = c.book_id "
+            f"{where_sql} "
+            f"ORDER BY c.title_low LIMIT ? OFFSET ?"
+        )
+        try:
+            with self._open_readonly() as conn:
+                rows = conn.execute(sql, params + [lim, off]).fetchall()
+                return [
+                    {
+                        "id": int(r["id"]),
+                        "book_id": int(r["book_id"]),
+                        "title": r["title"],
+                        "count": int(r["parts_count"]),
+                    }
+                    for r in rows
+                ]
+        except sqlite3.Error as e:
+            logger.debug("Не удалось загрузить список сборников: %s", e)
+            return []
+
+    def get_books_by_compilation(self, compilation_id, lang="all", hide_deleted=True, limit=500):
+        """Возвращает книги-произведения, входящие в указанный сборник, в порядке part_no."""
+        if not compilation_id or not os.path.isfile(self.db_path):
+            return []
+        where = ["cp.compilation_id = ?"]
+        params = [int(compilation_id)]
+        if hide_deleted:
+            where.append("b.deleted = 0")
+        lang_f = str(lang or "all").strip().lower()
+        if lang_f and lang_f != "all":
+            where.append("b.lang = ?")
+            params.append(lang_f)
+        sql = (
+            f"SELECT b.* FROM compilation_parts cp "
+            f"JOIN books b ON b.id = cp.book_id "
+            f"WHERE {' AND '.join(where)} "
+            f"ORDER BY cp.part_no, b.title_low LIMIT ?"
+        )
+        try:
+            with self._open_readonly() as conn:
+                rows = conn.execute(sql, params + [int(limit or 500)]).fetchall()
+                return [dict(r) for r in rows]
+        except sqlite3.Error as e:
+            logger.debug("Не удалось загрузить книги сборника id=%s: %s", compilation_id, e)
+            return []
+
+    def get_book_compilation_info(self, book_id):
+        """Возвращает состав сборника (если книга — сборник) или список сборников, куда она входит."""
+        if not book_id or not os.path.isfile(self.db_path):
+            return None
+        try:
+            bid = int(book_id)
+        except (TypeError, ValueError):
+            return None
+        try:
+            with self._open_readonly() as conn:
+                comp = conn.execute(
+                    "SELECT id, book_id, title, parts_count FROM compilations WHERE book_id = ? LIMIT 1",
+                    (bid,),
+                ).fetchone()
+                if comp is not None:
+                    parts = conn.execute(
+                        "SELECT b.id, b.title, b.author, cp.part_no "
+                        "FROM compilation_parts cp "
+                        "JOIN books b ON b.id = cp.book_id "
+                        "WHERE cp.compilation_id = ? "
+                        "ORDER BY cp.part_no, b.title_low LIMIT 50",
+                        (int(comp["id"]),),
+                    ).fetchall()
+                    return {
+                        "is_compilation": True,
+                        "compilation_id": int(comp["id"]),
+                        "title": comp["title"],
+                        "parts_count": int(comp["parts_count"]),
+                        "parts": [
+                            {
+                                "id": int(p["id"]),
+                                "title": p["title"],
+                                "author": p["author"],
+                                "part_no": int(p["part_no"]),
+                            }
+                            for p in parts
+                        ],
+                    }
+
+                members = conn.execute(
+                    "SELECT c.id, c.book_id, c.title, cp.part_no "
+                    "FROM compilation_parts cp "
+                    "JOIN compilations c ON c.id = cp.compilation_id "
+                    "WHERE cp.book_id = ? "
+                    "ORDER BY c.title_low LIMIT 20",
+                    (bid,),
+                ).fetchall()
+                if members:
+                    return {
+                        "is_compilation": False,
+                        "member_of": [
+                            {
+                                "id": int(m["id"]),
+                                "book_id": int(m["book_id"]),
+                                "title": m["title"],
+                                "part_no": int(m["part_no"]),
+                            }
+                            for m in members
+                        ],
+                    }
+        except sqlite3.Error:
+            return None
+        return None

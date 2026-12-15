@@ -14,12 +14,17 @@ from PyQt6.QtWidgets import QFileDialog
 
 from core.fb2_genres import get_genre_label
 from core.fb2_processor import DEFAULT_LIBRARY_METADATA_POLICY, normalize_library_metadata_policy
-from core.flibrary_7z import load_flibrary_preview_details, resolve_flibrary_book_sources
+from core.flibrary_7z import (
+    load_flibrary_preview_details,
+    resolve_flibrary_book_sources,
+    resolve_flibrary_extra_sources,
+)
 from core.i18n import tr
 from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_sources
 from core.library_services import LibraryBackupService, atomic_copy_sqlite_file
 from core.logger import get_logger
 from core.online_libraries import DEFAULT_PATH_TEMPLATE
+from core.online_libraries.models import FLIBRARY_EXTRA_COMPILATIONS
 from core.online_libraries.services import (
     is_inpx_7z_source,
     is_inpx_source,
@@ -91,6 +96,36 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             raw = str(getattr(src, "books_dir", "") or "").strip()
             return os.path.expanduser(raw) if raw else ""
         return ""
+
+    def _get_active_compilations_path(self) -> str:
+        active_src = self._get_active_inpx_source()
+        if not is_inpx_7z_source(active_src):
+            return ""
+        inpx_path = self._get_active_inpx_path()
+        if not inpx_path:
+            return ""
+        extras = resolve_flibrary_extra_sources(
+            inpx_path,
+            books_dir=self._get_active_inpx_books_dir(),
+            extra_sources=dict(getattr(active_src, "extra_sources", {}) or {}),
+            extra_sources_disabled=tuple(getattr(active_src, "extra_sources_disabled", ()) or ()),
+        )
+        comp_info = extras.get(FLIBRARY_EXTRA_COMPILATIONS)
+        if comp_info is not None and comp_info.exists and comp_info.path:
+            return comp_info.path
+        return ""
+
+    def _refresh_compilations_tab_visibility(self) -> None:
+        if not hasattr(self, "lib_mode_selector"):
+            return
+        inpx_path = self._get_active_inpx_path()
+        has_comp = False
+        if inpx_path and os.path.isfile(self._get_library_db_path()):
+            try:
+                has_comp = bool(self._get_library_index().has_compilations())
+            except Exception:
+                has_comp = False
+        self.lib_mode_selector.set_option_visible("compilations", has_comp)
 
     def _get_library_db_path(self, source_id: str | None = None):
         sid = source_id
@@ -217,22 +252,30 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         if not inpx_path:
             self._set_library_status(tr("library.status_not_configured"))
             self._clear_library_views()
+            self._refresh_compilations_tab_visibility()
             return
         if not os.path.isfile(inpx_path):
             self._set_library_status(tr("library.status_file_missing", path=inpx_path))
             self._clear_library_views()
+            self._refresh_compilations_tab_visibility()
             return
 
         abs_inpx = os.path.abspath(inpx_path)
         abs_db = os.path.abspath(self._get_library_db_path())
         loaded_key = (abs_inpx, abs_db)
         index = self._get_library_index()
-        if index.needs_reindex(inpx_path):
+        compilations_path = self._get_active_compilations_path()
+        if is_inpx_7z_source(self._get_active_inpx_source()):
+            need_reindex = index.needs_reindex(inpx_path, compilations_path=compilations_path)
+        else:
+            need_reindex = index.needs_reindex(inpx_path)
+        if need_reindex:
             self._lib_loaded_inpx_path = None
             self._lib_loaded_inpx_key = None
             self._start_library_indexing(inpx_path)
         else:
             self._refresh_library_status_from_meta(index.get_meta())
+            self._refresh_compilations_tab_visibility()
             prev_key = getattr(self, "_lib_loaded_inpx_key", None)
             same_loaded = prev_key == loaded_key or (
                 prev_key is None and getattr(self, "_lib_loaded_inpx_path", None) == abs_inpx
@@ -406,6 +449,9 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
 
     def _start_library_indexing(self, inpx_path):
         status_text = tr("library.status_indexing", name=os.path.basename(inpx_path))
+        active_src = self._get_active_inpx_source()
+        seven_zip_path = str(active_src.seven_zip_path or "") if active_src is not None else ""
+        compilations_path = self._get_active_compilations_path()
 
         def _before_start():
             self._close_library_index()
@@ -417,6 +463,8 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             self._on_inpx_index_finished,
             status_text=status_text,
             before_start=_before_start,
+            compilations_path=compilations_path,
+            seven_zip_path=seven_zip_path,
         )
 
     def _cancel_inpx_index_worker(self):
@@ -439,6 +487,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             (os.path.abspath(inpx_path), os.path.abspath(self._get_library_db_path())) if inpx_path else None
         )
         self._refresh_library_status_from_meta(self._get_library_index().get_meta())
+        self._refresh_compilations_tab_visibility()
         self._refresh_library_languages()
         self._reload_library_left_list()
 
@@ -538,6 +587,8 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                 return index.list_series(prefix=prefix_eff, filter_text=filter_txt, lang=lang, hide_deleted=hide_del)
             if mode == "genres":
                 return index.list_genres(lang=lang, hide_deleted=hide_del)
+            if mode == "compilations":
+                return index.list_compilations(filter_text=filter_txt, lang=lang, hide_deleted=hide_del)
             return []
 
         if hasattr(self, "lbl_lib_results_info"):
@@ -610,6 +661,22 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                 "_lib_books_req_id",
                 lambda: index.get_books_by_genre(key, lang=lang, hide_deleted=hide_del),
                 _on_done,
+            )
+        elif kind == "compilation":
+            if hasattr(self, "lbl_lib_results_info"):
+                self.lbl_lib_results_info.setText(tr("library.details_loading"))
+
+            def _on_comp_done(books, err):
+                if err is not None:
+                    logger.error("Ошибка загрузки книг сборника: %s", err)
+                    return
+                books = books or []
+                self._populate_library_book_tree(books, total=len(books), truncated=False)
+
+            self._run_library_bg_query(
+                "_lib_books_req_id",
+                lambda: index.get_books_by_compilation(key, lang=lang, hide_deleted=hide_del),
+                _on_comp_done,
             )
 
     def run_library_advanced_search(self):
@@ -805,10 +872,25 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             cur_rid = getattr(self, "_lib_preview_req_id", 0)
             self._apply_book_preview_result(cur_rid, bk, res if err is None else {"found": False})
 
+        index = self._get_library_index()
+        book_id = book.get("id")
+        book_copy = dict(book)
         cancel_ev = threading.Event() if is_7z else None
-        if is_7z:
-            task_fn = (
-                lambda p=inpx_path, b=dict(book), sz=seven_zip_path, bd=books_dir, es=extra_sources, ed=extra_disabled, ce=cancel_ev: load_flibrary_preview_details(
+
+        def _load_details(
+            p=inpx_path,
+            b=book_copy,
+            sz=seven_zip_path,
+            bd=books_dir,
+            es=extra_sources,
+            ed=extra_disabled,
+            ce=cancel_ev,
+            flag_7z=is_7z,
+            idx=index,
+            bid=book_id,
+        ):
+            if flag_7z:
+                res = load_flibrary_preview_details(
                     p,
                     b,
                     seven_zip_path=sz,
@@ -817,13 +899,18 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                     extra_sources_disabled=ed,
                     cancel_event=ce,
                 )
-            )
-        else:
-            task_fn = lambda p=inpx_path, b=dict(book), bd=books_dir: load_book_preview_details(
-                p, b, books_dir=bd
-            )
+            else:
+                res = load_book_preview_details(p, b, books_dir=bd)
+            if isinstance(res, dict) and bid is not None:
+                try:
+                    comp_info = idx.get_book_compilation_info(bid)
+                    if comp_info is not None:
+                        res["compilation_info"] = comp_info
+                except Exception as exc:
+                    logger.debug("Не удалось загрузить информацию о сборнике: %s", exc)
+            return res
 
-        runner.run_latest_query("preview", task_fn, _on_done, cancel_event=cancel_ev)
+        runner.run_latest_query("preview", _load_details, _on_done, cancel_event=cancel_ev)
 
     def on_library_detail_link_clicked(self, url):
         scheme = url.scheme()
@@ -836,6 +923,8 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             self._jump_to_library_entity("series", val)
         elif scheme == "genre":
             self._jump_to_library_entity("genres", get_genre_label(val, tr))
+        elif scheme == "compilation":
+            self._jump_to_library_entity("compilations", val)
 
     def _jump_to_library_entity(self, mode, filter_value):
         if hasattr(self, "lib_mode_selector"):

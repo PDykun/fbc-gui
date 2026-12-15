@@ -302,10 +302,12 @@ class InpxIndexWorker(QThread):
     progress = pyqtSignal(int, int, str)
     finished_index = pyqtSignal(bool, object, bool)
 
-    def __init__(self, db_path, inpx_path, parent=None):
+    def __init__(self, db_path, inpx_path, parent=None, *, compilations_path="", seven_zip_path=""):
         super().__init__(parent)
         self.db_path = db_path
         self.inpx_path = inpx_path
+        self.compilations_path = str(compilations_path or "").strip()
+        self.seven_zip_path = str(seven_zip_path or "").strip()
         self._cancel_event = threading.Event()
 
     def cancel(self):
@@ -322,6 +324,8 @@ class InpxIndexWorker(QThread):
                 self.inpx_path,
                 progress_callback=lambda cur, tot, name: self.progress.emit(cur, tot, name),
                 cancel_event=self._cancel_event,
+                compilations_path=self.compilations_path,
+                seven_zip_path=self.seven_zip_path,
             )
             self.finished_index.emit(True, info, False)
         except InterruptedError:

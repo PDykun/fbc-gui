@@ -565,12 +565,14 @@ def build_library_page(win, parent):
             (tr("library.tab_authors"), "authors"),
             (tr("library.tab_series"), "series"),
             (tr("library.tab_genres"), "genres"),
+            (tr("library.tab_compilations"), "compilations"),
             (tr("library.tab_search"), "search"),
         ],
         default="authors",
         callback=win.on_library_mode_changed,
         segmented=True,
     )
+    win.lib_mode_selector.set_option_visible("compilations", False)
     left_lay.addWidget(win.lib_mode_selector)
 
     win.lib_left_stack = QStackedWidget()

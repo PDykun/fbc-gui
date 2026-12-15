@@ -405,3 +405,13 @@ class PillSelector(QWidget):
         if val in self._buttons:
             self._current_val = val
             self._apply_button_styles()
+
+    def set_option_visible(self, val, visible: bool):
+        btn = self._buttons.get(val)
+        if btn is None:
+            return
+        btn.setVisible(bool(visible))
+        if not visible and self._current_val == val:
+            fallback = next((k for k, b in self._buttons.items() if k != val and not b.isHidden()), None)
+            if fallback is not None:
+                self.set(fallback)
