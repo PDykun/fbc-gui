@@ -2010,12 +2010,15 @@ class TestUiDialogsSmoke(unittest.TestCase):
             win.css_path = os.path.join(td, "ebook_styles.css")
             try:
                 self.assertTrue(hasattr(win, "vignettes_enabled_cb"))
+                self.assertEqual(win.vignettes_enabled_cb.objectName(), "VignettesToggle")
                 self.assertTrue(hasattr(win, "vignettes_pack_cb"))
                 self.assertEqual(len(win.vignette_slot_combos), 8)
+                self.assertFalse(win.vignettes_enabled_cb.grab().isNull())
 
                 # 1. Включение виньеток активирует набор classic по умолчанию
                 win.vignettes_enabled_cb.setChecked(True)
                 self._app.processEvents()
+                self.assertFalse(win.vignettes_enabled_cb.grab().isNull())
                 self.assertEqual(win.app_settings.get("vignettes_enabled"), "true")
                 self.assertTrue(win.vignettes_pack_cb.isEnabled())
                 self.assertEqual(win.app_settings.get("vignettes_pack"), "classic")

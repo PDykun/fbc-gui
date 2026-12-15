@@ -898,6 +898,37 @@ QCheckBox:disabled {
     color: {{text_disabled}};
 }
 
+QCheckBox#VignettesToggle {
+    background-color: {{surface_control}};
+    color: {{text_primary}};
+    border: 1px solid {{border_strong}};
+    border-radius: 8px;
+    padding: 4px 12px 4px 10px;
+    min-height: 22px;
+    spacing: 8px;
+    font-weight: 500;
+}
+
+QCheckBox#VignettesToggle:hover {
+    background-color: {{surface_control_hover}};
+    border-color: {{accent}};
+    color: {{text_strong}};
+}
+
+QCheckBox#VignettesToggle:checked {
+    background-color: rgba({{accent_rgb}}, 0.16);
+    border: 1.5px solid {{accent}};
+    color: {{accent_text}};
+    font-weight: 600;
+}
+
+QCheckBox#VignettesToggle::indicator {
+    width: 16px;
+    height: 16px;
+    background: transparent;
+    border: none;
+}
+
 QToolButton#TemplateCardBtn {
     background-color: {{surface_alt}};
     color: {{text_primary}};

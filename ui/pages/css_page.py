@@ -2,7 +2,8 @@
 
 import os
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -13,6 +14,8 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSplitter,
+    QStyle,
+    QStyleOptionButton,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -574,6 +577,54 @@ def _build_images_section(win, colors_list, sizes_list, style_options):
     return c_img
 
 
+class VignettesToggleCheckBox(QCheckBox):
+    """Заметный чекбокс-капсула с чётким контрастным индикатором для включения виньеток."""
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self.setObjectName("VignettesToggle")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        ind_rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, opt, self)
+        if not ind_rect.isValid():
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pal = self.palette()
+        accent = pal.color(pal.ColorRole.Highlight)
+        on_accent = pal.color(pal.ColorRole.HighlightedText)
+        base = pal.color(pal.ColorRole.Base)
+        text_col = pal.color(pal.ColorRole.Text)
+
+        box = QRectF(ind_rect).adjusted(1.0, 1.0, -1.0, -1.0)
+        if self.isChecked():
+            painter.setPen(QPen(accent, 1.5))
+            painter.setBrush(accent)
+            painter.drawRoundedRect(box, 4.0, 4.0)
+
+            check_path = QPainterPath()
+            cx, cy = box.x(), box.y()
+            bw, bh = box.width(), box.height()
+            check_path.moveTo(cx + bw * 0.24, cy + bh * 0.52)
+            check_path.lineTo(cx + bw * 0.44, cy + bh * 0.72)
+            check_path.lineTo(cx + bw * 0.77, cy + bh * 0.30)
+            pen = QPen(on_accent, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(check_path)
+        else:
+            border_col = accent if self.underMouse() else QColor(text_col.red(), text_col.green(), text_col.blue(), 130)
+            painter.setPen(QPen(border_col, 1.5))
+            painter.setBrush(base)
+            painter.drawRoundedRect(box, 4.0, 4.0)
+        painter.end()
+
+
 def _build_vignettes_section(win):
     from core.vignettes import VIGNETTE_PACK_ORDER, VIGNETTE_SLOTS
 
@@ -584,7 +635,7 @@ def _build_vignettes_section(win):
     top_row.setContentsMargins(0, 0, 0, 0)
     top_row.setSpacing(8)
 
-    win.vignettes_enabled_cb = QCheckBox(tr("styles.chk_vignettes_enable"))
+    win.vignettes_enabled_cb = VignettesToggleCheckBox(tr("styles.chk_vignettes_enable"))
     win.vignettes_enabled_cb.toggled.connect(win.on_vignettes_enabled_changed)
     top_row.addWidget(win.vignettes_enabled_cb)
 
