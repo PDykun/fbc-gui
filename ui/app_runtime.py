@@ -54,7 +54,7 @@ def setup_app_environment(root_dir: str | None = None, *, build_number: int = __
             if os.path.exists(src_f) and not os.path.exists(dst_f):
                 shutil.copy2(src_f, dst_f)
 
-        for sub_dir in ("fonts", "locales", "themes", "icons"):
+        for sub_dir in ("fonts", "locales", "themes", "icons", "vignettes"):
             src_sub = os.path.join(bundle_dir, sub_dir)
             dst_sub = os.path.join(user_data_dir, sub_dir)
             if os.path.exists(src_sub):

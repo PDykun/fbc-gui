@@ -308,6 +308,34 @@ class TestInstallAndCopyVignettes(unittest.TestCase):
             empty_src.mkdir()
             self.assertIsNone(copy_vignettes_dir_for_work(str(empty_src), str(work / "w2")))
 
+    def test_attach_vignettes_dir_prefers_config_dir_and_copies_without_symlinks(self):
+        from core.fb2_processor import _attach_vignettes_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = Path(tmp) / "bundle"
+            cfg_dir = Path(tmp) / "user_data"
+            work_dir = Path(tmp) / "work"
+            (base_dir / "vignettes").mkdir(parents=True)
+            (cfg_dir / "vignettes").mkdir(parents=True)
+            work_dir.mkdir()
+
+            (base_dir / "vignettes" / "from_base.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="2"/></svg>',
+                encoding="utf-8",
+            )
+            (cfg_dir / "vignettes" / "from_user.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+                encoding="utf-8",
+            )
+            cfg_file = cfg_dir / "config.yaml"
+            cfg_file.write_text("version: 1\n", encoding="utf-8")
+
+            attached = _attach_vignettes_dir(str(base_dir), str(cfg_file), str(work_dir))
+            self.assertIsNotNone(attached)
+            self.assertFalse(os.path.islink(attached))
+            self.assertTrue((Path(attached) / "from_user.svg").is_file())
+            self.assertFalse((Path(attached) / "from_base.svg").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -202,6 +202,59 @@ class TestFbcYamlConfig(unittest.TestCase):
             self.assertTrue(os.path.isdir(old_other))
             self.assertTrue(os.path.isfile(old_file))
 
+    def test_update_and_sync_document_vignettes_roundtrip_and_disable(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = os.path.join(td, "config.yaml")
+            css = os.path.join(td, "ebook_styles.css")
+            with open(cfg, "w", encoding="utf-8") as fh:
+                fh.write("version: 1\ndocument:\n  dropcaps:\n    enable: true\n")
+
+            # 1. Включаем пакет classic (через pack fallback при пустых слотах)
+            st = {
+                "vignettes_enabled": "true",
+                "vignettes_pack": "classic",
+                "vignettes_slots": {},
+            }
+            self.assertTrue(update_fbc_config_file(cfg, css, st))
+
+            loaded = {}
+            sync_settings_from_fbc_config(cfg, loaded)
+            self.assertEqual(loaded["vignettes_enabled"], "true")
+            self.assertEqual(loaded["vignettes_pack"], "classic")
+            self.assertEqual(loaded["vignettes_slots"]["book.title_top"], "vignettes/classic_book_top.svg")
+            self.assertEqual(loaded["vignettes_slots"]["chapter.end"], "vignettes/classic_end.svg")
+            self.assertEqual(loaded["vignettes_slots"]["section.end"], "")
+
+            # 2. Кастомный набор + builtin + отклонение path traversal
+            st_custom = {
+                "vignettes_enabled": "true",
+                "vignettes_pack": "custom",
+                "vignettes_slots": {
+                    "book.title_top": "builtin",
+                    "chapter.end": "vignettes/minimal_asterism.svg",
+                    "section.end": "../evil.svg",
+                },
+            }
+            self.assertTrue(update_fbc_config_file(cfg, css, st_custom))
+            loaded2 = {}
+            sync_settings_from_fbc_config(cfg, loaded2)
+            self.assertEqual(loaded2["vignettes_enabled"], "true")
+            self.assertEqual(loaded2["vignettes_pack"], "custom")
+            self.assertEqual(loaded2["vignettes_slots"]["book.title_top"], "builtin")
+            self.assertEqual(loaded2["vignettes_slots"]["chapter.end"], "vignettes/minimal_asterism.svg")
+            self.assertEqual(loaded2["vignettes_slots"]["section.end"], "")
+
+            # 3. Отключение виньеток полностью удаляет секцию document.vignettes из YAML
+            st_off = {
+                "vignettes_enabled": "false",
+                "vignettes_pack": "classic",
+                "vignettes_slots": loaded["vignettes_slots"],
+            }
+            self.assertTrue(update_fbc_config_file(cfg, css, st_off))
+            with open(cfg, encoding="utf-8") as fh:
+                yaml_text = fh.read()
+            self.assertNotIn("vignettes:", yaml_text)
+
 
 if __name__ == "__main__":
     unittest.main()

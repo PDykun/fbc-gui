@@ -10,6 +10,7 @@ from core.fb2_processor import (
     build_fbc_output_name_template,
 )
 from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
+from core.vignettes import VIGNETTE_PACK_NONE, get_pack_slot_mapping
 
 LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE = "{author}/{series}/{serno} - {title}"
 DEFAULT_ONLINE_PATH_TEMPLATE = "{author_last} {author_first} {author_middle}/{series}/{serno} - {title}"
@@ -254,6 +255,9 @@ def get_default_app_settings():
         "file_name_transliterate": "false",
         "meta_transliterate": "false",
         "dropcaps_enable": "true",
+        "vignettes_enabled": "false",
+        "vignettes_pack": VIGNETTE_PACK_NONE,
+        "vignettes_slots": get_pack_slot_mapping(VIGNETTE_PACK_NONE),
         "text_transform_speech": "false",
         "text_transform_dashes": "false",
         "text_transform_dialogue": "false",

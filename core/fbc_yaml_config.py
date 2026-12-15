@@ -16,6 +16,13 @@ from core.config_defaults import DEFAULT_OUTPUT_NAME_TEMPLATE, DEFAULT_TITLE_MET
 from core.fb2_processor import build_fbc_output_name_template
 from core.fs_utils import atomic_replace
 from core.logger import get_logger
+from core.vignettes import (
+    VIGNETTE_PACK_NONE,
+    VIGNETTE_SLOTS,
+    detect_pack_from_slots,
+    get_pack_slot_mapping,
+    normalize_vignettes_map,
+)
 
 logger = get_logger("config")
 
@@ -290,6 +297,20 @@ def sync_settings_from_fbc_config(fbc_config_path, app_settings):
                 sub_blk = tt.get(sub_key)
                 if isinstance(sub_blk, dict) and sub_blk.get("enable") is not None:
                     app_settings[app_key] = _yaml_val_to_str(sub_blk["enable"])
+
+        vig_blk = doc.get("vignettes")
+        if isinstance(vig_blk, dict):
+            flat_slots = {}
+            for slot in VIGNETTE_SLOTS:
+                group_name, key_name = slot.split(".", 1)
+                grp = vig_blk.get(group_name)
+                if isinstance(grp, dict) and grp.get(key_name) is not None:
+                    flat_slots[slot] = grp.get(key_name)
+            norm_slots = normalize_vignettes_map(flat_slots)
+            has_any = any(bool(v) for v in norm_slots.values())
+            app_settings["vignettes_enabled"] = "true" if has_any else "false"
+            app_settings["vignettes_slots"] = norm_slots
+            app_settings["vignettes_pack"] = detect_pack_from_slots(norm_slots) if has_any else VIGNETTE_PACK_NONE
     except Exception as e:
         logger.exception("Ошибка чтения FBC_CONFIG: %s", e)
 
@@ -366,6 +387,34 @@ def update_fbc_config_file(fbc_config_path, css_path, app_settings) -> bool:
 
         dropcaps = _ensure_subblock(doc, "dropcaps", [("enable", True)], before_keys=("text_transformations",))
         dropcaps["enable"] = _to_bool(app_settings.get("dropcaps_enable", "true"), True)
+
+        vig_enabled = _to_bool(app_settings.get("vignettes_enabled", "false"), False)
+        vig_slots = normalize_vignettes_map(app_settings.get("vignettes_slots")) if vig_enabled else {}
+        if vig_enabled and not any(vig_slots.values()):
+            pack_id = str(app_settings.get("vignettes_pack", VIGNETTE_PACK_NONE) or VIGNETTE_PACK_NONE).strip().lower()
+            if pack_id and pack_id != VIGNETTE_PACK_NONE:
+                vig_slots = get_pack_slot_mapping(pack_id)
+        grouped_vig: dict[str, CommentedMap] = {}
+        for slot in VIGNETTE_SLOTS:
+            val = vig_slots.get(slot, "")
+            if not val:
+                continue
+            group_name, key_name = slot.split(".", 1)
+            if group_name not in grouped_vig:
+                grouped_vig[group_name] = CommentedMap()
+            grouped_vig[group_name][key_name] = DoubleQuotedScalarString(val)
+        if grouped_vig:
+            vig_map = CommentedMap()
+            for group_name in ("book", "chapter", "section"):
+                if group_name in grouped_vig:
+                    vig_map[group_name] = grouped_vig[group_name]
+            if "vignettes" in doc:
+                doc["vignettes"] = vig_map
+            else:
+                _insert_key_after(doc, "vignettes", vig_map, "dropcaps")
+        elif "vignettes" in doc:
+            doc.pop("vignettes", None)
+            doc.ca.items.pop("vignettes", None)
 
         tt = _ensure_subblock(doc, "text_transformations", [], before_keys=())
         for sub_key, app_key in (

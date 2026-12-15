@@ -8,6 +8,12 @@ from core.css_styles import CUSTOM_CSS_MARKER, sanitize_custom_css, sanitize_pre
 from core.device_sync import DEVICE_SYNC_MODES
 from core.fs_utils import WIN_RESERVED_NAMES
 from core.logger import get_logger
+from core.vignettes import (
+    VIGNETTE_PACK_CUSTOM,
+    VIGNETTE_PACK_NONE,
+    VIGNETTE_PACK_SLOTS,
+    normalize_vignettes_map,
+)
 
 logger = get_logger("presets")
 
@@ -66,6 +72,9 @@ PRESET_SETTING_KEYS = (
     "cover_resize",
     "css_ui_state",
     "cover_studio_spec",
+    "vignettes_enabled",
+    "vignettes_pack",
+    "vignettes_slots",
 )
 
 
@@ -119,6 +128,20 @@ def extract_preset_settings(app_settings):
             if sanitized is None:
                 continue
             result[key] = sanitized
+            continue
+        if key == "vignettes_enabled":
+            is_on = val if isinstance(val, bool) else str(val or "").strip().lower() in ("true", "1", "yes")
+            result[key] = "true" if is_on else "false"
+            continue
+        if key == "vignettes_pack":
+            pack = str(val or "").strip().lower()
+            valid_packs = set(VIGNETTE_PACK_SLOTS.keys()) | {VIGNETTE_PACK_CUSTOM}
+            result[key] = pack if pack in valid_packs else VIGNETTE_PACK_NONE
+            continue
+        if key == "vignettes_slots":
+            if not isinstance(val, dict):
+                continue
+            result[key] = normalize_vignettes_map(val)
             continue
         if key in ("filename_tokens", "title_template_tokens") and not isinstance(val, list):
             continue

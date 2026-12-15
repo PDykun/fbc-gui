@@ -478,6 +478,27 @@ class TestPresets(unittest.TestCase):
             self.assertEqual(parsed.get("page_margin_top"), "-5pt")
             self.assertEqual(parsed.get("custom_css"), "p.custom { margin-left: -15pt; }")
 
+    def test_preset_roundtrip_and_sanitization_of_vignettes(self):
+        with tempfile.TemporaryDirectory() as td:
+            settings = get_default_app_settings()
+            settings["vignettes_enabled"] = "true"
+            settings["vignettes_pack"] = "vintage"
+            settings["vignettes_slots"] = {
+                "book.title_top": "vignettes/vintage_book_top.svg",
+                "chapter.end": "builtin",
+                "section.end": "../escape.svg",
+            }
+            saved = save_preset(td, "Vintage Book", settings, "")
+            loaded = load_preset_file(saved)
+            target = get_default_app_settings()
+            apply_preset_to_settings(target, loaded)
+
+            self.assertEqual(target["vignettes_enabled"], "true")
+            self.assertEqual(target["vignettes_pack"], "vintage")
+            self.assertEqual(target["vignettes_slots"]["book.title_top"], "vignettes/vintage_book_top.svg")
+            self.assertEqual(target["vignettes_slots"]["chapter.end"], "builtin")
+            self.assertEqual(target["vignettes_slots"]["section.end"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

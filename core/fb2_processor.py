@@ -56,6 +56,7 @@ from core.fb2.common import (
 from core.fb2.converter import (
     _attach_fonts_dir,
     _attach_stylesheet_file,
+    _attach_vignettes_dir,
     _run_cancellable_process,
     _save_debug_report_if_present,
     _split_output_name,
@@ -189,6 +190,7 @@ __all__ = [
     "_XML_ILLEGAL_CHARS_RE",
     "_attach_fonts_dir",
     "_attach_stylesheet_file",
+    "_attach_vignettes_dir",
     "_build_annotation_element",
     "_decode_fb2_text",
     "_detect_declared_encoding",

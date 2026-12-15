@@ -346,6 +346,26 @@ def _attach_fonts_dir(base_dir, fbc_config, tmp_work_dir):
     return dst_fonts
 
 
+def _attach_vignettes_dir(base_dir, fbc_config, tmp_work_dir):
+    """Делает каталог vignettes доступным из рабочей папки fbc (для document.vignettes в config.yaml)."""
+    from core.vignettes import VIGNETTES_DIR_NAME, copy_vignettes_dir_for_work
+
+    candidates = []
+    if fbc_config:
+        candidates.append(os.path.join(os.path.dirname(os.path.abspath(fbc_config)), VIGNETTES_DIR_NAME))
+    if base_dir:
+        base_vig = os.path.join(base_dir, VIGNETTES_DIR_NAME)
+        if base_vig not in candidates:
+            candidates.append(base_vig)
+
+    src_vignettes = next((p for p in candidates if os.path.isdir(p)), None)
+    if not src_vignettes:
+        return None
+
+    dst_vignettes = os.path.join(tmp_work_dir, VIGNETTES_DIR_NAME)
+    return copy_vignettes_dir_for_work(src_vignettes, dst_vignettes)
+
+
 def _attach_stylesheet_file(base_dir, fbc_config, tmp_work_dir):
     """Делает ebook_styles.css доступным из рабочей папки fbc при относительном stylesheet_path."""
     candidates = []
@@ -495,6 +515,7 @@ def convert_book_file(
             os.makedirs(tmp_work_dir, exist_ok=True)
             os.makedirs(tmp_out_dir, exist_ok=True)
             linked_fonts = _attach_fonts_dir(base_dir, fbc_config, tmp_work_dir)
+            _attach_vignettes_dir(base_dir, fbc_config, tmp_work_dir)
             linked_css = _attach_stylesheet_file(base_dir, fbc_config, tmp_work_dir)
 
             try:
