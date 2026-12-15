@@ -222,6 +222,67 @@ class TestLibraryChrome(unittest.TestCase):
             page.deleteLater()
             self._app.processEvents()
 
+    def test_online_and_local_folder_view_matches_inpx_header_and_above_table_action_bar(self):
+        from ui.pages.library_page import LIB_SOURCE_VIEW_ONLINE, build_library_page
+
+        class _DummyWin:
+            app_settings = {}
+
+            def __getattr__(self, _name):
+                return lambda *a, **kw: None
+
+        win = _DummyWin()
+        page = QWidget()
+        try:
+            build_library_page(win, page)
+            win.lib_source_stack.setCurrentIndex(LIB_SOURCE_VIEW_ONLINE)
+            page.resize(1100, 720)
+            page.show()
+            self._app.processEvents()
+
+            # Шапка онлайн/локальной папки: 2-строчная SectionCard с тем же порядком кнопок справа
+            hdr_card = win.online_lib_title_lbl.parentWidget()
+            self.assertEqual(hdr_card.objectName(), "SectionCard")
+            self.assertEqual(hdr_card.layout().count(), 2)
+            top_row = hdr_card.layout().itemAt(0).layout()
+            self.assertEqual(
+                _layout_widgets(top_row),
+                [
+                    win.online_lib_title_lbl,
+                    win.online_lib_sync_btn,
+                    win.online_lib_folder_btn,
+                    win.online_lib_lan_opds_btn,
+                    win.online_lib_edit_btn,
+                    win.online_lib_delete_btn,
+                ],
+            )
+            self.assertEqual(win.online_lib_sync_btn.objectName(), "AccentButton")
+
+            # Панель действий над таблицей: На ридер (Accent) -> В конвертер -> Скачать -> ... | счётчик
+            self.assertEqual(win.online_lib_action_bar.objectName(), "LibraryActionBar")
+            act_lay = win.online_lib_action_bar.layout()
+            self.assertEqual(
+                _layout_widgets(act_lay),
+                [
+                    win.online_lib_send_reader_btn,
+                    win.online_lib_add_conv_btn,
+                    win.online_lib_download_sel_btn,
+                    win.online_lib_download_all_btn,
+                    win.online_lib_select_undownloaded_btn,
+                    win.online_lib_export_html_btn,
+                    win.online_lib_clear_checks_btn,
+                    win.online_lib_count_lbl,
+                ],
+            )
+            self.assertEqual(win.online_lib_send_reader_btn.objectName(), "AccentButton")
+            self.assertEqual(win.online_lib_add_conv_btn.objectName(), "SecondaryButton")
+            # Панель действий расположена строго выше таблицы книг
+            self.assertLess(win.online_lib_action_bar.y(), win.online_lib_splitter.y())
+        finally:
+            page.close()
+            page.deleteLater()
+            self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

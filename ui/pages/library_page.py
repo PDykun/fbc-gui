@@ -104,34 +104,21 @@ def _build_online_library_view(win):
     online_lay.setContentsMargins(0, 0, 0, 0)
     online_lay.setSpacing(10)
 
-    # 1. Заголовок активного сетевого источника и действия
-    hdr_card = QFrame()
-    hdr_card.setObjectName("SectionCard")
-    hdr_lay = QVBoxLayout(hdr_card)
-    hdr_lay.setContentsMargins(12, 8, 12, 8)
-    hdr_lay.setSpacing(4)
-
-    top_row = QHBoxLayout()
-    top_row.setContentsMargins(0, 0, 0, 0)
-    top_row.setSpacing(8)
-
+    # 1. Унифицированная 2-строчная шапка источника (единый порядок кнопок с INPX)
     win.online_lib_title_lbl = QLabel("")
     win.online_lib_title_lbl.setObjectName("RowTitle")
-    top_row.addWidget(win.online_lib_title_lbl, 1)
 
     win.online_lib_sync_btn = QPushButton(tr("online_lib.btn_sync"))
     win.online_lib_sync_btn.setObjectName("AccentButton")
     win.online_lib_sync_btn.setProperty("variant", "primary")
     win.online_lib_sync_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     win.online_lib_sync_btn.clicked.connect(win._sync_active_online_source)
-    top_row.addWidget(win.online_lib_sync_btn)
 
     win.online_lib_folder_btn = QPushButton(tr("online_lib.btn_open_folder"))
     win.online_lib_folder_btn.setObjectName("SecondaryButton")
     win.online_lib_folder_btn.setProperty("variant", "secondary")
     win.online_lib_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     win.online_lib_folder_btn.clicked.connect(win._open_active_online_folder)
-    top_row.addWidget(win.online_lib_folder_btn)
 
     win.online_lib_lan_opds_btn = QPushButton(tr("library.btn_lan_opds"))
     win.online_lib_lan_opds_btn.setObjectName("SecondaryButton")
@@ -139,46 +126,46 @@ def _build_online_library_view(win):
     win.online_lib_lan_opds_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     win.online_lib_lan_opds_btn.setToolTip(tr("library.btn_lan_opds_tip"))
     win.online_lib_lan_opds_btn.clicked.connect(lambda: win.open_lan_server_dialog(initial_mode="opds"))
-    top_row.addWidget(win.online_lib_lan_opds_btn)
 
     win.online_lib_edit_btn = QPushButton(tr("online_lib.btn_edit"))
     win.online_lib_edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     win.online_lib_edit_btn.clicked.connect(win._edit_active_online_source)
-    top_row.addWidget(win.online_lib_edit_btn)
 
     win.online_lib_delete_btn = QPushButton(tr("online_lib.btn_delete"))
     win.online_lib_delete_btn.setObjectName("DangerBtn")
     win.online_lib_delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     win.online_lib_delete_btn.clicked.connect(win._delete_active_online_source)
-    top_row.addWidget(win.online_lib_delete_btn)
-
-    hdr_lay.addLayout(top_row)
-
-    status_row = QHBoxLayout()
-    status_row.setContentsMargins(0, 0, 0, 0)
-    status_row.setSpacing(8)
 
     win.online_lib_status_lbl = QLabel(tr("online_lib.status_not_synced"))
     win.online_lib_status_lbl.setObjectName("RowDesc")
     win.online_lib_status_lbl.setWordWrap(True)
-    status_row.addWidget(win.online_lib_status_lbl, 1)
 
     win.online_lib_progress_bar = QProgressBar()
     win.online_lib_progress_bar.setFixedWidth(180)
     win.online_lib_progress_bar.setTextVisible(False)
     win.online_lib_progress_bar.setVisible(False)
-    status_row.addWidget(win.online_lib_progress_bar)
 
     win.online_lib_cancel_btn = QPushButton(tr("common.cancel"))
     win.online_lib_cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     win.online_lib_cancel_btn.setVisible(False)
     win.online_lib_cancel_btn.clicked.connect(win._cancel_online_library_task)
-    status_row.addWidget(win.online_lib_cancel_btn)
 
-    hdr_lay.addLayout(status_row)
+    hdr_card, _hdr_lay = create_source_header_card(
+        win.online_lib_title_lbl,
+        win.online_lib_status_lbl,
+        right_widgets=[
+            win.online_lib_sync_btn,
+            win.online_lib_folder_btn,
+            win.online_lib_lan_opds_btn,
+            win.online_lib_edit_btn,
+            win.online_lib_delete_btn,
+        ],
+        progress_widget=win.online_lib_progress_bar,
+        status_trailing_widgets=[win.online_lib_cancel_btn],
+    )
     online_lay.addWidget(hdr_card)
 
-    # 2. Поиск, фильтр статуса и счётчик
+    # 2. Поиск и фильтры статуса/чтения/полок
     flt_row = QHBoxLayout()
     flt_row.setContentsMargins(0, 0, 0, 0)
     flt_row.setSpacing(8)
@@ -226,13 +213,81 @@ def _build_online_library_view(win):
     win.online_lib_shelf_filter.setVisible(False)
     flt_row.addWidget(win.online_lib_shelf_filter)
 
-    win.online_lib_count_lbl = QLabel("")
-    win.online_lib_count_lbl.setObjectName("RowDesc")
-    flt_row.addWidget(win.online_lib_count_lbl)
-
     online_lay.addLayout(flt_row)
 
-    # 3. Вертикальный сплиттер: сверху таблица книг, снизу карточка описания и обложка
+    # 3. Единая панель действий над таблицей (На ридер → В конвертер → Скачать → ... | счётчик справа)
+    win.online_lib_send_reader_btn = BadgeButton(tr("library.btn_send_to_reader_empty"))
+    win.online_lib_send_reader_btn.setObjectName("AccentButton")
+    win.online_lib_send_reader_btn.setProperty("variant", "primary")
+    win.online_lib_send_reader_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_send_reader_btn.setToolTip(tr("library.btn_send_to_reader_tip"))
+    win.online_lib_send_reader_btn.setEnabled(False)
+    win.online_lib_send_reader_btn.clicked.connect(win._send_online_books_to_reader)
+
+    win.online_lib_add_conv_btn = BadgeButton(tr("library.btn_add_to_converter_empty"))
+    win.online_lib_add_conv_btn.setObjectName("SecondaryButton")
+    win.online_lib_add_conv_btn.setProperty("variant", "secondary")
+    win.online_lib_add_conv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_add_conv_btn.setEnabled(False)
+    win.online_lib_add_conv_btn.clicked.connect(win._add_online_books_to_converter)
+
+    win.online_lib_download_sel_btn = BadgeButton(tr("online_lib.btn_download_sel"))
+    win.online_lib_download_sel_btn.setObjectName("SecondaryButton")
+    win.online_lib_download_sel_btn.setProperty("variant", "secondary")
+    win.online_lib_download_sel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_download_sel_btn.setEnabled(False)
+    win.online_lib_download_sel_btn.clicked.connect(win._download_selected_online_books)
+
+    win.online_lib_download_all_btn = QPushButton(tr("online_lib.btn_download_all"))
+    win.online_lib_download_all_btn.setObjectName("SecondaryButton")
+    win.online_lib_download_all_btn.setProperty("variant", "secondary")
+    win.online_lib_download_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_download_all_btn.clicked.connect(win._download_all_online_books)
+
+    win.online_lib_select_undownloaded_btn = QPushButton(tr("online_lib.btn_select_undownloaded"))
+    win.online_lib_select_undownloaded_btn.setObjectName("SecondaryButton")
+    win.online_lib_select_undownloaded_btn.setProperty("variant", "secondary")
+    win.online_lib_select_undownloaded_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_select_undownloaded_btn.setToolTip(tr("online_lib.tip_select_undownloaded"))
+    win.online_lib_select_undownloaded_btn.setEnabled(False)
+    win.online_lib_select_undownloaded_btn.clicked.connect(win._select_all_undownloaded_online_books)
+
+    win.online_lib_export_html_btn = QPushButton(tr("online_lib.btn_export_html"))
+    win.online_lib_export_html_btn.setObjectName("SecondaryButton")
+    win.online_lib_export_html_btn.setProperty("variant", "secondary")
+    win.online_lib_export_html_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_export_html_btn.setToolTip(tr("online_lib.tip_export_html"))
+    win.online_lib_export_html_btn.setEnabled(False)
+    win.online_lib_export_html_btn.clicked.connect(win._export_undownloaded_online_books_html)
+
+    win.online_lib_clear_checks_btn = BadgeButton(tr("library.btn_clear_checks"))
+    win.online_lib_clear_checks_btn.setObjectName("SecondaryButton")
+    win.online_lib_clear_checks_btn.setProperty("variant", "secondary")
+    win.online_lib_clear_checks_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_clear_checks_btn.setVisible(False)
+    win.online_lib_clear_checks_btn.clicked.connect(win._clear_online_checked_books)
+
+    win.online_lib_count_lbl = QLabel("")
+    win.online_lib_count_lbl.setObjectName("RowDesc")
+    win.online_lib_count_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    win.online_lib_action_bar, _online_actions_lay = create_library_action_bar(
+        primary_widgets=[
+            win.online_lib_send_reader_btn,
+            win.online_lib_add_conv_btn,
+            win.online_lib_download_sel_btn,
+        ],
+        secondary_widgets=[
+            win.online_lib_download_all_btn,
+            win.online_lib_select_undownloaded_btn,
+            win.online_lib_export_html_btn,
+            win.online_lib_clear_checks_btn,
+        ],
+        info_widget=win.online_lib_count_lbl,
+    )
+    online_lay.addWidget(win.online_lib_action_bar)
+
+    # 4. Вертикальный сплиттер: сверху таблица книг, снизу карточка описания и обложка
     win.online_lib_splitter = QSplitter(Qt.Orientation.Vertical)
     win.online_lib_splitter.setChildrenCollapsible(False)
     win.online_lib_splitter.setHandleWidth(6)
@@ -266,16 +321,6 @@ def _build_online_library_view(win):
     win.online_lib_splitter.addWidget(win.online_lib_tree)
 
     # Нижняя карточка превью: трекер + описание/аннотация (слева) + обложка (справа)
-    win.online_lib_details_frame = QFrame()
-    win.online_lib_details_frame.setObjectName("SectionCard")
-    odet_lay = QHBoxLayout(win.online_lib_details_frame)
-    odet_lay.setContentsMargins(12, 10, 12, 10)
-    odet_lay.setSpacing(12)
-
-    odet_left = QVBoxLayout()
-    odet_left.setContentsMargins(0, 0, 0, 0)
-    odet_left.setSpacing(8)
-
     win.online_lib_tracker_bar = QWidget()
     otbar_lay = QHBoxLayout(win.online_lib_tracker_bar)
     otbar_lay.setContentsMargins(0, 0, 0, 0)
@@ -319,15 +364,11 @@ def _build_online_library_view(win):
     otbar_lay.addWidget(win.online_lib_tracker_note_edit, 1)
 
     win.online_lib_tracker_bar.setEnabled(False)
-    odet_left.addWidget(win.online_lib_tracker_bar)
 
     win.online_lib_book_details = QTextBrowser()
     win.online_lib_book_details.setOpenLinks(False)
     win.online_lib_book_details.setReadOnly(True)
     win.online_lib_book_details.setFrameShape(QFrame.Shape.NoFrame)
-    odet_left.addWidget(win.online_lib_book_details, 1)
-
-    odet_lay.addLayout(odet_left, 1)
 
     win.online_lib_book_cover = QLabel(tr("library.cover_placeholder"))
     win.online_lib_book_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -335,78 +376,15 @@ def _build_online_library_view(win):
     win.online_lib_book_cover.setMaximumWidth(220)
     win.online_lib_book_cover.setWordWrap(True)
     win.online_lib_book_cover.setObjectName("RowDesc")
-    odet_lay.addWidget(win.online_lib_book_cover)
 
+    win.online_lib_details_frame, _odet_lay = create_book_details_card(
+        win.online_lib_book_details,
+        tracker_bar=win.online_lib_tracker_bar,
+        cover_widget=win.online_lib_book_cover,
+    )
     win.online_lib_splitter.addWidget(win.online_lib_details_frame)
     win.online_lib_splitter.setSizes([360, 210])
     online_lay.addWidget(win.online_lib_splitter, 1)
-
-    # 4. Нижняя панель действий (скачивание и отправка в конвертер)
-    bot_row = QHBoxLayout()
-    bot_row.setContentsMargins(0, 0, 0, 0)
-    bot_row.setSpacing(8)
-
-    win.online_lib_clear_checks_btn = BadgeButton(tr("library.btn_clear_checks"))
-    win.online_lib_clear_checks_btn.setObjectName("SecondaryButton")
-    win.online_lib_clear_checks_btn.setProperty("variant", "secondary")
-    win.online_lib_clear_checks_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.online_lib_clear_checks_btn.setVisible(False)
-    win.online_lib_clear_checks_btn.clicked.connect(win._clear_online_checked_books)
-    bot_row.addWidget(win.online_lib_clear_checks_btn)
-
-    win.online_lib_select_undownloaded_btn = QPushButton(tr("online_lib.btn_select_undownloaded"))
-    win.online_lib_select_undownloaded_btn.setObjectName("SecondaryButton")
-    win.online_lib_select_undownloaded_btn.setProperty("variant", "secondary")
-    win.online_lib_select_undownloaded_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.online_lib_select_undownloaded_btn.setToolTip(tr("online_lib.tip_select_undownloaded"))
-    win.online_lib_select_undownloaded_btn.setEnabled(False)
-    win.online_lib_select_undownloaded_btn.clicked.connect(win._select_all_undownloaded_online_books)
-    bot_row.addWidget(win.online_lib_select_undownloaded_btn)
-
-    win.online_lib_export_html_btn = QPushButton(tr("online_lib.btn_export_html"))
-    win.online_lib_export_html_btn.setObjectName("SecondaryButton")
-    win.online_lib_export_html_btn.setProperty("variant", "secondary")
-    win.online_lib_export_html_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.online_lib_export_html_btn.setToolTip(tr("online_lib.tip_export_html"))
-    win.online_lib_export_html_btn.setEnabled(False)
-    win.online_lib_export_html_btn.clicked.connect(win._export_undownloaded_online_books_html)
-    bot_row.addWidget(win.online_lib_export_html_btn)
-
-    bot_row.addStretch(1)
-
-    win.online_lib_download_sel_btn = BadgeButton(tr("online_lib.btn_download_sel"))
-    win.online_lib_download_sel_btn.setObjectName("AccentButton")
-    win.online_lib_download_sel_btn.setProperty("variant", "primary")
-    win.online_lib_download_sel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.online_lib_download_sel_btn.setEnabled(False)
-    win.online_lib_download_sel_btn.clicked.connect(win._download_selected_online_books)
-    bot_row.addWidget(win.online_lib_download_sel_btn)
-
-    win.online_lib_download_all_btn = QPushButton(tr("online_lib.btn_download_all"))
-    win.online_lib_download_all_btn.setObjectName("SecondaryButton")
-    win.online_lib_download_all_btn.setProperty("variant", "secondary")
-    win.online_lib_download_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.online_lib_download_all_btn.clicked.connect(win._download_all_online_books)
-    bot_row.addWidget(win.online_lib_download_all_btn)
-
-    win.online_lib_add_conv_btn = BadgeButton(tr("library.btn_add_to_converter_empty"))
-    win.online_lib_add_conv_btn.setObjectName("SecondaryButton")
-    win.online_lib_add_conv_btn.setProperty("variant", "secondary")
-    win.online_lib_add_conv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.online_lib_add_conv_btn.setEnabled(False)
-    win.online_lib_add_conv_btn.clicked.connect(win._add_online_books_to_converter)
-    bot_row.addWidget(win.online_lib_add_conv_btn)
-
-    win.online_lib_send_reader_btn = BadgeButton(tr("library.btn_send_to_reader_empty"))
-    win.online_lib_send_reader_btn.setObjectName("SecondaryButton")
-    win.online_lib_send_reader_btn.setProperty("variant", "secondary")
-    win.online_lib_send_reader_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.online_lib_send_reader_btn.setToolTip(tr("library.btn_send_to_reader_tip"))
-    win.online_lib_send_reader_btn.setEnabled(False)
-    win.online_lib_send_reader_btn.clicked.connect(win._send_online_books_to_reader)
-    bot_row.addWidget(win.online_lib_send_reader_btn)
-
-    online_lay.addLayout(bot_row)
     return online_page
 
 
