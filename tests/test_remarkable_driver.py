@@ -239,7 +239,7 @@ class TestRemarkableDriver(unittest.TestCase):
             inspect_remarkable_reader(
                 "Paper Pro",
                 "usb:04b3:4001:RM",
-                settings={"remarkable_transport": "ssh", "remarkable_host": REMARKABLE_DEFAULT_HOST},
+                settings={"remarkable_transport": "cloud", "remarkable_host": REMARKABLE_DEFAULT_HOST},
             )
 
 

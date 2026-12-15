@@ -1,4 +1,4 @@
-# FBC GUI v2.20 (build 429)
+# FBC GUI v2.20 (build 430)
 
 ## Русская версия
 
@@ -28,6 +28,7 @@
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок и безопасность**
+- **Надёжность проверки драйвера reMarkable в автономных тестах**: устранена попытка реального подключения по SFTP при проверке неподдерживаемого транспорта reMarkable.
 - **Проверка версии при публикации релиза**: исправлена предварительная проверка релиза в сборочном конвейере (устранено ложное падение из-за файла метаданных, который формируется на этапе публикации) и добавлена сверка номера сборки в описании релиза.
 - **Отображение процентов в полях размера шрифта во вкладке «Стили»**: расширены выпадающие списки выбора размера в процентах для заголовков, дополнительных элементов и подписей изображений и оптимизированы их внутренние отступы — знак `%` больше не обрезается даже для значений до `200%`.
 - **Потоковая сборка PDF для комиксов и отзывчивость сетевых библиотек**: сборка многостраничных PDF из комиксов теперь выполняется постранично без одновременного удержания всех страниц в оперативной памяти, фильтрация и поиск по каталогам сетевых библиотек и локальных папок вынесены в фоновый поток с защитой от устаревших ответов, а внутренняя структура контроллеров библиотеки разделена на независимые компоненты.
@@ -78,6 +79,7 @@
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes & Security**
+- **Offline Reliability of reMarkable Driver Tests**: removed an unintended live SFTP connection attempt when verifying unsupported reMarkable transports.
 - **Release Pipeline Version Check**: fixed pre-release validation in the build workflow so it no longer fails on the generated release manifest file before packaging, and added build number verification against the release notes header.
 - **Percentage Size Fields in the Styles Tab**: widened percentage font-size dropdowns for headings, extra elements, and image captions with more compact horizontal padding so the `%` sign is no longer clipped even at values up to `200%`.
 - **Streaming Comic PDF Assembly & Responsive Online Libraries**: multi-page comic PDFs are now assembled page by page without keeping all pages open in memory simultaneously, catalog filtering and search in online libraries and local folders now run asynchronously off the UI thread with stale-response protection, and library controllers are decomposed into dedicated components.
