@@ -1,4 +1,4 @@
-# FBC GUI v2.19.1 (build 402)
+# FBC GUI v2.20 (build 403)
 
 ## Русская версия
 

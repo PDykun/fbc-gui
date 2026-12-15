@@ -7,7 +7,7 @@
 
 ## История релизов / Release Notes
 
-- [v2.19.1](RELEASE_NOTES_v2.19.1.md) — Нативная поддержка reMarkable во вкладке «Ридер» (USB Web) и мульти-ридерный UX / Native reMarkable Support in Reader Tab (USB Web) & Multi-Device E-Reader UX
+- [v2.20](RELEASE_NOTES_v2.20.md) — Поддержка сжатых коллекций FLibrary 7z, множественные библиотеки INPX, экспорт/импорт настроек библиотек, нативная поддержка reMarkable во вкладке «Ридер», дерево папок и настройка полей/CSS / FLibrary 7z Collections, Multi-INPX Libraries, Library Config Export/Import, Native reMarkable Reader Tab, Folder Tree & Page/Paragraph Margins + Custom CSS
 - [v2.19](RELEASE_NOTES_v2.19.md) — Оптимизация и архитектурное обновление очереди книг / Converter Queue Optimization & Architecture Refresh
 - [v2.18](RELEASE_NOTES_v2.18.md) — Фундамент интеллектуального слоя (`core/ai/`), настройки «AI и плагины» и Linux / Headless CLI (`fbc_cli.py`) / Intelligent Layer Foundation (`core/ai/`), “AI & Plugins” Settings & Linux / Headless CLI (`fbc_cli.py`)
 - [v2.17](RELEASE_NOTES_v2.17.md) — Усиление безопасности CI, импортёров ZIP/HUFF, проверки `fbc`/хостов и надёжности MTP на Windows / CI, ZIP/HUFF Importer, `fbc`/Host Pinning Security Hardening & Windows MTP Reliability Fixes

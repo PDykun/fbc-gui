@@ -58,7 +58,7 @@
 
 ## Screenshots
 
-*All screenshots reflect FBC GUI v2.19.1 (build 387 — Comic Books & Manga CBZ/CBR studio, Local Folder & Online Libraries, FB3 support, 9-provider Online Lookup) and automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
+*All screenshots reflect FBC GUI v2.19 (build 387 — Comic Books & Manga CBZ/CBR studio, Local Folder & Online Libraries, FB3 support, 9-provider Online Lookup) and automatically adapt to your GitHub theme (Modern Dark / Modern Light).*
 
 ### Unified Library: Local Folders (Books & Comics), INPX, LitRes, Author.Today & OPDS
 *Collapsible source rail, books + comics filter, reading tracker, custom shelves, `'✓ On reader'` badges & OPDS / Wi-Fi button*
@@ -66,7 +66,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-light-en.webp">
-  <img alt="FBC GUI v2.19.1 — Local Folders, INPX, LitRes, Author.Today & OPDS Library" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp" width="850">
+  <img alt="FBC GUI v2.19 — Local Folders, INPX, LitRes, Author.Today & OPDS Library" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp" width="850">
 </picture>
 
 ### Comic Books & Manga Studio (`CBZ` & `CBR`)
@@ -75,7 +75,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-light-en.webp">
-  <img alt="FBC GUI v2.19.1 — Comic Books & Manga Studio (CBZ / CBR)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp" width="850">
+  <img alt="FBC GUI v2.19 — Comic Books & Manga Studio (CBZ / CBR)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp" width="850">
 </picture>
 
 ### Online Cover & Metadata Lookup (9 Providers: Books, Comics & Manga)
@@ -84,7 +84,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-light-en.webp">
-  <img alt="FBC GUI v2.19.1 — Online Cover & Metadata Lookup (9 Providers)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp" width="850">
+  <img alt="FBC GUI v2.19 — Online Cover & Metadata Lookup (9 Providers)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp" width="850">
 </picture>
 
 ### Built-in Wi-Fi / QR Web Shelf & Mini-OPDS 1.2 Server

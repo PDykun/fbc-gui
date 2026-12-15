@@ -701,7 +701,7 @@ class TestCssPreview(unittest.TestCase):
 
         fams = {"para": "PT Astra Serif", "title": "PT Astra Serif", "author": "PT Astra Serif", "drop": "Pomorsky Unicode"}
         html_out = build_full_preview_html(
-            st, fams, "SVG", FONTS_DIR, "FBC GUI", "2.19.1", "По ширине", "По центру", for_browser=True
+            st, fams, "SVG", FONTS_DIR, "FBC GUI", "2.20", "По ширине", "По центру", for_browser=True
         )
         self.assertIn("margin: -10pt -15pt -10pt -15pt;", html_out)
         self.assertIn("p.special { margin-left: -12pt; margin-right: -12pt; }", html_out)
@@ -727,7 +727,7 @@ class TestCssPreview(unittest.TestCase):
             "SVG",
             FONTS_DIR,
             "FBC GUI",
-            "2.19.1",
+            "2.20",
             "По ширине",
             "По центру",
             for_browser=True,
