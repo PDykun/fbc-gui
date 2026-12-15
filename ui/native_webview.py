@@ -111,7 +111,7 @@ class MacOSWKWebViewWidget(QWidget):
         try:
             cfg.setWebsiteDataStore_(WKWebsiteDataStore.nonPersistentDataStore())
         except Exception as e:
-            logger.debug("Не удалось задать nonPersistentDataStore для WKWebView: %s", e)
+            raise RuntimeError(f"Не удалось задать nonPersistentDataStore для WKWebView (fail-closed): {e}") from e
 
         js_disabled = False
         try:
@@ -138,6 +138,8 @@ class MacOSWKWebViewWidget(QWidget):
         )
         self._wk_view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
         self._nav_delegate = self._install_navigation_delegate(objc)
+        if self._nav_delegate is None:
+            raise RuntimeError("Не удалось установить WKNavigationDelegate для WKWebView (fail-closed)")
 
     def _install_navigation_delegate(self, objc):
         """Устанавливает WKNavigationDelegate, разрешающий только локальный предпросмотр (about:blank и temp-каталог)."""

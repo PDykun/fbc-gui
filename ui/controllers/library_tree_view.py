@@ -209,9 +209,34 @@ class LibraryTreeViewMixin:
             if _from_filter
             else set()
         )
+        reader_color = (
+            self._get_reader_highlight_color() if hasattr(self, "_get_reader_highlight_color") else None
+        )
+        reader_tip = (
+            self.get_reader_highlight_tooltip()
+            if hasattr(self, "get_reader_highlight_tooltip")
+            else tr("reader.tooltip_on_reader")
+        )
+        status_colors = self._get_tracker_status_colors()
+        status_glyphs = {
+            "read": "✔",
+            "reading": "◉",
+            "want": "★",
+            "dropped": "⊘",
+        }
+        status_labels = {
+            "read": tr("library.status_read"),
+            "reading": tr("library.status_reading"),
+            "want": tr("library.status_want"),
+            "dropped": tr("library.status_dropped"),
+        }
+        has_on_reader_check = hasattr(self, "is_library_book_on_reader")
+        col_count = self.lib_book_tree.columnCount()
+
         self._lib_updating_tree = True
         first_book_item: QTreeWidgetItem | None = None
         checked_book_items: list[QTreeWidgetItem] = []
+        self.lib_book_tree.setUpdatesEnabled(False)
         try:
             self.lib_book_tree.clear()
             bold_font = QFont()
@@ -229,7 +254,15 @@ class LibraryTreeViewMixin:
                     parent_node = a_item
                     if series_node.name:
                         s_item = QTreeWidgetItem(a_item)
-                        s_item.setText(0, series_node.name)
+                        prog = series_node.progress
+                        if prog.marked_count > 0:
+                            s_item.setText(0, f"{series_node.name}  [{prog.read_count} / {prog.total_count}]")
+                            s_item.setToolTip(
+                                0,
+                                tr("library.tooltip_series_progress", read=prog.read_count, total=prog.total_count),
+                            )
+                        else:
+                            s_item.setText(0, series_node.name)
                         s_item.setFont(0, bold_font)
                         s_item.setFlags(s_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                         s_item.setCheckState(0, Qt.CheckState.Unchecked)
@@ -243,7 +276,27 @@ class LibraryTreeViewMixin:
                     for b_node in series_node.books:
                         b_item = QTreeWidgetItem(parent_node)
                         b_item.setData(0, _ROLE_RAW_TITLE, b_node.raw_title)
-                        b_item.setText(0, b_node.raw_title)
+                        on_r = bool(b_node.book) and has_on_reader_check and self.is_library_book_on_reader(b_node.book)
+                        prefixes: list[str] = []
+                        tips: list[str] = []
+                        if on_r:
+                            prefixes.append("✓")
+                            tips.append(reader_tip)
+                        if b_node.status:
+                            glyph = status_glyphs.get(b_node.status, "")
+                            if b_node.status == "reading" and b_node.progress_pct > 0:
+                                prefixes.append(f"{glyph} {b_node.progress_pct}%")
+                                tips.append(
+                                    f"{status_labels.get(b_node.status, b_node.status)} ({b_node.progress_pct}%)"
+                                )
+                            elif glyph:
+                                prefixes.append(glyph)
+                                tips.append(status_labels.get(b_node.status, b_node.status))
+
+                        display_title = f"{' '.join(prefixes)} {b_node.raw_title}" if prefixes else b_node.raw_title
+                        b_item.setText(0, display_title)
+                        if tips:
+                            b_item.setToolTip(0, "  •  ".join(tips))
                         b_item.setText(1, b_node.serno)
                         b_item.setText(2, b_node.size_label)
                         b_item.setText(3, b_node.rating_stars)
@@ -257,6 +310,20 @@ class LibraryTreeViewMixin:
                         )
                         b_item.setData(0, _ROLE_KIND, "book")
                         b_item.setData(0, _ROLE_BOOK, b_node.book)
+
+                        if on_r and not b_node.status:
+                            if reader_color is not None:
+                                b_item.setForeground(0, reader_color)
+                        elif b_node.status:
+                            st_col = status_colors.get(b_node.status)
+                            if on_r and reader_color is not None and b_node.status != "read":
+                                b_item.setForeground(0, reader_color)
+                            elif st_col is not None:
+                                b_item.setForeground(0, st_col)
+                            if b_node.status == "read" and st_col is not None:
+                                for col in range(1, col_count):
+                                    b_item.setForeground(col, st_col)
+
                         if is_checked:
                             checked_book_items.append(b_item)
                         if first_book_item is None:
@@ -266,8 +333,8 @@ class LibraryTreeViewMixin:
                 self._update_parent_check_state(it)
             self.lib_book_tree.expandAll()
         finally:
+            self.lib_book_tree.setUpdatesEnabled(True)
             self._lib_updating_tree = False
-        self._refresh_library_reader_highlights()
 
         if hasattr(self, "lbl_lib_results_info"):
             if vm.truncated:

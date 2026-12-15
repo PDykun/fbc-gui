@@ -539,40 +539,43 @@ class OnlineLibraryViewMixin:
                 prev_rid = str(cur_it.data(0, _ROLE_REMOTE_ID) or "") or None
 
         tree.blockSignals(True)
-        tree.clear()
-        self._online_books_by_rid.clear()
-        target_item: QTreeWidgetItem | None = None
+        tree.setUpdatesEnabled(False)
+        try:
+            tree.clear()
+            self._online_books_by_rid.clear()
+            target_item: QTreeWidgetItem | None = None
 
-        for book in items:
-            self._online_books_by_rid[book.remote_id] = book
-            series_txt = format_book_series(book)
-            fmts_txt = format_book_formats(book)
-            status_txt = self._format_online_book_status(book)
+            for book in items:
+                self._online_books_by_rid[book.remote_id] = book
+                series_txt = format_book_series(book)
+                fmts_txt = format_book_formats(book)
+                status_txt = self._format_online_book_status(book)
 
-            item = QTreeWidgetItem([book.title, book.author_display, series_txt, fmts_txt, status_txt])
-            item.setData(0, _ROLE_REMOTE_ID, book.remote_id)
-            item.setData(0, _ROLE_ONLINE_RAW_TITLE, book.title)
-            item.setData(3, ONLINE_FORMAT_BADGES_ROLE, build_book_format_badges(book, max_items=5))
-            fmt_tip = describe_book_formats_tooltip(book, tr_fn=tr)
-            if fmt_tip:
-                item.setToolTip(3, fmt_tip)
-            if book.is_text or (allow_comics and book.is_comic):
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                checked = book.remote_id in self._online_checked_rids
-                item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-            else:
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
-            status_tip = describe_book_status_tooltip(book)
-            if status_tip:
-                item.setToolTip(4, status_tip)
-            tree.addTopLevelItem(item)
-            if prev_rid and book.remote_id == prev_rid:
-                target_item = item
+                item = QTreeWidgetItem([book.title, book.author_display, series_txt, fmts_txt, status_txt])
+                item.setData(0, _ROLE_REMOTE_ID, book.remote_id)
+                item.setData(0, _ROLE_ONLINE_RAW_TITLE, book.title)
+                item.setData(3, ONLINE_FORMAT_BADGES_ROLE, build_book_format_badges(book, max_items=5))
+                fmt_tip = describe_book_formats_tooltip(book, tr_fn=tr)
+                if fmt_tip:
+                    item.setToolTip(3, fmt_tip)
+                if book.is_text or (allow_comics and book.is_comic):
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    checked = book.remote_id in self._online_checked_rids
+                    item.setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+                else:
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+                status_tip = describe_book_status_tooltip(book)
+                if status_tip:
+                    item.setToolTip(4, status_tip)
+                tree.addTopLevelItem(item)
+                if prev_rid and book.remote_id == prev_rid:
+                    target_item = item
 
-        if target_item is not None:
-            tree.setCurrentItem(target_item)
-
-        tree.blockSignals(False)
+            if target_item is not None:
+                tree.setCurrentItem(target_item)
+        finally:
+            tree.setUpdatesEnabled(True)
+            tree.blockSignals(False)
         self._refresh_online_library_reader_highlights(_from_view=True)
 
         count_lbl = getattr(self, "online_lib_count_lbl", None)

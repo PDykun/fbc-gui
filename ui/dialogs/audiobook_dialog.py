@@ -12,7 +12,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -40,6 +39,7 @@ from core.i18n import tr
 from core.workers import BackgroundTaskWorker, stop_qthread_safely
 from ui.dialogs.common import (
     apply_themed_dialog_style,
+    ask_themed_item,
     format_duration,
     show_themed_confirm,
     show_themed_message,
@@ -465,13 +465,13 @@ class AudiobookDialog(QDialog):
                 return
             cur_v = self.edit_voice.text().strip()
             cur_i = voices.index(cur_v) if cur_v in voices else 0
-            chosen, ok = QInputDialog.getItem(
+            chosen, ok = ask_themed_item(
                 self,
                 tr("settings.dlg_ai_tts_voices_title"),
                 tr("settings.dlg_ai_tts_voices_prompt", note=note),
                 voices,
-                cur_i,
-                False,
+                current=cur_i,
+                editable=False,
             )
             if ok and chosen:
                 self.edit_voice.setText(chosen)

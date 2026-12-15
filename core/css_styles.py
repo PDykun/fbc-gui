@@ -385,7 +385,7 @@ _CSS_FORBIDDEN_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _DANGEROUS_CSS_IMPORT_RE = re.compile(r"@import\b[^;{}]*(?:;|$)", re.IGNORECASE)
-_DANGEROUS_CSS_EXPR_RE = re.compile(r"expression\s*\([^)]*\)", re.IGNORECASE)
+_DANGEROUS_CSS_EXPR_START_RE = re.compile(r"(?<![a-zA-Z0-9_-])expression\s*\(", re.IGNORECASE)
 _DANGEROUS_CSS_BEHAVIOR_RE = re.compile(r"(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)", re.IGNORECASE)
 _CSS_URL_CALL_RE = re.compile(r"(?<![a-zA-Z0-9_-])url\s*\(([^)]*)\)", re.IGNORECASE)
 _SAFE_PRESET_FONT_URL_RE = re.compile(r"^fonts/([A-Za-z0-9._ -]+)$")
@@ -612,13 +612,18 @@ def _sanitize_preset_css_chunk(css_text):
     raw = str(css_text or "")
     if not raw:
         return ""
-    cleaned = normalize_css_obfuscation(raw)
-    cleaned = _DANGEROUS_CSS_IMPORT_RE.sub("", cleaned)
-    cleaned = _DANGEROUS_CSS_EXPR_RE.sub("", cleaned)
-    cleaned = _DANGEROUS_CSS_BEHAVIOR_RE.sub("", cleaned)
-    cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_IMAGE_SET_START_RE, "none")
-    cleaned = _CSS_URL_CALL_RE.sub(_sanitize_css_url_match, cleaned)
-    cleaned = cleaned.replace("<", "")
+    cleaned = raw
+    for _ in range(5):
+        prev = cleaned
+        cleaned = normalize_css_obfuscation(cleaned)
+        cleaned = _DANGEROUS_CSS_IMPORT_RE.sub("", cleaned)
+        cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_EXPR_START_RE, "")
+        cleaned = _DANGEROUS_CSS_BEHAVIOR_RE.sub("", cleaned)
+        cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_IMAGE_SET_START_RE, "none")
+        cleaned = _CSS_URL_CALL_RE.sub(_sanitize_css_url_match, cleaned)
+        cleaned = cleaned.replace("<", "")
+        if cleaned == prev:
+            break
     return cleaned
 
 

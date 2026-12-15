@@ -6,7 +6,6 @@ import os
 
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFileDialog as QFileDialog
-from PyQt6.QtWidgets import QInputDialog as QInputDialog
 
 from core.fb2_processor import DEFAULT_OUTPUT_FORMAT, simulate_fbc_target
 from core.i18n import tr
@@ -91,6 +90,8 @@ from ui.controllers.reader_tree_controller import (
 from ui.controllers.reader_tree_controller import (
     ReaderTreeControllerMixin,
 )
+from ui.dialogs import ask_themed_item as ask_themed_item
+from ui.dialogs import ask_themed_text as ask_themed_text
 from ui.dialogs import show_themed_confirm as show_themed_confirm
 from ui.dialogs import show_themed_message as show_themed_message
 from ui.pages import PAGE_CONVERTER_INDEX, PAGE_READER_INDEX

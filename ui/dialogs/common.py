@@ -329,6 +329,27 @@ def ask_themed_text(parent, title, label_text, initial_text=""):
         dlg.deleteLater()
 
 
+def ask_themed_item(parent, title, label_text, items, current=0, editable=False):
+    """Отображает тематическое окно выбора элемента из списка в соответствии с выбранной темой."""
+    item_list = [str(item) for item in (items or [])]
+    dlg = QInputDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setLabelText(label_text)
+    dlg.setComboBoxItems(item_list)
+    dlg.setComboBoxEditable(bool(editable))
+    if item_list and 0 <= current < len(item_list):
+        dlg.setTextValue(item_list[current])
+    dlg.setOkButtonText(tr("common.ok"))
+    dlg.setCancelButtonText(tr("common.cancel"))
+    apply_themed_dialog_style(dlg, parent)
+    dlg.setMinimumWidth(380)
+    try:
+        ok = dlg.exec() == QDialog.DialogCode.Accepted
+        return dlg.textValue(), ok
+    finally:
+        dlg.deleteLater()
+
+
 
 class SegmentedTabBar(QTabBar):
     """QTabBar с векторной скруглённой капсулой-треком (цвета задаются через QSS)."""

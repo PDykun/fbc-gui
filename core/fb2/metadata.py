@@ -34,7 +34,7 @@ from core.fb2.xml_io import (
 )
 from core.fb2_genres import normalize_genre_list
 from core.fs_utils import atomic_replace
-from core.zip_security import ZipReadBudget, validate_zip_entries_count
+from core.zip_security import ZipReadBudget, normalize_safe_zip_path, validate_zip_entries_count
 
 _TITLE_INFO_RE = re.compile(r'<title-info\b[^>]*>.*?</title-info>', re.IGNORECASE | re.DOTALL)
 _PUBLISH_INFO_RE = re.compile(r'<publish-info\b[^>]*>.*?</publish-info>', re.IGNORECASE | re.DOTALL)
@@ -855,6 +855,8 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
                 )
                 with zipfile.ZipFile(tmp_zip, "w") as zout:
                     for info in infos:
+                        if not normalize_safe_zip_path(info.filename):
+                            continue
                         if info.filename == target_entry:
                             zout.writestr(info, new_xml_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         else:

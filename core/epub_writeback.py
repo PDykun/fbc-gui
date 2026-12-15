@@ -367,6 +367,10 @@ def save_epub_metadata_to_source(
             mimetype_bytes = _read_zip_member(zin, index, "mimetype", budget=budget) or b"application/epub+zip"
             written_low: set[str] = set()
 
+            repack_budget = ZipReadBudget(
+                max_total_bytes=max_total,
+                max_entry_bytes=max_single,
+            )
             with zipfile.ZipFile(tmp_io, "w") as zout:
                 # Стандарт EPUB OCF: mimetype обязан идти первым и без сжатия (ZIP_STORED)
                 mt_info = zipfile.ZipInfo("mimetype")
@@ -387,7 +391,7 @@ def save_epub_metadata_to_source(
                         zout.writestr(info.filename, replacements_by_low[norm_low][1], compress_type=zipfile.ZIP_DEFLATED)
                     else:
                         try:
-                            raw_entry = read_zip_entry_streaming(zin, info, max_bytes=max_single, budget=budget)
+                            raw_entry = read_zip_entry_streaming(zin, info, max_bytes=max_single, budget=repack_budget)
                         except ZipSecurityError as exc:
                             raise EpubError(str(exc)) from exc
                         zout.writestr(info, raw_entry)

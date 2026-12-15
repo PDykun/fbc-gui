@@ -8,7 +8,7 @@ from typing import Any
 
 from PyQt6.QtCore import QObject, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QFileDialog, QInputDialog, QWidget
+from PyQt6.QtWidgets import QFileDialog, QWidget
 
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.device_sync import (
@@ -34,7 +34,13 @@ from core.settings_services import (
     resolve_device_sync_source_dir,
 )
 from core.workers import BackgroundTaskWorker, DeviceSyncWorker, TestEmailWorker
-from ui.dialogs import ConversionProgressDialog, show_themed_confirm, show_themed_message
+from ui.dialogs import (
+    ConversionProgressDialog,
+    ask_themed_item,
+    ask_themed_text,
+    show_themed_confirm,
+    show_themed_message,
+)
 
 logger = get_logger("app")
 
@@ -43,7 +49,8 @@ _DEFAULT_SYMBOLS: dict[str, Any] = {
     "ConversionProgressDialog": ConversionProgressDialog,
     "DeviceSyncWorker": DeviceSyncWorker,
     "QFileDialog": QFileDialog,
-    "QInputDialog": QInputDialog,
+    "ask_themed_item": ask_themed_item,
+    "ask_themed_text": ask_themed_text,
     "TestEmailWorker": TestEmailWorker,
     "check_directory_access": check_directory_access,
     "check_sync_format_compatibility": check_sync_format_compatibility,
@@ -274,8 +281,8 @@ class DeliverySettingsControllerMixin:
         if not auth_url:
             msg_fn(self._widget_parent(), tr("common.warning"), tr("settings.err_rm_cloud_url_missing"), "warning")
             return
-        input_dlg = _resolve_symbol("QInputDialog")
-        code, ok = input_dlg.getText(
+        ask_text_fn = _resolve_symbol("ask_themed_text")
+        code, ok = ask_text_fn(
             self._widget_parent(),
             tr("settings.dlg_rm_pair_title"),
             tr("settings.dlg_rm_pair_prompt"),
@@ -452,14 +459,14 @@ class DeliverySettingsControllerMixin:
             chosen = found[0]
         else:
             labels = [f"{d['name']} — {d['path']}" for d in found]
-            input_dlg = _resolve_symbol("QInputDialog")
-            label, ok = input_dlg.getItem(
+            ask_item_fn = _resolve_symbol("ask_themed_item")
+            label, ok = ask_item_fn(
                 self._widget_parent(),
                 tr("settings.dlg_detect_reader_title"),
                 tr("settings.dlg_detect_reader_prompt"),
                 labels,
-                0,
-                False,
+                current=0,
+                editable=False,
             )
             if not ok or label not in labels:
                 return

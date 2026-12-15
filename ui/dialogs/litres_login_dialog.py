@@ -450,7 +450,7 @@ class LitresLoginDialog(QDialog):
         self.setModal(True)
 
         self._build_ui()
-        apply_themed_dialog_style(self)
+        apply_themed_dialog_style(self, parent)
 
         self._browser.load_url(self._start_url)
         self._poll_timer.start()

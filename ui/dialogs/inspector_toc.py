@@ -6,7 +6,6 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -19,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
+from ui.dialogs.common import ask_themed_text
 
 
 class InspectorTocMixin:
@@ -243,11 +243,11 @@ class InspectorTocMixin:
         nd = self._toc_nodes_by_id.get(sid)
         if nd is None:
             return
-        new_title, ok = QInputDialog.getText(
+        new_title, ok = ask_themed_text(
             self,
             tr("inspector.toc_dlg_rename_title"),
             tr("inspector.toc_dlg_rename_prompt"),
-            text=nd.title,
+            initial_text=nd.title,
         )
         if not ok:
             return
@@ -275,11 +275,11 @@ class InspectorTocMixin:
             return
         child_idx = int(data[0])
         default_title = tr("inspector.toc_default_split_title")
-        new_title, ok = QInputDialog.getText(
+        new_title, ok = ask_themed_text(
             self,
             tr("inspector.toc_dlg_split_title"),
             tr("inspector.toc_dlg_split_prompt"),
-            text=default_title,
+            initial_text=default_title,
         )
         if not ok:
             return

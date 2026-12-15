@@ -9,7 +9,7 @@ from dataclasses import replace as _dc_replace
 from datetime import datetime
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMenu, QTableWidgetItem
+from PyQt6.QtWidgets import QFileDialog, QMenu, QTableWidgetItem
 
 from core.fs_utils import format_bytes_human as _format_bytes_human
 from core.i18n import tr
@@ -52,7 +52,7 @@ from core.remarkable_driver import (
 )
 from core.workers import BackgroundTaskWorker
 from ui.controllers.reader_tree_controller import _rc_attr
-from ui.dialogs import show_themed_confirm, show_themed_message
+from ui.dialogs import ask_themed_item, ask_themed_text, show_themed_confirm, show_themed_message
 
 logger = get_logger("app")
 
@@ -261,11 +261,10 @@ class ReaderTransferControllerMixin:
             return
         was_sorting = self.reader_table.isSortingEnabled()
         self.reader_table.setSortingEnabled(False)
+        self.reader_table.setUpdatesEnabled(False)
         try:
-            self.reader_table.setRowCount(0)
-            for book in books:
-                row = self.reader_table.rowCount()
-                self.reader_table.insertRow(row)
+            self.reader_table.setRowCount(len(books))
+            for row, book in enumerate(books):
                 e = book.entry
                 folder_rel = os.path.dirname(e.path) or "/"
                 fmt_label = e.extension.lstrip(".").upper() if e.extension else "—"
@@ -290,6 +289,7 @@ class ReaderTransferControllerMixin:
                 it_date.setData(Qt.ItemDataRole.UserRole, int(e.modified_ts or 0))
                 self.reader_table.setItem(row, 4, it_date)
         finally:
+            self.reader_table.setUpdatesEnabled(True)
             self.reader_table.setSortingEnabled(was_sorting)
         self.apply_reader_filter()
         self.on_reader_selection_changed()
@@ -527,13 +527,13 @@ class ReaderTransferControllerMixin:
 
         targets = self._collect_reader_move_targets()
         labels = [t[0] for t in targets]
-        chosen_label, ok = _rc_attr("QInputDialog", QInputDialog).getItem(
+        chosen_label, ok = _rc_attr("ask_themed_item", ask_themed_item)(
             self,
             tr("reader.dlg_move_books_title"),
             tr("reader.dlg_move_books_prompt", count=len(books)),
             labels,
-            0,
-            False,
+            current=0,
+            editable=False,
         )
         if not ok or chosen_label not in labels:
             return False
@@ -705,11 +705,11 @@ class ReaderTransferControllerMixin:
             return False
 
         book = books[0]
-        new_name, ok = _rc_attr("QInputDialog", QInputDialog).getText(
+        new_name, ok = _rc_attr("ask_themed_text", ask_themed_text)(
             self,
             tr("reader.dlg_rename_book_title"),
             tr("reader.dlg_rename_book_prompt"),
-            text=book.entry.name,
+            initial_text=book.entry.name,
         )
         if not ok:
             return False

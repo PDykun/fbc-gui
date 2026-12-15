@@ -585,6 +585,8 @@ def save_cbz_metadata_to_source(
             wrote_cover = False
             with zipfile.ZipFile(tmp_cbz, "w") as zout:
                 for info in infos:
+                    if not _is_safe_zip_member(info.filename):
+                        continue
                     if ci_info is not None and info.filename == ci_info.filename:
                         zout.writestr(ci_target_name, new_ci_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         wrote_ci = True

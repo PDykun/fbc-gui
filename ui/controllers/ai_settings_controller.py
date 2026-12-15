@@ -7,13 +7,13 @@ from collections.abc import Callable
 from typing import Any
 
 from PyQt6.QtCore import QObject
-from PyQt6.QtWidgets import QDialog, QInputDialog, QWidget
+from PyQt6.QtWidgets import QDialog, QWidget
 
 from core.i18n import tr
 from core.logger import get_logger
 from core.settings_services import apply_ai_setting_change
 from core.workers import BackgroundTaskWorker
-from ui.dialogs import show_themed_message
+from ui.dialogs import ask_themed_item, show_themed_message
 
 logger = get_logger("app")
 
@@ -241,13 +241,13 @@ class AiSettingsControllerMixin:
                 return
             cur_voice = str(self.app_settings.get("ai_tts_voice") or "").strip()
             cur_idx = voices.index(cur_voice) if cur_voice in voices else 0
-            chosen, ok = QInputDialog.getItem(
+            chosen, ok = ask_themed_item(
                 parent,
                 tr("settings.dlg_ai_tts_voices_title"),
                 tr("settings.dlg_ai_tts_voices_prompt", note=note),
                 voices,
-                cur_idx,
-                False,
+                current=cur_idx,
+                editable=False,
             )
             if ok and chosen:
                 self.app_settings["ai_tts_voice"] = chosen
@@ -364,13 +364,13 @@ class AiSettingsControllerMixin:
                 return
             cur_model = str(self.app_settings.get(setting_key) or "").strip()
             cur_idx = models.index(cur_model) if cur_model in models else 0
-            chosen, ok = QInputDialog.getItem(
+            chosen, ok = ask_themed_item(
                 parent,
                 tr("settings.dlg_ollama_models_title"),
                 tr("settings.dlg_ollama_models_prompt", note=note),
                 models,
-                cur_idx,
-                False,
+                current=cur_idx,
+                editable=False,
             )
             if ok and chosen:
                 self.app_settings[setting_key] = chosen

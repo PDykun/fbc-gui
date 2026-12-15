@@ -998,8 +998,7 @@ QPushButton {
     font-weight: 400;
 }
 
-QPushButton[nav="true"], QPushButton#NavPill,
-QTabBar#SegmentedTabBar::tab {
+QPushButton[nav="true"], QPushButton#NavPill {
     font-size: 12px;
     font-weight: 400;
 }
@@ -1015,8 +1014,7 @@ QPushButton#NavPill[about_icon="true"], QPushButton#NavPillActive[about_icon="tr
 QPushButton[nav="true"][active="true"], QPushButton#NavPillActive,
 QPushButton[sidebar="true"][active="true"],
 QPushButton[variant="secondary"], QPushButton#SecondaryButton,
-QPushButton[pill="true"]:checked, QPushButton#OptionPillActive,
-QTabBar#SegmentedTabBar::tab:selected {
+QPushButton[pill="true"]:checked, QPushButton#OptionPillActive {
     font-size: 12px;
     font-weight: 500;
 }

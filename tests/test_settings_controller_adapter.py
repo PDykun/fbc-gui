@@ -182,7 +182,7 @@ class TestAiSettingsControllerMixin(unittest.TestCase):
                 with (
                     patch.object(ai_sc_mod, "BackgroundTaskWorker", _SyncBgWorker),
                     patch("core.ai.fetch_tts_voices", return_value=(["af_heart", "ru_x"], "ok")),
-                    patch.object(ai_sc_mod.QInputDialog, "getItem", return_value=("ru_x", True)),
+                    patch.object(ai_sc_mod, "ask_themed_item", return_value=("ru_x", True)),
                 ):
                     host.fetch_ai_tts_voices_clicked()
                     self.assertEqual(host.app_settings["ai_tts_voice"], "ru_x")
@@ -192,7 +192,7 @@ class TestAiSettingsControllerMixin(unittest.TestCase):
                 with (
                     patch.object(ai_sc_mod, "BackgroundTaskWorker", _SyncBgWorker),
                     patch("core.ai.fetch_ollama_models", return_value=(["llama3.2", "qwen2.5"], "ok")),
-                    patch.object(ai_sc_mod.QInputDialog, "getItem", return_value=("qwen2.5", True)),
+                    patch.object(ai_sc_mod, "ask_themed_item", return_value=("qwen2.5", True)),
                 ):
                     host.fetch_ai_llm_ollama_models_clicked()
                     self.assertEqual(host.app_settings["ai_llm_model"], "qwen2.5")
@@ -476,7 +476,7 @@ class TestDeliverySettingsControllerMixin(unittest.TestCase):
 
             with (
                 patch.object(deliv_sc_mod, "BackgroundTaskWorker", _SyncBgWorker),
-                patch.object(deliv_sc_mod.QInputDialog, "getText", return_value=("abcd1234", True)),
+                patch.object(deliv_sc_mod, "ask_themed_text", return_value=("abcd1234", True)),
                 patch("core.remarkable_driver.register_remarkable_cloud_device", return_value="jwt-token-xyz"),
                 patch.object(deliv_sc_mod, "show_themed_message") as mock_msg,
             ):

@@ -128,6 +128,69 @@ class TestLocalFbcReleaseChecks(unittest.TestCase):
             self.assertEqual(len(created_ns), 1)
             self.assertEqual(os.path.basename(created_ns[0]), "Толстой - Война и мир.epub")
 
+    def test_end_to_end_fb2cng_conversion_with_vignettes_epub(self):
+        import shutil
+        from pathlib import Path
+
+        from core.fbc_yaml_config import update_fbc_config_file
+        from core.vignettes import VIGNETTE_PACK_CLASSIC, get_pack_slot_mapping
+
+        repo_root = Path(__file__).resolve().parent.parent
+        fbc_bin = repo_root / ("fbc.exe" if os.name == "nt" else "fbc")
+        if not fbc_bin.is_file():
+            self.skipTest("Local fb2cng binary not present")
+
+        sample_fb2 = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            "<description><title-info>"
+            "<genre>prose_classic</genre>"
+            "<author><first-name>Иван</first-name><last-name>Тестов</last-name></author>"
+            "<book-title>Книга с виньетками</book-title>"
+            "<lang>ru</lang>"
+            "</title-info></description>"
+            "<body><title><p>Книга с виньетками</p></title>"
+            "<section><title><p>Глава 1</p></title>"
+            "<p>Первый абзац тестовой книги для проверки встроенных виньеток.</p>"
+            "</section></body></FictionBook>"
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg_path = tmp_path / "config.yaml"
+            css_path = tmp_path / "ebook_styles.css"
+            shutil.copy2(repo_root / "config.yaml", cfg_path)
+            shutil.copy2(repo_root / "ebook_styles.css", css_path)
+            shutil.copytree(repo_root / "vignettes", tmp_path / "vignettes")
+
+            app_settings = {
+                "vignettes_enabled": "true",
+                "vignettes_pack": VIGNETTE_PACK_CLASSIC,
+                "vignettes_slots": get_pack_slot_mapping(VIGNETTE_PACK_CLASSIC),
+            }
+            self.assertTrue(update_fbc_config_file(str(cfg_path), str(css_path), app_settings))
+
+            fb2_path = tmp_path / "sample.fb2"
+            fb2_path.write_text(sample_fb2, encoding="utf-8")
+            out_dir = tmp_path / "out"
+            out_dir.mkdir()
+
+            created = convert_book_file(
+                str(fbc_bin),
+                str(cfg_path),
+                str(tmp_path),
+                {"path": str(fb2_path), "meta": {"title": "Книга с виньетками", "author": "Тестов Иван"}},
+                str(out_dir),
+                "epub3",
+                None,
+            )
+            epub_files = [p for p in created if p.lower().endswith(".epub")]
+            self.assertEqual(len(epub_files), 1)
+            with zipfile.ZipFile(epub_files[0], "r") as zf:
+                names = zf.namelist()
+            svg_entries = [n for n in names if n.lower().endswith(".svg")]
+            self.assertGreaterEqual(len(svg_entries), 1, msg=f"Expected SVG vignettes in EPUB, got: {names}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -85,13 +85,12 @@ class QueueTableViewMixin(QueueTableMenusMixin):
         self._updating_table_items = True
         was_sorting = self.table.isSortingEnabled()
         self.table.setSortingEnabled(False)
+        self.table.setUpdatesEnabled(False)
         try:
-            self.table.setRowCount(0)
+            self.table.setRowCount(len(self.files_data))
             sel_row = -1
-            for item_id, data in self.files_data.items():
+            for row, (item_id, data) in enumerate(self.files_data.items()):
                 data["item_id"] = item_id
-                row = self.table.rowCount()
-                self.table.insertRow(row)
                 self._populate_table_row(row, item_id, data, checked=(str(item_id) in checked_set))
                 if item_id == selected_id:
                     sel_row = row
@@ -100,6 +99,7 @@ class QueueTableViewMixin(QueueTableMenusMixin):
             elif self.table.rowCount() > 0:
                 self.table.selectRow(0)
         finally:
+            self.table.setUpdatesEnabled(True)
             self.table.setSortingEnabled(was_sorting)
             self._updating_table_items = False
         self._refresh_duplicates_state()

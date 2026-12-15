@@ -67,6 +67,12 @@ jobs:
           print(f"Verified version={__version__} build={__build__} ref={ref}")
           PY
 
+      - name: Run Ruff linter
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install "ruff>=0.9,<1"
+          ruff check fbc_gui.py fbc_cli.py core ui tests
+
   build-macos:
     name: Build macOS DMG (${{ matrix.arch }})
     needs: [verify-version]
@@ -90,6 +96,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: requirements-build.txt
 
       - name: Install dependencies
         run: |
@@ -229,6 +236,7 @@ jobs:
           python-version: "3.12"
           architecture: ${{ matrix.python_arch }}
           cache: "pip"
+          cache-dependency-path: requirements-build.txt
 
       - name: Install dependencies
         shell: pwsh
@@ -241,7 +249,7 @@ jobs:
             pip install -r requirements-build.txt
             if ($LASTEXITCODE -ne 0) {
               Write-Host "Pinned wheel unavailable on win_arm64, installing compatible version ranges..."
-              pip install "PyQt6>=6.8,<7" "Pillow>=11.0,<13" "pyinstaller>=6.11,<7" "ruamel.yaml>=0.18,<1" "keyring>=25.0.0,<27" "certifi>=2024.8.30" "packaging>=24.0,<28"
+              pip install "PyQt6>=6.8,<7" "Pillow>=11.0,<13" "pillow-jxl-plugin>=1.3.0" "pyinstaller>=6.11,<7" "ruamel.yaml>=0.18,<1" "keyring>=25.0.0,<27" "certifi>=2024.8.30" "packaging>=24.0,<28"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           } else {
@@ -250,8 +258,13 @@ jobs:
           }
           pip install "qtwebview2==0.5.0"
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "qtwebview2 optional, continuing..."
-            $global:LASTEXITCODE = 0
+            if ($env:TARGET_ARCH -eq "arm64") {
+              Write-Host "qtwebview2 optional on win_arm64, continuing..."
+              $global:LASTEXITCODE = 0
+            } else {
+              Write-Error "ERROR: Failed to install qtwebview2==0.5.0 on Windows x64"
+              exit $LASTEXITCODE
+            }
           }
 
       - name: Run unit tests
@@ -319,6 +332,30 @@ jobs:
             --add-data "icons;icons" `
             --add-data "vignettes;vignettes" `
             fbc_gui.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify bundle excludes fbc.exe and includes license files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python - <<'PY'
+          from pathlib import Path
+          from PyInstaller.archive.readers import CArchiveReader
+
+          exe_path = Path("dist/FBC_GUI.exe")
+          if not exe_path.is_file():
+              raise SystemExit("ERROR: dist/FBC_GUI.exe was not built!")
+          reader = CArchiveReader(str(exe_path))
+          names = [name.replace("\\", "/") for name in reader.toc.keys()]
+          lower_names = [n.lower() for n in names]
+          if any(n.endswith("/fbc.exe") or n == "fbc.exe" for n in lower_names):
+              raise SystemExit("ERROR: Third-party fbc.exe binary was unexpectedly bundled!")
+          if not any(n.endswith("fonts/ofl-1.1.txt") for n in lower_names):
+              raise SystemExit("ERROR: fonts/OFL-1.1.txt is missing from FBC_GUI.exe!")
+          if not any(n.endswith("vignettes/license.txt") for n in lower_names):
+              raise SystemExit("ERROR: vignettes/LICENSE.txt is missing from FBC_GUI.exe!")
+          print(f"Verified FBC_GUI.exe bundle integrity ({len(names)} entries).")
+          PY
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows Setup EXE with Inno Setup (${{ matrix.arch }})

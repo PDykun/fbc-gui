@@ -159,6 +159,146 @@ class TestFbcCliCommands(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIn("[SKIP] TTS:", buf.getvalue())
 
+    def test_serve_subcommand_starts_and_stops_cleanly(self):
+        class _FakeServer:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                self.opds_enabled = kwargs.get("opds_enabled", True)
+                self.started = False
+                self.stopped = False
+
+            def start(self, bind_host="0.0.0.0", port=0, fallback_random_port=False):
+                self.started = True
+                self.bind_host = bind_host
+                self.port = port
+                return port or 8787
+
+            def build_base_url(self, host_ip):
+                return f"http://{host_ip}:8787/"
+
+            def build_opds_url(self, host_ip):
+                return f"http://{host_ip}:8787/opds"
+
+            def stop(self):
+                self.stopped = True
+
+        created_servers = []
+
+        def _make_server(**kwargs):
+            srv = _FakeServer(**kwargs)
+            created_servers.append(srv)
+            return srv
+
+        def _immediate_cancel(cancel_event):
+            cancel_event.set()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                patch("core.lan_server.LanDeliveryServer", side_effect=_make_server),
+                patch("core.lan_server.get_lan_ipv4_addresses", return_value=["192.168.1.50"]),
+                patch("fbc_cli._install_signal_handlers", side_effect=_immediate_cancel),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = fbc_cli.main([
+                        "--data-dir", tmp,
+                        "serve",
+                        "--bind", "127.0.0.1",
+                        "--port", "8899",
+                        "--auth", "token",
+                        "--token", "tok123",
+                    ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(created_servers), 1)
+        srv = created_servers[0]
+        self.assertTrue(srv.started)
+        self.assertTrue(srv.stopped)
+        self.assertEqual(srv.bind_host, "127.0.0.1")
+        self.assertEqual(srv.port, 8899)
+        self.assertEqual(srv.kwargs["auth_mode"], "token")
+        self.assertIn("OPDS 1.2", buf.getvalue())
+
+    def test_tts_subcommand_invokes_export_book_to_m4b(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fb2_path = os.path.join(tmp, "story.fb2")
+            with open(fb2_path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+                    "<description><title-info><book-title>TTS Story</book-title></title-info></description>"
+                    "<body><section><title><p>Глава 1</p></title><p>Текст первой главы.</p></section></body>"
+                    "</FictionBook>"
+                )
+            out_m4b = os.path.join(tmp, "story.m4b")
+            fake_res = SimpleNamespace(
+                output_path=out_m4b,
+                chapters=[SimpleNamespace(title="Глава 1")],
+                total_duration_ms=12345,
+                has_cover=True,
+            )
+            with patch("core.ai.tts.export_book_to_m4b", return_value=fake_res) as mock_export:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = fbc_cli.main([
+                        "--data-dir", tmp,
+                        "tts", fb2_path,
+                        "--out", out_m4b,
+                        "--engine", "edge_tts",
+                        "--chapters", "1",
+                    ])
+        self.assertEqual(rc, 0)
+        mock_export.assert_called_once()
+        kwargs = mock_export.call_args.kwargs
+        self.assertEqual(kwargs["engine"], "edge_tts")
+        self.assertEqual(kwargs["chapter_indices"], [1])
+        self.assertIn("Audiobook saved:", buf.getvalue())
+
+    def test_xray_subcommand_exports_fb2_and_kindle_sidecar(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fb2_path = os.path.join(tmp, "novel.fb2")
+            with open(fb2_path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    '<?xml version="1.0" encoding="utf-8"?>'
+                    '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+                    "<description><title-info><book-title>XRay Novel</book-title></title-info></description>"
+                    "<body><section><p>Андрей Болконский и Пьер Безухов.</p></section></body>"
+                    "</FictionBook>"
+                )
+            out_fb2 = os.path.join(tmp, "novel_xray.fb2")
+            out_asc = os.path.join(tmp, "XRAY.entities.FBCXRAY001.asc")
+            fake_glossary = SimpleNamespace(entities=[SimpleNamespace(name="Пьер")], chapters_analyzed=1, used_llm=False)
+            fake_ww = SimpleNamespace(hints=[SimpleNamespace(word="эполеты")], source_lang="ru")
+            with (
+                patch("core.ai.xray.generate_xray_glossary", return_value=fake_glossary) as mock_gl,
+                patch("core.ai.xray.generate_wordwise_hints", return_value=fake_ww) as mock_ww,
+                patch("core.ai.xray.export_kindle_xray_sqlite", return_value=out_asc) as mock_asc,
+                patch("core.ai.xray.inject_xray_and_wordwise_into_fb2", return_value=b"<FictionBook/>") as mock_inj,
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = fbc_cli.main([
+                        "--data-dir", tmp,
+                        "xray", fb2_path,
+                        "--no-llm",
+                        "--wordwise",
+                        "--out-fb2", out_fb2,
+                        "--kindle-asc", out_asc,
+                    ])
+            self.assertEqual(rc, 0)
+            mock_gl.assert_called_once()
+            mock_ww.assert_called_once()
+            mock_asc.assert_called_once()
+            mock_inj.assert_called_once()
+            self.assertTrue(os.path.isfile(out_fb2))
+            out = buf.getvalue()
+            self.assertIn("X-Ray: 1 entries", out)
+            self.assertIn("Word Wise: 1 rare word(s)", out)
+            self.assertIn("FB2 with glossary saved:", out)
+
 
 if __name__ == "__main__":
     unittest.main()

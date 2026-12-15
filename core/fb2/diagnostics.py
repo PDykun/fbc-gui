@@ -31,7 +31,7 @@ from core.fb2.xml_io import (
 )
 from core.fs_utils import atomic_replace
 from core.image_optimizer import open_raster_image_safely
-from core.zip_security import ZipReadBudget, validate_zip_entries_count
+from core.zip_security import ZipReadBudget, normalize_safe_zip_path, validate_zip_entries_count
 
 OVERSIZED_IMAGE_BYTES = 2 * 1024 * 1024
 _NOTES_BODY_NAMES = frozenset({"notes", "comments", "примечания", "комментарии"})
@@ -490,6 +490,7 @@ def repair_and_optimize_fb2(xml_bytes, max_image_bytes=OVERSIZED_IMAGE_BYTES, ma
 
         ctype = (bin_el.attrib.get("content-type") or "").strip().lower()
         if get_facade_attr("HAS_PIL", HAS_PIL) and Image is not None and ctype.startswith("image/"):
+            decompression_bomb_err = getattr(Image, "DecompressionBombError", ())
             try:
                 im = open_raster_image_safely(raw, load=True)
                 if im is not None:
@@ -508,9 +509,18 @@ def repair_and_optimize_fb2(xml_bytes, max_image_bytes=OVERSIZED_IMAGE_BYTES, ma
                                 optimized_images += 1
                     finally:
                         im.close()
-            except Exception:
-                root.remove(bin_el)
-                removed_binaries += 1
+            except ValueError as val_err:
+                if "exceed safety limit" in str(val_err):
+                    logger.debug("Пропущена оптимизация слишком большого <binary id=%s>: %s", bin_el.attrib.get("id", ""), val_err)
+                else:
+                    root.remove(bin_el)
+                    removed_binaries += 1
+            except Exception as img_err:
+                if decompression_bomb_err and isinstance(img_err, decompression_bomb_err):
+                    logger.debug("Пропущена оптимизация <binary id=%s> из-за лимита пикселей: %s", bin_el.attrib.get("id", ""), img_err)
+                else:
+                    root.remove(bin_el)
+                    removed_binaries += 1
 
     repaired_bytes = serialize_fb2_root(root)
     stats = {
@@ -570,6 +580,8 @@ def repair_book_in_source(data, max_image_bytes=OVERSIZED_IMAGE_BYTES, *, mutate
                 )
                 with zipfile.ZipFile(tmp_zip, "w") as zout:
                     for info in infos:
+                        if not normalize_safe_zip_path(info.filename):
+                            continue
                         if info.filename == target_entry:
                             zout.writestr(info, repaired_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         else:

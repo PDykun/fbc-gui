@@ -7,7 +7,7 @@ import sys
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QIcon
-from PyQt6.QtWidgets import QInputDialog, QMenu, QTreeWidgetItem
+from PyQt6.QtWidgets import QMenu, QTreeWidgetItem
 
 from core.i18n import tr
 from core.mtp import MtpBookItem, MtpEntry, MtpSession
@@ -31,7 +31,7 @@ from core.remarkable_driver import (
     rename_remarkable_item_ssh,
 )
 from core.workers import BackgroundTaskWorker
-from ui.dialogs import show_themed_confirm, show_themed_message
+from ui.dialogs import ask_themed_item, ask_themed_text, show_themed_confirm, show_themed_message
 from ui.svg_icons import render_svg_icon
 
 _ROLE_FOLDER_KEY = Qt.ItemDataRole.UserRole + 20
@@ -481,7 +481,7 @@ class ReaderTreeControllerMixin:
             if sel is not None and sel.kind == "folder":
                 parent_node = sel
 
-        name, ok = _rc_attr("QInputDialog", QInputDialog).getText(
+        name, ok = _rc_attr("ask_themed_text", ask_themed_text)(
             self,
             tr("reader.dlg_new_folder_title"),
             tr("reader.dlg_new_folder_prompt"),
@@ -545,11 +545,11 @@ class ReaderTreeControllerMixin:
         if node is None or node.kind != "folder":
             return False
 
-        new_name, ok = _rc_attr("QInputDialog", QInputDialog).getText(
+        new_name, ok = _rc_attr("ask_themed_text", ask_themed_text)(
             self,
             tr("reader.dlg_rename_folder_title"),
             tr("reader.dlg_rename_folder_prompt"),
-            text=node.name,
+            initial_text=node.name,
         )
         if not ok:
             return False
@@ -621,13 +621,13 @@ class ReaderTreeControllerMixin:
 
         targets = self._collect_reader_move_targets(exclude_prefix=node.path)
         labels = [t[0] for t in targets]
-        chosen_label, ok = _rc_attr("QInputDialog", QInputDialog).getItem(
+        chosen_label, ok = _rc_attr("ask_themed_item", ask_themed_item)(
             self,
             tr("reader.dlg_move_folder_title"),
             tr("reader.dlg_move_folder_prompt", name=node.name),
             labels,
-            0,
-            False,
+            current=0,
+            editable=False,
         )
         if not ok or chosen_label not in labels:
             return False

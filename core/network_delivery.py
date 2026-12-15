@@ -67,6 +67,17 @@ def _basic_auth_header(username: str, password: str) -> str:
     return f"Basic {token}"
 
 
+def _warn_if_insecure_basic_auth(url: str, service_label: str) -> None:
+    """Логирует предупреждение (без учётных данных) при отправке Basic Auth по незашифрованному HTTP."""
+    scheme = (urllib.parse.urlparse(str(url or "")).scheme or "").strip().lower()
+    if scheme == "http":
+        logger.warning(
+            "Отправка Basic Auth по незашифрованному HTTP (%s): %s",
+            service_label,
+            redact_url_credentials(url),
+        )
+
+
 def _guess_mime(filepath: str) -> str:
     low = str(filepath or "").lower()
     if low.endswith(".epub"):
@@ -175,6 +186,7 @@ def sync_books_to_webdav(
     dir_segments = _clean_remote_segments(remote_dir)
     headers = {"User-Agent": "FBC-GUI"}
     if username or password:
+        _warn_if_insecure_basic_auth(base_url, "WebDAV")
         headers["Authorization"] = _basic_auth_header(username, password)
     ctx = _build_ssl_context()
 
@@ -568,6 +580,7 @@ def _sync_koreader_http_push(
                 "User-Agent": "FBC-GUI",
             }
             if password:
+                _warn_if_insecure_basic_auth(clean_url, "KOReader HTTP")
                 headers["Authorization"] = _basic_auth_header("koreader", password)
             req = urllib.request.Request(clean_url, data=body, method="POST", headers=headers)
             with safe_urlopen(
@@ -804,6 +817,7 @@ def test_network_delivery_connection(mode: str, settings: dict | None = None, ti
             user = str(cfg.get("webdav_username") or "")
             pwd = str(cfg.get("webdav_password") or "")
             if user or pwd:
+                _warn_if_insecure_basic_auth(base_url, "WebDAV")
                 headers["Authorization"] = _basic_auth_header(user, pwd)
             ctx = _build_ssl_context()
             req = urllib.request.Request(base_url + "/", method="OPTIONS", headers=headers)

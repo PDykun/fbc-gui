@@ -1,6 +1,6 @@
 import os
 
-from PyQt6.QtWidgets import QFileDialog, QInputDialog, QWidget
+from PyQt6.QtWidgets import QFileDialog, QWidget
 
 from core.config import DEFAULT_OUTPUT_FORMAT, atomic_write_text, get_default_app_settings
 from core.css_preview import generate_css_content as build_css_content
@@ -26,7 +26,7 @@ from core.presets import (
 from core.presets import (
     save_preset as save_user_preset_file,
 )
-from ui.dialogs import show_themed_message
+from ui.dialogs import ask_themed_text, show_themed_message
 from ui.pages.settings import build_settings_page
 
 logger = get_logger("app")
@@ -310,11 +310,11 @@ class PresetsController:
             prof = self.app_settings.get("device_profile", "custom")
             default_name = f"{prof.capitalize()} {fmt}" if prof != "custom" else f"My {fmt} Preset"
 
-        name, ok = QInputDialog.getText(
+        name, ok = ask_themed_text(
             self,
             tr("settings.dlg_preset_save_title"),
             tr("settings.dlg_preset_save_prompt"),
-            text=default_name,
+            initial_text=default_name,
         )
         name = (name or "").strip()
         if not ok or not name:

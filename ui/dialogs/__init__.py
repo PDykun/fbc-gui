@@ -9,6 +9,7 @@ from ui.dialogs.book_edit import (
 from ui.dialogs.cleaner_rules import CleanerRulesDialog
 from ui.dialogs.common import (
     _format_bytes_human,
+    ask_themed_item,
     ask_themed_text,
     show_conversion_summary_dialog,
     show_themed_confirm,
@@ -42,6 +43,7 @@ from ui.dialogs.xray_dialog import XRayDialog
 
 __all__ = [
     "_format_bytes_human",
+    "ask_themed_item",
     "ask_themed_text",
     "show_conversion_summary_dialog",
     "show_themed_confirm",

@@ -585,17 +585,15 @@ def _local_xml_tag(tag: str) -> str:
 
 def _parse_annotations_folder_xml(xml_bytes: bytes) -> dict[str, str]:
     """Парсит XML одной папки из ``annotations.7z`` / ``annotations.zip`` в словарь ``{name_low: annotation}``."""
-    if not xml_bytes or b"<!entity" in xml_bytes.lower():
+    if not xml_bytes:
         return {}
+    from core.epub_xml_utils import EpubError, _safe_parse_xml
+
     root = None
     try:
-        root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
-        try:
-            text = xml_bytes.decode("utf-8", errors="replace")
-            root = ET.fromstring(text)
-        except ET.ParseError:
-            return {}
+        root = _safe_parse_xml(xml_bytes)
+    except (ET.ParseError, EpubError, ValueError):
+        return {}
     if root is None:
         return {}
 

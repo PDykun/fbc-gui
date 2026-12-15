@@ -544,6 +544,10 @@ def save_fb3_metadata_to_source(
             removed_low = {p.lower() for p in removed_paths}
             written_low: set[str] = set()
 
+            repack_budget = ZipReadBudget(
+                max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                max_entry_bytes=_MAX_SINGLE_ENTRY_BYTES,
+            )
             with zipfile.ZipFile(tmp_io, "w") as zout:
                 for info in zin.infolist():
                     norm_name = _norm_zip_path(info.filename)
@@ -561,7 +565,7 @@ def save_fb3_metadata_to_source(
                                 zin,
                                 info,
                                 max_bytes=_MAX_SINGLE_ENTRY_BYTES,
-                                budget=budget,
+                                budget=repack_budget,
                             )
                         except ZipSecurityError as exc:
                             raise Fb3Error(str(exc)) from exc

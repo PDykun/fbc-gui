@@ -224,7 +224,7 @@ class OnlineLibrarySourceDialog(QDialog):
 
         self._build_ui()
         self._populate_initial()
-        apply_themed_dialog_style(self)
+        apply_themed_dialog_style(self, parent)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)

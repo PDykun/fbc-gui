@@ -1143,7 +1143,7 @@ class TestStage3BookOpsAndRemarkableSettings(unittest.TestCase):
             app.processEvents()
 
             with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
-                "ui.controllers.reader_controller.QInputDialog.getItem", return_value=("Sci-Fi", True)
+                "ui.controllers.reader_controller.ask_themed_item", return_value=("Sci-Fi", True)
             ), mock.patch(
                 "ui.controllers.reader_controller.move_remarkable_items_ssh", return_value=["doc-1"]
             ) as move_mock:
@@ -1153,7 +1153,7 @@ class TestStage3BookOpsAndRemarkableSettings(unittest.TestCase):
                 self.assertEqual(move_mock.call_args.kwargs.get("parent_id"), "dir-sf")
 
             with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
-                "ui.controllers.reader_controller.QInputDialog.getText", return_value=("Dune (Edited)", True)
+                "ui.controllers.reader_controller.ask_themed_text", return_value=("Dune (Edited)", True)
             ), mock.patch("ui.controllers.reader_controller.rename_remarkable_item_ssh") as ren_mock:
                 self.assertTrue(host.rename_selected_reader_book())
                 ren_mock.assert_called_once()
@@ -1366,7 +1366,7 @@ class TestStage4StorageMoveFolderUploadAndDnD(unittest.TestCase):
             sf_node = find_folder_node(host._reader_folder_tree_nodes, "Fiction/Sci-Fi")
             self.assertIsNotNone(sf_node)
             with mock.patch("ui.controllers.reader_controller.BackgroundTaskWorker", _SyncWorker), mock.patch(
-                "ui.controllers.reader_controller.QInputDialog.getItem", return_value=("Archive", True)
+                "ui.controllers.reader_controller.ask_themed_item", return_value=("Archive", True)
             ), mock.patch(
                 "ui.controllers.reader_controller.move_remarkable_items_ssh", return_value=["dir-sf"]
             ) as move_dir_mock:

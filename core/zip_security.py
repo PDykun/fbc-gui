@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import posixpath
+import urllib.parse
 import zipfile
 from collections.abc import Iterator
 
@@ -15,6 +17,19 @@ DEFAULT_MIN_RATIO_CHECK_BYTES = 1024 * 1024
 
 class ZipSecurityError(ValueError):
     """Нарушение лимитов безопасности при потоковом чтении ZIP-архива."""
+
+
+def normalize_safe_zip_path(path: str) -> str:
+    """Нормализует путь записи ZIP и возвращает '' для небезопасных путей (Zip Slip, абсолютные, пустые)."""
+    raw = urllib.parse.unquote(str(path or "")).replace("\\", "/")
+    if "\x00" in raw:
+        return ""
+    if raw.startswith("/") or (len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha()):
+        return ""
+    norm = posixpath.normpath(raw.lstrip("/"))
+    if norm in ("", ".") or norm.startswith("../") or norm == "..":
+        return ""
+    return norm
 
 
 def validate_zip_entries_count(

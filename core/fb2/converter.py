@@ -534,7 +534,13 @@ def convert_book_file(
 
                 try:
                     run_proc = get_facade_attr("_run_cancellable_process", _run_cancellable_process)
-                    run_proc(cmd, cwd=tmp_work_dir, cancel_event=cancel_event)
+                    if run_proc is _run_cancellable_process:
+                        run_proc(cmd, cwd=tmp_work_dir, cancel_event=cancel_event, timeout_sec=600)
+                    else:
+                        try:
+                            run_proc(cmd, cwd=tmp_work_dir, cancel_event=cancel_event, timeout_sec=600)
+                        except TypeError:
+                            run_proc(cmd, cwd=tmp_work_dir, cancel_event=cancel_event)
                 except subprocess.CalledProcessError as e:
                     if debug:
                         _save_debug_report_if_present(tmp_work_dir, dest_dir, data)

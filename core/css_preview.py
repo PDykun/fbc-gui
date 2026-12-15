@@ -389,6 +389,82 @@ def _prepare_preview_style_context(
     }
 
 
+_PREVIEW_ALLOWED_INLINE_TAGS = frozenset({"i", "b", "sup", "sub", "s", "em", "strong", "br"})
+_PREVIEW_FOOTNOTE_SUP_STYLE = "color: #2563eb; font-weight: bold; font-size: 75%;"
+
+
+def _sanitize_preview_inline_html(fragment):
+    """Санитизирует HTML-фрагмент превью книги, оставляя только безопасные строчные теги."""
+    import html as _html
+    from html.parser import HTMLParser
+
+    raw = str(fragment or "")
+    if not raw:
+        return ""
+    if "<" not in raw and ">" not in raw:
+        return raw
+
+    class _SafeInlineHTMLSanitizer(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=False)
+            self.parts = []
+            self.open_stack = []
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            if t not in _PREVIEW_ALLOWED_INLINE_TAGS:
+                return
+            if t == "br":
+                self.parts.append("<br>")
+                return
+            if t == "sup":
+                attr_map = {str(k).lower(): str(v or "").strip() for k, v in (attrs or [])}
+                if attr_map.get("style") == _PREVIEW_FOOTNOTE_SUP_STYLE:
+                    self.parts.append(f'<sup style="{_PREVIEW_FOOTNOTE_SUP_STYLE}">')
+                else:
+                    self.parts.append("<sup>")
+            else:
+                self.parts.append(f"<{t}>")
+            self.open_stack.append(t)
+
+        def handle_startendtag(self, tag, attrs):
+            if tag.lower() == "br":
+                self.parts.append("<br>")
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t not in _PREVIEW_ALLOWED_INLINE_TAGS or t == "br":
+                return
+            if t in self.open_stack:
+                while self.open_stack:
+                    top = self.open_stack.pop()
+                    self.parts.append(f"</{top}>")
+                    if top == t:
+                        break
+
+        def handle_data(self, data):
+            self.parts.append(_html.escape(data, quote=False))
+
+        def handle_entityref(self, name):
+            self.parts.append(f"&{name};")
+
+        def handle_charref(self, name):
+            self.parts.append(f"&#{name};")
+
+        def finish(self):
+            while self.open_stack:
+                self.parts.append(f"</{self.open_stack.pop()}>")
+            return "".join(self.parts)
+
+    parser = _SafeInlineHTMLSanitizer()
+    try:
+        parser.feed(raw)
+        parser.close()
+        return parser.finish()
+    except Exception:
+        return _html.escape(raw, quote=False)
+
+
 def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
     """Формирует HTML-блоки реальной книги для разворотов предпросмотра."""
     import html as _html
@@ -447,43 +523,46 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
             f'color: #555555; margin-bottom: 14px;">{_html.escape(book_preview["series"])}</div>'
         )
     if book_preview.get("annotation"):
-        anno_html = "<br>".join(book_preview["annotation"])
+        anno_html = "<br>".join(_sanitize_preview_inline_html(p) for p in book_preview["annotation"])
         right_parts.append(
             f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["anno_size"]}; color: {ctx["anno_color"]}; text-align: {ctx["anno_align"]}; '
             f'font-style: {ctx["anno_style"]}; font-weight: normal; margin: 14px 12px;">{anno_html}</div>'
         )
     if book_preview.get("epigraph_lines"):
-        epi_html = "<br>".join(book_preview["epigraph_lines"])
+        epi_html = "<br>".join(_sanitize_preview_inline_html(ln) for ln in book_preview["epigraph_lines"])
         right_parts.append(
             f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["epi_size"]}; color: {ctx["epi_color"]}; text-align: {ctx["epi_align"]}; '
             f'font-style: {ctx["epi_style"]}; margin-left: 22%; margin-top: 14px; margin-bottom: 4px;">{epi_html}</div>'
         )
         if book_preview.get("epigraph_author"):
+            epi_auth = _sanitize_preview_inline_html(book_preview["epigraph_author"])
             right_parts.append(
                 f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["epi_size"]}; color: {ctx["epi_color"]}; text-align: {ctx["epi_align"]}; '
                 f'font-weight: bold; font-style: normal; margin-left: 22%; margin-bottom: 10px;">'
-                f'{book_preview["epigraph_author"]}</div>'
+                f'{epi_auth}</div>'
             )
 
     body_parts = []
     if book_preview.get("chapter_title"):
         if vig_html.get("chapter.title_top"):
             body_parts.append(vig_html["chapter.title_top"])
+        safe_chap_title = _sanitize_preview_inline_html(book_preview["chapter_title"])
         body_parts.append(
             f'<div class="chapter-heading" style="font-family: {ctx["para_stack"]}; font-size: {ctx["h2_sz"]}; color: {ctx["h2_cl"]}; '
             f'text-align: {ctx["h2_al"]}; font-weight: bold; font-style: normal; margin: 0 0 12px 0;">'
-            f'{book_preview["chapter_title"]}</div>'
+            f'{safe_chap_title}</div>'
         )
         if vig_html.get("chapter.title_bottom"):
             body_parts.append(vig_html["chapter.title_bottom"])
 
     dropcap_used = False
     for btype, bcontent in book_preview.get("blocks", []):
+        safe_bcontent = _sanitize_preview_inline_html(bcontent) if btype != "empty" else ""
         if btype == "p":
             if dropcaps_enable and not dropcap_used:
                 m_lead = re.match(
                     r'^((?:&(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z]+);|[^A-Za-zА-Яа-яЁё<&])*)([A-Za-zА-Яа-яЁё])([\s\S]*)$',
-                    bcontent,
+                    safe_bcontent,
                 )
                 if m_lead:
                     lead_punct, first_ch, rest = m_lead.group(1), m_lead.group(2), m_lead.group(3)
@@ -499,33 +578,34 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
             body_parts.append(
                 f'<p style="font-family: {ctx["para_stack"]}; font-weight: normal; font-style: normal; '
                 f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; '
-                f'margin: {ctx["p_margin_top"]} {ctx["p_margin_right"]} {ctx["p_margin_bottom"]} {ctx["p_margin_left"]};">{bcontent}</p>'
+                f'margin: {ctx["p_margin_top"]} {ctx["p_margin_right"]} {ctx["p_margin_bottom"]} {ctx["p_margin_left"]};">{safe_bcontent}</p>'
             )
         elif btype == "subtitle":
             body_parts.append(
                 f'<div style="font-family: {ctx["para_stack"]}; text-align: {ctx["sub_align"]}; font-style: italic; font-weight: bold; '
-                f'color: #555555; margin: 10px 0; break-after: avoid;">{bcontent}</div>'
+                f'color: #555555; margin: 10px 0; break-after: avoid;">{safe_bcontent}</div>'
             )
         elif btype == "empty":
             body_parts.append('<div style="height: 0.8em;"></div>')
         elif btype == "poem":
             body_parts.append(
                 f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["poem_size"]}; color: {ctx["poem_color"]}; text-align: {ctx["poem_align"]}; '
-                f'font-style: {ctx["poem_style"]}; margin: 10px 1.8em; break-inside: avoid;">{bcontent}</div>'
+                f'font-style: {ctx["poem_style"]}; margin: 10px 1.8em; break-inside: avoid;">{safe_bcontent}</div>'
             )
         elif btype == "cite":
             body_parts.append(
                 f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["epi_size"]}; color: {ctx["epi_color"]}; font-style: italic; '
-                f'margin: 10px 1.2em; padding-left: 10px; border-left: 2px solid #cbd5e1; break-inside: avoid;">{bcontent}</div>'
+                f'margin: 10px 1.2em; padding-left: 10px; border-left: 2px solid #cbd5e1; break-inside: avoid;">{safe_bcontent}</div>'
             )
 
     if book_preview.get("footnote_paras"):
+        fn_title = _sanitize_preview_inline_html(book_preview.get("footnote_title", ""))
         fn_hdr = (
-            f'<div style="font-weight: bold; margin-bottom: 4px;">[{book_preview["footnote_title"]}]</div>'
-            if book_preview.get("footnote_title")
+            f'<div style="font-weight: bold; margin-bottom: 4px;">[{fn_title}]</div>'
+            if fn_title
             else ""
         )
-        fn_body = "<br>".join(book_preview["footnote_paras"])
+        fn_body = "<br>".join(_sanitize_preview_inline_html(p) for p in book_preview["footnote_paras"])
         body_parts.append(
             f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["note_size"]}; color: {ctx["note_color"]}; '
             f'background-color: {ctx["note_bg_css"]}; border: {ctx["note_border"]}; font-style: {ctx["note_style"]}; '

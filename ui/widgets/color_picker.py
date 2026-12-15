@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.i18n import tr
+from ui.dialogs.common import apply_themed_dialog_style
 from ui.svg_icons import SvgIconButton
 from ui.theme import COLOR_HEX_MAP
 
@@ -75,12 +76,7 @@ class ReaderPaletteDialog(QDialog):
             desc = tr("styles.palette_desc_color_eink")
 
         self.setWindowTitle(title)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setAutoFillBackground(True)
-        if parent is not None:
-            self.setPalette(parent.palette())
-            if parent.styleSheet():
-                self.setStyleSheet(parent.styleSheet())
+        apply_themed_dialog_style(self, parent)
         self.setMinimumWidth(420)
 
         root = QVBoxLayout(self)
@@ -191,11 +187,7 @@ class ReaderPaletteDialog(QDialog):
         dlg = QColorDialog(QColor(self._selected_hex), self)
         dlg.setWindowTitle(tr("common.choose_color"))
         dlg.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
-        dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        dlg.setAutoFillBackground(True)
-        dlg.setPalette(self.palette())
-        if self.styleSheet():
-            dlg.setStyleSheet(self.styleSheet())
+        apply_themed_dialog_style(dlg, self)
         try:
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 col = dlg.currentColor()
@@ -353,12 +345,7 @@ class ColorPickerWidget(QWidget):
         dlg = QColorDialog(QColor(cur_hex), win)
         dlg.setWindowTitle(tr("common.choose_color"))
         dlg.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
-        dlg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        dlg.setAutoFillBackground(True)
-        if win is not None:
-            dlg.setPalette(win.palette())
-            if win.styleSheet():
-                dlg.setStyleSheet(win.styleSheet())
+        apply_themed_dialog_style(dlg, win)
         try:
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 col = dlg.currentColor()

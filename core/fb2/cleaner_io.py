@@ -12,7 +12,7 @@ from core.fb2.common import MAX_FB2_XML_BYTES, logger
 from core.fb2.diagnostics import refresh_book_warnings
 from core.fb2.xml_io import MAX_FB2_ARCHIVE_TOTAL_BYTES, _read_zip_entry_limited
 from core.fs_utils import atomic_replace
-from core.zip_security import ZipReadBudget, validate_zip_entries_count
+from core.zip_security import ZipReadBudget, normalize_safe_zip_path, validate_zip_entries_count
 
 _SESSION_CLEAN_DIR = ""
 
@@ -142,6 +142,8 @@ def save_cleaned_xml_to_source(data, xml_bytes, *, mutate=True):
                 )
                 with zipfile.ZipFile(tmp_zip, "w") as zout:
                     for info in infos:
+                        if not normalize_safe_zip_path(info.filename):
+                            continue
                         if info.filename == target_entry:
                             zout.writestr(info, xml_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         else:

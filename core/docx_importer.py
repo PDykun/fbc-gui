@@ -37,7 +37,7 @@ from core.fb2.common import XLINK_NS, logger
 from core.fb2.xml_io import serialize_fb2_root, serialize_xml_with_namespaces
 from core.fb2_genres import normalize_genre_list
 from core.fs_utils import atomic_replace
-from core.zip_security import ZipReadBudget, ZipSecurityError, read_zip_entry_streaming
+from core.zip_security import ZipReadBudget, ZipSecurityError, normalize_safe_zip_path, read_zip_entry_streaming
 
 _DC_NS = "http://purl.org/dc/elements/1.1/"
 _CP_NS = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
@@ -469,16 +469,22 @@ def save_docx_metadata_to_source(docx_path: str, meta: dict) -> str:
                 extra_ns={"cp": _CP_NS, "dc": _DC_NS, "dcterms": _DCTERMS_NS},
             )
             wrote_core = False
+            repack_budget = ZipReadBudget(
+                max_total_bytes=_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                max_entry_bytes=_MAX_SINGLE_ENTRY_BYTES,
+            )
             with zipfile.ZipFile(tmp_docx, "w") as zout:
                 for info in zin.infolist():
-                    norm = info.filename.replace("\\", "/").lstrip("/")
+                    norm = normalize_safe_zip_path(info.filename)
+                    if not norm:
+                        continue
                     if norm.lower() == "docprops/core.xml":
                         zout.writestr(info.filename, new_core_bytes, compress_type=zipfile.ZIP_DEFLATED)
                         wrote_core = True
                     else:
                         try:
                             raw_entry = read_zip_entry_streaming(
-                                zin, info, max_bytes=_MAX_SINGLE_ENTRY_BYTES, budget=budget
+                                zin, info, max_bytes=_MAX_SINGLE_ENTRY_BYTES, budget=repack_budget
                             )
                         except ZipSecurityError as exc:
                             raise DocImportError(str(exc)) from exc
