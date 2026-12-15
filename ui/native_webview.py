@@ -265,6 +265,8 @@ class WindowsWebView2Widget(QWidget):
     """Нативный Windows Microsoft Edge WebView2 через лёгкую обёртку qtwebview2."""
 
     def __init__(self, parent=None):
+        import inspect
+
         import qtwebview2
 
         widget_cls = (
@@ -278,16 +280,124 @@ class WindowsWebView2Widget(QWidget):
         super().__init__(parent)
         self._render_path = None
         self._preview_temp_dir = None
+        self._webview_profile_dir = tempfile.mkdtemp(prefix="fbc_webview2_profile_")
+        _register_preview_temp_dir(self._webview_profile_dir)
         self._fallback_view = None
         self.using_fallback = False
+        self._nav_guard_installed = False
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(0)
-        self._wv = widget_cls(self)
-        if self._disable_javascript():
+
+        self._wv = self._create_isolated_webview(widget_cls, inspect)
+        if self._disable_javascript() and self._install_navigation_guard():
             self._layout.addWidget(self._wv)
         else:
             self._activate_fallback()
+
+    def _create_isolated_webview(self, widget_cls, inspect_mod):
+        """Создаёт экземпляр WebView2 с изолированным временным userDataFolder."""
+        profile_dir = self._webview_profile_dir
+        prev_env = os.environ.get("WEBVIEW2_USER_DATA_FOLDER")
+        os.environ["WEBVIEW2_USER_DATA_FOLDER"] = profile_dir
+        try:
+            kwargs = {}
+            try:
+                sig = inspect_mod.signature(widget_cls.__init__)
+                for pname in ("user_data_folder", "userDataFolder", "profile_dir"):
+                    if pname in sig.parameters:
+                        kwargs[pname] = profile_dir
+                        break
+            except (TypeError, ValueError):
+                pass
+            wv = widget_cls(self, **kwargs) if kwargs else widget_cls(self)
+            for setter in ("set_user_data_folder", "setUserDataFolder"):
+                fn = getattr(wv, setter, None)
+                if callable(fn):
+                    try:
+                        fn(profile_dir)
+                    except Exception:
+                        pass
+                    break
+            return wv
+        finally:
+            if prev_env is None:
+                os.environ.pop("WEBVIEW2_USER_DATA_FOLDER", None)
+            else:
+                os.environ["WEBVIEW2_USER_DATA_FOLDER"] = prev_env
+
+    def _is_url_allowed(self, url_obj):
+        if url_obj is None:
+            return False
+        raw = url_obj.toString() if isinstance(url_obj, QUrl) else str(url_obj)
+        if raw.strip().lower() == "about:blank":
+            return True
+        return _is_preview_url_allowed(url_obj, self._preview_temp_dir)
+
+    def _handle_navigation_event(self, event):
+        url_obj = None
+        if isinstance(event, (str, QUrl)):
+            url_obj = event
+        else:
+            for attr in ("uri", "url", "requestUrl"):
+                val = getattr(event, attr, None)
+                if callable(val):
+                    try:
+                        val = val()
+                    except Exception:
+                        val = None
+                if val:
+                    url_obj = val
+                    break
+        allowed = self._is_url_allowed(url_obj)
+        if not allowed and not isinstance(event, (str, QUrl)):
+            if hasattr(event, "cancel"):
+                try:
+                    event.cancel = True
+                except Exception:
+                    pass
+            elif callable(getattr(event, "setCancel", None)):
+                event.setCancel(True)
+            elif callable(getattr(event, "reject", None)):
+                event.reject()
+        return allowed
+
+    def _install_navigation_guard(self):
+        """Устанавливает перехватчик навигации WebView2; при отсутствии API возвращает False (fail-closed)."""
+        if self._wv is None:
+            return False
+        if self._nav_guard_installed:
+            return True
+        try:
+            for method_name in ("set_navigation_filter", "setNavigationFilter"):
+                fn = getattr(self._wv, method_name, None)
+                if callable(fn):
+                    fn(self._is_url_allowed)
+                    self._nav_guard_installed = True
+                    return True
+            for method_name in ("add_navigation_starting", "addNavigationStarting"):
+                fn = getattr(self._wv, method_name, None)
+                if callable(fn):
+                    fn(self._handle_navigation_event)
+                    self._nav_guard_installed = True
+                    return True
+            for sig_name in ("navigationStarting", "navigation_starting"):
+                sig = getattr(self._wv, sig_name, None)
+                if sig is not None and callable(getattr(sig, "connect", None)):
+                    sig.connect(self._handle_navigation_event)
+                    self._nav_guard_installed = True
+                    return True
+            logger.warning(
+                "API фильтрации навигации в WebView2 (%s) не найден; переключение на безопасный fallback (QTextEdit)",
+                type(self._wv).__name__,
+            )
+            return False
+        except Exception as e:
+            logger.warning(
+                "Не удалось установить фильтр навигации в WebView2 (%s); переключение на безопасный fallback (QTextEdit)",
+                e,
+            )
+            return False
 
     def _activate_fallback(self):
         """Переключает виджет предпросмотра на безопасный FallbackTextPreviewWidget (QTextEdit)."""
@@ -307,6 +417,8 @@ class WindowsWebView2Widget(QWidget):
             except Exception as e:
                 logger.debug("Ошибка освобождения WebView2 при переходе на fallback: %s", e)
             self._wv = None
+        _cleanup_preview_temp_dir(getattr(self, "_webview_profile_dir", None))
+        self._webview_profile_dir = None
         if self._fallback_view is None:
             self._fallback_view = FallbackTextPreviewWidget(self)
             self._layout.addWidget(self._fallback_view)
@@ -323,6 +435,8 @@ class WindowsWebView2Widget(QWidget):
         self._render_path = None
         _cleanup_preview_temp_dir(getattr(self, "_preview_temp_dir", None))
         self._preview_temp_dir = None
+        _cleanup_preview_temp_dir(getattr(self, "_webview_profile_dir", None))
+        self._webview_profile_dir = None
 
     def closeEvent(self, event):
         self._detach_native_view()
@@ -363,7 +477,7 @@ class WindowsWebView2Widget(QWidget):
             return False
 
     def set_preview_html(self, html_text, base_dir=""):
-        if self.using_fallback or not self._disable_javascript():
+        if self.using_fallback or not self._disable_javascript() or not self._install_navigation_guard():
             if not self.using_fallback:
                 self._activate_fallback()
             self._fallback_view.set_preview_html(html_text, base_dir)

@@ -12,6 +12,7 @@ import urllib.request
 import uuid
 from datetime import datetime
 
+from core.logger import get_logger
 from core.mtp import (
     MtpBookItem,
     MtpCancelledError,
@@ -35,6 +36,8 @@ from core.remarkable.ssh_client import (
     get_remarkable_storage_ssh,
 )
 from core.updater import safe_urlopen
+
+logger = get_logger("remarkable")
 
 
 def _parse_remarkable_modified_ts(raw_val) -> int | None:
@@ -324,7 +327,7 @@ def _inspect_remarkable_ssh_catalog(
         batch_lines = [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}"]
         for fname in meta_files + content_files:
             dst = os.path.join(tmp_dir, fname)
-            batch_lines.append(f"get {_quote_sftp_arg(fname)} {_quote_sftp_arg(dst)}")
+            batch_lines.append(f"-get {_quote_sftp_arg(fname)} {_quote_sftp_arg(dst)}")
         _run_remarkable_sftp_batch(
             batch_lines,
             host=host,
@@ -526,7 +529,7 @@ def _update_remarkable_metadata_ssh(
         get_lines = [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}"]
         for uid in clean_ids:
             fname = f"{uid}.metadata"
-            get_lines.append(f"get {_quote_sftp_arg(fname)} {_quote_sftp_arg(os.path.join(tmp_dir, fname))}")
+            get_lines.append(f"-get {_quote_sftp_arg(fname)} {_quote_sftp_arg(os.path.join(tmp_dir, fname))}")
         _run_remarkable_sftp_batch(
             get_lines,
             host=host,
@@ -546,8 +549,12 @@ def _update_remarkable_metadata_ssh(
             fp = os.path.join(tmp_dir, f"{uid}.metadata")
             if not os.path.isfile(fp):
                 continue
-            with open(fp, encoding="utf-8", errors="replace") as fh:
-                data = json.load(fh)
+            try:
+                with open(fp, encoding="utf-8", errors="replace") as fh:
+                    data = json.load(fh)
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.warning("Пропуск повреждённого метафайла reMarkable %s: %s", uid, exc)
+                continue
             if not isinstance(data, dict):
                 continue
             mutator(data, now_ms)

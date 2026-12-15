@@ -355,37 +355,48 @@ def save_epub_metadata_to_source(
                 orig_meta=orig_meta,
             )
             replacements[_norm_zip_path(opf_path)] = new_opf_bytes
+            replacements_by_low: dict[str, tuple[str, bytes]] = {
+                _norm_zip_path(k).lower(): (_norm_zip_path(k), v)
+                for k, v in replacements.items()
+                if _norm_zip_path(k)
+            }
+            removed_low: set[str] = {
+                _norm_zip_path(p).lower() for p in removed_paths if _norm_zip_path(p)
+            }
 
             mimetype_bytes = _read_zip_member(zin, index, "mimetype", budget=budget) or b"application/epub+zip"
-            written_paths: set[str] = set()
+            written_low: set[str] = set()
 
             with zipfile.ZipFile(tmp_io, "w") as zout:
                 # Стандарт EPUB OCF: mimetype обязан идти первым и без сжатия (ZIP_STORED)
                 mt_info = zipfile.ZipInfo("mimetype")
                 mt_info.compress_type = zipfile.ZIP_STORED
                 zout.writestr(mt_info, mimetype_bytes, compress_type=zipfile.ZIP_STORED)
-                written_paths.add("mimetype")
+                written_low.add("mimetype")
 
                 for info in zin.infolist():
                     norm_name = _norm_zip_path(info.filename)
-                    if not norm_name or norm_name == "mimetype":
+                    norm_low = norm_name.lower()
+                    if not norm_name or norm_low == "mimetype":
                         continue
-                    if norm_name in removed_paths:
+                    if norm_low in removed_low:
                         continue
-                    if norm_name in replacements:
-                        zout.writestr(info.filename, replacements[norm_name], compress_type=zipfile.ZIP_DEFLATED)
+                    if norm_low in replacements_by_low:
+                        if norm_low in written_low:
+                            continue
+                        zout.writestr(info.filename, replacements_by_low[norm_low][1], compress_type=zipfile.ZIP_DEFLATED)
                     else:
                         try:
                             raw_entry = read_zip_entry_streaming(zin, info, max_bytes=max_single, budget=budget)
                         except ZipSecurityError as exc:
                             raise EpubError(str(exc)) from exc
                         zout.writestr(info, raw_entry)
-                    written_paths.add(norm_name)
+                    written_low.add(norm_low)
 
-                for new_path, new_data in replacements.items():
-                    if new_path not in written_paths:
+                for low_key, (new_path, new_data) in replacements_by_low.items():
+                    if low_key not in written_low:
                         zout.writestr(new_path, new_data, compress_type=zipfile.ZIP_DEFLATED)
-                        written_paths.add(new_path)
+                        written_low.add(low_key)
 
         with zipfile.ZipFile(tmp_io, "r") as zchk:
             bad_member = zchk.testzip()

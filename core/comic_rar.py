@@ -203,7 +203,7 @@ def find_cbr_extractor() -> tuple[str, str] | None:
         return ("bsdtar", tar_exe)
 
     unar_exe = shutil.which("unar")
-    if unar_exe:
+    if unar_exe and shutil.which("lsar"):
         return ("unar", unar_exe)
 
     for seven_zip_name in ("7z", "7zz", "7za"):
@@ -301,8 +301,8 @@ def _parse_7z_slt_entries(stdout_text: str) -> list[tuple[str, int, bool]]:
         elif k == "folder":
             cur_is_dir = v == "+"
         elif k == "attributes":
-            if "l" in v.lower() and not v.lower().startswith("a"):
-                # Unix symlink attribute ('l...') in 7z -slt
+            if _SEVEN_ZIP_POSIX_LINK_RE.search(v) or _SEVEN_ZIP_DOS_LINK_RE.search(v):
+                # Unix ('l...') или DOS/NTFS ('L' / 'AL') symlink-атрибут в 7z -slt
                 cur_is_symlink = True
         elif k == "symbolic link" and v:
             cur_is_symlink = True
@@ -310,6 +310,8 @@ def _parse_7z_slt_entries(stdout_text: str) -> list[tuple[str, int, bool]]:
     return entries
 
 
+_SEVEN_ZIP_POSIX_LINK_RE = re.compile(r"(?:^|\s)l[rwxstST\-]{9}")
+_SEVEN_ZIP_DOS_LINK_RE = re.compile(r"(?:^|\s)[A-Z._\-]*L[A-Z._\-]*(?:\s|$)")
 _BSDTAR_LS_RE = re.compile(
     r"^([dlcbps\-][rwxstST\-]{9}[+@.]?)\s+\S+\s+\S+\s+\S+\s+(\d+)\s+"
     r"(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}|\S+\s+\S+\s+\S+)\s+(.+)$"
@@ -325,8 +327,7 @@ def _parse_bsdtar_tvf_entries(stdout_text: str) -> list[tuple[str, int, bool]]:
             continue
         m = _BSDTAR_LS_RE.match(line)
         if not m:
-            entries.append((line, 0, False))
-            continue
+            raise CbrSecurityError(f"Не удалось безопасно разобрать строку оглавления bsdtar: {line!r}")
         mode, size_str, name = m.group(1), m.group(2), m.group(3)
         kind = mode[:1]
         if kind == "d":
@@ -463,11 +464,13 @@ def _prevalidate_rar_entries(
         cmd = [exe_path, "lt", abs_cbr]
     elif backend == "unar":
         lsar_exe = shutil.which("lsar")
-        if lsar_exe:
-            cmd = [lsar_exe, "-j", abs_cbr]
-
-    if not cmd:
-        return
+        if not lsar_exe:
+            raise CbrSecurityError(
+                "Для безопасной предварительной проверки архива .cbr через unar требуется утилита lsar."
+            )
+        cmd = [lsar_exe, "-j", abs_cbr]
+    else:
+        raise CbrSecurityError(f"Неподдерживаемый распаковщик для проверки .cbr: {backend}")
 
     proc = _run_subprocess_cancellable(
         cmd,

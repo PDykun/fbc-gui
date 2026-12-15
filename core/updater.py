@@ -393,13 +393,15 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         old_p = urllib.parse.urlsplit(req.full_url)
         new_p = urllib.parse.urlsplit(resolved)
         same_origin = (old_p.scheme.lower(), old_p.netloc.lower()) == (new_p.scheme.lower(), new_p.netloc.lower())
-        if not is_allowed_network_target(resolved, allow_private=(self._allow_private_ips and same_origin)):
+        cur_allow_private = bool(getattr(req, "_fbc_allow_private", self._allow_private_ips))
+        next_allow_private = bool(cur_allow_private and same_origin)
+        if not is_allowed_network_target(resolved, allow_private=next_allow_private):
             raise ValueError(f"Blocked redirect to disallowed network address: {resolved}")
         new_req = super().redirect_request(req, fp, code, msg, headers, resolved)
         if new_req is None:
             return None
         new_req._fbc_redirect_count = count + 1
-        new_req._fbc_allow_private = bool(self._allow_private_ips and same_origin)
+        new_req._fbc_allow_private = next_allow_private
         if not same_origin:
             for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
                 for k in list(hdr_dict.keys()):

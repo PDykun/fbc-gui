@@ -781,7 +781,7 @@ class TestStage2FolderAndRemarkableSSH(unittest.TestCase):
                     return proc
                 if input_text and "get " in input_text:
                     for line in input_text.splitlines():
-                        if line.startswith("get "):
+                        if line.startswith(("get ", "-get ")):
                             parts = shlex.split(line)
                             if len(parts) == 3:
                                 src_name = parts[1]

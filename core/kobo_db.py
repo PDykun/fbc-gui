@@ -16,10 +16,11 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 
 from core.epub_xml_utils import EpubError, _safe_parse_xml
 from core.fb2_genres import get_genre_label, normalize_genre_list
-from core.fs_utils import atomic_replace
+from core.fs_utils import atomic_replace, ensure_within_dir
 from core.i18n import tr
 from core.logger import get_logger
 from core.zip_security import read_zip_entry_streaming, validate_zip_entries_count
@@ -52,8 +53,14 @@ def find_kobo_sqlite_path(target_dir: str) -> tuple[str, str]:
 
 def compute_kobo_content_id(kobo_root: str, book_path: str) -> str:
     """Формирует канонический Kobo ``ContentID`` вида ``file:///mnt/onboard/<rel/path>``."""
-    rel = os.path.relpath(os.path.abspath(book_path), os.path.abspath(kobo_root))
-    rel_posix = rel.replace("\\", "/").lstrip("/")
+    root_real = Path(os.path.abspath(kobo_root)).resolve()
+    book_real = ensure_within_dir(
+        root_real,
+        os.path.abspath(book_path),
+        error_cls=ValueError,
+        error_message=f"Book path {book_path!r} is outside Kobo root {kobo_root!r}",
+    )
+    rel_posix = book_real.relative_to(root_real).as_posix().lstrip("/")
     return f"file:///mnt/onboard/{rel_posix}"
 
 
@@ -254,11 +261,16 @@ def _ensure_shelf(conn: sqlite3.Connection, shelf_cols: set[str], shelf_name: st
     )
     row = cur.fetchone()
     if row is not None:
-        internal = str(row[0] or row[1] or name)
+        raw_internal = str(row[0] or "").strip()
+        raw_id = str(row[1] or "").strip()
+        internal = raw_internal or raw_id or name
         is_deleted = str(row[2] or "").lower() == "true"
         if is_deleted:
             set_parts = ["_IsDeleted = 'false'"]
             params: list[object] = []
+            if not raw_internal and "InternalName" in shelf_cols:
+                set_parts.append("InternalName = ?")
+                params.append(internal)
             if "LastModified" in shelf_cols:
                 set_parts.append("LastModified = ?")
                 params.append(now_ts)
@@ -266,8 +278,16 @@ def _ensure_shelf(conn: sqlite3.Connection, shelf_cols: set[str], shelf_name: st
                 set_parts.append("_IsVisible = 'true'")
             if "_IsSynced" in shelf_cols:
                 set_parts.append("_IsSynced = 'false'")
-            params.append(internal)
-            conn.execute(f"UPDATE Shelf SET {', '.join(set_parts)} WHERE InternalName = ?", params)
+            if raw_internal:
+                where_clause = "InternalName = ?"
+                params.append(raw_internal)
+            elif raw_id:
+                where_clause = "Id = ?"
+                params.append(raw_id)
+            else:
+                where_clause = "Name = ?"
+                params.append(name)
+            conn.execute(f"UPDATE Shelf SET {', '.join(set_parts)} WHERE {where_clause}", params)
             return internal, True
         return internal, False
 
@@ -454,6 +474,7 @@ def sync_kobo_database(
     shelf_mode: str = "series",
     write_series_first_plug: bool = True,
     dry_run: bool = False,
+    require_backup: bool = True,
 ) -> dict:
     """Обновляет ``KoboReader.sqlite`` на смонтированном ридере Kobo: серии + автополки.
 
@@ -541,6 +562,10 @@ def sync_kobo_database(
             atomic_replace(tmp_bak, backup_path)
             tmp_bak = ""
         except (OSError, sqlite3.Error) as e:
+            if require_backup:
+                raise RuntimeError(
+                    f"Не удалось создать резервную копию KoboReader.sqlite ({backup_path}): {e}"
+                ) from e
             logger.warning("Не удалось создать резервную копию KoboReader.sqlite (%s): %s", backup_path, e)
         finally:
             if tmp_bak and os.path.exists(tmp_bak):

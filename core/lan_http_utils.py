@@ -37,7 +37,18 @@ SOCKET_TIMEOUT_SEC = 15.0
 
 _VALID_AUTH_MODES = ("none", "token", "basic")
 _OPDS_CONVERT_FORMATS = frozenset({"epub2", "epub3", "kepub", "kepub3", "azw3", "kfx", "azw8", "pdf"})
+_SAFE_COVER_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
 _SAFE_ASCII_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+
+
+def sanitize_cover_mime(mime: str | None) -> str:
+    """Нормализует MIME-тип обложки, разрешая только безопасные растровые форматы."""
+    clean = str(mime or "").split(";", 1)[0].strip().lower()
+    if not clean or clean == "image/jpg":
+        return "image/jpeg"
+    if clean in _SAFE_COVER_MIMES:
+        return clean
+    return "application/octet-stream"
 
 
 @dataclasses.dataclass(frozen=True)

@@ -20,6 +20,7 @@ from core.lan_http_utils import (
     guess_ebook_mime,
     is_allowed_lan_client,
     parse_byte_range,
+    sanitize_cover_mime,
 )
 from core.lan_opds_handler import _LanOpdsHandlerMixin
 from core.logger import get_logger
@@ -49,6 +50,11 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none';",
+            )
+        else:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; sandbox; frame-ancestors 'none';",
             )
 
     def _send_bytes(
@@ -308,7 +314,7 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
                 if not book.cover_bytes:
                     self._send_error_text(HTTPStatus.NOT_FOUND, "No cover", head_only=head_only)
                     return
-                mime = book.cover_mime or "image/jpeg"
+                mime = sanitize_cover_mime(book.cover_mime)
                 self._send_bytes(
                     HTTPStatus.OK,
                     book.cover_bytes,

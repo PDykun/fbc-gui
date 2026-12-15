@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from core.fb2_processor import ConversionCancelledError
 from core.i18n import tr
 from core.inpx_library import resolve_book_source
-from core.lan_http_utils import _OPDS_CONVERT_FORMATS, MAX_ARCHIVE_BOOK_BYTES, guess_ebook_mime
+from core.lan_http_utils import _OPDS_CONVERT_FORMATS, MAX_ARCHIVE_BOOK_BYTES, guess_ebook_mime, sanitize_cover_mime
 from core.logger import get_logger
 from core.opds_feed import (
     MIME_ACQ,
@@ -460,7 +460,7 @@ class _LanOpdsHandlerMixin:
         self._send_bytes(
             HTTPStatus.OK,
             cov_bytes,
-            cov_mime or "image/jpeg",
+            sanitize_cover_mime(cov_mime),
             extra_headers={"Cache-Control": "private, max-age=3600"},
             head_only=head_only,
         )
@@ -576,7 +576,7 @@ class _LanOpdsHandlerMixin:
             self._send_bytes(
                 HTTPStatus.OK,
                 cov_bytes,
-                cov_mime or "image/jpeg",
+                sanitize_cover_mime(cov_mime),
                 extra_headers={"Cache-Control": "private, max-age=3600"},
                 head_only=head_only,
             )

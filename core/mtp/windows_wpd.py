@@ -5,9 +5,11 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import tempfile
 import threading
 from collections.abc import Callable
 
+from core.fs_utils import atomic_replace
 from core.mtp.models import (
     MtpCancelledError,
     MtpDeviceBusyError,
@@ -609,9 +611,11 @@ class _WpdBackend(_BaseMtpBackend):
         if not self._content:
             raise MtpOperationError("WPD-сессия не открыта.")
         abs_dest = os.path.abspath(dest_path)
-        os.makedirs(os.path.dirname(abs_dest), exist_ok=True)
+        dest_dir = os.path.dirname(abs_dest) or "."
+        os.makedirs(dest_dir, exist_ok=True)
         res_ptr = ctypes.c_void_p()
         stream_ptr = ctypes.c_void_p()
+        tmp_path = ""
         try:
             # IPortableDeviceContent::Transfer (slot 5)
             hr = _com_vtable_fn(self._content, 5, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))(
@@ -643,7 +647,8 @@ class _WpdBackend(_BaseMtpBackend):
                 stream_ptr, 3, ctypes.c_long, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)
             )
             written = 0
-            with open(abs_dest, "wb") as fh:
+            fd, tmp_path = tempfile.mkstemp(prefix=".fbc_wpd_dl_", suffix=".tmp", dir=dest_dir)
+            with os.fdopen(fd, "wb") as fh:
                 while True:
                     nread = ctypes.c_uint32(0)
                     hr = read_fn(stream_ptr, buf, chunk_len, ctypes.byref(nread))
@@ -655,15 +660,15 @@ class _WpdBackend(_BaseMtpBackend):
                     written += nread.value
                     if progress_cb is not None and progress_cb(written, total) is False:
                         raise MtpCancelledError("Скачивание файла с MTP-устройства отменено.")
+            atomic_replace(tmp_path, abs_dest)
+            tmp_path = ""
             return abs_dest
-        except Exception:
-            if os.path.isfile(abs_dest):
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
                 try:
-                    os.remove(abs_dest)
+                    os.remove(tmp_path)
                 except OSError:
                     pass
-            raise
-        finally:
             _com_release(stream_ptr)
             _com_release(res_ptr)
 
