@@ -80,8 +80,8 @@ class TestFb2OrganizerWindowsMaxPath(unittest.TestCase):
             "\\\\?\\UNC\\fileserver\\books\\" + ("NestedDir\\" * 26) + "book.fb2",
         )
 
-        # Путь без буквы диска/UNC (невозможно применить \\?\) должен падать до записи
-        long_non_local = "/non_win_root/" + ("nested/" * 40) + "book.fb2"
+        # Путь в пространстве устройств (\\.\), к которому невозможно применить \\?\, должен падать до записи
+        long_non_local = "\\\\.\\device\\" + ("nested\\" * 40) + "book.fb2"
         with self.assertRaises(OSError) as ctx:
             prepare_windows_io_path(long_non_local, platform_name="win32")
         self.assertEqual(ctx.exception.errno, errno.ENAMETOOLONG)
@@ -130,11 +130,11 @@ class TestFb2OrganizerWindowsMaxPath(unittest.TestCase):
         self.assertEqual(len(copied), 1)
         self.assertTrue(copied[0][1].startswith("\\\\?\\C:\\"))
 
-        # Если применить \\?\ невозможно (путь без буквы диска/UNC), ошибка возвращается до shutil.copy2
-        non_win_root = "/non_win_root"
-        src_posix = "/non_win_root/src.fb2"
-        huge_posix_dir = non_win_root + "/" + "/".join(["d" * 45] * 6)
-        dst_posix = huge_posix_dir + "/book.fb2"
+        # Если применить \\?\ невозможно (device-путь \\.\), ошибка возвращается до shutil.copy2
+        non_win_root = r"\\.\device"
+        src_posix = r"\\.\device\src.fb2"
+        huge_posix_dir = non_win_root + "\\" + "\\".join(["d" * 45] * 6)
+        dst_posix = huge_posix_dir + "\\book.fb2"
         plan_err = [
             {
                 "src_path": src_posix,
@@ -146,6 +146,7 @@ class TestFb2OrganizerWindowsMaxPath(unittest.TestCase):
         with (
             patch("core.fs_utils.sys.platform", "win32"),
             patch("core.fb2.organizer.os.path.abspath", side_effect=lambda p: p),
+            patch("core.fb2.organizer.os.path.dirname", side_effect=ntpath.dirname),
             patch("core.fb2.organizer.os.path.commonpath", return_value=non_win_root),
             patch("core.fb2.organizer.shutil.copy2") as mock_copy,
         ):

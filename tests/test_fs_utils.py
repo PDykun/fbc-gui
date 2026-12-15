@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from core.config import get_default_app_settings, load_app_settings, save_app_settings
 from core.fbc_yaml_config import migrate_fbc_config_211, update_fbc_config_file
-from core.fs_utils import atomic_replace, to_win_extended_path
+from core.fs_utils import _strip_win_extended_prefix, atomic_replace, ensure_within_dir, to_win_extended_path
 from core.migrations import (
     _MIGRATION_REGISTRY,
     load_migration_state,
@@ -35,6 +35,35 @@ class TestWinExtendedPathNormalization(unittest.TestCase):
     def test_already_extended_unchanged(self):
         p = r"\\?\C:\Books\book.epub"
         self.assertEqual(to_win_extended_path(p, platform_name="win32"), p)
+
+    def test_ensure_within_dir_normalizes_win_extended_prefix(self):
+        from pathlib import Path, PureWindowsPath
+
+        self.assertEqual(str(_strip_win_extended_prefix(Path(r"\\?\C:\Books\a.fb2"))), r"C:\Books\a.fb2")
+        self.assertEqual(str(_strip_win_extended_prefix(Path(r"\\?\UNC\srv\share\a.fb2"))), r"\\srv\share\a.fb2")
+
+        class _FakeWinPath(PureWindowsPath):
+            def resolve(self):
+                return self
+
+        with patch("core.fs_utils.Path", _FakeWinPath):
+            resolved = ensure_within_dir(
+                r"C:\Temp\lib_files",
+                r"\\?\C:\Temp\lib_files\Author\book.fb2",
+            )
+            self.assertEqual(str(resolved), r"C:\Temp\lib_files\Author\book.fb2")
+            with self.assertRaises(ValueError):
+                ensure_within_dir(
+                    r"C:\Temp\lib_files",
+                    r"\\?\C:\Other\book.fb2",
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            inner = os.path.join(tmp, "sub", "book.fb2")
+            res = ensure_within_dir(tmp, inner)
+            self.assertEqual(res, Path(inner).resolve())
+            with self.assertRaises(ValueError):
+                ensure_within_dir(tmp, os.path.join(tmp, "..", "escape.fb2"))
 
     def test_cross_device_atomic_replace_on_exdev(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,4 +1,4 @@
-# FBC GUI v2.20 (build 430)
+# FBC GUI v2.20 (build 431)
 
 ## Русская версия
 
@@ -28,6 +28,7 @@
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок и безопасность**
+- **Совместимость проверки путей и длинных путей на Windows**: исправлено сравнение путей при наличии расширенного префикса Windows при скачивании книг из онлайн-библиотек, а также повышена стабильность тестов базы данных и ограничений длины пути на Windows.
 - **Надёжность проверки драйвера reMarkable в автономных тестах**: устранена попытка реального подключения по SFTP при проверке неподдерживаемого транспорта reMarkable.
 - **Проверка версии при публикации релиза**: исправлена предварительная проверка релиза в сборочном конвейере (устранено ложное падение из-за файла метаданных, который формируется на этапе публикации) и добавлена сверка номера сборки в описании релиза.
 - **Отображение процентов в полях размера шрифта во вкладке «Стили»**: расширены выпадающие списки выбора размера в процентах для заголовков, дополнительных элементов и подписей изображений и оптимизированы их внутренние отступы — знак `%` больше не обрезается даже для значений до `200%`.
@@ -79,6 +80,7 @@
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes & Security**
+- **Windows Extended-Length Path Validation & Test Stability**: fixed path containment checks on Windows when extended-length path prefixes are returned during online library downloads, and improved Windows compatibility of database and path-length tests.
 - **Offline Reliability of reMarkable Driver Tests**: removed an unintended live SFTP connection attempt when verifying unsupported reMarkable transports.
 - **Release Pipeline Version Check**: fixed pre-release validation in the build workflow so it no longer fails on the generated release manifest file before packaging, and added build number verification against the release notes header.
 - **Percentage Size Fields in the Styles Tab**: widened percentage font-size dropdowns for headings, extra elements, and image captions with more compact horizontal padding so the `%` sign is no longer clipped even at values up to `200%`.

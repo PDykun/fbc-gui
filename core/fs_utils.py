@@ -149,6 +149,16 @@ def atomic_write_bytes(
         raise
 
 
+def _strip_win_extended_prefix(path: Path) -> Path:
+    """Снимает Windows extended-length префикс ``\\\\?\\`` / ``\\\\?\\UNC\\`` для корректного сравнения путей."""
+    raw = str(path)
+    if raw.startswith("\\\\?\\UNC\\") or raw.startswith("\\\\?\\unc\\"):
+        return Path("\\\\" + raw[8:])
+    if raw.startswith("\\\\?\\"):
+        return Path(raw[4:])
+    return path
+
+
 def ensure_within_dir(
     root: str | PathLike[str],
     candidate: str | PathLike[str],
@@ -157,8 +167,8 @@ def ensure_within_dir(
     error_message: str = "Target path is outside root directory",
 ) -> Path:
     """Проверяет, что разрешённый путь ``candidate`` лежит внутри ``root``, иначе поднимает ``error_cls``."""
-    root_real = Path(root).resolve()
-    cand_real = Path(candidate).resolve()
+    root_real = _strip_win_extended_prefix(Path(root).resolve())
+    cand_real = _strip_win_extended_prefix(Path(candidate).resolve())
     try:
         cand_real.relative_to(root_real)
     except ValueError as exc:

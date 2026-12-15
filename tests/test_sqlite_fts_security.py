@@ -84,14 +84,17 @@ class TestSqliteFtsSecurity(unittest.TestCase):
             conn.close()
 
             lib = InpxLibraryIndex(db_path)
-            with patch("core.sqlite_utils.build_fts_match_expr", return_value='INVALID """ (( NEAR/0'):
-                res = lib.search_advanced(title="Solaris")
-                self.assertEqual(res["total"], 1)
-                self.assertEqual(res["items"][0]["title"], "Solaris")
+            try:
+                with patch("core.sqlite_utils.build_fts_match_expr", return_value='INVALID """ (( NEAR/0'):
+                    res = lib.search_advanced(title="Solaris")
+                    self.assertEqual(res["total"], 1)
+                    self.assertEqual(res["items"][0]["title"], "Solaris")
 
-                res2 = lib.search("Solaris")
-                self.assertEqual(res2["total"], 1)
-                self.assertEqual(res2["items"][0]["title"], "Solaris")
+                    res2 = lib.search("Solaris")
+                    self.assertEqual(res2["total"], 1)
+                    self.assertEqual(res2["items"][0]["title"], "Solaris")
+            finally:
+                lib.close()
 
 
 if __name__ == "__main__":
