@@ -242,6 +242,7 @@ class MainWindowLifecycleMixin:
             "_startup_migration_timer",
             "_settings_save_timer",
             "_preview_refresh_timer",
+            "_custom_css_save_timer",
             "_import_dlg_timer",
             "_inpx_dlg_timer",
             "_bg_progress_timer",
@@ -328,6 +329,8 @@ class MainWindowLifecycleMixin:
 
         stop_window_crossfade(self)
         self._flush_pending_settings()
+        if hasattr(self, "flush_pending_custom_css_save"):
+            self.flush_pending_custom_css_save()
         watch_mgr = getattr(self, "watch_manager", None)
         if watch_mgr is not None:
             watch_mgr.stop()

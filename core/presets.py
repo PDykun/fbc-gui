@@ -4,7 +4,7 @@ import os
 import re
 
 from core.config import DEVICE_PROFILES, atomic_write_text
-from core.css_styles import sanitize_preset_css
+from core.css_styles import CUSTOM_CSS_MARKER, sanitize_custom_css, sanitize_preset_css
 from core.device_sync import DEVICE_SYNC_MODES
 from core.fs_utils import WIN_RESERVED_NAMES
 from core.logger import get_logger
@@ -156,11 +156,20 @@ def load_preset_file(filepath):
     elif fallback_name.lower().endswith(".json"):
         fallback_name = fallback_name[:-5]
 
+    clean_settings = extract_preset_settings(settings or {})
+    clean_css = sanitize_preset_css(data.get("css_content") or "")
+    if clean_css and CUSTOM_CSS_MARKER not in clean_css:
+        css_ui_state = clean_settings.get("css_ui_state")
+        if isinstance(css_ui_state, dict):
+            fallback_custom = sanitize_custom_css(css_ui_state.get("custom_css", ""))
+            if fallback_custom:
+                clean_css = f"{clean_css.rstrip()}\n\n{CUSTOM_CSS_MARKER}\n{fallback_custom}\n"
+
     return {
         "schema_version": int(data.get("schema_version") or PRESET_SCHEMA_VERSION),
         "name": str(data.get("name") or fallback_name).strip() or "Preset",
-        "settings": extract_preset_settings(settings or {}),
-        "css_content": sanitize_preset_css(data.get("css_content") or ""),
+        "settings": clean_settings,
+        "css_content": clean_css,
     }
 
 

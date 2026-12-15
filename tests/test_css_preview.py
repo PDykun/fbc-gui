@@ -706,6 +706,116 @@ class TestCssPreview(unittest.TestCase):
         self.assertIn("margin: -10pt -15pt -10pt -15pt;", html_out)
         self.assertIn("p.special { margin-left: -12pt; margin-right: -12pt; }", html_out)
 
+    def test_custom_css_blocks_hex_escape_style_breakout(self):
+        from core.css_styles import sanitize_custom_css, sanitize_preset_css
+
+        payload = r"\3c /style\3e \3c img src=x onerror=alert(1)\3e p { color: black; }"
+        cleaned_custom = sanitize_custom_css(payload)
+        self.assertNotIn("<", cleaned_custom)
+        self.assertNotIn(">", cleaned_custom)
+        self.assertNotIn("</style>", cleaned_custom.lower())
+
+        preset_css = f"p {{ margin: 0; }}\n/* === CUSTOM CSS === */\n{payload}\n"
+        cleaned_preset = sanitize_preset_css(preset_css)
+        self.assertNotIn("<", cleaned_preset)
+        self.assertNotIn("</style>", cleaned_preset.lower())
+
+        fams = {"para": "PT Astra Serif", "title": "PT Astra Serif", "author": "PT Astra Serif", "drop": "Pomorsky Unicode"}
+        html_out = build_full_preview_html(
+            _sample_state(custom_css=payload),
+            fams,
+            "SVG",
+            FONTS_DIR,
+            "FBC GUI",
+            "2.19.1",
+            "По ширине",
+            "По центру",
+            for_browser=True,
+        )
+        self.assertNotIn("<img src=x", html_out)
+        self.assertEqual(html_out.lower().count("</style>"), 1)
+
+    def test_parse_css_shorthand_margins_and_cascade(self):
+        css_text = (
+            "@page { margin: -5pt 12px; margin-bottom: 0; }\n"
+            "p { text-indent: 1.5em; margin: -10pt -15pt -8pt; margin-right: -20pt; }\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            css_path = os.path.join(td, "shorthand.css")
+            with open(css_path, "w", encoding="utf-8") as fh:
+                fh.write(css_text)
+            parsed = parse_css_file_to_state(css_path)
+
+        self.assertEqual(parsed.get("page_margin_top"), "-5pt")
+        self.assertEqual(parsed.get("page_margin_right"), "12px")
+        self.assertEqual(parsed.get("page_margin_bottom"), "0")
+        self.assertEqual(parsed.get("page_margin_left"), "12px")
+
+        self.assertEqual(parsed.get("p_margin_top"), "-10pt")
+        self.assertEqual(parsed.get("p_margin_right"), "-20pt")
+        self.assertEqual(parsed.get("p_margin_bottom"), "-8pt")
+        self.assertEqual(parsed.get("p_margin_left"), "-15pt")
+
+    def test_load_preset_file_falls_back_to_css_ui_state_custom_css(self):
+        import json
+
+        from core.css_styles import CUSTOM_CSS_MARKER
+        from core.presets import load_preset_file
+
+        with tempfile.TemporaryDirectory() as td:
+            fp = os.path.join(td, "custom_fallback.fbcpreset.json")
+            raw = {
+                "schema_version": 1,
+                "name": "Custom Fallback",
+                "settings": {
+                    "css_ui_state": {
+                        "custom_css": r"\3c /style\3e p { letter-spacing: 0.02em; }",
+                    }
+                },
+                "css_content": "p { margin-left: -15pt; }\n",
+            }
+            with open(fp, "w", encoding="utf-8") as fh:
+                json.dump(raw, fh)
+
+            loaded = load_preset_file(fp)
+            self.assertIn(CUSTOM_CSS_MARKER, loaded["css_content"])
+            self.assertIn("letter-spacing: 0.02em;", loaded["css_content"])
+            self.assertNotIn("<", loaded["css_content"])
+
+    def test_flush_pending_custom_css_save_runs_when_timer_active(self):
+        from ui.controllers.preview_controller import PreviewController
+
+        class _FakeTimer:
+            def __init__(self, active):
+                self._active = active
+                self.stopped = False
+
+            def isActive(self):
+                return self._active
+
+            def stop(self):
+                self._active = False
+                self.stopped = True
+
+        class _Dummy(PreviewController):
+            def __init__(self, active):
+                self._custom_css_save_timer = _FakeTimer(active)
+                self._loading_css = False
+                self.saved_count = 0
+
+            def save_visual_css(self, show_alert=False):
+                self.saved_count += 1
+                return True
+
+        d_active = _Dummy(True)
+        d_active.flush_pending_custom_css_save()
+        self.assertTrue(d_active._custom_css_save_timer.stopped)
+        self.assertEqual(d_active.saved_count, 1)
+
+        d_idle = _Dummy(False)
+        d_idle.flush_pending_custom_css_save()
+        self.assertEqual(d_idle.saved_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -297,15 +297,17 @@ def parse_css_file_to_state(css_path):
         if pf_val:
             pf_val = pf_val.strip()
             st["pdf_frame"] = "0" if pf_val in ("0", "0pt", "0px", "none") else pf_val
-        for prop, key in (
-            ("margin-left", "page_margin_left"),
-            ("margin-right", "page_margin_right"),
-            ("margin-top", "page_margin_top"),
-            ("margin-bottom", "page_margin_bottom"),
-        ):
-            mv = parse_prop(page_blk, prop)
-            if mv:
-                st[key] = _normalize_css_margin(mv, DEFAULT_CSS_UI_STATE[key])
+        st.update(
+            _parse_margin_sides(
+                page_blk,
+                (
+                    ("page_margin_top", DEFAULT_CSS_UI_STATE["page_margin_top"]),
+                    ("page_margin_right", DEFAULT_CSS_UI_STATE["page_margin_right"]),
+                    ("page_margin_bottom", DEFAULT_CSS_UI_STATE["page_margin_bottom"]),
+                    ("page_margin_left", DEFAULT_CSS_UI_STATE["page_margin_left"]),
+                ),
+            )
+        )
 
     for name, key in [
         ("dropcaps", "font_drop"),
@@ -333,15 +335,17 @@ def parse_css_file_to_state(css_path):
         pal = parse_prop(p_blk, 'text-align')
         if pal:
             st["p_align"] = pal
-        for prop, key in (
-            ("margin-top", "p_margin_top"),
-            ("margin-bottom", "p_margin_bottom"),
-            ("margin-left", "p_margin_left"),
-            ("margin-right", "p_margin_right"),
-        ):
-            mv = parse_prop(p_blk, prop)
-            if mv:
-                st[key] = _normalize_css_margin(mv, DEFAULT_CSS_UI_STATE[key])
+        st.update(
+            _parse_margin_sides(
+                p_blk,
+                (
+                    ("p_margin_top", DEFAULT_CSS_UI_STATE["p_margin_top"]),
+                    ("p_margin_right", DEFAULT_CSS_UI_STATE["p_margin_right"]),
+                    ("p_margin_bottom", DEFAULT_CSS_UI_STATE["p_margin_bottom"]),
+                    ("p_margin_left", DEFAULT_CSS_UI_STATE["p_margin_left"]),
+                ),
+            )
+        )
 
     parse_block(r'\.dropcap[^{]*', sz_key="drop_size", cl_key="drop_color")
 
@@ -517,6 +521,45 @@ def _normalize_css_margin(val, fallback="0pt"):
     return s.lower() if s.lower() == "auto" else s
 
 
+def _parse_margin_sides(block_text, keys_defaults):
+    """Извлекает margin-top/right/bottom/left из CSS-блока с поддержкой shorthand `margin:` и каскада."""
+    side_idx = {
+        "margin-top": 0,
+        "margin-right": 1,
+        "margin-bottom": 2,
+        "margin-left": 3,
+    }
+    parsed = {}
+    for decl in block_text.split(";"):
+        if ":" not in decl:
+            continue
+        prop, raw_val = decl.split(":", 1)
+        prop = prop.strip().lower()
+        val = raw_val.split("!", 1)[0].strip()
+        if not val:
+            continue
+        if prop == "margin":
+            tokens = val.split()
+            if 1 <= len(tokens) <= 4:
+                norm_tokens = [_normalize_css_margin(t, "") for t in tokens]
+                if all(norm_tokens):
+                    if len(norm_tokens) == 1:
+                        sides = (norm_tokens[0],) * 4
+                    elif len(norm_tokens) == 2:
+                        sides = (norm_tokens[0], norm_tokens[1], norm_tokens[0], norm_tokens[1])
+                    elif len(norm_tokens) == 3:
+                        sides = (norm_tokens[0], norm_tokens[1], norm_tokens[2], norm_tokens[1])
+                    else:
+                        sides = tuple(norm_tokens)
+                    for idx, norm_v in enumerate(sides):
+                        parsed[keys_defaults[idx][0]] = norm_v
+        elif prop in side_idx:
+            idx = side_idx[prop]
+            key, default_val = keys_defaults[idx]
+            parsed[key] = _normalize_css_margin(val, default_val)
+    return parsed
+
+
 def _sanitize_css_url_match(match):
     """Разрешает только локальные шрифты вида url(\"fonts/<safe_basename>\") без .., / и \\."""
     inner = (match.group(1) or "").strip()
@@ -575,6 +618,7 @@ def _sanitize_preset_css_chunk(css_text):
     cleaned = _DANGEROUS_CSS_BEHAVIOR_RE.sub("", cleaned)
     cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_IMAGE_SET_START_RE, "none")
     cleaned = _CSS_URL_CALL_RE.sub(_sanitize_css_url_match, cleaned)
+    cleaned = cleaned.replace("<", "")
     return cleaned
 
 
@@ -586,9 +630,7 @@ def sanitize_preset_css(css_text):
     if CUSTOM_CSS_MARKER in raw:
         base_part, custom_part = raw.split(CUSTOM_CSS_MARKER, 1)
         clean_base = _sanitize_preset_css_chunk(base_part).rstrip()
-        clean_custom = _sanitize_preset_css_chunk(
-            custom_part.replace(CUSTOM_CSS_MARKER, "").replace("<", "").replace(">", "")
-        ).strip()
+        clean_custom = sanitize_custom_css(custom_part)
         if clean_custom:
             return f"{clean_base}\n\n{CUSTOM_CSS_MARKER}\n{clean_custom}\n"
         return f"{clean_base}\n" if clean_base else ""
@@ -599,8 +641,8 @@ def sanitize_custom_css(css_text):
     """Очищает блок дополнительного CSS пользователя от опасных конструкций и маркеров."""
     if not isinstance(css_text, str) or not css_text.strip():
         return ""
-    cleaned = css_text.replace(CUSTOM_CSS_MARKER, "").replace("<", "").replace(">", "")
-    return _sanitize_preset_css_chunk(cleaned).strip()
+    cleaned = _sanitize_preset_css_chunk(css_text.replace(CUSTOM_CSS_MARKER, ""))
+    return cleaned.replace(CUSTOM_CSS_MARKER, "").replace("<", "").replace(">", "").strip()
 
 
 def _sanitize_css_state(st):

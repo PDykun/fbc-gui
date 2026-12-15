@@ -175,6 +175,20 @@ class PreviewController:
         self.save_visual_css(show_alert=False)
         self._schedule_refresh_preview(100)
 
+    def flush_pending_custom_css_save(self):
+        """Синхронно сохраняет отложенные правки Custom CSS, если debounce-таймер активен."""
+        timer = getattr(self, '_custom_css_save_timer', None)
+        was_active = False
+        if timer is not None:
+            try:
+                was_active = bool(timer.isActive())
+                if was_active:
+                    timer.stop()
+            except RuntimeError:
+                pass
+        if was_active and not getattr(self, '_loading_css', False):
+            self.save_visual_css(show_alert=False)
+
     def set_preview_fullscreen(self, enabled: bool):
         """Разворачивает правую панель предпросмотра на всю ширину вкладки «Стили» или возвращает Split View."""
         flag = bool(enabled)
@@ -686,6 +700,13 @@ class PreviewController:
             return False
 
     def save_visual_css(self, show_alert=False):
+        timer = getattr(self, '_custom_css_save_timer', None)
+        if timer is not None:
+            try:
+                if timer.isActive():
+                    timer.stop()
+            except RuntimeError:
+                pass
         try:
             css_content = self.generate_css_content()
             atomic_write_text(self.css_path, css_content)
