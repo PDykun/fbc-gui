@@ -21,14 +21,25 @@ import sys
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 import zipfile
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from typing import Any
 
 from core.fb2_processor import extract_cover_from_fb2, parse_metadata
 from core.fs_utils import atomic_replace, prepare_windows_io_path
 from core.inpx_parser import build_inpx_library_meta, load_book_preview_details, resolve_book_source
 from core.logger import get_logger
+from core.online_libraries.models import (
+    FLIBRARY_EXTRA_ANNOTATIONS,
+    FLIBRARY_EXTRA_COMPILATIONS,
+    FLIBRARY_EXTRA_COVERS_DIR,
+    FLIBRARY_EXTRA_DIR_KEYS,
+    FLIBRARY_EXTRA_IMAGES_DIR,
+    FLIBRARY_EXTRA_REVIEWS_DIR,
+    VALID_FLIBRARY_EXTRA_KEYS,
+)
 from core.zip_security import (
     DEFAULT_MAX_ZIP_ENTRIES,
     ZipReadBudget,
@@ -42,9 +53,13 @@ DEFAULT_7Z_TIMEOUT_SEC = 45.0
 MAX_7Z_ENTRY_BYTES = 100 * 1024 * 1024  # 100 МБ на один .fb2
 MAX_SIDECAR_IMAGE_BYTES = 32 * 1024 * 1024  # 32 МБ на одно изображение
 MAX_SIDECAR_TOTAL_BYTES = 256 * 1024 * 1024  # 256 МБ на все изображения одной книги
+MAX_ANNOTATIONS_XML_BYTES = 16 * 1024 * 1024  # 16 МБ на один XML-файл папки аннотаций
 MAX_JXL_IMAGE_PIXELS = 80_000_000
 DEFAULT_CACHE_MAX_FILES = 100
 DEFAULT_CACHE_MAX_BYTES = 512 * 1024 * 1024  # 512 МБ
+_ANNOTATIONS_CACHE_MAX_FOLDERS = 8
+_ANNOTATIONS_CACHE_LOCK = threading.Lock()
+_ANNOTATIONS_FOLDER_CACHE: OrderedDict[tuple[str, float, str], dict[str, str]] = OrderedDict()
 
 _JXL_CODESTREAM_MAGIC = b"\xff\x0a"
 _JXL_CONTAINER_MAGIC = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"
@@ -416,6 +431,314 @@ def resolve_flibrary_archive_path(
     return (None, stem)
 
 
+@dataclass(frozen=True)
+class FlibraryExtraSourceInfo:
+    """Результат разрешения дополнительного источника информации FLibrary."""
+
+    key: str
+    path: str
+    mode: str  # "manual" | "auto" | "disabled" | "missing" | "invalid"
+    exists: bool
+    is_dir: bool
+    custom_path: str = ""
+
+
+_EXTRA_DIR_SUBDIRS: dict[str, str] = {
+    FLIBRARY_EXTRA_COVERS_DIR: "covers",
+    FLIBRARY_EXTRA_IMAGES_DIR: "images",
+    FLIBRARY_EXTRA_REVIEWS_DIR: "reviews",
+}
+
+_EXTRA_ARCHIVE_TOKENS: dict[str, str] = {
+    FLIBRARY_EXTRA_ANNOTATIONS: "annotations",
+    FLIBRARY_EXTRA_COMPILATIONS: "compilations",
+}
+
+
+def _auto_find_extra_dir(
+    search_roots: list[tuple[str, str]],
+    subdir: str,
+) -> str:
+    for base_dir, root_real in search_roots:
+        cand = os.path.join(base_dir, subdir)
+        if os.path.isdir(prepare_windows_io_path(cand)) and _is_within_dir(root_real, cand):
+            return os.path.abspath(cand)
+    return ""
+
+
+def _auto_find_extra_archive(
+    search_roots: list[tuple[str, str]],
+    inpx_stem: str,
+    token: str,
+) -> str:
+    exact_names: list[str] = [f"{token}.zip", f"{token}.7z"]
+    if inpx_stem:
+        exact_names.extend(
+            [
+                f"{inpx_stem}-{token}.zip",
+                f"{inpx_stem}-{token}.7z",
+                f"{inpx_stem}_{token}.zip",
+                f"{inpx_stem}_{token}.7z",
+            ]
+        )
+    suffixes = (f"-{token}.zip", f"-{token}.7z", f"_{token}.zip", f"_{token}.7z")
+
+    for base_dir, root_real in search_roots:
+        for name in exact_names:
+            cand = os.path.join(base_dir, name)
+            if os.path.isfile(prepare_windows_io_path(cand)) and _is_within_dir(root_real, cand):
+                return os.path.abspath(cand)
+        try:
+            entries = sorted(os.listdir(base_dir))
+        except OSError:
+            continue
+        for entry in entries:
+            low = entry.lower()
+            if low.endswith(suffixes):
+                cand = os.path.join(base_dir, entry)
+                if os.path.isfile(prepare_windows_io_path(cand)) and _is_within_dir(root_real, cand):
+                    return os.path.abspath(cand)
+    return ""
+
+
+def resolve_flibrary_extra_sources(
+    inpx_path: str,
+    *,
+    books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
+) -> dict[str, FlibraryExtraSourceInfo]:
+    """Разрешает пути и статусы всех дополнительных источников FLibrary (ручной путь / автопоиск / отключён)."""
+    custom_map = extra_sources if isinstance(extra_sources, dict) else {}
+    disabled_set = {str(k).strip() for k in (extra_sources_disabled or ()) if str(k or "").strip()}
+    search_roots = _build_flibrary_search_roots(inpx_path, books_dir=books_dir)
+    inpx_stem = os.path.splitext(os.path.basename(inpx_path))[0].strip() if inpx_path else ""
+
+    resolved: dict[str, FlibraryExtraSourceInfo] = {}
+    for key in VALID_FLIBRARY_EXTRA_KEYS:
+        is_dir = key in FLIBRARY_EXTRA_DIR_KEYS
+        raw_custom = str(custom_map.get(key) or "").strip()
+
+        if key in disabled_set:
+            resolved[key] = FlibraryExtraSourceInfo(
+                key=key,
+                path="",
+                mode="disabled",
+                exists=False,
+                is_dir=is_dir,
+                custom_path=raw_custom,
+            )
+            continue
+
+        if raw_custom:
+            abs_custom = os.path.abspath(os.path.expanduser(raw_custom))
+            io_path = prepare_windows_io_path(abs_custom)
+            exists = os.path.isdir(io_path) if is_dir else os.path.isfile(io_path)
+            resolved[key] = FlibraryExtraSourceInfo(
+                key=key,
+                path=abs_custom if exists else "",
+                mode="manual" if exists else "invalid",
+                exists=exists,
+                is_dir=is_dir,
+                custom_path=raw_custom,
+            )
+            continue
+
+        if is_dir:
+            found = _auto_find_extra_dir(search_roots, _EXTRA_DIR_SUBDIRS[key])
+        else:
+            found = _auto_find_extra_archive(search_roots, inpx_stem, _EXTRA_ARCHIVE_TOKENS[key])
+
+        resolved[key] = FlibraryExtraSourceInfo(
+            key=key,
+            path=found,
+            mode="auto" if found else "missing",
+            exists=bool(found),
+            is_dir=is_dir,
+            custom_path="",
+        )
+
+    return resolved
+
+
+def clear_flibrary_annotations_cache() -> None:
+    """Очищает LRU-кэш распакованных XML-папок аннотаций FLibrary."""
+    with _ANNOTATIONS_CACHE_LOCK:
+        _ANNOTATIONS_FOLDER_CACHE.clear()
+
+
+def _local_xml_tag(tag: str) -> str:
+    if "}" in tag:
+        return tag.rsplit("}", 1)[-1].lower()
+    return tag.lower()
+
+
+def _parse_annotations_folder_xml(xml_bytes: bytes) -> dict[str, str]:
+    """Парсит XML одной папки из ``annotations.7z`` / ``annotations.zip`` в словарь ``{name_low: annotation}``."""
+    if not xml_bytes or b"<!entity" in xml_bytes.lower():
+        return {}
+    root = None
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        try:
+            text = xml_bytes.decode("utf-8", errors="replace")
+            root = ET.fromstring(text)
+        except ET.ParseError:
+            return {}
+    if root is None:
+        return {}
+
+    mapping: dict[str, str] = {}
+    for elem in root.iter():
+        if _local_xml_tag(elem.tag) != "file":
+            continue
+        raw_name = str(elem.attrib.get("name") or "").strip()
+        if not raw_name:
+            continue
+        p_nodes = [ch for ch in list(elem) if _local_xml_tag(ch.tag) == "p"]
+        if p_nodes:
+            parts = []
+            for p_el in p_nodes:
+                txt = " ".join("".join(p_el.itertext()).split())
+                if txt:
+                    parts.append(txt)
+            annotation = "\n\n".join(parts)
+        else:
+            raw_text = "".join(elem.itertext()).strip()
+            lines = [" ".join(line.split()) for line in raw_text.splitlines()]
+            annotation = "\n".join(line for line in lines if line)
+        if not annotation:
+            continue
+        low_name = raw_name.lower()
+        mapping[low_name] = annotation
+        stem_low = os.path.splitext(low_name)[0]
+        if stem_low and stem_low not in mapping:
+            mapping[stem_low] = annotation
+    return mapping
+
+
+def _extract_annotations_folder_xml(
+    ann_archive_path: str,
+    archive_stem: str,
+    *,
+    seven_zip_path: str = "",
+    cancel_event=None,
+) -> bytes:
+    if not ann_archive_path or not archive_stem:
+        return b""
+    io_path = prepare_windows_io_path(ann_archive_path)
+    if not os.path.isfile(io_path):
+        return b""
+
+    candidates = (
+        f"{archive_stem}.7z",
+        f"{archive_stem}.zip",
+        f"{archive_stem}.xml",
+        archive_stem,
+        f"{archive_stem}.7z.xml",
+        f"{archive_stem}.zip.xml",
+    )
+    cand_low = {c.lower() for c in candidates}
+
+    if zipfile.is_zipfile(io_path):
+        try:
+            with zipfile.ZipFile(io_path, "r") as zf:
+                infos = validate_zip_entries_count(zf, max_entries=DEFAULT_MAX_ZIP_ENTRIES * 8)
+                target_info = None
+                for info in infos:
+                    if info.is_dir():
+                        continue
+                    norm = info.filename.replace("\\", "/").lstrip("/")
+                    base_low = os.path.basename(norm).lower()
+                    if norm.lower() in cand_low or base_low in cand_low:
+                        target_info = info
+                        break
+                if target_info is None:
+                    return b""
+                return read_zip_entry_streaming(zf, target_info, max_bytes=MAX_ANNOTATIONS_XML_BYTES)
+        except Exception as exc:
+            logger.debug("Не удалось прочитать папку аннотаций %s из %s: %s", archive_stem, ann_archive_path, exc)
+            return b""
+
+    # .7z архив аннотаций
+    for entry_name in (f"{archive_stem}.7z", f"{archive_stem}.zip", f"{archive_stem}.xml", archive_stem):
+        if cancel_event is not None and cancel_event.is_set():
+            return b""
+        try:
+            data = extract_entry_from_7z(
+                ann_archive_path,
+                entry_name,
+                seven_zip_path=seven_zip_path,
+                max_bytes=MAX_ANNOTATIONS_XML_BYTES,
+                cancel_event=cancel_event,
+            )
+            if data:
+                return data
+        except SevenZipNotFoundError:
+            return b""
+        except Exception:
+            continue
+    return b""
+
+
+def read_flibrary_annotation(
+    inpx_path: str,
+    archive_stem: str,
+    book_stem: str,
+    *,
+    ext: str = "fb2",
+    books_dir: str = "",
+    seven_zip_path: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
+    cancel_event=None,
+) -> str:
+    """Читает аннотацию книги из ``annotations.7z`` / ``annotations.zip`` (с LRU-кэшем по папке)."""
+    if not archive_stem or not book_stem:
+        return ""
+    extras = resolve_flibrary_extra_sources(
+        inpx_path,
+        books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+    )
+    ann_info = extras.get(FLIBRARY_EXTRA_ANNOTATIONS)
+    if ann_info is None or not ann_info.exists or not ann_info.path:
+        return ""
+
+    ann_path = ann_info.path
+    try:
+        mtime = os.path.getmtime(prepare_windows_io_path(ann_path))
+    except OSError:
+        return ""
+
+    cache_key = (os.path.normcase(os.path.abspath(ann_path)), mtime, archive_stem.lower())
+    with _ANNOTATIONS_CACHE_LOCK:
+        cached = _ANNOTATIONS_FOLDER_CACHE.get(cache_key)
+        if cached is not None:
+            _ANNOTATIONS_FOLDER_CACHE.move_to_end(cache_key)
+
+    if cached is None:
+        xml_bytes = _extract_annotations_folder_xml(
+            ann_path,
+            archive_stem,
+            seven_zip_path=seven_zip_path,
+            cancel_event=cancel_event,
+        )
+        cached = _parse_annotations_folder_xml(xml_bytes) if xml_bytes else {}
+        with _ANNOTATIONS_CACHE_LOCK:
+            _ANNOTATIONS_FOLDER_CACHE[cache_key] = cached
+            _ANNOTATIONS_FOLDER_CACHE.move_to_end(cache_key)
+            while len(_ANNOTATIONS_FOLDER_CACHE) > _ANNOTATIONS_CACHE_MAX_FOLDERS:
+                _ANNOTATIONS_FOLDER_CACHE.popitem(last=False)
+
+    if not cached:
+        return ""
+    clean_ext = str(ext or "fb2").strip().lstrip(".").lower() or "fb2"
+    return cached.get(f"{book_stem}.{clean_ext}".lower()) or cached.get(book_stem.lower()) or ""
+
+
 def _find_sidecar_zip(
     inpx_path: str,
     archive_path: str | None,
@@ -423,9 +746,32 @@ def _find_sidecar_zip(
     archive_stem: str,
     *,
     books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> str | None:
     if not archive_stem:
         return None
+
+    extra_key = (
+        FLIBRARY_EXTRA_COVERS_DIR
+        if subdir == "covers"
+        else (FLIBRARY_EXTRA_IMAGES_DIR if subdir == "images" else "")
+    )
+    if extra_key:
+        disabled_set = {str(k).strip() for k in (extra_sources_disabled or ()) if str(k or "").strip()}
+        if extra_key in disabled_set:
+            return None
+        custom_map = extra_sources if isinstance(extra_sources, dict) else {}
+        raw_custom = str(custom_map.get(extra_key) or "").strip()
+        if raw_custom:
+            custom_dir = os.path.abspath(os.path.expanduser(raw_custom))
+            if not os.path.isdir(prepare_windows_io_path(custom_dir)):
+                return None
+            cand = os.path.join(custom_dir, f"{archive_stem}.zip")
+            if os.path.isfile(prepare_windows_io_path(cand)) and _is_within_dir(os.path.realpath(custom_dir), cand):
+                return os.path.abspath(cand)
+            return None
+
     search_bases: list[tuple[str, str]] = []
     seen: set[str] = set()
     if archive_path:
@@ -453,9 +799,19 @@ def read_flibrary_cover(
     *,
     archive_path: str | None = None,
     books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> tuple[bytes | None, str]:
     """Читает и при необходимости декодирует обложку книги из ``covers/<archive_stem>.zip``."""
-    zip_path = _find_sidecar_zip(inpx_path, archive_path, "covers", archive_stem, books_dir=books_dir)
+    zip_path = _find_sidecar_zip(
+        inpx_path,
+        archive_path,
+        "covers",
+        archive_stem,
+        books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+    )
     if not zip_path or not book_stem:
         return (None, "")
     try:
@@ -496,12 +852,22 @@ def read_flibrary_images(
     *,
     archive_path: str | None = None,
     books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> dict[str, tuple[bytes, str]]:
     """Читает иллюстрации книги из ``images/<archive_stem>.zip`` (записи ``<book_stem>/<id>``)."""
     result: dict[str, tuple[bytes, str]] = {}
     if not needed_ids or not book_stem:
         return result
-    zip_path = _find_sidecar_zip(inpx_path, archive_path, "images", archive_stem, books_dir=books_dir)
+    zip_path = _find_sidecar_zip(
+        inpx_path,
+        archive_path,
+        "images",
+        archive_stem,
+        books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+    )
     if not zip_path:
         return result
 
@@ -627,9 +993,11 @@ def load_flibrary_preview_details(
     *,
     seven_zip_path: str = "",
     books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
     cancel_event=None,
 ) -> dict[str, Any]:
-    """Извлекает обложку (из covers/*.zip) и аннотацию (из .7z через 7z e -so) для панели превью."""
+    """Извлекает обложку (из covers/*.zip) и аннотацию (из annotations.* или .7z) для панели превью."""
     result: dict[str, Any] = {
         "found": False,
         "path": "",
@@ -649,23 +1017,66 @@ def load_flibrary_preview_details(
         # Фолбэк для коллекций, где книги упакованы в .zip (или лежат распакованными), а не в .7z
         zip_details = load_book_preview_details(inpx_path, book_row, books_dir=books_dir)
         if zip_details.get("found"):
+            zip_stem = (
+                os.path.splitext(os.path.basename(zip_details["path"]))[0]
+                if zip_details.get("path")
+                else archive_stem
+            )
+            eff_stem = zip_stem or archive_stem
             if not zip_details.get("cover_bytes"):
-                zip_stem = (
-                    os.path.splitext(os.path.basename(zip_details["path"]))[0]
-                    if zip_details.get("path")
-                    else archive_stem
-                )
                 cov_bytes, cov_mime = read_flibrary_cover(
                     inpx_path,
-                    zip_stem or archive_stem,
+                    eff_stem,
                     file_stem,
                     archive_path=zip_details.get("path"),
                     books_dir=books_dir,
+                    extra_sources=extra_sources,
+                    extra_sources_disabled=extra_sources_disabled,
                 )
                 if cov_bytes:
                     zip_details["cover_bytes"] = cov_bytes
                     zip_details["cover_mime"] = cov_mime
+            ann = read_flibrary_annotation(
+                inpx_path,
+                eff_stem,
+                file_stem,
+                ext=ext,
+                books_dir=books_dir,
+                seven_zip_path=seven_zip_path,
+                extra_sources=extra_sources,
+                extra_sources_disabled=extra_sources_disabled,
+                cancel_event=cancel_event,
+            )
+            if ann:
+                zip_details["annotation"] = ann
             return zip_details
+
+        # Архив книги недоступен (оффлайн-режим): всё равно пробуем показать обложку и аннотацию из доп. источников
+        if archive_stem:
+            cov_bytes, cov_mime = read_flibrary_cover(
+                inpx_path,
+                archive_stem,
+                file_stem,
+                books_dir=books_dir,
+                extra_sources=extra_sources,
+                extra_sources_disabled=extra_sources_disabled,
+            )
+            if cov_bytes:
+                result["cover_bytes"] = cov_bytes
+                result["cover_mime"] = cov_mime
+            ann = read_flibrary_annotation(
+                inpx_path,
+                archive_stem,
+                file_stem,
+                ext=ext,
+                books_dir=books_dir,
+                seven_zip_path=seven_zip_path,
+                extra_sources=extra_sources,
+                extra_sources_disabled=extra_sources_disabled,
+                cancel_event=cancel_event,
+            )
+            if ann:
+                result["annotation"] = ann
         return result
 
     entry_name = f"{file_stem}.{ext}"
@@ -684,13 +1095,30 @@ def load_flibrary_preview_details(
         file_stem,
         archive_path=archive_path,
         books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
     )
     if cov_bytes:
         result["cover_bytes"] = cov_bytes
         result["cover_mime"] = cov_mime
 
-    # 2. Аннотация (и встроенная обложка при отсутствии sidecar) из FB2 XML внутри .7z
-    if ext == "fb2":
+    # 2. Быстрая аннотация из annotations.zip / annotations.7z (без распаковки архива книги)
+    ann = read_flibrary_annotation(
+        inpx_path,
+        archive_stem,
+        file_stem,
+        ext=ext,
+        books_dir=books_dir,
+        seven_zip_path=seven_zip_path,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+        cancel_event=cancel_event,
+    )
+    if ann:
+        result["annotation"] = ann
+
+    # 3. Аннотация и/или встроенная обложка из FB2 XML внутри .7z (только если чего-то не хватило)
+    if ext == "fb2" and (not result["annotation"] or not result["cover_bytes"]):
         try:
             xml_bytes = extract_entry_from_7z(
                 archive_path,
@@ -699,8 +1127,9 @@ def load_flibrary_preview_details(
                 cancel_event=cancel_event,
             )
             if xml_bytes:
-                meta = parse_metadata(xml_bytes)
-                result["annotation"] = (meta.get("annotation") or "").strip()
+                if not result["annotation"]:
+                    meta = parse_metadata(xml_bytes)
+                    result["annotation"] = (meta.get("annotation") or "").strip()
                 if not result["cover_bytes"]:
                     emb_bytes, emb_mime = extract_cover_from_fb2(xml_bytes)
                     if emb_bytes:
@@ -763,6 +1192,8 @@ def materialize_flibrary_book(
     *,
     seven_zip_path: str = "",
     books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
     cancel_event=None,
 ) -> dict[str, Any] | None:
     """Собирает полноценный .fb2 (XML + обложка + картинки с декодированием JXL) в кэш и возвращает запись импорта."""
@@ -792,6 +1223,8 @@ def materialize_flibrary_book(
         file_stem,
         archive_path=archive_path,
         books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
     )
     cover_tuple = (cov_bytes, cov_mime) if cov_bytes else None
 
@@ -803,6 +1236,8 @@ def materialize_flibrary_book(
         needed_images,
         archive_path=archive_path,
         books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
     )
 
     rebuilt_xml = reconstruct_fb2_with_binaries(
@@ -848,6 +1283,8 @@ def resolve_flibrary_book_sources(
     *,
     seven_zip_path: str = "",
     books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
     cancel_event=None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Пакетно материализует выбранные книги сжатой коллекции в кэш для конвертера/ридера."""
@@ -864,6 +1301,8 @@ def resolve_flibrary_book_sources(
                 cache_dir,
                 seven_zip_path=seven_zip_path,
                 books_dir=books_dir,
+                extra_sources=extra_sources,
+                extra_sources_disabled=extra_sources_disabled,
                 cancel_event=cancel_event,
             )
         except Exception as exc:
@@ -884,7 +1323,7 @@ def resolve_flibrary_book_sources(
 
 @dataclass(frozen=True)
 class FlibraryCollectionCheckResult:
-    """Результат диагностики сжатой коллекции FLibrary (.inpx + .7z + covers/images + JXL)."""
+    """Результат диагностики сжатой коллекции FLibrary (.inpx + .7z + covers/images + JXL + доп. источники)."""
 
     ok: bool
     inpx_exists: bool
@@ -894,6 +1333,7 @@ class FlibraryCollectionCheckResult:
     images_zip_count: int = 0
     jxl_available: bool = False
     summary: str = ""
+    extra_sources: dict[str, FlibraryExtraSourceInfo] = field(default_factory=dict)
 
 
 def _count_files_with_ext(dir_path: str, ext: str) -> int:
@@ -914,8 +1354,10 @@ def check_flibrary_collection(
     *,
     seven_zip_path: str = "",
     books_dir: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
 ) -> FlibraryCollectionCheckResult:
-    """Проверяет корректность сжатой коллекции FLibrary: файл .inpx, наличие 7z/7zz, .7z-архивов и JXL."""
+    """Проверяет корректность сжатой коллекции FLibrary: файл .inpx, наличие 7z/7zz, .7z-архивов, JXL и доп. источников."""
     clean_inpx = str(inpx_path or "").strip()
     abs_inpx = os.path.abspath(os.path.expanduser(clean_inpx)) if clean_inpx else ""
     inpx_exists = bool(
@@ -925,6 +1367,12 @@ def check_flibrary_collection(
     )
     exe = find_7z_executable(seven_zip_path)
     jxl_ok = is_jxl_decoder_available()
+    resolved_extras = resolve_flibrary_extra_sources(
+        abs_inpx,
+        books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+    )
 
     if not inpx_exists or not exe:
         return FlibraryCollectionCheckResult(
@@ -933,14 +1381,21 @@ def check_flibrary_collection(
             seven_zip_path=exe,
             jxl_available=jxl_ok,
             summary="invalid" if not inpx_exists else "7z missing",
+            extra_sources=resolved_extras,
         )
 
     raw_books = str(books_dir or "").strip()
     lib_dir = os.path.abspath(os.path.expanduser(raw_books)) if raw_books else os.path.dirname(abs_inpx)
     seven_z_count = _count_files_with_ext(lib_dir, ".7z")
     zip_count = _count_files_with_ext(lib_dir, ".zip") if seven_z_count == 0 else 0
-    covers_count = _count_files_with_ext(os.path.join(lib_dir, "covers"), ".zip")
-    images_count = _count_files_with_ext(os.path.join(lib_dir, "images"), ".zip")
+    covers_info = resolved_extras.get(FLIBRARY_EXTRA_COVERS_DIR)
+    images_info = resolved_extras.get(FLIBRARY_EXTRA_IMAGES_DIR)
+    covers_count = (
+        _count_files_with_ext(covers_info.path, ".zip") if (covers_info and covers_info.exists) else 0
+    )
+    images_count = (
+        _count_files_with_ext(images_info.path, ".zip") if (images_info and images_info.exists) else 0
+    )
     parts = [
         f"7z: {os.path.basename(exe)}",
         f".zip: {zip_count}" if (seven_z_count == 0 and zip_count > 0) else f".7z: {seven_z_count}",
@@ -948,6 +1403,14 @@ def check_flibrary_collection(
         f"images: {images_count}",
         "JXL: OK" if jxl_ok else "JXL: N/A",
     ]
+    for extra_key, label in (
+        (FLIBRARY_EXTRA_ANNOTATIONS, "annotations"),
+        (FLIBRARY_EXTRA_COMPILATIONS, "compilations"),
+        (FLIBRARY_EXTRA_REVIEWS_DIR, "reviews"),
+    ):
+        ex_info = resolved_extras.get(extra_key)
+        if ex_info and ex_info.exists:
+            parts.append(f"{label}: OK")
     return FlibraryCollectionCheckResult(
         ok=True,
         inpx_exists=True,
@@ -957,4 +1420,5 @@ def check_flibrary_collection(
         images_zip_count=images_count,
         jxl_available=jxl_ok,
         summary=", ".join(parts),
+        extra_sources=resolved_extras,
     )

@@ -14,6 +14,7 @@ from core.fbc_yaml_config import atomic_write_text
 from core.logger import get_logger
 from core.online_libraries.models import (
     AUTH_NONE,
+    FLIBRARY_EXTRA_DIR_KEYS,
     PROVIDER_INPX,
     PROVIDER_INPX_7Z,
     PROVIDER_LOCAL_FOLDER,
@@ -146,6 +147,17 @@ def parse_libraries_import_file(filepath: str) -> LibraryImportPreview:
                 missing_paths.append((src.name, src.custom_dir))
             if src.books_dir and not os.path.isdir(os.path.expanduser(src.books_dir)):
                 missing_paths.append((src.name, src.books_dir))
+            for extra_key, extra_path in (src.extra_sources or {}).items():
+                if not extra_path:
+                    continue
+                expanded_extra = os.path.expanduser(extra_path)
+                exists = (
+                    os.path.isdir(expanded_extra)
+                    if extra_key in FLIBRARY_EXTRA_DIR_KEYS
+                    else os.path.isfile(expanded_extra)
+                )
+                if not exists:
+                    missing_paths.append((src.name, extra_path))
 
     lib_settings: dict[str, str] = {}
     raw_settings = raw.get("library_settings")

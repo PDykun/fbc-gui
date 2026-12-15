@@ -21,6 +21,25 @@ VALID_PROVIDER_TYPES = (
     PROVIDER_INPX_7Z,
 )
 
+FLIBRARY_EXTRA_COVERS_DIR = "covers_dir"
+FLIBRARY_EXTRA_IMAGES_DIR = "images_dir"
+FLIBRARY_EXTRA_ANNOTATIONS = "annotations_path"
+FLIBRARY_EXTRA_COMPILATIONS = "compilations_path"
+FLIBRARY_EXTRA_REVIEWS_DIR = "reviews_dir"
+VALID_FLIBRARY_EXTRA_KEYS = (
+    FLIBRARY_EXTRA_COVERS_DIR,
+    FLIBRARY_EXTRA_IMAGES_DIR,
+    FLIBRARY_EXTRA_ANNOTATIONS,
+    FLIBRARY_EXTRA_COMPILATIONS,
+    FLIBRARY_EXTRA_REVIEWS_DIR,
+)
+FLIBRARY_EXTRA_DIR_KEYS = frozenset(
+    {FLIBRARY_EXTRA_COVERS_DIR, FLIBRARY_EXTRA_IMAGES_DIR, FLIBRARY_EXTRA_REVIEWS_DIR}
+)
+FLIBRARY_EXTRA_FILE_KEYS = frozenset(
+    {FLIBRARY_EXTRA_ANNOTATIONS, FLIBRARY_EXTRA_COMPILATIONS}
+)
+
 MEDIA_TYPE_TEXT = "text"
 MEDIA_TYPE_AUDIO = "audio"
 MEDIA_TYPE_COMIC = "comic"
@@ -154,6 +173,8 @@ class LibrarySourceConfig:
     last_sync_ts: float = 0.0
     seven_zip_path: str = ""
     books_dir: str = ""
+    extra_sources: dict[str, str] = field(default_factory=dict)
+    extra_sources_disabled: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         self.source_id = sanitize_source_id(self.source_id, fallback=self.provider_type or "source")
@@ -198,6 +219,28 @@ class LibrarySourceConfig:
         self.custom_dir = str(self.custom_dir or "").strip()
         self.seven_zip_path = str(self.seven_zip_path or "").strip()
         self.books_dir = str(self.books_dir or "").strip()
+        if self.provider_type in (PROVIDER_INPX, PROVIDER_INPX_7Z):
+            if isinstance(self.extra_sources, dict):
+                self.extra_sources = {
+                    str(k).strip(): str(v).strip()
+                    for k, v in self.extra_sources.items()
+                    if str(k).strip() in VALID_FLIBRARY_EXTRA_KEYS and str(v or "").strip()
+                }
+            else:
+                self.extra_sources = {}
+            if isinstance(self.extra_sources_disabled, (list, tuple, set, frozenset)):
+                self.extra_sources_disabled = tuple(
+                    dict.fromkeys(
+                        str(k).strip()
+                        for k in self.extra_sources_disabled
+                        if str(k).strip() in VALID_FLIBRARY_EXTRA_KEYS
+                    )
+                )
+            else:
+                self.extra_sources_disabled = ()
+        else:
+            self.extra_sources = {}
+            self.extra_sources_disabled = ()
         tpl = str(self.path_template or "").strip()
         self.path_template = tpl or DEFAULT_PATH_TEMPLATE
         if self.filename_mode not in VALID_FILENAME_MODES:
@@ -263,6 +306,8 @@ class LibrarySourceConfig:
             "last_sync_ts": self.last_sync_ts,
             "seven_zip_path": self.seven_zip_path,
             "books_dir": self.books_dir,
+            "extra_sources": dict(self.extra_sources),
+            "extra_sources_disabled": list(self.extra_sources_disabled),
         }
 
     @classmethod
@@ -324,6 +369,12 @@ class LibrarySourceConfig:
             last_sync_ts=float(clean.get("last_sync_ts") or 0.0),
             seven_zip_path=str(clean.get("seven_zip_path") or ""),
             books_dir=str(clean.get("books_dir") or ""),
+            extra_sources=(clean.get("extra_sources") if isinstance(clean.get("extra_sources"), dict) else {}),
+            extra_sources_disabled=(
+                tuple(clean.get("extra_sources_disabled"))
+                if isinstance(clean.get("extra_sources_disabled"), (list, tuple))
+                else ()
+            ),
         )
 
 

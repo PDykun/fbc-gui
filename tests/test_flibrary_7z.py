@@ -17,6 +17,7 @@ from unittest import mock
 from core.flibrary_7z import (
     Flibrary7zError,
     check_flibrary_collection,
+    clear_flibrary_annotations_cache,
     decode_jxl_if_needed,
     detect_image_format,
     extract_entry_from_7z,
@@ -24,11 +25,28 @@ from core.flibrary_7z import (
     load_flibrary_preview_details,
     materialize_flibrary_book,
     prune_flibrary_cache,
+    read_flibrary_annotation,
     read_flibrary_cover,
     read_flibrary_images,
     reconstruct_fb2_with_binaries,
     resolve_flibrary_archive_path,
     resolve_flibrary_book_sources,
+    resolve_flibrary_extra_sources,
+)
+from core.online_libraries import (
+    FLIBRARY_EXTRA_ANNOTATIONS,
+    FLIBRARY_EXTRA_COMPILATIONS,
+    FLIBRARY_EXTRA_COVERS_DIR,
+    FLIBRARY_EXTRA_IMAGES_DIR,
+    FLIBRARY_EXTRA_REVIEWS_DIR,
+    PROVIDER_INPX,
+    PROVIDER_INPX_7Z,
+    PROVIDER_OPDS,
+    LibrarySourceConfig,
+)
+from core.online_libraries.export_import import (
+    export_libraries_config,
+    parse_libraries_import_file,
 )
 
 
@@ -421,6 +439,293 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
             self.assertEqual(len(resolved), 2)
             self.assertEqual(missing, [])
             self.assertEqual(os.path.realpath(resolved[0]["path"]), os.path.realpath(zip_path))
+
+
+class TestFlibraryExtraSourcesStage1(unittest.TestCase):
+    def setUp(self) -> None:
+        clear_flibrary_annotations_cache()
+        self._tmp = tempfile.TemporaryDirectory(prefix="fbc_flibrary_extra_")
+        self.root = self._tmp.name
+        self.inpx_path = os.path.join(self.root, "flibusta.inpx")
+        with zipfile.ZipFile(self.inpx_path, "w") as zf:
+            zf.writestr("fb2-0001-0002.inp", b"")
+        self.archive_7z = os.path.join(self.root, "fb2-0001-0002.7z")
+        with open(self.archive_7z, "wb") as fh:
+            fh.write(b"7z\xbc\xaf\x27\x1c" + b"\x00" * 32)
+        self.book_row = {
+            "folder": "fb2-0001-0002.7z",
+            "file": "807908",
+            "ext": "fb2",
+            "title": "Сжатая книга",
+        }
+
+    def tearDown(self) -> None:
+        clear_flibrary_annotations_cache()
+        self._tmp.cleanup()
+
+    def test_model_extra_sources_roundtrip_and_export_import_validation(self) -> None:
+        cfg = LibrarySourceConfig(
+            source_id="fl1",
+            provider_type=PROVIDER_INPX_7Z,
+            name="FLibrary",
+            custom_dir=self.inpx_path,
+            extra_sources={
+                FLIBRARY_EXTRA_ANNOTATIONS: "/tmp/missing_ann.zip",
+                "unknown_key": "/tmp/ignored",
+            },
+            extra_sources_disabled=(FLIBRARY_EXTRA_REVIEWS_DIR, "unknown_disabled"),
+        )
+        self.assertEqual(cfg.extra_sources, {FLIBRARY_EXTRA_ANNOTATIONS: "/tmp/missing_ann.zip"})
+        self.assertEqual(cfg.extra_sources_disabled, (FLIBRARY_EXTRA_REVIEWS_DIR,))
+
+        data = cfg.to_dict()
+        restored = LibrarySourceConfig.from_dict(data)
+        self.assertEqual(restored.extra_sources, cfg.extra_sources)
+        self.assertEqual(restored.extra_sources_disabled, cfg.extra_sources_disabled)
+
+        # Non-INPX providers strip extra_sources cleanly
+        opds_cfg = LibrarySourceConfig(
+            source_id="opds1",
+            provider_type=PROVIDER_OPDS,
+            name="OPDS",
+            url="https://example.com/opds",
+            extra_sources={FLIBRARY_EXTRA_ANNOTATIONS: "/tmp/a.zip"},
+            extra_sources_disabled=(FLIBRARY_EXTRA_COVERS_DIR,),
+        )
+        self.assertEqual(opds_cfg.extra_sources, {})
+        self.assertEqual(opds_cfg.extra_sources_disabled, ())
+
+        # Export & import detects missing custom extra_sources path
+        from core.online_libraries.services import serialize_online_library_sources
+
+        json_path = os.path.join(self.root, "libs.json")
+        export_libraries_config(json_path, {"online_libraries": serialize_online_library_sources([cfg])})
+        preview = parse_libraries_import_file(json_path)
+        self.assertEqual(len(preview.sources), 1)
+        self.assertTrue(any(path == "/tmp/missing_ann.zip" for _name, path in preview.missing_paths))
+
+    def test_resolve_extra_sources_auto_manual_invalid_and_disabled(self) -> None:
+        os.makedirs(os.path.join(self.root, "covers"), exist_ok=True)
+        os.makedirs(os.path.join(self.root, "reviews"), exist_ok=True)
+        ann_zip = os.path.join(self.root, "flibusta-annotations.zip")
+        with zipfile.ZipFile(ann_zip, "w") as zf:
+            zf.writestr("dummy.xml", "<folder/>")
+        comp_7z = os.path.join(self.root, "compilations.7z")
+        with open(comp_7z, "wb") as fh:
+            fh.write(b"7z")
+
+        custom_images = os.path.join(self.root, "my_images")
+        os.makedirs(custom_images, exist_ok=True)
+
+        resolved = resolve_flibrary_extra_sources(
+            self.inpx_path,
+            extra_sources={
+                FLIBRARY_EXTRA_IMAGES_DIR: custom_images,
+                FLIBRARY_EXTRA_COMPILATIONS: os.path.join(self.root, "does_not_exist.7z"),
+            },
+            extra_sources_disabled=(FLIBRARY_EXTRA_REVIEWS_DIR,),
+        )
+        self.assertEqual(resolved[FLIBRARY_EXTRA_COVERS_DIR].mode, "auto")
+        self.assertTrue(resolved[FLIBRARY_EXTRA_COVERS_DIR].exists)
+        self.assertEqual(resolved[FLIBRARY_EXTRA_IMAGES_DIR].mode, "manual")
+        self.assertEqual(
+            os.path.realpath(resolved[FLIBRARY_EXTRA_IMAGES_DIR].path),
+            os.path.realpath(custom_images),
+        )
+        self.assertEqual(resolved[FLIBRARY_EXTRA_ANNOTATIONS].mode, "auto")
+        self.assertEqual(
+            os.path.realpath(resolved[FLIBRARY_EXTRA_ANNOTATIONS].path),
+            os.path.realpath(ann_zip),
+        )
+        self.assertEqual(resolved[FLIBRARY_EXTRA_COMPILATIONS].mode, "invalid")
+        self.assertFalse(resolved[FLIBRARY_EXTRA_COMPILATIONS].exists)
+        self.assertEqual(resolved[FLIBRARY_EXTRA_REVIEWS_DIR].mode, "disabled")
+        self.assertFalse(resolved[FLIBRARY_EXTRA_REVIEWS_DIR].exists)
+
+    def test_read_annotation_zip_7z_cache_and_xxe_guard(self) -> None:
+        ann_zip = os.path.join(self.root, "annotations.zip")
+        xml_payload = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<folder name="fb2-0001-0002.7z">'
+            '<file name="807908.fb2"><p>Первый абзац.</p><p>Второй абзац.</p></file>'
+            '<file name="999.fb2">Простая строка аннотации.</file>'
+            "</folder>"
+        ).encode()
+        with zipfile.ZipFile(ann_zip, "w") as zf:
+            zf.writestr("fb2-0001-0002.7z", xml_payload)
+
+        from core import flibrary_7z
+
+        with mock.patch(
+            "core.flibrary_7z._extract_annotations_folder_xml",
+            wraps=flibrary_7z._extract_annotations_folder_xml,
+        ) as spy_extract:
+            a1 = read_flibrary_annotation(self.inpx_path, "fb2-0001-0002", "807908", ext="fb2")
+            a2 = read_flibrary_annotation(self.inpx_path, "fb2-0001-0002", "999", ext="fb2")
+            self.assertEqual(a1, "Первый абзац.\n\nВторой абзац.")
+            self.assertEqual(a2, "Простая строка аннотации.")
+            self.assertEqual(spy_extract.call_count, 1)
+
+        # XXE / <!ENTITY guard rejects malicious XML
+        clear_flibrary_annotations_cache()
+        evil_zip = os.path.join(self.root, "evil_ann.zip")
+        with zipfile.ZipFile(evil_zip, "w") as zf:
+            zf.writestr(
+                "fb2-0001-0002.7z",
+                b'<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><folder><file name="807908.fb2">&xxe;</file></folder>',
+            )
+        self.assertEqual(
+            read_flibrary_annotation(
+                self.inpx_path,
+                "fb2-0001-0002",
+                "807908",
+                extra_sources={FLIBRARY_EXTRA_ANNOTATIONS: evil_zip},
+            ),
+            "",
+        )
+
+        # .7z annotations archive via mocked 7z extractor
+        clear_flibrary_annotations_cache()
+        ann_7z = os.path.join(self.root, "annotations.7z")
+        with open(ann_7z, "wb") as fh:
+            fh.write(b"7z\xbc\xaf\x27\x1c")
+        with mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=xml_payload):
+            a_7z = read_flibrary_annotation(
+                self.inpx_path,
+                "fb2-0001-0002",
+                "807908",
+                extra_sources={FLIBRARY_EXTRA_ANNOTATIONS: ann_7z},
+            )
+            self.assertEqual(a_7z, "Первый абзац.\n\nВторой абзац.")
+
+    def test_preview_uses_annotations_without_spawning_7z_and_supports_offline_and_custom_covers(self) -> None:
+        custom_covers = os.path.join(self.root, "ext_covers")
+        os.makedirs(custom_covers, exist_ok=True)
+        with zipfile.ZipFile(os.path.join(custom_covers, "fb2-0001-0002.zip"), "w") as zf:
+            zf.writestr("807908", _TINY_JPEG)
+
+        ann_zip = os.path.join(self.root, "annotations.zip")
+        with zipfile.ZipFile(ann_zip, "w") as zf:
+            zf.writestr(
+                "fb2-0001-0002.7z",
+                '<folder><file name="807908.fb2"><p>Быстрая аннотация.</p></file></folder>'.encode(),
+            )
+
+        # Both cover (custom_covers) and annotation (annotations.zip) exist -> 7z must NOT be spawned
+        with mock.patch("core.flibrary_7z.extract_entry_from_7z", side_effect=AssertionError("7z should not run")):
+            details = load_flibrary_preview_details(
+                self.inpx_path,
+                self.book_row,
+                extra_sources={FLIBRARY_EXTRA_COVERS_DIR: custom_covers},
+            )
+            self.assertTrue(details["found"])
+            self.assertEqual(details["cover_bytes"], _TINY_JPEG)
+            self.assertEqual(details["annotation"], "Быстрая аннотация.")
+
+        # Disabling covers_dir suppresses external cover
+        with mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=_SAMPLE_CUT_FB2):
+            details_no_cov = load_flibrary_preview_details(
+                self.inpx_path,
+                self.book_row,
+                extra_sources={FLIBRARY_EXTRA_COVERS_DIR: custom_covers},
+                extra_sources_disabled=(FLIBRARY_EXTRA_COVERS_DIR,),
+            )
+            self.assertIsNone(details_no_cov["cover_bytes"])
+            self.assertEqual(details_no_cov["annotation"], "Быстрая аннотация.")
+
+        # Offline archive (missing .7z) still returns cover + annotation from extra sources
+        os.remove(self.archive_7z)
+        offline_details = load_flibrary_preview_details(
+            self.inpx_path,
+            self.book_row,
+            extra_sources={FLIBRARY_EXTRA_COVERS_DIR: custom_covers},
+        )
+        self.assertFalse(offline_details["found"])
+        self.assertEqual(offline_details["cover_bytes"], _TINY_JPEG)
+        self.assertEqual(offline_details["annotation"], "Быстрая аннотация.")
+
+        # check_flibrary_collection reflects custom covers_dir and annotations status
+        with (
+            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary_7z.is_jxl_decoder_available", return_value=True),
+        ):
+            chk = check_flibrary_collection(
+                self.inpx_path,
+                extra_sources={FLIBRARY_EXTRA_COVERS_DIR: custom_covers},
+            )
+            self.assertTrue(chk.ok)
+            self.assertEqual(chk.covers_zip_count, 1)
+            self.assertTrue(chk.extra_sources[FLIBRARY_EXTRA_ANNOTATIONS].exists)
+            self.assertIn("annotations: OK", chk.summary)
+
+    def test_online_library_dialog_flibrary_extra_sources_qt(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+
+        from ui.dialogs.online_library_dialog import OnlineLibrarySourceDialog
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        custom_covers = os.path.join(self.root, "custom_covers")
+        os.makedirs(custom_covers, exist_ok=True)
+        ann_zip = os.path.join(self.root, "annotations.zip")
+        with zipfile.ZipFile(ann_zip, "w") as zf:
+            zf.writestr("fb2-0001-0002.7z", b"<folder/>")
+
+        initial = LibrarySourceConfig(
+            source_id="fl_ui",
+            provider_type=PROVIDER_INPX_7Z,
+            name="FLibrary UI",
+            custom_dir=self.inpx_path,
+            extra_sources={FLIBRARY_EXTRA_COVERS_DIR: custom_covers},
+            extra_sources_disabled=(FLIBRARY_EXTRA_REVIEWS_DIR,),
+        )
+        dlg = OnlineLibrarySourceDialog(source=initial)
+        try:
+            self.assertFalse(dlg.flibrary_extra_toggle_btn.isHidden())
+            self.assertFalse(dlg.flibrary_extra_toggle_btn.isChecked())
+            self.assertEqual(
+                dlg._flibrary_extra_rows[FLIBRARY_EXTRA_COVERS_DIR]["edit"].text(),
+                custom_covers,
+            )
+            self.assertFalse(dlg._flibrary_extra_rows[FLIBRARY_EXTRA_REVIEWS_DIR]["chk"].isChecked())
+
+            # Collect valid config
+            src, _secret = dlg._collect_and_validate()
+            self.assertIsNotNone(src)
+            assert src is not None
+            self.assertEqual(src.extra_sources, {FLIBRARY_EXTRA_COVERS_DIR: custom_covers})
+            self.assertEqual(src.extra_sources_disabled, (FLIBRARY_EXTRA_REVIEWS_DIR,))
+
+            # Invalid manual path triggers validation failure and expands section
+            dlg._flibrary_extra_rows[FLIBRARY_EXTRA_ANNOTATIONS]["edit"].setText(
+                os.path.join(self.root, "nonexistent_annotations.zip")
+            )
+            bad_src, _ = dlg._collect_and_validate()
+            self.assertIsNone(bad_src)
+            self.assertTrue(dlg.flibrary_extra_toggle_btn.isChecked())
+
+            # Disabling that row bypasses validation for the disabled manual path
+            dlg._flibrary_extra_rows[FLIBRARY_EXTRA_ANNOTATIONS]["chk"].setChecked(False)
+            ok_src, _ = dlg._collect_and_validate()
+            self.assertIsNotNone(ok_src)
+            assert ok_src is not None
+            self.assertIn(FLIBRARY_EXTRA_ANNOTATIONS, ok_src.extra_sources_disabled)
+        finally:
+            dlg.deleteLater()
+
+        # Classic INPX hides FLibrary extra sources section
+        inpx_only = LibrarySourceConfig(
+            source_id="inpx_ui",
+            provider_type=PROVIDER_INPX,
+            name="Classic INPX",
+            custom_dir=self.inpx_path,
+        )
+        dlg_classic = OnlineLibrarySourceDialog(source=inpx_only)
+        try:
+            self.assertTrue(dlg_classic.flibrary_extra_toggle_btn.isHidden())
+        finally:
+            dlg_classic.deleteLater()
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from core.flibrary_7z import check_flibrary_collection
+from core.flibrary_7z import check_flibrary_collection, resolve_flibrary_extra_sources
 from core.i18n import tr
 from core.online_libraries import (
     AUTH_BASIC,
@@ -40,6 +40,12 @@ from core.online_libraries import (
     DEFAULT_PATH_TEMPLATE,
     FILENAME_MODE_SETTINGS,
     FILENAME_MODE_TEMPLATE,
+    FLIBRARY_EXTRA_ANNOTATIONS,
+    FLIBRARY_EXTRA_COMPILATIONS,
+    FLIBRARY_EXTRA_COVERS_DIR,
+    FLIBRARY_EXTRA_DIR_KEYS,
+    FLIBRARY_EXTRA_IMAGES_DIR,
+    FLIBRARY_EXTRA_REVIEWS_DIR,
     MAX_LITRES_MAX_PAGES,
     MAX_LITRES_PAGE_SIZE,
     MEDIA_TYPE_COMIC,
@@ -52,6 +58,7 @@ from core.online_libraries import (
     PROVIDER_OPDS,
     STORAGE_MODE_APP,
     STORAGE_MODE_CUSTOM,
+    VALID_FLIBRARY_EXTRA_KEYS,
     LibrarySourceConfig,
     LitresLibraryProvider,
     OnlineLibraryCredentials,
@@ -176,6 +183,14 @@ class _WrappingHintLabel(QLabel):
 
 class OnlineLibrarySourceDialog(QDialog):
     """Модальное окно настройки источника сетевой библиотеки (Литрес или OPDS)."""
+
+    _FLIBRARY_EXTRA_SPEC: tuple[tuple[str, str, str], ...] = (
+        (FLIBRARY_EXTRA_COVERS_DIR, "online_lib.extra_covers_dir", "online_lib.ph_extra_covers_dir"),
+        (FLIBRARY_EXTRA_IMAGES_DIR, "online_lib.extra_images_dir", "online_lib.ph_extra_images_dir"),
+        (FLIBRARY_EXTRA_ANNOTATIONS, "online_lib.extra_annotations", "online_lib.ph_extra_annotations"),
+        (FLIBRARY_EXTRA_COMPILATIONS, "online_lib.extra_compilations", "online_lib.ph_extra_compilations"),
+        (FLIBRARY_EXTRA_REVIEWS_DIR, "online_lib.extra_reviews_dir", "online_lib.ph_extra_reviews_dir"),
+    )
 
     def __init__(
         self,
@@ -366,6 +381,7 @@ class OnlineLibrarySourceDialog(QDialog):
         storage_dir_lay.setSpacing(8)
         self.storage_dir_edit = QLineEdit()
         self.storage_dir_edit.setPlaceholderText(tr("online_lib.ph_storage_dir"))
+        self.storage_dir_edit.textChanged.connect(self._on_inpx_paths_changed)
         storage_dir_lay.addWidget(self.storage_dir_edit, 1)
         self.btn_choose_dir = QPushButton(tr("online_lib.btn_browse"))
         self.btn_choose_dir.clicked.connect(self._choose_storage_dir)
@@ -379,6 +395,7 @@ class OnlineLibrarySourceDialog(QDialog):
         books_dir_lay.setSpacing(8)
         self.books_dir_edit = QLineEdit()
         self.books_dir_edit.setPlaceholderText(tr("online_lib.ph_inpx_books_dir"))
+        self.books_dir_edit.textChanged.connect(self._on_inpx_paths_changed)
         books_dir_lay.addWidget(self.books_dir_edit, 1)
         self.btn_choose_books_dir = QPushButton(tr("online_lib.btn_browse"))
         self.btn_choose_books_dir.clicked.connect(self._choose_inpx_books_dir)
@@ -397,6 +414,86 @@ class OnlineLibrarySourceDialog(QDialog):
         self.btn_choose_7z.clicked.connect(self._choose_7z_executable)
         seven_zip_lay.addWidget(self.btn_choose_7z)
         storage_form.addRow(self.seven_zip_lbl, self.seven_zip_row)
+
+        # --- Сворачиваемая секция дополнительных источников FLibrary ---
+        self.flibrary_extra_toggle_btn = QPushButton(f"▸ {tr('online_lib.flibrary_extra_toggle')}")
+        self.flibrary_extra_toggle_btn.setCheckable(True)
+        self.flibrary_extra_toggle_btn.setChecked(False)
+        self.flibrary_extra_toggle_btn.setFlat(True)
+        self.flibrary_extra_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.flibrary_extra_toggle_btn.setStyleSheet(
+            "QPushButton { text-align: left; font-weight: 600; padding: 4px 0px; border: none; background: transparent; }"
+        )
+        self.flibrary_extra_toggle_btn.toggled.connect(self._on_flibrary_extra_toggled)
+        storage_form.addRow(self.flibrary_extra_toggle_btn)
+
+        self.flibrary_extra_panel = QFrame()
+        self.flibrary_extra_panel.setVisible(False)
+        extra_lay = QVBoxLayout(self.flibrary_extra_panel)
+        extra_lay.setContentsMargins(8, 4, 0, 4)
+        extra_lay.setSpacing(6)
+
+        self.flibrary_extra_hint_lbl = _WrappingHintLabel(tr("online_lib.flibrary_extra_hint"))
+        self.flibrary_extra_hint_lbl.setObjectName("RowDesc")
+        extra_lay.addWidget(self.flibrary_extra_hint_lbl)
+
+        self._flibrary_extra_rows: dict[str, dict[str, object]] = {}
+        for extra_key, lbl_key, ph_key in self._FLIBRARY_EXTRA_SPEC:
+            row_widget = QFrame()
+            row_lay = QHBoxLayout(row_widget)
+            row_lay.setContentsMargins(0, 0, 0, 0)
+            row_lay.setSpacing(6)
+
+            chk = QCheckBox(tr(lbl_key))
+            chk.setChecked(True)
+            chk.setMinimumWidth(175)
+            chk.toggled.connect(lambda checked, k=extra_key: self._on_extra_row_enabled_changed(k, checked))
+            row_lay.addWidget(chk)
+
+            edit = QLineEdit()
+            edit.setPlaceholderText(tr(ph_key))
+            edit.textChanged.connect(self._refresh_flibrary_extra_status)
+            row_lay.addWidget(edit, 1)
+
+            btn_browse = QPushButton("...")
+            btn_browse.setFixedWidth(34)
+            btn_browse.setToolTip(tr("online_lib.btn_browse"))
+            btn_browse.clicked.connect(lambda _=False, k=extra_key: self._choose_flibrary_extra_source(k))
+            row_lay.addWidget(btn_browse)
+
+            btn_clear = QPushButton("×")
+            btn_clear.setFixedWidth(28)
+            btn_clear.setToolTip(tr("online_lib.btn_clear_extra"))
+            btn_clear.clicked.connect(lambda _=False, k=extra_key: self._clear_flibrary_extra_source(k))
+            row_lay.addWidget(btn_clear)
+
+            badge = QLabel("")
+            badge.setObjectName("RowDesc")
+            badge.setMinimumWidth(78)
+            badge.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            row_lay.addWidget(badge)
+
+            extra_lay.addWidget(row_widget)
+            self._flibrary_extra_rows[extra_key] = {
+                "lbl_key": lbl_key,
+                "chk": chk,
+                "edit": edit,
+                "btn_browse": btn_browse,
+                "btn_clear": btn_clear,
+                "badge": badge,
+            }
+
+        extra_actions_row = QHBoxLayout()
+        extra_actions_row.setContentsMargins(0, 2, 0, 0)
+        extra_actions_row.setSpacing(8)
+        self.btn_flibrary_auto_detect = QPushButton(tr("online_lib.btn_flibrary_auto_detect"))
+        self.btn_flibrary_auto_detect.setProperty("variant", "secondary")
+        self.btn_flibrary_auto_detect.clicked.connect(self._refresh_flibrary_extra_status)
+        extra_actions_row.addWidget(self.btn_flibrary_auto_detect)
+        extra_actions_row.addStretch(1)
+        extra_lay.addLayout(extra_actions_row)
+
+        storage_form.addRow(self.flibrary_extra_panel)
 
         self.filename_mode_lbl = QLabel(tr("online_lib.lbl_filename_mode"))
         self.filename_mode_combo = QComboBox()
@@ -472,6 +569,19 @@ class OnlineLibrarySourceDialog(QDialog):
             self.storage_dir_edit.setText(src.custom_dir)
             self.books_dir_edit.setText(getattr(src, "books_dir", "") or "")
             self.seven_zip_edit.setText(getattr(src, "seven_zip_path", "") or "")
+            extra_map = getattr(src, "extra_sources", {}) or {}
+            disabled_set = set(getattr(src, "extra_sources_disabled", ()) or ())
+            for extra_key, row in self._flibrary_extra_rows.items():
+                chk: QCheckBox = row["chk"]  # type: ignore[assignment]
+                edit: QLineEdit = row["edit"]  # type: ignore[assignment]
+                is_enabled = extra_key not in disabled_set
+                chk.blockSignals(True)
+                edit.blockSignals(True)
+                chk.setChecked(is_enabled)
+                edit.setText(str(extra_map.get(extra_key) or ""))
+                chk.blockSignals(False)
+                edit.blockSignals(False)
+                self._apply_extra_row_enabled_state(extra_key, is_enabled)
 
             f_idx = self.filename_mode_combo.findData(src.filename_mode)
             if f_idx >= 0:
@@ -483,6 +593,16 @@ class OnlineLibrarySourceDialog(QDialog):
             self.url_edit.clear()
             self.books_dir_edit.clear()
             self.seven_zip_edit.clear()
+            for extra_key, row in self._flibrary_extra_rows.items():
+                chk = row["chk"]  # type: ignore[assignment]
+                edit = row["edit"]  # type: ignore[assignment]
+                chk.blockSignals(True)
+                edit.blockSignals(True)
+                chk.setChecked(True)
+                edit.clear()
+                chk.blockSignals(False)
+                edit.blockSignals(False)
+                self._apply_extra_row_enabled_state(extra_key, True)
             self.include_books_chk.setChecked(True)
             self.include_comics_chk.setChecked(True)
             self.litres_page_size_spin.setValue(DEFAULT_LITRES_PAGE_SIZE)
@@ -493,6 +613,7 @@ class OnlineLibrarySourceDialog(QDialog):
         self._on_storage_mode_changed()
         self._on_filename_mode_changed()
         self._update_template_preview()
+        self._refresh_flibrary_extra_status()
 
     def _select_format_priority_combo(self, format_priority: tuple[str, ...] | None) -> None:
         self._preserve_custom_format_priority = False
@@ -558,8 +679,12 @@ class OnlineLibrarySourceDialog(QDialog):
         self.books_dir_row.setVisible(is_inpx)
         self.seven_zip_lbl.setVisible(is_inpx_7z)
         self.seven_zip_row.setVisible(is_inpx_7z)
+        self.flibrary_extra_toggle_btn.setVisible(is_inpx_7z)
+        self.flibrary_extra_panel.setVisible(is_inpx_7z and self.flibrary_extra_toggle_btn.isChecked())
         self.filename_mode_lbl.setVisible(not is_inpx)
         self.filename_mode_combo.setVisible(not is_inpx)
+        if is_inpx_7z:
+            self._refresh_flibrary_extra_status()
         if is_inpx:
             self.storage_dir_lbl.setText(tr("online_lib.lbl_inpx_path"))
             self.storage_dir_edit.setPlaceholderText(tr("online_lib.ph_inpx_path"))
@@ -783,6 +908,121 @@ class OnlineLibrarySourceDialog(QDialog):
         if chosen:
             self.seven_zip_edit.setText(chosen)
 
+    def _on_flibrary_extra_toggled(self, checked: bool) -> None:
+        is_inpx_7z = self._current_provider_type() == PROVIDER_INPX_7Z
+        self.flibrary_extra_panel.setVisible(bool(checked) and is_inpx_7z)
+        self._refresh_flibrary_extra_status()
+
+    def _on_inpx_paths_changed(self) -> None:
+        if self._current_provider_type() == PROVIDER_INPX_7Z:
+            self._refresh_flibrary_extra_status()
+
+    def _apply_extra_row_enabled_state(self, key: str, checked: bool) -> None:
+        row = self._flibrary_extra_rows.get(key)
+        if not row:
+            return
+        row["edit"].setEnabled(bool(checked))  # type: ignore[union-attr]
+        row["btn_browse"].setEnabled(bool(checked))  # type: ignore[union-attr]
+        row["btn_clear"].setEnabled(bool(checked))  # type: ignore[union-attr]
+
+    def _on_extra_row_enabled_changed(self, key: str, checked: bool) -> None:
+        self._apply_extra_row_enabled_state(key, checked)
+        self._refresh_flibrary_extra_status()
+
+    def _choose_flibrary_extra_source(self, key: str) -> None:
+        row = self._flibrary_extra_rows.get(key)
+        if not row:
+            return
+        edit: QLineEdit = row["edit"]  # type: ignore[assignment]
+        name = tr(str(row["lbl_key"]))
+        cur = edit.text().strip()
+        books_cur = self.books_dir_edit.text().strip()
+        inpx_cur = self.storage_dir_edit.text().strip()
+        fallback_dir = books_cur or (os.path.dirname(inpx_cur) if inpx_cur else os.path.expanduser("~"))
+        if key in FLIBRARY_EXTRA_DIR_KEYS:
+            start = cur or fallback_dir
+            chosen = QFileDialog.getExistingDirectory(
+                self,
+                tr("online_lib.dlg_choose_extra_dir", name=name),
+                start,
+            )
+        else:
+            start = os.path.dirname(cur) if cur else fallback_dir
+            chosen, _flt = QFileDialog.getOpenFileName(
+                self,
+                tr("online_lib.dlg_choose_extra_file", name=name),
+                start,
+                tr("online_lib.filter_extra_archives"),
+            )
+        if chosen:
+            edit.setText(chosen)
+
+    def _clear_flibrary_extra_source(self, key: str) -> None:
+        row = self._flibrary_extra_rows.get(key)
+        if row:
+            row["edit"].clear()  # type: ignore[union-attr]
+
+    def _collect_flibrary_extra_raw(self) -> tuple[dict[str, str], tuple[str, ...]]:
+        extra_sources: dict[str, str] = {}
+        disabled: list[str] = []
+        for key in VALID_FLIBRARY_EXTRA_KEYS:
+            row = self._flibrary_extra_rows.get(key)
+            if not row:
+                continue
+            chk: QCheckBox = row["chk"]  # type: ignore[assignment]
+            edit: QLineEdit = row["edit"]  # type: ignore[assignment]
+            if not chk.isChecked():
+                disabled.append(key)
+            raw_val = edit.text().strip()
+            if raw_val:
+                extra_sources[key] = raw_val
+        return extra_sources, tuple(disabled)
+
+    def _refresh_flibrary_extra_status(self) -> None:
+        if not hasattr(self, "_flibrary_extra_rows"):
+            return
+        inpx_path = self.storage_dir_edit.text().strip()
+        books_dir = self.books_dir_edit.text().strip()
+        extra_sources, disabled = self._collect_flibrary_extra_raw()
+        resolved = resolve_flibrary_extra_sources(
+            os.path.expanduser(inpx_path) if inpx_path else "",
+            books_dir=os.path.expanduser(books_dir) if books_dir else "",
+            extra_sources=extra_sources,
+            extra_sources_disabled=disabled,
+        )
+        status_map = {
+            "auto": (tr("online_lib.extra_status_auto"), "ok"),
+            "manual": (tr("online_lib.extra_status_manual"), "ok"),
+            "disabled": (tr("online_lib.extra_status_disabled"), ""),
+            "missing": (tr("online_lib.extra_status_missing"), ""),
+            "invalid": (tr("online_lib.extra_status_invalid"), "err"),
+        }
+        found_count = 0
+        for key, row in self._flibrary_extra_rows.items():
+            info = resolved.get(key)
+            mode = info.mode if info is not None else "missing"
+            if info is not None and info.exists:
+                found_count += 1
+            text, prop = status_map.get(mode, (tr("online_lib.extra_status_missing"), ""))
+            badge: QLabel = row["badge"]  # type: ignore[assignment]
+            badge.setText(text)
+            badge.setToolTip(info.path if (info is not None and info.path) else "")
+            badge.setProperty("status", prop)
+            st = badge.style()
+            if st is not None:
+                st.unpolish(badge)
+                st.polish(badge)
+        arrow = "▾" if self.flibrary_extra_toggle_btn.isChecked() else "▸"
+        if inpx_path or extra_sources:
+            title = tr(
+                "online_lib.flibrary_extra_toggle_summary",
+                found=found_count,
+                total=len(VALID_FLIBRARY_EXTRA_KEYS),
+            )
+        else:
+            title = tr("online_lib.flibrary_extra_toggle")
+        self.flibrary_extra_toggle_btn.setText(f"{arrow} {title}")
+
     def _update_template_preview(self) -> None:
         tpl = self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE
         ok, err = validate_path_template(tpl)
@@ -877,8 +1117,31 @@ class OnlineLibrarySourceDialog(QDialog):
                 self._set_status(tr("online_lib.err_books_dir_not_found"), "err")
                 self.books_dir_edit.setFocus()
                 return None, None
+            if is_inpx_7z:
+                extra_sources_raw, extra_disabled_raw = self._collect_flibrary_extra_raw()
+                disabled_set = set(extra_disabled_raw)
+                for extra_key, raw_path in extra_sources_raw.items():
+                    if extra_key in disabled_set:
+                        continue
+                    expanded = os.path.expanduser(raw_path)
+                    ok_exists = (
+                        os.path.isdir(expanded)
+                        if extra_key in FLIBRARY_EXTRA_DIR_KEYS
+                        else os.path.isfile(expanded)
+                    )
+                    if not ok_exists:
+                        row = self._flibrary_extra_rows.get(extra_key)
+                        lbl_name = tr(str(row["lbl_key"])) if row else extra_key
+                        self.flibrary_extra_toggle_btn.setChecked(True)
+                        self._set_status(tr("online_lib.err_extra_source_not_found", name=lbl_name), "err")
+                        if row:
+                            row["edit"].setFocus()  # type: ignore[union-attr]
+                        return None, None
+            else:
+                extra_sources_raw, extra_disabled_raw = {}, ()
         else:
             books_dir = ""
+            extra_sources_raw, extra_disabled_raw = {}, ()
             if storage_mode == STORAGE_MODE_CUSTOM and not custom_dir:
                 self._set_status(tr("online_lib.err_empty_storage_dir"), "err")
                 self.storage_dir_edit.setFocus()
@@ -986,6 +1249,8 @@ class OnlineLibrarySourceDialog(QDialog):
             ),
             seven_zip_path=seven_zip_path,
             books_dir=books_dir if is_inpx else "",
+            extra_sources=extra_sources_raw if is_inpx_7z else {},
+            extra_sources_disabled=extra_disabled_raw if is_inpx_7z else (),
             last_sync_ts=last_sync_ts,
         )
 
@@ -1045,6 +1310,8 @@ class OnlineLibrarySourceDialog(QDialog):
                     os.path.expanduser(src.custom_dir),
                     seven_zip_path=src.seven_zip_path,
                     books_dir=os.path.expanduser(src.books_dir) if src.books_dir else "",
+                    extra_sources=src.extra_sources,
+                    extra_sources_disabled=src.extra_sources_disabled,
                 )
                 if not info.ok:
                     parts: list[str] = []
@@ -1060,6 +1327,17 @@ class OnlineLibrarySourceDialog(QDialog):
                     images=info.images_zip_count,
                     jxl=tr("common.yes") if info.jxl_available else tr("common.no"),
                 )
+                extra_names: list[str] = []
+                for ex_key, short_key in (
+                    (FLIBRARY_EXTRA_ANNOTATIONS, "online_lib.extra_short_annotations"),
+                    (FLIBRARY_EXTRA_COMPILATIONS, "online_lib.extra_short_compilations"),
+                    (FLIBRARY_EXTRA_REVIEWS_DIR, "online_lib.extra_short_reviews"),
+                ):
+                    ex_info = info.extra_sources.get(ex_key)
+                    if ex_info is not None and ex_info.exists:
+                        extra_names.append(tr(short_key))
+                if extra_names:
+                    details += tr("online_lib.test_inpx_7z_extra_suffix", extras=", ".join(extra_names))
                 return True, details
 
             provider = create_provider(src, credentials=creds)

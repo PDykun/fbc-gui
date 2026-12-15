@@ -798,6 +798,8 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         is_7z = is_inpx_7z_source(active_src)
         seven_zip_path = str(active_src.seven_zip_path or "") if active_src is not None else ""
         books_dir = self._get_active_inpx_books_dir()
+        extra_sources = dict(getattr(active_src, "extra_sources", {}) or {}) if active_src is not None else {}
+        extra_disabled = tuple(getattr(active_src, "extra_sources_disabled", ()) or ()) if active_src is not None else ()
 
         def _on_done(res, err, bk=book):
             cur_rid = getattr(self, "_lib_preview_req_id", 0)
@@ -806,8 +808,14 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         cancel_ev = threading.Event() if is_7z else None
         if is_7z:
             task_fn = (
-                lambda p=inpx_path, b=dict(book), sz=seven_zip_path, bd=books_dir, ce=cancel_ev: load_flibrary_preview_details(
-                    p, b, seven_zip_path=sz, books_dir=bd, cancel_event=ce
+                lambda p=inpx_path, b=dict(book), sz=seven_zip_path, bd=books_dir, es=extra_sources, ed=extra_disabled, ce=cancel_ev: load_flibrary_preview_details(
+                    p,
+                    b,
+                    seven_zip_path=sz,
+                    books_dir=bd,
+                    extra_sources=es,
+                    extra_sources_disabled=ed,
+                    cancel_event=ce,
                 )
             )
         else:
@@ -897,6 +905,8 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                 cache_dir=self._get_flibrary_cache_dir(active_src.source_id),
                 seven_zip_path=str(active_src.seven_zip_path or ""),
                 books_dir=books_dir,
+                extra_sources=dict(getattr(active_src, "extra_sources", {}) or {}),
+                extra_sources_disabled=tuple(getattr(active_src, "extra_sources_disabled", ()) or ()),
                 cancel_event=cancel_event,
             )
         return resolve_book_sources(inpx_path, rows, books_dir=books_dir)
