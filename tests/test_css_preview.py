@@ -621,6 +621,85 @@ class TestCssPreview(unittest.TestCase):
                 finally:
                     w.close()
 
+    def test_page_and_paragraph_margins_roundtrip_including_negative(self):
+        st = _sample_state(
+            page_margin_top="-5pt",
+            page_margin_bottom="0",
+            page_margin_left="-10px",
+            page_margin_right="15px",
+            p_margin_top="-10pt",
+            p_margin_bottom="-10pt",
+            p_margin_left="-15pt",
+            p_margin_right="-15pt",
+        )
+        css_text = generate_css_content(st, FONTS_DIR)
+        self.assertIn("@page { margin: -5pt 15px 0 -10px; }", css_text)
+        self.assertIn("margin: -10pt -15pt -10pt -15pt;", css_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            css_path = os.path.join(td, "margins.css")
+            with open(css_path, "w", encoding="utf-8") as fh:
+                fh.write(css_text)
+            parsed = parse_css_file_to_state(css_path)
+
+        self.assertEqual(parsed.get("page_margin_top"), "-5pt")
+        self.assertEqual(parsed.get("page_margin_right"), "15px")
+        self.assertEqual(parsed.get("page_margin_bottom"), "0")
+        self.assertEqual(parsed.get("page_margin_left"), "-10px")
+        self.assertEqual(parsed.get("p_margin_top"), "-10pt")
+        self.assertEqual(parsed.get("p_margin_right"), "-15pt")
+        self.assertEqual(parsed.get("p_margin_bottom"), "-10pt")
+        self.assertEqual(parsed.get("p_margin_left"), "-15pt")
+
+        # Невалидные значения отступов безопасно сбрасываются к дефолтам
+        bad_css = generate_css_content(
+            _sample_state(
+                p_margin_left="10pt; background: url(https://evil.invalid/x)",
+                page_margin_top="expression(1)",
+            ),
+            FONTS_DIR,
+        )
+        self.assertNotIn("evil.invalid", bad_css)
+        self.assertNotIn("expression(", bad_css)
+
+    def test_custom_css_sanitization_roundtrip_and_preview(self):
+        from core.css_preview import CUSTOM_CSS_MARKER
+
+        raw_custom = (
+            "p.special { margin-left: -12pt; margin-right: -12pt; }\n"
+            "@import url('https://evil.invalid/x.css');\n"
+            "body { background: expression(alert(1)); }\n"
+        )
+        st = _sample_state(
+            p_margin_top="-10pt",
+            p_margin_bottom="-10pt",
+            p_margin_left="-15pt",
+            p_margin_right="-15pt",
+            custom_css=raw_custom,
+        )
+        css_text = generate_css_content(st, FONTS_DIR)
+        self.assertIn(CUSTOM_CSS_MARKER, css_text)
+        self.assertIn("p.special { margin-left: -12pt; margin-right: -12pt; }", css_text)
+        self.assertNotIn("@import", css_text.lower())
+        self.assertNotIn("expression(", css_text.lower())
+        self.assertNotIn("evil.invalid", css_text.lower())
+
+        with tempfile.TemporaryDirectory() as td:
+            css_path = os.path.join(td, "custom.css")
+            with open(css_path, "w", encoding="utf-8") as fh:
+                fh.write(css_text)
+            parsed = parse_css_file_to_state(css_path)
+
+        self.assertIn("p.special { margin-left: -12pt; margin-right: -12pt; }", parsed.get("custom_css", ""))
+        self.assertNotIn(CUSTOM_CSS_MARKER, parsed.get("custom_css", ""))
+
+        fams = {"para": "PT Astra Serif", "title": "PT Astra Serif", "author": "PT Astra Serif", "drop": "Pomorsky Unicode"}
+        html_out = build_full_preview_html(
+            st, fams, "SVG", FONTS_DIR, "FBC GUI", "2.19.1", "По ширине", "По центру", for_browser=True
+        )
+        self.assertIn("margin: -10pt -15pt -10pt -15pt;", html_out)
+        self.assertIn("p.special { margin-left: -12pt; margin-right: -12pt; }", html_out)
+
 
 if __name__ == "__main__":
     unittest.main()

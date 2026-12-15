@@ -4,7 +4,7 @@ import os
 import re
 
 from core.config import DEVICE_PROFILES, atomic_write_text
-from core.css_preview import normalize_css_obfuscation
+from core.css_styles import sanitize_preset_css
 from core.device_sync import DEVICE_SYNC_MODES
 from core.fs_utils import WIN_RESERVED_NAMES
 from core.logger import get_logger
@@ -14,77 +14,6 @@ logger = get_logger("presets")
 PRESET_SCHEMA_VERSION = 1
 PRESET_FILE_EXT = ".fbcpreset.json"
 MAX_PRESET_FILE_BYTES = 2 * 1024 * 1024  # 2 MB
-
-_DANGEROUS_CSS_IMPORT_RE = re.compile(r"@import\b[^;{}]*(?:;|$)", re.IGNORECASE)
-_DANGEROUS_CSS_EXPR_RE = re.compile(r"expression\s*\([^)]*\)", re.IGNORECASE)
-_DANGEROUS_CSS_BEHAVIOR_RE = re.compile(r"(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)", re.IGNORECASE)
-_CSS_URL_CALL_RE = re.compile(r"(?<![a-zA-Z0-9_-])url\s*\(([^)]*)\)", re.IGNORECASE)
-_SAFE_PRESET_FONT_URL_RE = re.compile(r"^fonts/([A-Za-z0-9._ -]+)$")
-_DANGEROUS_CSS_IMAGE_SET_START_RE = re.compile(
-    r"(?<![a-zA-Z0-9_-])(?:-webkit-)?image-set\s*\(",
-    re.IGNORECASE,
-)
-
-
-def _sanitize_css_url_match(match):
-    """Разрешает только локальные шрифты вида url("fonts/<safe_basename>") без .., / и \\."""
-    inner = (match.group(1) or "").strip()
-    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("'", '"'):
-        inner = inner[1:-1].strip()
-    if not inner or "\\" in inner or ".." in inner or inner.startswith("/"):
-        return "none"
-    m = _SAFE_PRESET_FONT_URL_RE.fullmatch(inner)
-    if not m:
-        return "none"
-    basename = m.group(1)
-    if basename.startswith(".") or ".." in basename:
-        return "none"
-    return f'url("fonts/{basename}")'
-
-
-def _strip_css_function_calls(css_text, start_re, replacement="none"):
-    """Заменяет вызовы CSS-функций (например, image-set(...)) с учётом вложенных скобок и кавычек."""
-    out = []
-    pos = 0
-    n = len(css_text)
-    while pos < n:
-        m = start_re.search(css_text, pos)
-        if not m:
-            out.append(css_text[pos:])
-            break
-        out.append(css_text[pos : m.start()])
-        out.append(replacement)
-        idx = m.end()
-        depth = 1
-        quote = None
-        while idx < n and depth > 0:
-            ch = css_text[idx]
-            if quote is not None:
-                if ch == quote:
-                    quote = None
-            elif ch in ("'", '"'):
-                quote = ch
-            elif ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-            idx += 1
-        pos = idx
-    return "".join(out)
-
-
-def sanitize_preset_css(css_text):
-    """Удаляет потенциально опасные директивы (@import, expression, image-set, небезопасные url) из CSS пресета."""
-    raw = str(css_text or "")
-    if not raw:
-        return ""
-    cleaned = normalize_css_obfuscation(raw)
-    cleaned = _DANGEROUS_CSS_IMPORT_RE.sub("", cleaned)
-    cleaned = _DANGEROUS_CSS_EXPR_RE.sub("", cleaned)
-    cleaned = _DANGEROUS_CSS_BEHAVIOR_RE.sub("", cleaned)
-    cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_IMAGE_SET_START_RE, "none")
-    cleaned = _CSS_URL_CALL_RE.sub(_sanitize_css_url_match, cleaned)
-    return cleaned
 
 
 # Только переносимые настройки конвертации и стилей (без SMTP, паролей, путей и UI-предпочтений)

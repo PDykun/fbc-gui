@@ -178,6 +178,35 @@ def _build_fonts_section(win, available_fonts):
     lbl_base_fs.setToolTip(base_fs_tip)
     g_fonts.addWidget(_labeled_field(lbl_base_fs, win.base_font_size_cb), 2, 1)
 
+    page_margin_presets = ["0", "5px", "10px", "15px", "20px", "-5pt", "-10pt", "-15pt"]
+    page_margin_tip = tr("styles.tooltip_page_margins")
+    pm_row = QHBoxLayout()
+    pm_row.setContentsMargins(0, 0, 0, 0)
+    pm_row.setSpacing(6)
+    for attr, lbl_key, def_val in (
+        ("page_margin_top_cb", "styles.lbl_page_margin_top", "10px"),
+        ("page_margin_bottom_cb", "styles.lbl_page_margin_bottom", "5px"),
+        ("page_margin_left_cb", "styles.lbl_page_margin_left", "10px"),
+        ("page_margin_right_cb", "styles.lbl_page_margin_right", "10px"),
+    ):
+        cb = QComboBox()
+        cb.setEditable(True)
+        cb.addItems(page_margin_presets)
+        cb.setCurrentText(def_val)
+        cb.setToolTip(page_margin_tip)
+        cb.currentTextChanged.connect(win.on_style_param_changed)
+        setattr(win, attr, cb)
+        lbl_side = QLabel(tr(lbl_key))
+        lbl_side.setObjectName("RowDesc")
+        lbl_side.setToolTip(page_margin_tip)
+        pm_row.addWidget(lbl_side)
+        pm_row.addWidget(cb, 1)
+    pm_wrap = QWidget()
+    pm_wrap.setLayout(pm_row)
+    lbl_pm = _col_header(tr("styles.lbl_page_margins"))
+    lbl_pm.setToolTip(page_margin_tip)
+    g_fonts.addWidget(_labeled_field(lbl_pm, pm_wrap), 3, 0, 1, 2)
+
     l_fonts.addLayout(g_fonts)
 
     # Компактная полоса drag-and-drop шрифтов под сеткой
@@ -332,6 +361,34 @@ def _build_body_section(win, colors_list, align_options):
 
     g_body.addWidget(QLabel(tr("styles.lbl_sub_align")), 2, 0)
     g_body.addWidget(win.sub_align_cb, 2, 1)
+
+    p_margin_presets = ["0pt", "-5pt", "-10pt", "-15pt", "-20pt", "5pt", "10pt"]
+    p_margin_tip = tr("styles.tooltip_p_margins")
+    p_m_row = QHBoxLayout()
+    p_m_row.setContentsMargins(0, 0, 0, 0)
+    p_m_row.setSpacing(6)
+    for attr, lbl_key in (
+        ("p_margin_top_cb", "styles.lbl_p_margin_top"),
+        ("p_margin_bottom_cb", "styles.lbl_p_margin_bottom"),
+        ("p_margin_left_cb", "styles.lbl_p_margin_left"),
+        ("p_margin_right_cb", "styles.lbl_p_margin_right"),
+    ):
+        cb = QComboBox()
+        cb.setEditable(True)
+        cb.addItems(p_margin_presets)
+        cb.setCurrentText("0pt")
+        cb.setToolTip(p_margin_tip)
+        cb.currentTextChanged.connect(win.on_style_param_changed)
+        setattr(win, attr, cb)
+        lbl_side = QLabel(tr(lbl_key))
+        lbl_side.setObjectName("RowDesc")
+        lbl_side.setToolTip(p_margin_tip)
+        p_m_row.addWidget(lbl_side)
+        p_m_row.addWidget(cb, 1)
+    lbl_p_margins = QLabel(tr("styles.lbl_p_margins"))
+    lbl_p_margins.setToolTip(p_margin_tip)
+    g_body.addWidget(lbl_p_margins, 3, 0)
+    g_body.addLayout(p_m_row, 3, 1, 1, 3)
 
     l_body.addLayout(g_body)
     return c_body
@@ -554,6 +611,19 @@ def _build_css_code_section(win):
         win.css_preview_text.setVisible(bool(checked))
 
     win.btn_toggle_css_code.toggled.connect(_on_toggle)
+
+    lbl_custom_css = _col_header(tr("styles.lbl_custom_css"))
+    lbl_custom_css.setToolTip(tr("styles.tooltip_custom_css"))
+    l_code.addWidget(lbl_custom_css)
+
+    win.custom_css_edit = QTextEdit()
+    win.custom_css_edit.setProperty("mono", True)
+    win.custom_css_edit.setFixedHeight(100)
+    win.custom_css_edit.setPlaceholderText(tr("styles.ph_custom_css"))
+    win.custom_css_edit.setToolTip(tr("styles.tooltip_custom_css"))
+    win.custom_css_edit.textChanged.connect(win.on_custom_css_changed)
+    l_code.addWidget(win.custom_css_edit)
+
     return c_code
 
 

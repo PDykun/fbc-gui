@@ -253,6 +253,8 @@ _PREVIEW_RICH_CSS_TEMPLATE = """    __FONT_FACES__
 
 def _build_preview_stylesheet(ctx):
     """Формирует CSS-стили двухстраничного предпросмотра из шаблона и контекста."""
+    custom_css = (ctx.get("custom_css") or "").strip()
+    custom_block = f"\n    /* === CUSTOM CSS === */\n{custom_css}" if custom_css else ""
     return (
         _PREVIEW_RICH_CSS_TEMPLATE
         .replace("__FONT_FACES__", ctx["font_faces"])
@@ -260,6 +262,7 @@ def _build_preview_stylesheet(ctx):
         .replace("__BASE_FONT_SIZE__", ctx["preview_base_font_size"])
         .replace("__PAGE_OUTLINE_CSS__", ctx["page_outline_css"])
         + ctx.get("eink_override_css", "")
+        + custom_block
     )
 
 
@@ -324,6 +327,7 @@ def _render_preview_fallback_html(
         font-weight: normal;
     }}
     .divider {{ border: none; border-top: 1px dashed #d5cfc2; margin: 14px 0; }}
+    {ctx.get("custom_css", "")}
 </style>
 </head>
 <body>

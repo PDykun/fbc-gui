@@ -439,6 +439,45 @@ class TestPresets(unittest.TestCase):
         )
         self.assertEqual(target["device_sync_mode"], "webdav")
 
+    def test_preset_roundtrip_preserves_negative_margins_and_custom_css(self):
+        from core.css_preview import generate_css_content, get_default_css_ui_state, parse_css_file_to_state
+
+        with tempfile.TemporaryDirectory() as td:
+            settings = get_default_app_settings()
+            css_ui = get_default_css_ui_state()
+            css_ui.update({
+                "page_margin_top": "-5pt",
+                "page_margin_bottom": "0",
+                "page_margin_left": "-10pt",
+                "page_margin_right": "-10pt",
+                "p_margin_top": "-10pt",
+                "p_margin_bottom": "-10pt",
+                "p_margin_left": "-15pt",
+                "p_margin_right": "-15pt",
+                "custom_css": "p.custom { margin-left: -15pt; }",
+            })
+            settings["css_ui_state"] = css_ui
+            css_content = generate_css_content(css_ui, "fonts")
+
+            saved = save_preset(td, "Narrow Margins", settings, css_content)
+            loaded = load_preset_file(saved)
+            target = get_default_app_settings()
+            apply_preset_to_settings(target, loaded)
+
+            self.assertEqual(target["css_ui_state"]["p_margin_left"], "-15pt")
+            self.assertEqual(target["css_ui_state"]["p_margin_top"], "-10pt")
+            self.assertEqual(target["css_ui_state"]["page_margin_top"], "-5pt")
+            self.assertEqual(target["css_ui_state"]["custom_css"], "p.custom { margin-left: -15pt; }")
+
+            css_fp = os.path.join(td, "ebook_styles.css")
+            with open(css_fp, "w", encoding="utf-8") as fh:
+                fh.write(loaded["css_content"])
+            parsed = parse_css_file_to_state(css_fp)
+            self.assertEqual(parsed.get("p_margin_left"), "-15pt")
+            self.assertEqual(parsed.get("p_margin_top"), "-10pt")
+            self.assertEqual(parsed.get("page_margin_top"), "-5pt")
+            self.assertEqual(parsed.get("custom_css"), "p.custom { margin-left: -15pt; }")
+
 
 if __name__ == "__main__":
     unittest.main()

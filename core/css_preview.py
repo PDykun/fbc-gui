@@ -15,10 +15,12 @@ from core.css_styles import (
     _CSS_FORBIDDEN_TOKEN_RE,
     _CSS_HEX_ESCAPE_RE,
     _CSS_LINE_CONT_RE,
+    _CSS_MARGIN_RE,
     _CSS_SIMPLE_ESCAPE_RE,
     _CSS_UNSAFE_RE,
     _FONT_MAGIC_HEADERS,
     BASE_FONT_SIZE_OPTIONS,
+    CUSTOM_CSS_MARKER,
     DEFAULT_CSS_UI_STATE,
     MAX_FONT_FILE_BYTES,
     MONOCHROME_CSS_UI_STATE,
@@ -28,6 +30,7 @@ from core.css_styles import (
     _is_bold_font_file,
     _is_italic_font_file,
     _normalize_base_font_size,
+    _normalize_css_margin,
     _sanitize_css_font_family_name,
     _sanitize_css_state,
     _sanitize_css_value,
@@ -41,6 +44,8 @@ from core.css_styles import (
     normalize_css_obfuscation,
     parse_css_file_to_state,
     parse_ttf_names,
+    sanitize_custom_css,
+    sanitize_preset_css,
 )
 from core.i18n import tr
 from core.logger import get_logger
@@ -54,6 +59,8 @@ from core.preview_templates import (
 __all__ = [
     "BASE_FONT_SIZE_OPTIONS",
     "_BASE_FONT_SIZE_RE",
+    "_CSS_MARGIN_RE",
+    "CUSTOM_CSS_MARKER",
     "DEFAULT_CSS_UI_STATE",
     "MONOCHROME_CSS_UI_STATE",
     "get_default_css_ui_state",
@@ -72,10 +79,13 @@ __all__ = [
     "_CSS_SIMPLE_ESCAPE_RE",
     "_CSS_FORBIDDEN_TOKEN_RE",
     "normalize_css_obfuscation",
+    "sanitize_preset_css",
+    "sanitize_custom_css",
     "_sanitize_css_value",
     "_sanitize_css_font_family_name",
     "_sanitize_font_filename",
     "_normalize_base_font_size",
+    "_normalize_css_margin",
     "_base_font_size_to_px",
     "_sanitize_css_state",
     "_is_italic_font_file",
@@ -415,7 +425,8 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
                     continue
             body_parts.append(
                 f'<p style="font-family: {ctx["para_stack"]}; font-weight: normal; font-style: normal; '
-                f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; margin: 0;">{bcontent}</p>'
+                f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; '
+                f'margin: {ctx["p_margin_top"]} {ctx["p_margin_right"]} {ctx["p_margin_bottom"]} {ctx["p_margin_left"]};">{bcontent}</p>'
             )
         elif btype == "subtitle":
             body_parts.append(
@@ -520,7 +531,8 @@ def _build_sample_mode_preview_parts(ctx, svg_mode, p_al_lbl, img_al_lbl):
         f'font-weight: bold; font-style: normal; float: left; line-height: 0.82; margin: 2px 6px 0 0;">'
         f'{tr("preview.sample_drop_letter")}</span>{tr("preview.sample_p1")}</p>',
         f'<p style="font-family: {ctx["para_stack"]}; font-weight: normal; font-style: normal; '
-        f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; margin: 0;">'
+        f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; '
+        f'margin: {ctx["p_margin_top"]} {ctx["p_margin_right"]} {ctx["p_margin_bottom"]} {ctx["p_margin_left"]};">'
         f'{tr("preview.sample_p2", indent=ctx["text_indent"])}</p>',
     ]
     body_parts = [
@@ -542,7 +554,8 @@ def _build_sample_mode_preview_parts(ctx, svg_mode, p_al_lbl, img_al_lbl):
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["h3_sz"]}; color: {ctx["h3_cl"]}; text-align: {ctx["h3_al"]}; '
         f'font-weight: bold; font-style: normal; margin: 12px 0 6px 0; break-after: avoid;">{tr("preview.sample_h3")}</div>',
         f'<p style="font-family: {ctx["para_stack"]}; font-weight: normal; font-style: normal; '
-        f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; margin: 0;">{tr("preview.sample_p3")}</p>',
+        f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; '
+        f'margin: {ctx["p_margin_top"]} {ctx["p_margin_right"]} {ctx["p_margin_bottom"]} {ctx["p_margin_left"]};">{tr("preview.sample_p3")}</p>',
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["poem_size"]}; color: {ctx["poem_color"]}; text-align: {ctx["poem_align"]}; '
         f'font-style: {ctx["poem_style"]}; margin: 10px 1.8em; break-inside: avoid;">{tr("preview.sample_poem")}</div>',
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["h4_sz"]}; color: {ctx["h4_cl"]}; text-align: {ctx["h4_al"]}; '

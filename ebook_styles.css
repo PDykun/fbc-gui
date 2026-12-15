@@ -41,7 +41,7 @@ body { font-family: "paragraph"; font-weight: normal; font-style: normal; line-h
 
 .section-subtitle, .subtitle, p.subtitle { font-family: "paragraph"; page-break-after: avoid; text-align: center; font-weight: bold; font-style: italic; margin-bottom: 0.8em; margin-top: 0.5em; text-indent: 0em; }
 
-p { font-family: "paragraph"; font-weight: normal; font-style: normal; text-indent: 1em; margin-bottom: 0pt; margin-top: 0pt; text-align: justify; }
+p { font-family: "paragraph"; font-weight: normal; font-style: normal; text-indent: 1em; margin-top: 0pt; margin-bottom: 0pt; margin-left: 0pt; margin-right: 0pt; text-align: justify; }
 .emptyline { margin-top: 1em; }
 
 p.has-dropcap .dropcap, .dropcap, span.dropcaps, span.dropcap {

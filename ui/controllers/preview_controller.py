@@ -157,6 +157,24 @@ class PreviewController:
         self.save_visual_css(show_alert=False)
         self._schedule_refresh_preview(280)
 
+    def on_custom_css_changed(self, *args):
+        if getattr(self, '_loading_css', False) or getattr(self, '_closing', False):
+            return
+        timer = getattr(self, '_custom_css_save_timer', None)
+        if timer is None:
+            parent = self if isinstance(self, QObject) else None
+            timer = QTimer(parent)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._flush_custom_css_change)
+            self._custom_css_save_timer = timer
+        timer.start(400)
+
+    def _flush_custom_css_change(self):
+        if getattr(self, '_loading_css', False) or getattr(self, '_closing', False):
+            return
+        self.save_visual_css(show_alert=False)
+        self._schedule_refresh_preview(100)
+
     def set_preview_fullscreen(self, enabled: bool):
         """Разворачивает правую панель предпросмотра на всю ширину вкладки «Стили» или возвращает Split View."""
         flag = bool(enabled)
@@ -444,6 +462,10 @@ class PreviewController:
             "font_author": self._get_combo_data(self.font_author_cb, "__none__"),
             "base_font_size": self._get_combo_data(self.base_font_size_cb, "default"),
             "pdf_frame": self._get_combo_data(self.pdf_frame_cb, "0"),
+            "page_margin_top": self.page_margin_top_cb.currentText() if hasattr(self, "page_margin_top_cb") else "10px",
+            "page_margin_bottom": self.page_margin_bottom_cb.currentText() if hasattr(self, "page_margin_bottom_cb") else "5px",
+            "page_margin_left": self.page_margin_left_cb.currentText() if hasattr(self, "page_margin_left_cb") else "10px",
+            "page_margin_right": self.page_margin_right_cb.currentText() if hasattr(self, "page_margin_right_cb") else "10px",
             "h1_sz": self.h1_sz_cb.currentText(),
             "h1_cl": self.h1_cl_cb.get(),
             "h1_al": self._get_combo_data(self.h1_al_cb, "center"),
@@ -466,6 +488,10 @@ class PreviewController:
             "p_align": self._get_combo_data(self.p_align_cb, "justify"),
             "text_indent": self.text_indent_cb.currentText(),
             "sub_align": self._get_combo_data(self.sub_align_cb, "center"),
+            "p_margin_top": self.p_margin_top_cb.currentText() if hasattr(self, "p_margin_top_cb") else "0pt",
+            "p_margin_bottom": self.p_margin_bottom_cb.currentText() if hasattr(self, "p_margin_bottom_cb") else "0pt",
+            "p_margin_left": self.p_margin_left_cb.currentText() if hasattr(self, "p_margin_left_cb") else "0pt",
+            "p_margin_right": self.p_margin_right_cb.currentText() if hasattr(self, "p_margin_right_cb") else "0pt",
             "drop_color": self.drop_color_cb.get(),
             "drop_size": self.drop_size_cb.currentText(),
             "anno_size": self.anno_size_cb.currentText(),
@@ -490,6 +516,7 @@ class PreviewController:
             "img_cap_sz": self.img_cap_sz_cb.currentText(),
             "img_cap_cl": self.img_cap_cl_cb.get(),
             "img_cap_st": self._get_combo_data(self.img_cap_st_cb, "italic"),
+            "custom_css": self.custom_css_edit.toPlainText() if hasattr(self, "custom_css_edit") else "",
         }
 
     def _apply_css_ui_state(self, st):
@@ -538,6 +565,33 @@ class PreviewController:
         for key, picker in cl_map:
             if key in st and st[key]:
                 picker.set(str(st[key]))
+
+        margin_edit_map = (
+            ("page_margin_top", "page_margin_top_cb"),
+            ("page_margin_bottom", "page_margin_bottom_cb"),
+            ("page_margin_left", "page_margin_left_cb"),
+            ("page_margin_right", "page_margin_right_cb"),
+            ("p_margin_top", "p_margin_top_cb"),
+            ("p_margin_bottom", "p_margin_bottom_cb"),
+            ("p_margin_left", "p_margin_left_cb"),
+            ("p_margin_right", "p_margin_right_cb"),
+        )
+        for key, attr in margin_edit_map:
+            cb = getattr(self, attr, None)
+            if cb is not None and key in st and st[key] not in (None, ""):
+                cb.blockSignals(True)
+                try:
+                    cb.setCurrentText(str(st[key]))
+                finally:
+                    cb.blockSignals(False)
+
+        custom_edit = getattr(self, "custom_css_edit", None)
+        if custom_edit is not None and "custom_css" in st:
+            custom_edit.blockSignals(True)
+            try:
+                custom_edit.setPlainText(str(st.get("custom_css") or ""))
+            finally:
+                custom_edit.blockSignals(False)
 
     def _iter_style_color_pickers(self):
         pickers = []

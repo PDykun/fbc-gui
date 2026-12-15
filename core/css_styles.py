@@ -19,6 +19,8 @@ BASE_FONT_SIZE_OPTIONS = (
 )
 
 _BASE_FONT_SIZE_RE = re.compile(r"^(\d+(?:\.\d+)?)(pt|px|em|rem|%|mm|cm|in)$", re.IGNORECASE)
+_CSS_MARGIN_RE = re.compile(r"^(?:-?\d+(?:\.\d+)?(?:pt|px|em|rem|%|mm|cm|in)|0|auto)$", re.IGNORECASE)
+CUSTOM_CSS_MARKER = "/* === CUSTOM CSS === */"
 
 DEFAULT_CSS_UI_STATE = {
     "font_para": "PT-Astra-Serif_Regular.ttf",
@@ -27,6 +29,10 @@ DEFAULT_CSS_UI_STATE = {
     "font_author": "PT-Astra-Serif_Regular.ttf",
     "base_font_size": "default",
     "pdf_frame": "0",
+    "page_margin_left": "10px",
+    "page_margin_right": "10px",
+    "page_margin_top": "10px",
+    "page_margin_bottom": "5px",
     "h1_sz": "150%",
     "h1_cl": "red",
     "h1_al": "center",
@@ -48,6 +54,10 @@ DEFAULT_CSS_UI_STATE = {
     "h5_al": "center",
     "p_align": "justify",
     "text_indent": "1em",
+    "p_margin_top": "0pt",
+    "p_margin_bottom": "0pt",
+    "p_margin_left": "0pt",
+    "p_margin_right": "0pt",
     "sub_align": "center",
     "drop_color": "red",
     "drop_size": "4em",
@@ -73,6 +83,7 @@ DEFAULT_CSS_UI_STATE = {
     "img_cap_sz": "85%",
     "img_cap_cl": "dimgray",
     "img_cap_st": "italic",
+    "custom_css": "",
 }
 
 MONOCHROME_CSS_UI_STATE = {
@@ -235,6 +246,12 @@ def parse_css_file_to_state(css_path):
     with open(css_path, encoding='utf-8') as f:
         content = f.read()
 
+    custom_css = ""
+    if CUSTOM_CSS_MARKER in content:
+        content, raw_custom = content.split(CUSTOM_CSS_MARKER, 1)
+        custom_css = sanitize_custom_css(raw_custom)
+    st["custom_css"] = custom_css
+
     def parse_prop(block_text, prop_name):
         m = re.search(rf'(?:^|[\s;{{]){re.escape(prop_name)}\s*:\s*([^;!}}]+)', block_text)
         return m.group(1).strip() if m else None
@@ -269,10 +286,26 @@ def parse_css_file_to_state(css_path):
             st["base_font_size"] = _normalize_base_font_size(bfs)
 
     st["pdf_frame"] = "0"
-    m_pf = re.search(r'@page\s*\{[^}]*-fbc-page-frame\s*:\s*([^;\s}]+)', content)
-    if m_pf:
-        pf_val = m_pf.group(1).strip()
-        st["pdf_frame"] = "0" if pf_val in ("0", "0pt", "0px", "none") else pf_val
+    st["page_margin_left"] = DEFAULT_CSS_UI_STATE["page_margin_left"]
+    st["page_margin_right"] = DEFAULT_CSS_UI_STATE["page_margin_right"]
+    st["page_margin_top"] = DEFAULT_CSS_UI_STATE["page_margin_top"]
+    st["page_margin_bottom"] = DEFAULT_CSS_UI_STATE["page_margin_bottom"]
+    page_m = re.search(r'@page\s*\{([^}]+)\}', content)
+    if page_m:
+        page_blk = page_m.group(1)
+        pf_val = parse_prop(page_blk, '-fbc-page-frame')
+        if pf_val:
+            pf_val = pf_val.strip()
+            st["pdf_frame"] = "0" if pf_val in ("0", "0pt", "0px", "none") else pf_val
+        for prop, key in (
+            ("margin-left", "page_margin_left"),
+            ("margin-right", "page_margin_right"),
+            ("margin-top", "page_margin_top"),
+            ("margin-bottom", "page_margin_bottom"),
+        ):
+            mv = parse_prop(page_blk, prop)
+            if mv:
+                st[key] = _normalize_css_margin(mv, DEFAULT_CSS_UI_STATE[key])
 
     for name, key in [
         ("dropcaps", "font_drop"),
@@ -300,6 +333,15 @@ def parse_css_file_to_state(css_path):
         pal = parse_prop(p_blk, 'text-align')
         if pal:
             st["p_align"] = pal
+        for prop, key in (
+            ("margin-top", "p_margin_top"),
+            ("margin-bottom", "p_margin_bottom"),
+            ("margin-left", "p_margin_left"),
+            ("margin-right", "p_margin_right"),
+        ):
+            mv = parse_prop(p_blk, prop)
+            if mv:
+                st[key] = _normalize_css_margin(mv, DEFAULT_CSS_UI_STATE[key])
 
     parse_block(r'\.dropcap[^{]*', sz_key="drop_size", cl_key="drop_color")
 
@@ -338,6 +380,10 @@ _CSS_FORBIDDEN_TOKEN_RE = re.compile(
     r'(?:url\s*\(|(?:-webkit-)?image-set\s*\(|expression\s*\(|@import\b|javascript\s*:|vbscript\s*:)',
     re.IGNORECASE,
 )
+_CSS_URL_RE = re.compile(r'url\s*\(([^)]*)\)', re.IGNORECASE)
+_CSS_IMAGE_SET_RE = re.compile(r'(?:-webkit-)?image-set\s*\([^)]*\)', re.IGNORECASE)
+_CSS_EXPRESSION_RE = re.compile(r'expression\s*\([^)]*\)', re.IGNORECASE)
+_CSS_IMPORT_RE = re.compile(r'@import\b[^;\n]*;?', re.IGNORECASE)
 
 
 def normalize_css_obfuscation(text):
@@ -453,6 +499,52 @@ def _base_font_size_to_px(val, default_px=15.0):
     return max(6.0, min(72.0, px))
 
 
+def _normalize_css_margin(val, fallback="0pt"):
+    """Нормализует и проверяет значение отступа CSS (поддерживает отрицательные значения)."""
+    if val is None:
+        return fallback
+    s = _sanitize_css_value(val, "").strip()
+    if not s:
+        return fallback
+    m = _CSS_MARGIN_RE.fullmatch(s)
+    if not m:
+        return fallback
+    return s.lower() if s.lower() == "auto" else s
+
+
+def sanitize_preset_css(css_text):
+    """Санитизирует пользовательский CSS, оставляя только локальные url('fonts/...') и безопасные правила."""
+    if not isinstance(css_text, str):
+        return ""
+    cleaned = css_text.replace("<", "").replace(">", "")
+    normalized = normalize_css_obfuscation(cleaned)
+    if re.search(r'(?:expression\s*\(|@import\b|(?:-webkit-)?image-set\s*\(|javascript\s*:|vbscript\s*:)', normalized, re.IGNORECASE):
+        cleaned = _CSS_COMMENT_RE.sub("", cleaned)
+    cleaned = _CSS_IMPORT_RE.sub("/* blocked-import */", cleaned)
+    cleaned = _CSS_EXPRESSION_RE.sub("none", cleaned)
+    cleaned = _CSS_IMAGE_SET_RE.sub("none", cleaned)
+
+    def _filter_url(match):
+        inner = match.group(1).strip().strip("\'").strip('"').strip()
+        if inner.startswith("fonts/"):
+            fname = os.path.basename(inner[len("fonts/"):])
+            safe_name = _sanitize_font_filename(fname, "")
+            if safe_name and safe_name != "__none__":
+                return f'url("fonts/{safe_name}")'
+        return 'none'
+
+    cleaned = _CSS_URL_RE.sub(_filter_url, cleaned)
+    return cleaned
+
+
+def sanitize_custom_css(css_text):
+    """Очищает блок дополнительного CSS пользователя от опасных конструкций и маркеров."""
+    if not isinstance(css_text, str) or not css_text.strip():
+        return ""
+    cleaned = css_text.replace(CUSTOM_CSS_MARKER, "")
+    return sanitize_preset_css(cleaned).strip()
+
+
 def _sanitize_css_state(st):
     """Возвращает санитизированную копию css_ui_state с безопасными значениями по умолчанию."""
     clean = {}
@@ -462,6 +554,10 @@ def _sanitize_css_state(st):
             clean[key] = _sanitize_font_filename(raw, default_val)
         elif key == "base_font_size":
             clean[key] = _normalize_base_font_size(raw)
+        elif key.startswith("page_margin_") or key.startswith("p_margin_"):
+            clean[key] = _normalize_css_margin(raw, default_val)
+        elif key == "custom_css":
+            clean[key] = sanitize_custom_css(raw)
         else:
             clean[key] = _sanitize_css_value(raw, default_val)
     return clean
@@ -599,9 +695,13 @@ def generate_css_content(st, fonts_dir):
     base_fs_val = st.get("base_font_size", "default")
     base_fs_decl = f'font-size: {base_fs_val}; ' if base_fs_val != "default" else ''
     pdf_frame_val = st.get("pdf_frame", "0")
+    pg_ml = st["page_margin_left"]
+    pg_mr = st["page_margin_right"]
+    pg_mt = st["page_margin_top"]
+    pg_mb = st["page_margin_bottom"]
     css_lines = [
         f'body {{ {para_decl}{base_fs_decl}font-weight: normal; font-style: normal; line-height: 100%; }}',
-        f'@page {{ margin-left: 10px; margin-right: 10px; margin-top: 10px; margin-bottom: 5px; '
+        f'@page {{ margin-left: {pg_ml}; margin-right: {pg_mr}; margin-top: {pg_mt}; margin-bottom: {pg_mb}; '
         f'{f"-fbc-page-frame: {pdf_frame_val}; " if pdf_frame_val != "0" else ""} }}',
     ]
     if has_drop or has_para or has_title or has_author:
@@ -657,7 +757,9 @@ def generate_css_content(st, fonts_dir):
         '',
         f'.section-subtitle, .subtitle, p.subtitle {{ {para_decl}page-break-after: avoid; text-align: {sub_al}; font-weight: bold; font-style: italic; margin-bottom: 0.8em; margin-top: 0.5em; text-indent: 0em; }}',
         '',
-        f'p {{ {para_decl}font-weight: normal; font-style: normal; text-indent: {indent_val}; margin-bottom: 0pt; margin-top: 0pt; text-align: {p_al}; }}',
+        f'p {{ {para_decl}font-weight: normal; font-style: normal; text-indent: {indent_val}; '
+        f'margin-top: {st["p_margin_top"]}; margin-bottom: {st["p_margin_bottom"]}; '
+        f'margin-left: {st["p_margin_left"]}; margin-right: {st["p_margin_right"]}; text-align: {p_al}; }}',
         '.emptyline { margin-top: 1em; }',
         '',
         'p.has-dropcap .dropcap, .dropcap, span.dropcaps, span.dropcap {',
@@ -678,6 +780,9 @@ def generate_css_content(st, fonts_dir):
         f'.image img, .image svg, img.image-inline, svg {{ max-width: {img_w}; height: auto; }}',
         f'.image-caption, p.image-caption {{ {para_decl}font-size: {img_cap_sz}; color: {img_cap_cl}; font-style: {img_cap_st}; text-align: {img_al}; text-indent: 0; margin-top: 0.3em; margin-bottom: 0.8em; }}',
     ])
+    custom_css = st.get("custom_css", "")
+    if custom_css:
+        css_lines.extend(["", CUSTOM_CSS_MARKER, custom_css])
     return '\n'.join(css_lines) + '\n'
 
 
