@@ -31,6 +31,11 @@ from ui.widgets.font_preview import (
     build_preview_qfont,
     load_font_preview_info,
 )
+from ui.widgets.library_chrome import (
+    create_book_details_card,
+    create_library_action_bar,
+    create_source_header_card,
+)
 from ui.widgets.table_delegates import (
     BOOK_FORMAT_BADGE_ROLE,
     FORMAT_BADGE_STYLES,
@@ -90,7 +95,10 @@ __all__ = [
     "_start_chip_drag",
     "add_setting_row",
     "build_preview_qfont",
+    "create_book_details_card",
+    "create_library_action_bar",
     "create_section_card",
+    "create_source_header_card",
     "draw_vector_checkbox",
     "install_rounded_popup_filter",
     "load_font_preview_info",
