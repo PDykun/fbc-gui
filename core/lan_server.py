@@ -153,6 +153,7 @@ class LanDeliveryServer:
         convert_context_provider=None,
         inpx_index=None,
         inpx_path: str = "",
+        inpx_books_dir: str = "",
         user_state_store=None,
         online_catalog_index=None,
         local_folder_sources: list | None = None,
@@ -176,6 +177,7 @@ class LanDeliveryServer:
         self._convert_context_provider = convert_context_provider
         self.inpx_index = inpx_index
         self.inpx_path = str(inpx_path or "").strip()
+        self.inpx_books_dir = str(inpx_books_dir or "").strip()
         self.user_state_store = user_state_store
         self.online_catalog_index = online_catalog_index
         self._local_folder_sources: list = list(local_folder_sources or [])
@@ -540,7 +542,7 @@ class LanDeliveryServer:
     def _convert_inpx_book_on_the_fly(self, book_row: dict, fmt: str) -> str:
         if self._cache is None or self._convert_context_provider is None:
             raise RuntimeError("Конвертация на лету недоступна.")
-        src = resolve_book_source(self.inpx_path, book_row)
+        src = resolve_book_source(self.inpx_path, book_row, books_dir=self.inpx_books_dir)
         if not src or not os.path.isfile(src["path"]):
             raise FileNotFoundError("Исходный файл книги не найден.")
 

@@ -362,14 +362,34 @@ def _extract_archive_stem(book_row: dict[str, Any]) -> str:
     return raw
 
 
-def resolve_flibrary_archive_path(inpx_path: str, book_row: dict[str, Any]) -> tuple[str | None, str]:
+def _build_flibrary_search_roots(inpx_path: str, books_dir: str = "") -> list[tuple[str, str]]:
+    roots: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    raw_books = str(books_dir or "").strip()
+    if raw_books:
+        b_abs = os.path.abspath(os.path.expanduser(raw_books))
+        if os.path.isdir(b_abs):
+            seen.add(os.path.normcase(b_abs))
+            roots.append((b_abs, os.path.realpath(b_abs)))
+    if inpx_path:
+        inpx_dir = os.path.dirname(os.path.abspath(inpx_path))
+        if os.path.isdir(inpx_dir) and os.path.normcase(inpx_dir) not in seen:
+            roots.append((inpx_dir, os.path.realpath(inpx_dir)))
+    return roots
+
+
+def resolve_flibrary_archive_path(
+    inpx_path: str,
+    book_row: dict[str, Any],
+    *,
+    books_dir: str = "",
+) -> tuple[str | None, str]:
     """Находит путь к .7z архиву коллекции и возвращает ``(archive_path, archive_stem)``."""
     if not inpx_path or not isinstance(book_row, dict):
         return (None, "")
-    inpx_dir = os.path.dirname(os.path.abspath(inpx_path))
-    if not os.path.isdir(inpx_dir):
+    search_roots = _build_flibrary_search_roots(inpx_path, books_dir=books_dir)
+    if not search_roots:
         return (None, "")
-    root_real = os.path.realpath(inpx_dir)
 
     stem = _extract_archive_stem(book_row)
     if not stem:
@@ -382,31 +402,44 @@ def resolve_flibrary_archive_path(inpx_path: str, book_row: dict[str, Any]) -> t
 
     search_subdirs = ("", "fb2", "arch", "archives", "books")
     checked: set[str] = set()
-    for name in names:
-        for sub in search_subdirs:
-            cand = os.path.join(inpx_dir, sub, name) if sub else os.path.join(inpx_dir, name)
-            norm = os.path.normcase(os.path.abspath(cand))
-            if norm in checked:
-                continue
-            checked.add(norm)
-            if os.path.isfile(prepare_windows_io_path(cand)) and _is_within_dir(root_real, cand):
-                found_stem = os.path.splitext(os.path.basename(cand))[0]
-                return (os.path.abspath(cand), found_stem)
+    for base_dir, root_real in search_roots:
+        for name in names:
+            for sub in search_subdirs:
+                cand = os.path.join(base_dir, sub, name) if sub else os.path.join(base_dir, name)
+                norm = os.path.normcase(os.path.abspath(cand))
+                if norm in checked:
+                    continue
+                checked.add(norm)
+                if os.path.isfile(prepare_windows_io_path(cand)) and _is_within_dir(root_real, cand):
+                    found_stem = os.path.splitext(os.path.basename(cand))[0]
+                    return (os.path.abspath(cand), found_stem)
     return (None, stem)
 
 
-def _find_sidecar_zip(inpx_path: str, archive_path: str | None, subdir: str, archive_stem: str) -> str | None:
+def _find_sidecar_zip(
+    inpx_path: str,
+    archive_path: str | None,
+    subdir: str,
+    archive_stem: str,
+    *,
+    books_dir: str = "",
+) -> str | None:
     if not archive_stem:
         return None
-    inpx_dir = os.path.dirname(os.path.abspath(inpx_path))
-    root_real = os.path.realpath(inpx_dir)
-    search_bases = [inpx_dir]
+    search_bases: list[tuple[str, str]] = []
+    seen: set[str] = set()
     if archive_path:
         arch_dir = os.path.dirname(os.path.abspath(archive_path))
-        if os.path.normcase(arch_dir) != os.path.normcase(inpx_dir):
-            search_bases.insert(0, arch_dir)
+        if os.path.isdir(arch_dir):
+            seen.add(os.path.normcase(arch_dir))
+            search_bases.append((arch_dir, os.path.realpath(arch_dir)))
+    for base_dir, root_real in _build_flibrary_search_roots(inpx_path, books_dir=books_dir):
+        norm = os.path.normcase(base_dir)
+        if norm not in seen:
+            seen.add(norm)
+            search_bases.append((base_dir, root_real))
 
-    for base in search_bases:
+    for base, root_real in search_bases:
         cand = os.path.join(base, subdir, f"{archive_stem}.zip")
         if os.path.isfile(prepare_windows_io_path(cand)) and _is_within_dir(root_real, cand):
             return os.path.abspath(cand)
@@ -419,9 +452,10 @@ def read_flibrary_cover(
     book_stem: str,
     *,
     archive_path: str | None = None,
+    books_dir: str = "",
 ) -> tuple[bytes | None, str]:
     """Читает и при необходимости декодирует обложку книги из ``covers/<archive_stem>.zip``."""
-    zip_path = _find_sidecar_zip(inpx_path, archive_path, "covers", archive_stem)
+    zip_path = _find_sidecar_zip(inpx_path, archive_path, "covers", archive_stem, books_dir=books_dir)
     if not zip_path or not book_stem:
         return (None, "")
     try:
@@ -461,12 +495,13 @@ def read_flibrary_images(
     needed_ids: set[str],
     *,
     archive_path: str | None = None,
+    books_dir: str = "",
 ) -> dict[str, tuple[bytes, str]]:
     """Читает иллюстрации книги из ``images/<archive_stem>.zip`` (записи ``<book_stem>/<id>``)."""
     result: dict[str, tuple[bytes, str]] = {}
     if not needed_ids or not book_stem:
         return result
-    zip_path = _find_sidecar_zip(inpx_path, archive_path, "images", archive_stem)
+    zip_path = _find_sidecar_zip(inpx_path, archive_path, "images", archive_stem, books_dir=books_dir)
     if not zip_path:
         return result
 
@@ -591,6 +626,7 @@ def load_flibrary_preview_details(
     book_row: dict[str, Any],
     *,
     seven_zip_path: str = "",
+    books_dir: str = "",
     cancel_event=None,
 ) -> dict[str, Any]:
     """Извлекает обложку (из covers/*.zip) и аннотацию (из .7z через 7z e -so) для панели превью."""
@@ -603,7 +639,7 @@ def load_flibrary_preview_details(
         "cover_bytes": None,
         "cover_mime": None,
     }
-    archive_path, archive_stem = resolve_flibrary_archive_path(inpx_path, book_row)
+    archive_path, archive_stem = resolve_flibrary_archive_path(inpx_path, book_row, books_dir=books_dir)
     if not archive_path:
         return result
 
@@ -627,6 +663,7 @@ def load_flibrary_preview_details(
         archive_stem,
         file_stem,
         archive_path=archive_path,
+        books_dir=books_dir,
     )
     if cov_bytes:
         result["cover_bytes"] = cov_bytes
@@ -700,10 +737,11 @@ def materialize_flibrary_book(
     cache_dir: str,
     *,
     seven_zip_path: str = "",
+    books_dir: str = "",
     cancel_event=None,
 ) -> dict[str, Any] | None:
     """Собирает полноценный .fb2 (XML + обложка + картинки с декодированием JXL) в кэш и возвращает запись импорта."""
-    archive_path, archive_stem = resolve_flibrary_archive_path(inpx_path, book_row)
+    archive_path, archive_stem = resolve_flibrary_archive_path(inpx_path, book_row, books_dir=books_dir)
     if not archive_path:
         return None
 
@@ -728,6 +766,7 @@ def materialize_flibrary_book(
         archive_stem,
         file_stem,
         archive_path=archive_path,
+        books_dir=books_dir,
     )
     cover_tuple = (cov_bytes, cov_mime) if cov_bytes else None
 
@@ -738,6 +777,7 @@ def materialize_flibrary_book(
         file_stem,
         needed_images,
         archive_path=archive_path,
+        books_dir=books_dir,
     )
 
     rebuilt_xml = reconstruct_fb2_with_binaries(
@@ -782,6 +822,7 @@ def resolve_flibrary_book_sources(
     cache_dir: str,
     *,
     seven_zip_path: str = "",
+    books_dir: str = "",
     cancel_event=None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Пакетно материализует выбранные книги сжатой коллекции в кэш для конвертера/ридера."""
@@ -796,6 +837,7 @@ def resolve_flibrary_book_sources(
                 book,
                 cache_dir,
                 seven_zip_path=seven_zip_path,
+                books_dir=books_dir,
                 cancel_event=cancel_event,
             )
         except Exception as exc:
@@ -839,7 +881,12 @@ def _count_files_with_ext(dir_path: str, ext: str) -> int:
     return count
 
 
-def check_flibrary_collection(inpx_path: str, *, seven_zip_path: str = "") -> FlibraryCollectionCheckResult:
+def check_flibrary_collection(
+    inpx_path: str,
+    *,
+    seven_zip_path: str = "",
+    books_dir: str = "",
+) -> FlibraryCollectionCheckResult:
     """Проверяет корректность сжатой коллекции FLibrary: файл .inpx, наличие 7z/7zz, .7z-архивов и JXL."""
     clean_inpx = str(inpx_path or "").strip()
     abs_inpx = os.path.abspath(os.path.expanduser(clean_inpx)) if clean_inpx else ""
@@ -860,7 +907,8 @@ def check_flibrary_collection(inpx_path: str, *, seven_zip_path: str = "") -> Fl
             summary="invalid" if not inpx_exists else "7z missing",
         )
 
-    lib_dir = os.path.dirname(abs_inpx)
+    raw_books = str(books_dir or "").strip()
+    lib_dir = os.path.abspath(os.path.expanduser(raw_books)) if raw_books else os.path.dirname(abs_inpx)
     seven_z_count = _count_files_with_ext(lib_dir, ".7z")
     covers_count = _count_files_with_ext(os.path.join(lib_dir, "covers"), ".zip")
     images_count = _count_files_with_ext(os.path.join(lib_dir, "images"), ".zip")

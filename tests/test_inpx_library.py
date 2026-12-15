@@ -789,6 +789,97 @@ class TestInpxLibrary(unittest.TestCase):
             self.assertFalse(err_results[0][0])
             self.assertEqual(close_calls_err[0], 1)
 
+    def test_separate_books_dir_resolves_books_covers_and_model_roundtrip(self):
+        import base64
+
+        from core.inpx_parser import load_book_preview_details, resolve_book_source, resolve_book_sources
+        from core.online_libraries.models import PROVIDER_INPX, LibrarySourceConfig
+
+        png_1x1 = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        fb2_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+            'xmlns:l="http://www.w3.org/1999/xlink">'
+            "<description><title-info>"
+            "<book-title>Книга в отдельной папке</book-title>"
+            "<annotation><p>Аннотация из отдельного архива.</p></annotation>"
+            '<coverpage><image l:href="#cover.png"/></coverpage>'
+            "</title-info></description>"
+            "<body><section><p>Текст.</p></section></body>"
+            '<binary id="cover.png" content-type="image/png">'
+            f"{base64.b64encode(png_1x1).decode('ascii')}</binary>"
+            "</FictionBook>"
+        ).encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            index_dir = os.path.join(tmp, "index_only")
+            books_dir = os.path.join(tmp, "books_storage")
+            os.makedirs(index_dir, exist_ok=True)
+            os.makedirs(books_dir, exist_ok=True)
+
+            inpx_path = os.path.join(index_dir, "lib.inpx")
+            with zipfile.ZipFile(inpx_path, "w") as zf:
+                zf.writestr("version.info", "20261215")
+
+            zip_path = os.path.join(books_dir, "fb2-001.zip")
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("12345.fb2", fb2_xml)
+
+            book = {"folder": "fb2-001", "file": "12345", "ext": "fb2"}
+
+            # Без books_dir архив рядом с .inpx не находится
+            self.assertIsNone(resolve_book_source(inpx_path, book))
+            details_missing = load_book_preview_details(inpx_path, book)
+            self.assertFalse(details_missing["found"])
+            self.assertIsNone(details_missing["cover_bytes"])
+
+            # С books_dir находятся и файл книги, и обложка с аннотацией
+            src_info = resolve_book_source(inpx_path, book, books_dir=books_dir)
+            self.assertIsNotNone(src_info)
+            self.assertEqual(src_info["archive_entry"], "12345.fb2")
+            self.assertEqual(os.path.realpath(src_info["path"]), os.path.realpath(zip_path))
+
+            resolved, missing = resolve_book_sources(inpx_path, [book], books_dir=books_dir)
+            self.assertEqual(len(resolved), 1)
+            self.assertEqual(missing, [])
+
+            details_ok = load_book_preview_details(inpx_path, book, books_dir=books_dir)
+            self.assertTrue(details_ok["found"])
+            self.assertIn("Аннотация из отдельного архива.", details_ok["annotation"])
+            self.assertEqual(details_ok["cover_bytes"], png_1x1)
+
+            # Path traversal по-прежнему блокируется даже с заданным books_dir
+            escape_zip = os.path.join(tmp, "escape.zip")
+            with zipfile.ZipFile(escape_zip, "w") as zf:
+                zf.writestr("12345.fb2", fb2_xml)
+            self.assertIsNone(
+                resolve_book_source(
+                    inpx_path,
+                    {"folder": "../escape.zip", "file": "12345", "ext": "fb2"},
+                    books_dir=books_dir,
+                )
+            )
+
+            # Сериализация и обратная совместимость LibrarySourceConfig.books_dir
+            cfg = LibrarySourceConfig(
+                source_id="inpx_sep",
+                name="Lib.rus.ec",
+                provider_type=PROVIDER_INPX,
+                custom_dir=inpx_path,
+                books_dir=books_dir,
+            )
+            restored = LibrarySourceConfig.from_dict(cfg.to_dict())
+            self.assertEqual(restored.books_dir, books_dir)
+
+            legacy_dict = cfg.to_dict()
+            legacy_dict.pop("books_dir", None)
+            restored_legacy = LibrarySourceConfig.from_dict(legacy_dict)
+            self.assertEqual(restored_legacy.books_dir, "")
+
 
 if __name__ == "__main__":
     unittest.main()

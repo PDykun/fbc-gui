@@ -372,6 +372,19 @@ class OnlineLibrarySourceDialog(QDialog):
         storage_dir_lay.addWidget(self.btn_choose_dir)
         storage_form.addRow(self.storage_dir_lbl, self.storage_dir_row)
 
+        self.books_dir_lbl = QLabel(tr("online_lib.lbl_inpx_books_dir"))
+        self.books_dir_row = QFrame()
+        books_dir_lay = QHBoxLayout(self.books_dir_row)
+        books_dir_lay.setContentsMargins(0, 0, 0, 0)
+        books_dir_lay.setSpacing(8)
+        self.books_dir_edit = QLineEdit()
+        self.books_dir_edit.setPlaceholderText(tr("online_lib.ph_inpx_books_dir"))
+        books_dir_lay.addWidget(self.books_dir_edit, 1)
+        self.btn_choose_books_dir = QPushButton(tr("online_lib.btn_browse"))
+        self.btn_choose_books_dir.clicked.connect(self._choose_inpx_books_dir)
+        books_dir_lay.addWidget(self.btn_choose_books_dir)
+        storage_form.addRow(self.books_dir_lbl, self.books_dir_row)
+
         self.seven_zip_lbl = QLabel(tr("online_lib.lbl_7z_path"))
         self.seven_zip_row = QFrame()
         seven_zip_lay = QHBoxLayout(self.seven_zip_row)
@@ -457,6 +470,7 @@ class OnlineLibrarySourceDialog(QDialog):
             if s_idx >= 0:
                 self.storage_mode_combo.setCurrentIndex(s_idx)
             self.storage_dir_edit.setText(src.custom_dir)
+            self.books_dir_edit.setText(getattr(src, "books_dir", "") or "")
             self.seven_zip_edit.setText(getattr(src, "seven_zip_path", "") or "")
 
             f_idx = self.filename_mode_combo.findData(src.filename_mode)
@@ -467,6 +481,7 @@ class OnlineLibrarySourceDialog(QDialog):
             self._rebuild_auth_options(PROVIDER_LOCAL_FOLDER)
             self.name_edit.setText(tr("online_lib.default_name_local_folder"))
             self.url_edit.clear()
+            self.books_dir_edit.clear()
             self.seven_zip_edit.clear()
             self.include_books_chk.setChecked(True)
             self.include_comics_chk.setChecked(True)
@@ -539,6 +554,8 @@ class OnlineLibrarySourceDialog(QDialog):
         self.format_priority_hint_lbl.setVisible(show_fmt_pref)
         self.storage_mode_lbl.setVisible(not is_file_based)
         self.storage_mode_combo.setVisible(not is_file_based)
+        self.books_dir_lbl.setVisible(is_inpx)
+        self.books_dir_row.setVisible(is_inpx)
         self.seven_zip_lbl.setVisible(is_inpx_7z)
         self.seven_zip_row.setVisible(is_inpx_7z)
         self.filename_mode_lbl.setVisible(not is_inpx)
@@ -743,6 +760,18 @@ class OnlineLibrarySourceDialog(QDialog):
         if chosen:
             self.storage_dir_edit.setText(chosen)
 
+    def _choose_inpx_books_dir(self) -> None:
+        cur = self.books_dir_edit.text().strip()
+        inpx_cur = self.storage_dir_edit.text().strip()
+        start = cur or (os.path.dirname(inpx_cur) if inpx_cur else os.path.expanduser("~"))
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            tr("online_lib.dlg_choose_inpx_books_dir"),
+            start,
+        )
+        if chosen:
+            self.books_dir_edit.setText(chosen)
+
     def _choose_7z_executable(self) -> None:
         cur = self.seven_zip_edit.text().strip()
         start = os.path.dirname(cur) if cur else os.path.expanduser("~")
@@ -843,7 +872,13 @@ class OnlineLibrarySourceDialog(QDialog):
                 self._set_status(tr("online_lib.err_inpx_not_inpx"), "err")
                 self.storage_dir_edit.setFocus()
                 return None, None
+            books_dir = self.books_dir_edit.text().strip()
+            if books_dir and not os.path.isdir(os.path.expanduser(books_dir)):
+                self._set_status(tr("online_lib.err_books_dir_not_found"), "err")
+                self.books_dir_edit.setFocus()
+                return None, None
         else:
+            books_dir = ""
             if storage_mode == STORAGE_MODE_CUSTOM and not custom_dir:
                 self._set_status(tr("online_lib.err_empty_storage_dir"), "err")
                 self.storage_dir_edit.setFocus()
@@ -950,6 +985,7 @@ class OnlineLibrarySourceDialog(QDialog):
                 )
             ),
             seven_zip_path=seven_zip_path,
+            books_dir=books_dir if is_inpx else "",
             last_sync_ts=last_sync_ts,
         )
 
@@ -1008,6 +1044,7 @@ class OnlineLibrarySourceDialog(QDialog):
                 info = check_flibrary_collection(
                     os.path.expanduser(src.custom_dir),
                     seven_zip_path=src.seven_zip_path,
+                    books_dir=os.path.expanduser(src.books_dir) if src.books_dir else "",
                 )
                 if not info.ok:
                     parts: list[str] = []

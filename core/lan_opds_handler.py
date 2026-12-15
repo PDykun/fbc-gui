@@ -453,7 +453,7 @@ class _LanOpdsHandlerMixin:
         if book_row is None:
             self._send_error_text(HTTPStatus.NOT_FOUND, "Book not found", head_only=head_only)
             return
-        cov_bytes, cov_mime = owner._cover_cache.get_cover(bid, owner.inpx_path, book_row)
+        cov_bytes, cov_mime = owner._cover_cache.get_cover(bid, owner.inpx_path, book_row, books_dir=owner.inpx_books_dir)
         if not cov_bytes:
             self._send_error_text(HTTPStatus.NOT_FOUND, "No cover", head_only=head_only)
             return
@@ -472,7 +472,7 @@ class _LanOpdsHandlerMixin:
             return
         native_ext = str(book_row.get("ext") or "fb2").strip().lstrip(".").lower() or "fb2"
         if fmt in (native_ext, "source") or (fmt == "fb2" and native_ext not in _OPDS_CONVERT_FORMATS):
-            src = resolve_book_source(owner.inpx_path, book_row)
+            src = resolve_book_source(owner.inpx_path, book_row, books_dir=owner.inpx_books_dir)
             if not src or not os.path.isfile(src["path"]):
                 self._send_error_text(HTTPStatus.NOT_FOUND, "Source book file not found", head_only=head_only)
                 return

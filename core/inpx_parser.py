@@ -196,7 +196,24 @@ def build_inpx_library_meta(book_row):
     }
 
 
-def resolve_book_source(inpx_path, book_row, zip_cache=None):
+def _build_inpx_search_roots(inpx_path, books_dir=""):
+    """Возвращает упорядоченный список (base_dir, real_dir) для поиска архивов и файлов книг."""
+    roots = []
+    seen = set()
+    raw_books = str(books_dir or "").strip()
+    if raw_books:
+        b_abs = os.path.abspath(os.path.expanduser(raw_books))
+        if os.path.isdir(b_abs):
+            seen.add(os.path.normcase(b_abs))
+            roots.append((b_abs, os.path.realpath(b_abs)))
+    if inpx_path:
+        inpx_dir = os.path.dirname(os.path.abspath(inpx_path))
+        if os.path.isdir(inpx_dir) and os.path.normcase(inpx_dir) not in seen:
+            roots.append((inpx_dir, os.path.realpath(inpx_dir)))
+    return roots
+
+
+def resolve_book_source(inpx_path, book_row, zip_cache=None, books_dir=""):
     """
     Находит физический путь к книге из записи INPX:
     возвращает dict {'path', 'archive_entry', 'display_name', 'from_library', 'library_meta'} или None,
@@ -204,10 +221,9 @@ def resolve_book_source(inpx_path, book_row, zip_cache=None):
     """
     if not inpx_path or not isinstance(book_row, dict):
         return None
-    inpx_dir = os.path.dirname(os.path.abspath(inpx_path))
-    if not os.path.isdir(inpx_dir):
+    search_roots = _build_inpx_search_roots(inpx_path, books_dir=books_dir)
+    if not search_roots:
         return None
-    root_real = os.path.realpath(inpx_dir)
 
     file_stem = str(book_row.get("file") or "").strip()
     ext = str(book_row.get("ext") or "fb2").strip().lstrip(".") or "fb2"
@@ -233,56 +249,58 @@ def resolve_book_source(inpx_path, book_row, zip_cache=None):
 
     search_subdirs = ("", "fb2", "arch", "archives", "books")
     checked_zips = set()
-    for zname in zip_names:
-        for sub in search_subdirs:
-            cand = os.path.join(inpx_dir, sub, zname) if sub else os.path.join(inpx_dir, zname)
-            norm = os.path.normcase(os.path.abspath(cand))
-            if norm in checked_zips:
-                continue
-            checked_zips.add(norm)
-            if os.path.isfile(cand) and _is_within_dir(root_real, cand):
-                entry = _find_zip_entry_name(cand, file_stem, ext, zip_cache=zip_cache)
-                if entry:
-                    entry_name = os.path.basename(entry.replace("\\", "/"))
-                    return {
-                        "path": cand,
-                        "archive_entry": entry,
-                        "display_name": f"{os.path.basename(cand)} / {entry_name}",
-                        "from_library": True,
-                        "library_meta": library_meta,
-                    }
+    for base_dir, root_real in search_roots:
+        for zname in zip_names:
+            for sub in search_subdirs:
+                cand = os.path.join(base_dir, sub, zname) if sub else os.path.join(base_dir, zname)
+                norm = os.path.normcase(os.path.abspath(cand))
+                if norm in checked_zips:
+                    continue
+                checked_zips.add(norm)
+                if os.path.isfile(cand) and _is_within_dir(root_real, cand):
+                    entry = _find_zip_entry_name(cand, file_stem, ext, zip_cache=zip_cache)
+                    if entry:
+                        entry_name = os.path.basename(entry.replace("\\", "/"))
+                        return {
+                            "path": cand,
+                            "archive_entry": entry,
+                            "display_name": f"{os.path.basename(cand)} / {entry_name}",
+                            "from_library": True,
+                            "library_meta": library_meta,
+                        }
 
     # 2. Распакованные файлы на диске
     filename = f"{file_stem}.{ext}"
-    plain_candidates = []
-    if folder and not folder.lower().endswith(".zip"):
-        plain_candidates.append(os.path.join(inpx_dir, folder.strip("/"), filename))
-    if inp_name:
-        plain_candidates.append(os.path.join(inpx_dir, inp_name, filename))
-    plain_candidates.append(os.path.join(inpx_dir, filename))
-    for sub in ("fb2", "books"):
-        plain_candidates.append(os.path.join(inpx_dir, sub, filename))
+    for base_dir, root_real in search_roots:
+        plain_candidates = []
+        if folder and not folder.lower().endswith(".zip"):
+            plain_candidates.append(os.path.join(base_dir, folder.strip("/"), filename))
+        if inp_name:
+            plain_candidates.append(os.path.join(base_dir, inp_name, filename))
+        plain_candidates.append(os.path.join(base_dir, filename))
+        for sub in ("fb2", "books"):
+            plain_candidates.append(os.path.join(base_dir, sub, filename))
 
-    for cand in plain_candidates:
-        if os.path.isfile(cand) and _is_within_dir(root_real, cand):
-            return {
-                "path": cand,
-                "archive_entry": None,
-                "display_name": os.path.basename(cand),
-                "from_library": True,
-                "library_meta": library_meta,
-            }
+        for cand in plain_candidates:
+            if os.path.isfile(cand) and _is_within_dir(root_real, cand):
+                return {
+                    "path": cand,
+                    "archive_entry": None,
+                    "display_name": os.path.basename(cand),
+                    "from_library": True,
+                    "library_meta": library_meta,
+                }
 
     return None
 
 
-def resolve_book_sources(inpx_path, book_rows):
+def resolve_book_sources(inpx_path, book_rows, books_dir=""):
     """Пакетно находит источники для списка книг INPX, переиспользуя индекс записей ZIP-архивов."""
     zip_cache = {}
     resolved = []
     missing = []
     for book in (book_rows or []):
-        src = resolve_book_source(inpx_path, book, zip_cache=zip_cache)
+        src = resolve_book_source(inpx_path, book, zip_cache=zip_cache, books_dir=books_dir)
         if src is not None:
             resolved.append(src)
         else:
@@ -294,9 +312,9 @@ def resolve_book_sources(inpx_path, book_rows):
     return resolved, missing
 
 
-def load_book_preview_details(inpx_path, book_row):
+def load_book_preview_details(inpx_path, book_row, books_dir=""):
     """Извлекает аннотацию, обложку и физический путь к файлу/архиву для панели предпросмотра библиотеки."""
-    src = resolve_book_source(inpx_path, book_row)
+    src = resolve_book_source(inpx_path, book_row, books_dir=books_dir)
     result = {
         "found": False,
         "path": "",

@@ -85,6 +85,13 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             return os.path.expanduser(str(src.custom_dir or "").strip())
         return str(self.app_settings.get("library_inpx_path", "") or "").strip()
 
+    def _get_active_inpx_books_dir(self) -> str:
+        src = self._get_active_inpx_source()
+        if src is not None:
+            raw = str(getattr(src, "books_dir", "") or "").strip()
+            return os.path.expanduser(raw) if raw else ""
+        return ""
+
     def _get_library_db_path(self, source_id: str | None = None):
         sid = source_id
         if sid is None:
@@ -790,6 +797,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         active_src = self._get_active_inpx_source()
         is_7z = is_inpx_7z_source(active_src)
         seven_zip_path = str(active_src.seven_zip_path or "") if active_src is not None else ""
+        books_dir = self._get_active_inpx_books_dir()
 
         def _on_done(res, err, bk=book):
             cur_rid = getattr(self, "_lib_preview_req_id", 0)
@@ -798,12 +806,14 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         cancel_ev = threading.Event() if is_7z else None
         if is_7z:
             task_fn = (
-                lambda p=inpx_path, b=dict(book), sz=seven_zip_path, ce=cancel_ev: load_flibrary_preview_details(
-                    p, b, seven_zip_path=sz, cancel_event=ce
+                lambda p=inpx_path, b=dict(book), sz=seven_zip_path, bd=books_dir, ce=cancel_ev: load_flibrary_preview_details(
+                    p, b, seven_zip_path=sz, books_dir=bd, cancel_event=ce
                 )
             )
         else:
-            task_fn = lambda p=inpx_path, b=dict(book): load_book_preview_details(p, b)
+            task_fn = lambda p=inpx_path, b=dict(book), bd=books_dir: load_book_preview_details(
+                p, b, books_dir=bd
+            )
 
         runner.run_latest_query("preview", task_fn, _on_done, cancel_event=cancel_ev)
 
@@ -879,15 +889,17 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
 
     def _resolve_active_library_books(self, inpx_path, rows, *, cancel_event=None):
         active_src = self._get_active_inpx_source()
+        books_dir = self._get_active_inpx_books_dir()
         if is_inpx_7z_source(active_src):
             return resolve_flibrary_book_sources(
                 inpx_path,
                 rows,
                 cache_dir=self._get_flibrary_cache_dir(active_src.source_id),
                 seven_zip_path=str(active_src.seven_zip_path or ""),
+                books_dir=books_dir,
                 cancel_event=cancel_event,
             )
-        return resolve_book_sources(inpx_path, rows)
+        return resolve_book_sources(inpx_path, rows, books_dir=books_dir)
 
     def _send_library_books_to_reader(self, book_rows):
         """Загружает метаданные выбранных книг из INPX, конвертирует и отправляет на ридер выбранным в настройках способом."""

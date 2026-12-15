@@ -153,6 +153,7 @@ class LibrarySourceConfig:
     litres_max_pages: int = DEFAULT_MAX_LITRES_PAGES
     last_sync_ts: float = 0.0
     seven_zip_path: str = ""
+    books_dir: str = ""
 
     def __post_init__(self) -> None:
         self.source_id = sanitize_source_id(self.source_id, fallback=self.provider_type or "source")
@@ -196,6 +197,7 @@ class LibrarySourceConfig:
             self.storage_mode = STORAGE_MODE_APP
         self.custom_dir = str(self.custom_dir or "").strip()
         self.seven_zip_path = str(self.seven_zip_path or "").strip()
+        self.books_dir = str(self.books_dir or "").strip()
         tpl = str(self.path_template or "").strip()
         self.path_template = tpl or DEFAULT_PATH_TEMPLATE
         if self.filename_mode not in VALID_FILENAME_MODES:
@@ -260,6 +262,7 @@ class LibrarySourceConfig:
             "litres_max_pages": self.litres_max_pages,
             "last_sync_ts": self.last_sync_ts,
             "seven_zip_path": self.seven_zip_path,
+            "books_dir": self.books_dir,
         }
 
     @classmethod
@@ -320,6 +323,7 @@ class LibrarySourceConfig:
             litres_max_pages=clean.get("litres_max_pages", DEFAULT_MAX_LITRES_PAGES),
             last_sync_ts=float(clean.get("last_sync_ts") or 0.0),
             seven_zip_path=str(clean.get("seven_zip_path") or ""),
+            books_dir=str(clean.get("books_dir") or ""),
         )
 
 

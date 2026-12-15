@@ -191,14 +191,13 @@ class TestLibraryChrome(unittest.TestCase):
                 [
                     win.lbl_lib_source_title,
                     win.btn_lib_reindex,
-                    win.btn_lib_choose_inpx,
                     win.btn_lib_lan_opds,
                     win.btn_lib_edit_inpx,
                     win.btn_lib_delete_inpx,
                 ],
             )
             self.assertEqual(win.btn_lib_reindex.objectName(), "AccentButton")
-            self.assertEqual(win.btn_lib_choose_inpx.objectName(), "SecondaryButton")
+            self.assertNotIn("btn_lib_choose_inpx", win.__dict__)
             self.assertTrue(win.lib_inpx_path_edit.isHidden())
 
             # Панель действий над таблицей: На ридер (Accent) -> В конвертер -> Снять выбор | stretch | счётчик

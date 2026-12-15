@@ -373,7 +373,14 @@ class _OpdsCoverCache:
         self._lock = threading.Lock()
         self._entries: collections.OrderedDict[int, tuple[bytes | None, str | None]] = collections.OrderedDict()
 
-    def get_cover(self, book_id: int, inpx_path: str, book_row: dict) -> tuple[bytes | None, str | None]:
+    def get_cover(
+        self,
+        book_id: int,
+        inpx_path: str,
+        book_row: dict,
+        *,
+        books_dir: str = "",
+    ) -> tuple[bytes | None, str | None]:
         with self._lock:
             hit = self._entries.get(book_id)
             if hit is not None:
@@ -383,7 +390,7 @@ class _OpdsCoverCache:
         cov_bytes: bytes | None = None
         cov_mime: str | None = None
         with self._sem:
-            src = resolve_book_source(inpx_path, book_row)
+            src = resolve_book_source(inpx_path, book_row, books_dir=books_dir)
             if src:
                 try:
                     ext = str(book_row.get("ext") or "").strip().lstrip(".").lower()

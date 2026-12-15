@@ -510,12 +510,6 @@ def build_library_page(win, parent):
     win.btn_lib_reindex.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_lib_reindex.clicked.connect(win.reindex_library_clicked)
 
-    win.btn_lib_choose_inpx = QPushButton(tr("library.btn_choose_inpx"))
-    win.btn_lib_choose_inpx.setObjectName("SecondaryButton")
-    win.btn_lib_choose_inpx.setProperty("variant", "secondary")
-    win.btn_lib_choose_inpx.setCursor(Qt.CursorShape.PointingHandCursor)
-    win.btn_lib_choose_inpx.clicked.connect(win.choose_library_inpx_clicked)
-
     win.btn_lib_lan_opds = QPushButton(tr("library.btn_lan_opds"))
     win.btn_lib_lan_opds.setObjectName("SecondaryButton")
     win.btn_lib_lan_opds.setProperty("variant", "secondary")
@@ -542,7 +536,6 @@ def build_library_page(win, parent):
         win.lbl_lib_status,
         right_widgets=[
             win.btn_lib_reindex,
-            win.btn_lib_choose_inpx,
             win.btn_lib_lan_opds,
             win.btn_lib_edit_inpx,
             win.btn_lib_delete_inpx,

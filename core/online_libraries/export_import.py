@@ -141,9 +141,11 @@ def parse_libraries_import_file(filepath: str) -> LibraryImportPreview:
         if src.provider_type == PROVIDER_LOCAL_FOLDER and src.custom_dir:
             if not os.path.isdir(os.path.expanduser(src.custom_dir)):
                 missing_paths.append((src.name, src.custom_dir))
-        elif src.provider_type in (PROVIDER_INPX, PROVIDER_INPX_7Z) and src.custom_dir:
-            if not os.path.isfile(os.path.expanduser(src.custom_dir)):
+        elif src.provider_type in (PROVIDER_INPX, PROVIDER_INPX_7Z):
+            if src.custom_dir and not os.path.isfile(os.path.expanduser(src.custom_dir)):
                 missing_paths.append((src.name, src.custom_dir))
+            if src.books_dir and not os.path.isdir(os.path.expanduser(src.books_dir)):
+                missing_paths.append((src.name, src.books_dir))
 
     lib_settings: dict[str, str] = {}
     raw_settings = raw.get("library_settings")

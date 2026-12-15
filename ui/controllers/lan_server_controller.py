@@ -207,6 +207,7 @@ class LanServerController:
 
         inpx_index = None
         inpx_path = ""
+        inpx_books_dir = ""
         if opds_enabled:
             active_inpx = self._get_active_inpx_source() if hasattr(self, "_get_active_inpx_source") else None
             target_inpx_src = active_inpx
@@ -219,6 +220,8 @@ class LanServerController:
                         break
             if target_inpx_src is not None:
                 inpx_path = os.path.expanduser(str(target_inpx_src.custom_dir or "").strip())
+                raw_bdir = str(getattr(target_inpx_src, "books_dir", "") or "").strip()
+                inpx_books_dir = os.path.expanduser(raw_bdir) if raw_bdir else ""
                 db_path = (
                     self._get_library_db_path(target_inpx_src.source_id)
                     if hasattr(self, "_get_library_db_path")
@@ -274,6 +277,7 @@ class LanServerController:
             convert_context_provider=lambda ctx=conv_ctx: ctx,
             inpx_index=inpx_index,
             inpx_path=inpx_path,
+            inpx_books_dir=inpx_books_dir,
             user_state_store=user_state_store,
             online_catalog_index=online_catalog_index,
             local_folder_sources=local_folder_sources,
