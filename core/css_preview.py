@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 from pathlib import Path
@@ -235,6 +236,69 @@ def _process_preview_data_uri(data_uri, image_color_profile="none", simulate_ein
     return data_uri, False
 
 
+_BUILTIN_VIGNETTE_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 22" width="160" height="16" '
+    'style="display:inline-block; vertical-align:middle;">'
+    '<line x1="10" y1="11" x2="86" y2="11" stroke="#333333" stroke-width="1.2"/>'
+    '<path d="M96 11 L110 4 L124 11 L110 18 Z" fill="none" stroke="#333333" stroke-width="1.3"/>'
+    '<circle cx="110" cy="11" r="2.4" fill="#333333"/>'
+    '<line x1="134" y1="11" x2="210" y2="11" stroke="#333333" stroke-width="1.2"/>'
+    '</svg>'
+)
+
+_VIGNETTE_MIME_MAP = {
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+
+
+def _render_vignette_slot_html(slot_value, base_dir, gray_css=""):
+    """Возвращает HTML-блок виньетки для предпросмотра (или '' если слот пуст/недоступен)."""
+    from core.vignettes import (
+        MAX_VIGNETTE_FILE_BYTES,
+        VIGNETTE_VALUE_BUILTIN,
+        normalize_vignette_slot_value,
+        resolve_vignette_file_path,
+    )
+
+    norm = normalize_vignette_slot_value(slot_value)
+    if not norm:
+        return ""
+    if norm == VIGNETTE_VALUE_BUILTIN:
+        return (
+            f'<div class="book-vignette" style="text-align: center; margin: 6px 0 8px 0; {gray_css}">'
+            f'{_BUILTIN_VIGNETTE_SVG}</div>'
+        )
+    if not base_dir:
+        return ""
+    resolved = resolve_vignette_file_path(norm, base_dir)
+    if not resolved:
+        return ""
+    ext = os.path.splitext(resolved)[1].lower()
+    mime = _VIGNETTE_MIME_MAP.get(ext)
+    if not mime:
+        return ""
+    try:
+        if os.path.getsize(resolved) > MAX_VIGNETTE_FILE_BYTES:
+            return ""
+        with open(resolved, "rb") as fh:
+            raw = fh.read(MAX_VIGNETTE_FILE_BYTES + 1)
+        if not raw or len(raw) > MAX_VIGNETTE_FILE_BYTES:
+            return ""
+        b64 = base64.b64encode(raw).decode("ascii")
+    except OSError:
+        return ""
+    return (
+        '<div class="book-vignette" style="text-align: center; margin: 6px 0 8px 0;">'
+        f'<img src="data:{mime};base64,{b64}" alt="" '
+        f'style="max-width: 64%; max-height: 28px; height: auto; display: inline-block; {gray_css}">'
+        '</div>'
+    )
+
+
 def _prepare_preview_style_context(
     st,
     font_families,
@@ -359,6 +423,7 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
             book_preview.get("series", ""),
         )
 
+    vig_html = ctx.get("vignette_html") or {}
     right_parts = []
     if book_preview.get("author"):
         right_parts.append(
@@ -367,11 +432,15 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
             f'{_html.escape(book_preview["author"])}</div>'
         )
     if book_preview.get("title"):
+        if vig_html.get("book.title_top"):
+            right_parts.append(vig_html["book.title_top"])
         right_parts.append(
             f'<div class="book-title" style="font-family: {ctx["title_stack"]}; font-size: {ctx["h1_sz"]}; color: {ctx["h1_cl"]}; '
             f'text-align: {ctx["h1_al"]}; font-weight: bold; font-style: normal; margin: 4px 0 8px 0;">'
             f'{_html.escape(book_preview["title"])}</div>'
         )
+        if vig_html.get("book.title_bottom"):
+            right_parts.append(vig_html["book.title_bottom"])
     if book_preview.get("series"):
         right_parts.append(
             f'<div style="font-family: {ctx["para_stack"]}; text-align: {ctx["sub_align"]}; font-style: italic; font-weight: bold; '
@@ -398,11 +467,15 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
 
     body_parts = []
     if book_preview.get("chapter_title"):
+        if vig_html.get("chapter.title_top"):
+            body_parts.append(vig_html["chapter.title_top"])
         body_parts.append(
             f'<div class="chapter-heading" style="font-family: {ctx["para_stack"]}; font-size: {ctx["h2_sz"]}; color: {ctx["h2_cl"]}; '
             f'text-align: {ctx["h2_al"]}; font-weight: bold; font-style: normal; margin: 0 0 12px 0;">'
             f'{book_preview["chapter_title"]}</div>'
         )
+        if vig_html.get("chapter.title_bottom"):
+            body_parts.append(vig_html["chapter.title_bottom"])
 
     dropcap_used = False
     for btype, bcontent in book_preview.get("blocks", []):
@@ -459,6 +532,8 @@ def _build_book_mode_preview_parts(book_preview, ctx, dropcaps_enable):
             f'padding: 8px 12px; border-radius: 4px; margin: 12px 0; break-inside: avoid;">'
             f'{fn_hdr}{fn_body}</div>'
         )
+    if vig_html.get("chapter.end"):
+        body_parts.append(vig_html["chapter.end"])
 
     # Заполняем правую страницу первого разворота (стр. 2) началом главы
     def _plain_len(html_chunk):
@@ -503,13 +578,16 @@ def _build_sample_mode_preview_parts(ctx, svg_mode, p_al_lbl, img_al_lbl):
         tr("preview.sample_title"),
         ctx,
     )
+    vig_html = ctx.get("vignette_html") or {}
     right_parts = [
         f'<div class="book-author" style="font-family: {ctx["author_stack"]}; font-size: {ctx["auth_sz"]}; color: {ctx["auth_cl"]}; '
         f'text-align: {ctx["auth_al"]}; font-style: {ctx["auth_style"]}; font-weight: bold; margin: 4px 0 6px 0;">'
         f'{tr("preview.sample_author")}</div>',
+        vig_html.get("book.title_top", ""),
         f'<div class="book-title" style="font-family: {ctx["title_stack"]}; font-size: {ctx["h1_sz"]}; color: {ctx["h1_cl"]}; '
         f'text-align: {ctx["h1_al"]}; font-weight: bold; font-style: normal; margin: 4px 0 10px 0;">'
         f'{tr("preview.sample_title")}</div>',
+        vig_html.get("book.title_bottom", ""),
         f'<div style="font-family: {ctx["para_stack"]}; text-align: {ctx["sub_align"]}; font-style: italic; font-weight: bold; '
         f'color: #555555; margin-bottom: 14px;">{tr("preview.sample_subtitle")}</div>',
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["anno_size"]}; color: {ctx["anno_color"]}; text-align: {ctx["anno_align"]}; '
@@ -522,9 +600,11 @@ def _build_sample_mode_preview_parts(ctx, svg_mode, p_al_lbl, img_al_lbl):
         f'font-weight: bold; font-style: normal; margin-left: 22%; margin-bottom: 10px;">'
         f'{tr("preview.sample_epi_auth")}</div>',
         '<hr class="divider">',
+        vig_html.get("chapter.title_top", ""),
         f'<div class="chapter-heading" style="font-family: {ctx["para_stack"]}; font-size: {ctx["h2_sz"]}; color: {ctx["h2_cl"]}; '
         f'text-align: {ctx["h2_al"]}; font-weight: bold; font-style: normal; margin: 0 0 10px 0;">'
         f'{tr("preview.sample_h2")}</div>',
+        vig_html.get("chapter.title_bottom", ""),
         f'<p class="has-dropcap" style="font-family: {ctx["para_stack"]}; font-weight: normal; font-style: normal; '
         f'text-indent: 0; text-align: {ctx["p_align"]}; margin: 0;">'
         f'<span class="dropcap" style="font-family: {ctx["drop_stack"]}; font-size: {ctx["drop_size"]}; color: {ctx["drop_color"]}; '
@@ -551,11 +631,14 @@ def _build_sample_mode_preview_parts(ctx, svg_mode, p_al_lbl, img_al_lbl):
         f'</div>',
         f'<div style="font-family: {ctx["para_stack"]}; text-align: {ctx["sub_align"]}; font-style: italic; font-weight: bold; '
         f'color: #555555; margin: 10px 0; break-after: avoid;">{tr("preview.sample_scene_sub")}</div>',
+        vig_html.get("section.title_top", ""),
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["h3_sz"]}; color: {ctx["h3_cl"]}; text-align: {ctx["h3_al"]}; '
         f'font-weight: bold; font-style: normal; margin: 12px 0 6px 0; break-after: avoid;">{tr("preview.sample_h3")}</div>',
+        vig_html.get("section.title_bottom", ""),
         f'<p style="font-family: {ctx["para_stack"]}; font-weight: normal; font-style: normal; '
         f'text-indent: {ctx["text_indent"]}; text-align: {ctx["p_align"]}; '
         f'margin: {ctx["p_margin_top"]} {ctx["p_margin_right"]} {ctx["p_margin_bottom"]} {ctx["p_margin_left"]};">{tr("preview.sample_p3")}</p>',
+        vig_html.get("section.end", ""),
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["poem_size"]}; color: {ctx["poem_color"]}; text-align: {ctx["poem_align"]}; '
         f'font-style: {ctx["poem_style"]}; margin: 10px 1.8em; break-inside: avoid;">{tr("preview.sample_poem")}</div>',
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["h4_sz"]}; color: {ctx["h4_cl"]}; text-align: {ctx["h4_al"]}; '
@@ -567,7 +650,10 @@ def _build_sample_mode_preview_parts(ctx, svg_mode, p_al_lbl, img_al_lbl):
         f'{tr("preview.sample_note_txt", sz=ctx["note_size"], cl=ctx["note_color"], bg=ctx["note_bg"], brd=ctx["note_border"])}</div>',
         f'<div style="font-family: {ctx["para_stack"]}; font-size: {ctx["h5_sz"]}; color: {ctx["h5_cl"]}; text-align: {ctx["h5_al"]}; '
         f'font-weight: bold; font-style: normal; margin: 12px 0 6px 0; break-after: avoid;">{tr("preview.sample_h5")}</div>',
+        vig_html.get("chapter.end", ""),
     ]
+    right_parts = [p for p in right_parts if p]
+    body_parts = [p for p in body_parts if p]
     extra_table_html = f"""
     <div class="book-meta-card">
         <table style="width: 100%; border-collapse: collapse; font-family: {ctx["para_stack"]}; font-size: 90%; color: #222222;" border="1" bordercolor="#ccc5b8" cellpadding="6" cellspacing="0">
@@ -623,6 +709,9 @@ def build_full_preview_html(
     image_color_profile="none",
     simulate_eink=False,
     image_color_profile_custom=None,
+    vignettes_enabled=False,
+    vignettes_slots=None,
+    vignettes_base_dir=None,
 ):
     """Собирает HTML-страницу для встроенного превью (WKWebView / WebView2 / QWebEngineView / QTextEdit) или браузера."""
     import html as _html
@@ -638,6 +727,14 @@ def build_full_preview_html(
         simulate_eink=simulate_eink,
         image_color_profile_custom=image_color_profile_custom,
     )
+    vig_html = {}
+    if vignettes_enabled and isinstance(vignettes_slots, dict):
+        vig_base = vignettes_base_dir or (os.path.dirname(os.path.abspath(fonts_dir)) if fonts_dir else "")
+        for slot_key, slot_val in vignettes_slots.items():
+            rendered = _render_vignette_slot_html(slot_val, vig_base, gray_css=ctx.get("gray_css", ""))
+            if rendered:
+                vig_html[slot_key] = rendered
+    ctx["vignette_html"] = vig_html
     is_book_mode = bool(book_preview and (book_preview.get("title") or book_preview.get("blocks")))
 
     if is_book_mode:

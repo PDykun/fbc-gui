@@ -336,6 +336,70 @@ class TestInstallAndCopyVignettes(unittest.TestCase):
             self.assertTrue((Path(attached) / "from_user.svg").is_file())
             self.assertFalse((Path(attached) / "from_base.svg").exists())
 
+    def test_preview_html_renders_vignettes_in_sample_and_book_modes(self):
+        from core.css_preview import build_full_preview_html, get_default_css_ui_state
+
+        st = get_default_css_ui_state()
+        slots = get_pack_slot_mapping(VIGNETTE_PACK_CLASSIC)
+        slots["section.end"] = VIGNETTE_VALUE_BUILTIN
+
+        # Выключенные виньетки не добавляют .book-vignette
+        html_off = build_full_preview_html(
+            st,
+            {},
+            "SVG",
+            str(REPO_ROOT / "fonts"),
+            "FBC GUI",
+            "2.20",
+            "По ширине",
+            "По центру",
+            vignettes_enabled=False,
+            vignettes_slots=slots,
+            vignettes_base_dir=str(REPO_ROOT),
+        )
+        self.assertNotIn('class="book-vignette"', html_off)
+
+        # Включённые виньетки рендерятся в режиме образца (SVG data URI + builtin SVG)
+        html_on = build_full_preview_html(
+            st,
+            {},
+            "SVG",
+            str(REPO_ROOT / "fonts"),
+            "FBC GUI",
+            "2.20",
+            "По ширине",
+            "По центру",
+            vignettes_enabled=True,
+            vignettes_slots=slots,
+            vignettes_base_dir=str(REPO_ROOT),
+        )
+        self.assertIn('class="book-vignette"', html_on)
+        self.assertIn("data:image/svg+xml;base64,", html_on)
+
+        # В режиме реальной книги виньетки также рендерятся
+        book_preview = {
+            "author": "Автор",
+            "title": "Книга",
+            "chapter_title": "Глава 1",
+            "blocks": [("p", "Первый абзац текста книги.")],
+        }
+        html_book = build_full_preview_html(
+            st,
+            {},
+            "SVG",
+            str(REPO_ROOT / "fonts"),
+            "FBC GUI",
+            "2.20",
+            "По ширине",
+            "По центру",
+            book_preview=book_preview,
+            vignettes_enabled=True,
+            vignettes_slots=slots,
+            vignettes_base_dir=str(REPO_ROOT),
+        )
+        self.assertIn('class="book-vignette"', html_book)
+        self.assertIn("data:image/svg+xml;base64,", html_book)
+
 
 if __name__ == "__main__":
     unittest.main()

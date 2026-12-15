@@ -139,6 +139,163 @@ class PreviewController:
         os.makedirs(self.fonts_dir, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(self.fonts_dir)))
 
+    def _get_vignettes_dir(self):
+        base_dir = getattr(self, "base_dir", "") or os.path.dirname(os.path.abspath(self.fonts_dir))
+        return os.path.join(base_dir, "vignettes")
+
+    def _build_vignette_slot_options(self):
+        from core.vignettes import VIGNETTE_VALUE_BUILTIN, VIGNETTE_VALUE_NONE, list_available_vignettes
+
+        opts = [
+            (tr("styles.vignette_opt_none"), VIGNETTE_VALUE_NONE),
+            (tr("styles.vignette_opt_builtin"), VIGNETTE_VALUE_BUILTIN),
+        ]
+        for asset in list_available_vignettes(self._get_vignettes_dir()):
+            opts.append((asset.filename, asset.rel_value))
+        return opts
+
+    def sync_vignettes_ui_from_settings(self):
+        if not hasattr(self, "vignettes_enabled_cb"):
+            return
+        from core.vignettes import (
+            VIGNETTE_PACK_CLASSIC,
+            VIGNETTE_PACK_NONE,
+            VIGNETTE_SLOTS,
+            detect_pack_from_slots,
+            get_pack_slot_mapping,
+            normalize_vignettes_map,
+        )
+
+        self._loading_vignettes = True
+        try:
+            enabled = str(self.app_settings.get("vignettes_enabled", "false")).strip().lower() == "true"
+            slots = normalize_vignettes_map(self.app_settings.get("vignettes_slots"))
+            pack_id = str(self.app_settings.get("vignettes_pack", VIGNETTE_PACK_NONE) or VIGNETTE_PACK_NONE).strip().lower()
+            if enabled and not any(slots.values()) and pack_id not in ("", VIGNETTE_PACK_NONE):
+                slots = get_pack_slot_mapping(pack_id)
+            detected = detect_pack_from_slots(slots) if any(slots.values()) else pack_id
+            combo_pack = detected if detected not in ("", VIGNETTE_PACK_NONE) else VIGNETTE_PACK_CLASSIC
+
+            self.vignettes_enabled_cb.setChecked(enabled)
+            if hasattr(self, "vignettes_pack_cb"):
+                idx = self.vignettes_pack_cb.findData(combo_pack)
+                if idx >= 0:
+                    self.vignettes_pack_cb.setCurrentIndex(idx)
+                self.vignettes_pack_cb.setEnabled(enabled)
+
+            slot_options = self._build_vignette_slot_options()
+            for slot in VIGNETTE_SLOTS:
+                cb = (getattr(self, "vignette_slot_combos", None) or {}).get(slot)
+                if cb is None:
+                    continue
+                cur_val = slots.get(slot, "")
+                opts = list(slot_options)
+                if cur_val and all(v != cur_val for _, v in opts):
+                    opts.append((os.path.basename(cur_val), cur_val))
+                self._populate_data_combo(cb, opts, cur_val)
+                cb.setEnabled(enabled)
+        finally:
+            self._loading_vignettes = False
+
+    def _commit_vignettes_settings(self, enabled, pack_id, slots):
+        self.app_settings["vignettes_enabled"] = "true" if enabled else "false"
+        self.app_settings["vignettes_pack"] = pack_id
+        self.app_settings["vignettes_slots"] = dict(slots)
+        if hasattr(self, "save_app_settings"):
+            self.save_app_settings()
+        if hasattr(self, "update_fbc_config_file"):
+            self.update_fbc_config_file()
+        self.refresh_preview()
+
+    def on_vignettes_enabled_changed(self, checked):
+        if getattr(self, "_loading_vignettes", False):
+            return
+        from core.vignettes import (
+            VIGNETTE_PACK_CLASSIC,
+            VIGNETTE_PACK_NONE,
+            detect_pack_from_slots,
+            get_pack_slot_mapping,
+            normalize_vignettes_map,
+        )
+
+        enabled = bool(checked)
+        slots = normalize_vignettes_map(self.app_settings.get("vignettes_slots"))
+        pack_id = str(self.app_settings.get("vignettes_pack", VIGNETTE_PACK_NONE) or VIGNETTE_PACK_NONE).strip().lower()
+        if enabled and not any(slots.values()):
+            target_pack = pack_id if pack_id not in ("", VIGNETTE_PACK_NONE, "custom") else VIGNETTE_PACK_CLASSIC
+            slots = get_pack_slot_mapping(target_pack)
+            pack_id = target_pack
+        elif enabled:
+            pack_id = detect_pack_from_slots(slots)
+        self._commit_vignettes_settings(enabled, pack_id, slots)
+        self.sync_vignettes_ui_from_settings()
+
+    def on_vignettes_pack_changed(self, _idx=0):
+        if getattr(self, "_loading_vignettes", False) or not hasattr(self, "vignettes_pack_cb"):
+            return
+        from core.vignettes import VIGNETTE_PACK_CUSTOM, get_pack_slot_mapping, normalize_vignettes_map
+
+        pack_id = str(self._get_combo_data(self.vignettes_pack_cb, "") or "").strip().lower()
+        if not pack_id:
+            return
+        enabled = bool(self.vignettes_enabled_cb.isChecked()) if hasattr(self, "vignettes_enabled_cb") else True
+        if pack_id == VIGNETTE_PACK_CUSTOM:
+            slots = normalize_vignettes_map(self.app_settings.get("vignettes_slots"))
+        else:
+            slots = get_pack_slot_mapping(pack_id)
+        self._commit_vignettes_settings(enabled, pack_id, slots)
+        self.sync_vignettes_ui_from_settings()
+
+    def on_vignette_slot_changed(self, *_args):
+        if getattr(self, "_loading_vignettes", False):
+            return
+        from core.vignettes import VIGNETTE_SLOTS, detect_pack_from_slots, normalize_vignettes_map
+
+        raw_slots = {}
+        combos = getattr(self, "vignette_slot_combos", None) or {}
+        for slot in VIGNETTE_SLOTS:
+            cb = combos.get(slot)
+            raw_slots[slot] = self._get_combo_data(cb, "") if cb is not None else ""
+        slots = normalize_vignettes_map(raw_slots)
+        pack_id = detect_pack_from_slots(slots)
+        enabled = bool(self.vignettes_enabled_cb.isChecked()) if hasattr(self, "vignettes_enabled_cb") else True
+        self._commit_vignettes_settings(enabled, pack_id, slots)
+        if hasattr(self, "vignettes_pack_cb"):
+            self._loading_vignettes = True
+            try:
+                idx = self.vignettes_pack_cb.findData(pack_id)
+                if idx >= 0:
+                    self.vignettes_pack_cb.setCurrentIndex(idx)
+            finally:
+                self._loading_vignettes = False
+
+    def add_user_vignettes_clicked(self):
+        from core.vignettes import install_user_vignettes
+
+        files, _ = QFileDialog.getOpenFileNames(
+            self, tr("styles.dlg_select_vignettes"), "", tr("styles.filter_vignettes")
+        )
+        if not files:
+            return
+        installed, errors = install_user_vignettes(files, self._get_vignettes_dir())
+        if installed:
+            self.sync_vignettes_ui_from_settings()
+            self.refresh_preview()
+            logger.info("Импортированы пользовательские виньетки: %s", ", ".join(installed))
+        if errors:
+            err_txt = "\n".join(f"{name}: {msg}" for name, msg in errors)
+            show_themed_message(self, tr("common.warning"), tr("styles.err_vignettes_install", e=err_txt), "warning")
+        elif installed:
+            self._notify_preview_info(
+                tr("common.success"),
+                tr("styles.msg_vignettes_installed", count=len(installed), names=", ".join(installed)),
+            )
+
+    def open_vignettes_folder_clicked(self):
+        vig_dir = self._get_vignettes_dir()
+        os.makedirs(vig_dir, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(vig_dir)))
+
     def _schedule_refresh_preview(self, delay_ms=280):
         if getattr(self, "_closing", False):
             return
@@ -416,6 +573,9 @@ class PreviewController:
             else:
                 self.lbl_preview_source.setText(tr("preview.info_bar"))
 
+        vig_enabled = str(self.app_settings.get("vignettes_enabled", "false")).strip().lower() == "true"
+        vig_slots = self.app_settings.get("vignettes_slots") if vig_enabled else None
+        vig_base = os.path.dirname(os.path.abspath(self._get_vignettes_dir()))
         return render_preview_html(
             st, font_families, svg_mode, self.fonts_dir,
             self.app_name, self.app_version,
@@ -428,6 +588,9 @@ class PreviewController:
             image_color_profile=self.app_settings.get("image_color_profile", "none"),
             simulate_eink=(str(self.app_settings.get("preview_simulate_eink", "true")).lower() == "true"),
             image_color_profile_custom=self.app_settings.get("image_color_profile_custom"),
+            vignettes_enabled=vig_enabled,
+            vignettes_slots=vig_slots,
+            vignettes_base_dir=vig_base,
         )
 
     def refresh_preview(self, force: bool = False):

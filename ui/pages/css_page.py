@@ -4,6 +4,7 @@ import os
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -573,6 +574,87 @@ def _build_images_section(win, colors_list, sizes_list, style_options):
     return c_img
 
 
+def _build_vignettes_section(win):
+    from core.vignettes import VIGNETTE_PACK_ORDER, VIGNETTE_SLOTS
+
+    c_vig, l_vig = create_section_card(tr("styles.sec_vignettes"))
+    l_vig.setSpacing(8)
+
+    top_row = QHBoxLayout()
+    top_row.setContentsMargins(0, 0, 0, 0)
+    top_row.setSpacing(8)
+
+    win.vignettes_enabled_cb = QCheckBox(tr("styles.chk_vignettes_enable"))
+    win.vignettes_enabled_cb.toggled.connect(win.on_vignettes_enabled_changed)
+    top_row.addWidget(win.vignettes_enabled_cb)
+
+    top_row.addSpacing(8)
+    top_row.addWidget(QLabel(tr("styles.lbl_vignettes_pack")))
+
+    win.vignettes_pack_cb = QComboBox()
+    pack_options = [(tr(f"styles.vignette_pack.{p}"), p) for p in VIGNETTE_PACK_ORDER]
+    win._populate_data_combo(win.vignettes_pack_cb, pack_options, "classic")
+    win.vignettes_pack_cb.currentIndexChanged.connect(win.on_vignettes_pack_changed)
+    top_row.addWidget(win.vignettes_pack_cb, 1)
+
+    win.btn_add_vignettes = QPushButton(tr("styles.btn_add_vignettes"))
+    win.btn_add_vignettes.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_add_vignettes.clicked.connect(win.add_user_vignettes_clicked)
+    top_row.addWidget(win.btn_add_vignettes)
+
+    win.btn_open_vignettes_dir = QPushButton(tr("styles.btn_open_vignettes_dir"))
+    win.btn_open_vignettes_dir.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_open_vignettes_dir.clicked.connect(win.open_vignettes_folder_clicked)
+    top_row.addWidget(win.btn_open_vignettes_dir)
+    l_vig.addLayout(top_row)
+
+    slots_title = tr("styles.btn_toggle_vignette_slots")
+    win.btn_toggle_vignette_slots = QPushButton(f"▸  {slots_title}")
+    win.btn_toggle_vignette_slots.setObjectName("CssCodeToggleBtn")
+    win.btn_toggle_vignette_slots.setCheckable(True)
+    win.btn_toggle_vignette_slots.setChecked(False)
+    win.btn_toggle_vignette_slots.setCursor(Qt.CursorShape.PointingHandCursor)
+    l_vig.addWidget(win.btn_toggle_vignette_slots, 0, Qt.AlignmentFlag.AlignLeft)
+
+    win.vignette_slots_container = QWidget()
+    g_slots = QGridLayout(win.vignette_slots_container)
+    g_slots.setContentsMargins(0, 4, 0, 2)
+    g_slots.setHorizontalSpacing(10)
+    g_slots.setVerticalSpacing(6)
+    g_slots.setColumnStretch(1, 1)
+    g_slots.setColumnStretch(3, 1)
+
+    win.vignette_slot_combos = {}
+    for idx, slot in enumerate(VIGNETTE_SLOTS):
+        row = idx // 2
+        col = (idx % 2) * 2
+        tr_key = f"styles.vignette_slot.{slot.replace('.', '_')}"
+        lbl = QLabel(tr(tr_key))
+        cb = QComboBox()
+        cb.currentIndexChanged.connect(win.on_vignette_slot_changed)
+        win.vignette_slot_combos[slot] = cb
+        g_slots.addWidget(lbl, row, col)
+        g_slots.addWidget(cb, row, col + 1)
+
+    win.vignette_slots_container.setVisible(False)
+    l_vig.addWidget(win.vignette_slots_container)
+
+    def _on_toggle_slots(checked):
+        win.btn_toggle_vignette_slots.setText(f"{'▾' if checked else '▸'}  {slots_title}")
+        win.vignette_slots_container.setVisible(bool(checked))
+
+    win.btn_toggle_vignette_slots.toggled.connect(_on_toggle_slots)
+
+    lbl_hint = QLabel(tr("styles.hint_vignettes_formats"))
+    lbl_hint.setProperty("muted", True)
+    lbl_hint.setWordWrap(True)
+    l_vig.addWidget(lbl_hint)
+
+    if hasattr(win, "sync_vignettes_ui_from_settings"):
+        win.sync_vignettes_ui_from_settings()
+    return c_vig
+
+
 def _build_css_code_section(win):
     c_code = QFrame()
     c_code.setObjectName("SectionCard")
@@ -667,6 +749,7 @@ def build_visual_css_page(win, parent):
     scroll_layout.addWidget(_build_body_section(win, colors_list, align_options))
     scroll_layout.addWidget(_build_extra_elements_section(win, colors_list, sizes_list, align_options, style_options))
     scroll_layout.addWidget(_build_images_section(win, colors_list, sizes_list, style_options))
+    scroll_layout.addWidget(_build_vignettes_section(win))
     scroll_layout.addWidget(_build_css_code_section(win))
 
     scroll.setWidget(scroll_content)
