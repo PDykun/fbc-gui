@@ -87,12 +87,16 @@ def _build_converter_banner(win):
     b_layout.addWidget(win.btn_convert)
 
     win.btn_sync_device = BadgeButton(tr("converter.btn_sync_device"))
+    win.btn_sync_device.setObjectName("SecondaryButton")
+    win.btn_sync_device.setProperty("variant", "secondary")
     win.btn_sync_device.setToolTip(tr("converter.btn_sync_device_tip"))
     win.btn_sync_device.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_sync_device.clicked.connect(lambda: win.send_to_reader_clicked())
     b_layout.addWidget(win.btn_sync_device)
 
     win.btn_lan_server = QPushButton(tr("converter.btn_lan_server"))
+    win.btn_lan_server.setObjectName("SecondaryButton")
+    win.btn_lan_server.setProperty("variant", "secondary")
     win.btn_lan_server.setToolTip(tr("converter.btn_lan_server_tip"))
     win.btn_lan_server.setCursor(Qt.CursorShape.PointingHandCursor)
     win.btn_lan_server.clicked.connect(lambda: win.open_lan_server_dialog())
@@ -131,11 +135,6 @@ def _build_queue_filter_bar(win):
     )
     filter_bar.addWidget(win.status_filter_combo)
 
-    win.lbl_filter_count = QLabel(tr("converter.filter_count", shown=0, total=0))
-    win.lbl_filter_count.setObjectName("RowDesc")
-    win.lbl_filter_count.setProperty("mono", True)
-    filter_bar.addWidget(win.lbl_filter_count)
-
     win.chk_skip_existing = QCheckBox(tr("converter.chk_skip_existing"))
     win.chk_skip_existing.setToolTip(tr("converter.chk_skip_existing_tip"))
     win.chk_skip_existing.setChecked(str(win.app_settings.get("skip_existing", "false")).lower() == "true")
@@ -150,6 +149,11 @@ def _build_queue_filter_bar(win):
     win.btn_remove_duplicates.setVisible(False)
     win.btn_remove_duplicates.clicked.connect(win.remove_duplicate_books)
     filter_bar.addWidget(win.btn_remove_duplicates)
+
+    win.lbl_filter_count = QLabel(tr("converter.filter_count", shown=0, total=0))
+    win.lbl_filter_count.setObjectName("RowDesc")
+    win.lbl_filter_count.setProperty("mono", True)
+    filter_bar.addWidget(win.lbl_filter_count)
 
     win.btn_undo = SvgIconButton("undo", icon_size=15)
     win.btn_undo.setObjectName("SecondaryButton")
@@ -407,8 +411,8 @@ def build_converter_page(win, parent):
     table_col.setContentsMargins(0, 0, 0, 0)
     table_col.setSpacing(10)
     table_col.addLayout(_build_queue_filter_bar(win))
-    table_col.addWidget(_build_queue_table(win), 1)
     table_col.addWidget(_build_selection_action_bar(win))
+    table_col.addWidget(_build_queue_table(win), 1)
     c_layout.addLayout(table_col, 1)
 
     c_layout.addLayout(_build_cover_sidebar(win))

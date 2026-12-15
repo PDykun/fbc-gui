@@ -283,6 +283,37 @@ class TestLibraryChrome(unittest.TestCase):
             page.deleteLater()
             self._app.processEvents()
 
+    def test_converter_page_aligns_selection_bar_above_table_and_secondary_buttons(self):
+        from PyQt6.QtCore import QObject
+
+        from ui.pages.converter_page import build_converter_page
+
+        class _DummyWin(QObject):
+            app_settings = {}
+
+            def __getattr__(self, _name):
+                return lambda *a, **kw: None
+
+        win = _DummyWin()
+        page = QWidget()
+        try:
+            build_converter_page(win, page)
+            win.selection_action_bar.setVisible(True)
+            page.resize(1100, 720)
+            page.show()
+            self._app.processEvents()
+
+            self.assertEqual(win.btn_convert.objectName(), "AccentButton")
+            self.assertEqual(win.btn_sync_device.objectName(), "SecondaryButton")
+            self.assertEqual(win.btn_lan_server.objectName(), "SecondaryButton")
+            # Контекстная панель действий над выделенными книгами находится строго выше таблицы очереди
+            self.assertLess(win.selection_action_bar.y(), win.table.y())
+        finally:
+            page.close()
+            page.deleteLater()
+            win.deleteLater()
+            self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
