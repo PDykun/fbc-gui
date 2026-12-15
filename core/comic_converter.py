@@ -165,17 +165,26 @@ def _process_comic_page(
 ) -> tuple[bytes, str, int, int]:
     """Обрабатывает одну страницу комикса: EXIF-ориентация, обрезка полей, масштаб, E Ink-профиль."""
     img = open_raster_image_safely(raw_bytes, load=True)
+
+    def _swap(cur, nxt):
+        if nxt is not cur:
+            try:
+                cur.close()
+            except Exception:
+                pass
+        return nxt
+
     try:
         if ImageOps is not None:
             try:
-                img = ImageOps.exif_transpose(img)
+                img = _swap(img, ImageOps.exif_transpose(img))
             except Exception:
                 pass
-        img = _normalize_image_mode(img)
+        img = _swap(img, _normalize_image_mode(img))
         if crop_margins:
-            img = trim_page_margins(img)
+            img = _swap(img, trim_page_margins(img))
         if fit_screen:
-            img = fit_image_to_screen(img, screen_width, screen_height)
+            img = _swap(img, fit_image_to_screen(img, screen_width, screen_height))
 
         w, h = img.size
         encoded = _encode_jpeg_bytes(img, quality=jpeg_quality)
@@ -442,6 +451,54 @@ def _build_fixed_layout_epub(
             raise RuntimeError(f"Повреждённый элемент в собранном EPUB: {bad}")
 
 
+def _pdf_utf16be_hex(text: str) -> bytes:
+    """Кодирует Unicode-строку в PDF 1.4 UTF-16BE hex-литерал с BOM."""
+    return b"<FEFF" + str(text).encode("utf-16-be").hex().upper().encode("ascii") + b">"
+
+
+def _load_page_as_pdf_jpeg(img_src: bytes | str, mime: str) -> tuple[bytes, int, int, str]:
+    """Загружает одну страницу комикса, сразу освобождая PIL.Image, и возвращает (jpeg_bytes, w, h, colorspace)."""
+    if isinstance(img_src, str):
+        im = Image.open(img_src)
+        im.load()
+    else:
+        im = open_raster_image_safely(img_src, load=True)
+
+    norm = None
+    try:
+        w, h = im.size
+        orig_mode = im.mode
+        orig_fmt = str(getattr(im, "format", "") or "").upper()
+        is_progressive = bool(getattr(im, "info", {}).get("progressive"))
+        mime_low = str(mime or "").strip().lower()
+
+        if orig_fmt == "JPEG" and orig_mode in ("RGB", "L") and not is_progressive and (
+            "jpeg" in mime_low or "jpg" in mime_low or not mime_low
+        ):
+            colorspace = "/DeviceGray" if orig_mode == "L" else "/DeviceRGB"
+            if isinstance(img_src, str):
+                with open(img_src, "rb") as raw_fh:
+                    jpeg_bytes = raw_fh.read()
+            else:
+                jpeg_bytes = bytes(img_src)
+            return jpeg_bytes, int(w), int(h), colorspace
+
+        norm = _normalize_image_mode(im)
+        colorspace = "/DeviceGray" if norm.mode == "L" else "/DeviceRGB"
+        jpeg_bytes = _encode_jpeg_bytes(norm, quality=92)
+        return jpeg_bytes, int(norm.size[0]), int(norm.size[1]), colorspace
+    finally:
+        if norm is not None and norm is not im:
+            try:
+                norm.close()
+            except Exception:
+                pass
+        try:
+            im.close()
+        except Exception:
+            pass
+
+
 def _build_comic_pdf(
     pages: list[tuple[bytes | str, str, int, int]],
     meta: Mapping[str, Any],
@@ -449,47 +506,118 @@ def _build_comic_pdf(
     *,
     screen_dpi: int = 300,
 ) -> None:
-    """Собирает многостраничный PDF из обработанных страниц комикса средствами Pillow."""
+    """Потоково собирает многостраничный PDF 1.4, держа в памяти не более одной страницы за раз."""
     if not HAS_PIL or Image is None:
         raise RuntimeError("Pillow недоступен для сборки PDF")
+    if not pages:
+        raise RuntimeError("Нет страниц для сборки PDF")
 
-    pil_pages = []
-    try:
-        for img_src, _mime, _w, _h in pages:
-            if isinstance(img_src, str):
-                im = Image.open(img_src)
-                im.load()
-            else:
-                im = open_raster_image_safely(img_src, load=True)
-            if im.mode not in ("RGB", "L"):
-                converted = _normalize_image_mode(im)
-                im.close()
-                im = converted
-            pil_pages.append(im)
+    dpi_val = max(72, min(600, int(screen_dpi or 300)))
+    title = str(meta.get("title") or "").strip()
+    author = _author_full_name(meta)
 
-        if not pil_pages:
-            raise RuntimeError("Нет страниц для сборки PDF")
+    page_count = len(pages)
+    catalog_obj_id = 1
+    pages_obj_id = 2
+    info_obj_id = 3 + page_count * 3
+    offsets: dict[int, int] = {}
+    page_obj_ids: list[int] = []
 
-        dpi_val = max(72, min(600, int(screen_dpi or 300)))
-        title = str(meta.get("title") or "").strip()
-        author = _author_full_name(meta)
-        save_kwargs: dict[str, Any] = {
-            "format": "PDF",
-            "save_all": True,
-            "append_images": pil_pages[1:],
-            "resolution": float(dpi_val),
-        }
+    with open(out_path, "wb") as fh:
+        fh.write(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+
+        for idx, (img_src, mime, _w, _h) in enumerate(pages):
+            jpeg_bytes, w, h, colorspace = _load_page_as_pdf_jpeg(img_src, mime)
+            img_obj_id = 3 + idx * 3
+            content_obj_id = 4 + idx * 3
+            page_obj_id = 5 + idx * 3
+            page_obj_ids.append(page_obj_id)
+
+            w_pt = max(1.0, float(w) * 72.0 / float(dpi_val))
+            h_pt = max(1.0, float(h) * 72.0 / float(dpi_val))
+
+            offsets[img_obj_id] = fh.tell()
+            fh.write(
+                (
+                    f"{img_obj_id} 0 obj\n"
+                    f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} "
+                    f"/ColorSpace {colorspace} /BitsPerComponent 8 /Filter /DCTDecode "
+                    f"/Length {len(jpeg_bytes)} >>\n"
+                    "stream\n"
+                ).encode("ascii")
+            )
+            fh.write(jpeg_bytes)
+            fh.write(b"\nendstream\nendobj\n")
+
+            content_stream = f"q {w_pt:.2f} 0 0 {h_pt:.2f} 0 0 cm /Im0 Do Q\n".encode("ascii")
+            offsets[content_obj_id] = fh.tell()
+            fh.write(
+                (
+                    f"{content_obj_id} 0 obj\n"
+                    f"<< /Length {len(content_stream)} >>\n"
+                    "stream\n"
+                ).encode("ascii")
+            )
+            fh.write(content_stream)
+            fh.write(b"endstream\nendobj\n")
+
+            offsets[page_obj_id] = fh.tell()
+            fh.write(
+                (
+                    f"{page_obj_id} 0 obj\n"
+                    f"<< /Type /Page /Parent {pages_obj_id} 0 R "
+                    f"/MediaBox [0 0 {w_pt:.2f} {h_pt:.2f}] "
+                    f"/Resources << /XObject << /Im0 {img_obj_id} 0 R >> >> "
+                    f"/Contents {content_obj_id} 0 R >>\n"
+                    "endobj\n"
+                ).encode("ascii")
+            )
+
+        kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+        offsets[pages_obj_id] = fh.tell()
+        fh.write(
+            (
+                f"{pages_obj_id} 0 obj\n"
+                f"<< /Type /Pages /Kids [{kids_str}] /Count {page_count} >>\n"
+                "endobj\n"
+            ).encode("ascii")
+        )
+
+        offsets[catalog_obj_id] = fh.tell()
+        fh.write(
+            (
+                f"{catalog_obj_id} 0 obj\n"
+                f"<< /Type /Catalog /Pages {pages_obj_id} 0 R >>\n"
+                "endobj\n"
+            ).encode("ascii")
+        )
+
+        info_parts = [b"/Producer (FBC GUI)"]
         if title:
-            save_kwargs["title"] = title
+            info_parts.append(b"/Title " + _pdf_utf16be_hex(title))
         if author:
-            save_kwargs["author"] = author
-        pil_pages[0].save(out_path, **save_kwargs)
-    finally:
-        for im in pil_pages:
-            try:
-                im.close()
-            except Exception:
-                pass
+            info_parts.append(b"/Author " + _pdf_utf16be_hex(author))
+        offsets[info_obj_id] = fh.tell()
+        fh.write(f"{info_obj_id} 0 obj\n<< ".encode("ascii"))
+        fh.write(b" ".join(info_parts))
+        fh.write(b" >>\nendobj\n")
+
+        xref_offset = fh.tell()
+        total_objs = info_obj_id + 1
+        fh.write(f"xref\n0 {total_objs}\n".encode("ascii"))
+        fh.write(b"0000000000 65535 f \n")
+        for obj_id in range(1, total_objs):
+            fh.write(f"{offsets[obj_id]:010d} 00000 n \n".encode("ascii"))
+
+        fh.write(
+            (
+                "trailer\n"
+                f"<< /Size {total_objs} /Root {catalog_obj_id} 0 R /Info {info_obj_id} 0 R >>\n"
+                "startxref\n"
+                f"{xref_offset}\n"
+                "%%EOF\n"
+            ).encode("ascii")
+        )
 
 
 def _resolve_comic_target_filename(

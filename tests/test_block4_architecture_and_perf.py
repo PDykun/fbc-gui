@@ -131,28 +131,81 @@ class TestBlock4ArchitectureAndPerf(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cbz_path = Path(tmp) / "sample.cbz"
             with zipfile.ZipFile(cbz_path, "w") as zf:
-                for idx, color in enumerate(((255, 0, 0), (0, 128, 255)), 1):
+                for idx, color in enumerate(((255, 0, 0), (0, 128, 255), (40, 200, 80)), 1):
                     buf = io.BytesIO()
                     Image.new("RGB", (64, 96), color).save(buf, format="PNG")
                     zf.writestr(f"page_{idx:02d}.png", buf.getvalue())
 
             out_dir = Path(tmp) / "out"
-            data = {"path": str(cbz_path), "meta": {"title": "Sample Comic"}}
+            data = {
+                "path": str(cbz_path),
+                "meta": {"title": "Комикс Тест", "first": "Иван", "last": "Иванов"},
+            }
             epub_paths = convert_comic_file(data, str(out_dir), "epub3")
-            pdf_paths = convert_comic_file(data, str(out_dir), "pdf")
+
+            # Verify streaming PDF assembly opens and closes each PIL.Image one at a time
+            open_count = 0
+            peak_open = 0
+            real_open = Image.open
+
+            def _tracking_open(*args, **kwargs):
+                nonlocal open_count, peak_open
+                im = real_open(*args, **kwargs)
+                open_count += 1
+                peak_open = max(peak_open, open_count)
+                orig_close = im.close
+
+                def _wrapped_close():
+                    nonlocal open_count
+                    if not getattr(im, "_tracked_closed", False):
+                        im._tracked_closed = True
+                        open_count -= 1
+                    return orig_close()
+
+                im.close = _wrapped_close
+                return im
+
+            with mock.patch("core.comic_converter.Image.open", side_effect=_tracking_open):
+                pdf_paths = convert_comic_file(data, str(out_dir), "pdf")
+
+            self.assertLessEqual(peak_open, 1)
+            self.assertEqual(open_count, 0)
 
             out_epub = Path(epub_paths[0])
             out_pdf = Path(pdf_paths[0])
             self.assertTrue(out_epub.is_file() and out_epub.stat().st_size > 0)
             self.assertTrue(out_pdf.is_file() and out_pdf.stat().st_size > 0)
+            pdf_bytes = out_pdf.read_bytes()
+            self.assertTrue(pdf_bytes.startswith(b"%PDF-1.4"))
+            self.assertIn(b"/Count 3", pdf_bytes)
+            self.assertIn(b"/Filter /DCTDecode", pdf_bytes)
+            self.assertIn(b"/Title <FEFF", pdf_bytes)
+            self.assertIn(b"/Author <FEFF", pdf_bytes)
+            self.assertTrue(pdf_bytes.endswith(b"%%EOF\n"))
+
             with zipfile.ZipFile(out_epub, "r") as zf:
                 names = zf.namelist()
                 self.assertTrue(any(n.startswith("OEBPS/images/page_0001") for n in names))
                 self.assertTrue(any(n.startswith("OEBPS/images/page_0002") for n in names))
+                self.assertTrue(any(n.startswith("OEBPS/images/page_0003") for n in names))
 
     def test_arch03_library_backup_mixin_composition(self):
+        from PyQt6.QtCore import QObject
+
+        from ui.controllers.library_subcontrollers import (
+            InpxLibraryController,
+            OnlineLibraryController,
+            UserStateBackupController,
+        )
+
         self.assertTrue(issubclass(LibraryController, LibraryBackupMixin))
+        self.assertTrue(issubclass(UserStateBackupController, QObject))
+        self.assertTrue(issubclass(InpxLibraryController, QObject))
+        self.assertTrue(issubclass(OnlineLibraryController, QObject))
         for method in (
+            "_get_backup_controller",
+            "_get_inpx_controller",
+            "_get_online_controller",
             "_get_user_state_store",
             "export_user_state_json_clicked",
             "import_user_state_json_clicked",
@@ -161,7 +214,19 @@ class TestBlock4ArchitectureAndPerf(unittest.TestCase):
         ):
             self.assertTrue(hasattr(LibraryController, method))
 
+        class _Host(LibraryController):
+            def __init__(self):
+                self.base_dir = tempfile.gettempdir()
+                self.app_settings = {}
+
+        host = _Host()
+        self.assertIsInstance(host._get_backup_controller(), UserStateBackupController)
+        self.assertIsInstance(host._get_inpx_controller(), InpxLibraryController)
+        self.assertIsInstance(host._get_online_controller(), OnlineLibraryController)
+
     def test_stab04_async_library_queries_and_verify_local_files(self):
+        from ui.controllers.online_library_view import OnlineLibraryViewMixin
+
         dummy = mock.MagicMock()
         dummy._get_active_inpx_path.return_value = __file__
         dummy._get_active_inpx_source.return_value = None
@@ -173,15 +238,26 @@ class TestBlock4ArchitectureAndPerf(unittest.TestCase):
         dummy2 = mock.MagicMock()
         dummy2._active_library_source_id = "src1"
         dummy2._get_online_source_by_id.return_value = mock.MagicMock(
-            provider="local_folder",
+            provider_type="local_folder",
             source_id="src1",
             name="Local",
             custom_dir="/tmp",
-            auto_sync=False,
+            include_media_types=("text",),
+            last_sync_ts=1.0,
         )
         dummy2._online_catalog_db_path.return_value = __file__
         OnlineLibraryControllerMixin._select_library_source(dummy2, "src1")
         dummy2._get_online_library_task_runner.return_value.start_verify_task.assert_called_once()
+
+        dummy3 = mock.MagicMock()
+        dummy3._active_library_source_id = "src1"
+        dummy3._get_online_source_by_id.return_value = dummy2._get_online_source_by_id.return_value
+        dummy3._online_catalog_db_path.return_value = __file__
+        dummy3.online_lib_search_edit = None
+        dummy3.online_lib_status_filter = None
+        dummy3.online_lib_title_lbl = None
+        OnlineLibraryViewMixin._refresh_online_books_view(dummy3)
+        dummy3._get_online_library_task_runner.return_value.start_query_task.assert_called_once()
 
 
 if __name__ == "__main__":

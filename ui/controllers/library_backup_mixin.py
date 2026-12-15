@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import QFileDialog
 from core.i18n import tr
 from core.library_services import LibraryBackupService, atomic_copy_sqlite_file
 from core.logger import get_logger
-from core.user_state import UserStateStore
+from ui.controllers.library_subcontrollers import UserStateBackupController
 from ui.dialogs import show_themed_message
 from ui.dialogs.library_dialogs import BackupImportModeDialog, ManageShelvesDialog
 
@@ -19,39 +19,27 @@ logger = get_logger("app")
 class LibraryBackupMixin:
     """Управление файлом user_state.db, экспортом/импортом JSON/CSV и диалогом полок."""
 
+    def _get_backup_controller(self) -> UserStateBackupController:
+        ctrl = getattr(self, "_backup_subcontroller", None)
+        if ctrl is None:
+            ctrl = UserStateBackupController(self)
+            self._backup_subcontroller = ctrl
+        return ctrl
+
     def _get_default_user_state_db_path(self):
-        return os.path.join(getattr(self, "base_dir", "."), "user_state.db")
+        return self._get_backup_controller().get_default_db_path()
 
     def _get_user_state_db_path(self):
-        custom = str(getattr(self, "app_settings", {}).get("user_state_db_path", "") or "").strip()
-        return os.path.abspath(custom) if custom else os.path.abspath(self._get_default_user_state_db_path())
+        return self._get_backup_controller().get_db_path()
 
     def _get_user_state_store(self):
-        db_path = self._get_user_state_db_path()
-        store = getattr(self, "_user_state_store", None)
-        if store is None or store.db_path != db_path:
-            if store is not None:
-                store.close()
-            store = UserStateStore(db_path)
-            self._user_state_store = store
-        return store
+        return self._get_backup_controller().get_store()
 
     def _close_user_state_store(self):
-        store = getattr(self, "_user_state_store", None)
-        if store is not None:
-            store.close()
-            self._user_state_store = None
+        self._get_backup_controller().close_store()
 
     def _get_library_backup_service(self) -> LibraryBackupService:
-        svc = getattr(self, "_lib_backup_service", None)
-        if svc is None:
-            svc = LibraryBackupService(
-                self._get_user_state_store,
-                self._get_library_index,
-                get_online_catalog_index=getattr(self, "_get_online_catalog_index", None),
-            )
-            self._lib_backup_service = svc
-        return svc
+        return self._get_backup_controller().get_backup_service()
 
     def _switch_user_state_db_path(self, new_path: str, *, save_empty: bool = False):
         self.flush_library_card_note_save()

@@ -163,6 +163,17 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         self.base_dir = self._tmpdir.name
         self.creds = _make_memory_credentials()
 
+    def _wait_online_query(self, win, timeout: float = 3.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self._app.processEvents()
+            q_workers = getattr(win, "_online_lib_query_workers", None)
+            v_workers = getattr(win, "_online_lib_verify_workers", None)
+            if not q_workers and getattr(win, "_online_lib_query_worker", None) is None and not v_workers:
+                break
+            time.sleep(0.005)
+        self._app.processEvents()
+
     def tearDown(self) -> None:
         from PyQt6.QtCore import QEvent
 
@@ -382,6 +393,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
 
             win._refresh_online_library_view_on_show()
             win._select_library_source("litres_test")
+            self._wait_online_query(win)
 
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 3)
 
@@ -401,6 +413,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             # Filter by status = downloaded
             idx_dl = win.online_lib_status_filter.findData("downloaded")
             win.online_lib_status_filter.setCurrentIndex(idx_dl)
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertEqual(win.online_lib_tree.topLevelItem(0).text(0), "Alpha Synthetic Chronicle")
 
@@ -414,6 +427,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             idx_all = win.online_lib_status_filter.findData("all")
             win.online_lib_status_filter.setCurrentIndex(idx_all)
             win.online_lib_search_edit.setText("Beta")
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertEqual(win.online_lib_tree.topLevelItem(0).text(0), "Beta Cloud Novel")
         finally:
@@ -469,6 +483,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
 
             win._refresh_online_library_view_on_show()
             win._select_library_source("opds_reader_test")
+            self._wait_online_query(win)
 
             # Initially no reader connected -> no highlights
             self.assertFalse(win.is_online_book_on_reader(books[0]))
@@ -501,20 +516,24 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             idx_on_r = win.online_lib_status_filter.findData("on_reader")
             self.assertGreaterEqual(idx_on_r, 0)
             win.online_lib_status_filter.setCurrentIndex(idx_on_r)
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 2)
 
             # Removing a key from reader refreshes the on_reader filtered view live
             win._reader_book_match_keys = {normalize_book_match_key("Starlight Journey.epub")}
             win._refresh_reader_highlights_everywhere()
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertEqual(win.online_lib_tree.topLevelItem(0).text(0), "✓ Starlight Journey")
 
             # Turning off reader highlight clears prefix and empties on_reader filter
             win.on_reader_highlight_toggled(False)
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 0)
 
             idx_all = win.online_lib_status_filter.findData("all")
             win.online_lib_status_filter.setCurrentIndex(idx_all)
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 3)
             for i in range(3):
                 self.assertFalse(win.online_lib_tree.topLevelItem(i).text(0).startswith("✓ "))
@@ -575,6 +594,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
 
             win._refresh_online_library_view_on_show()
             win._select_library_source("litres_send_test")
+            self._wait_online_query(win)
 
             # Initially disabled with zero badges
             self.assertFalse(win.online_lib_send_reader_btn.isEnabled())
@@ -668,21 +688,20 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             os.remove(vanished_fp)
             win._refresh_online_library_view_on_show()
             win._select_library_source("opds_offline")
-            deadline = time.monotonic() + 2.0
-            while getattr(win, "_online_lib_verify_worker", None) is not None and time.monotonic() < deadline:
-                self._app.processEvents()
-                time.sleep(0.01)
+            self._wait_online_query(win)
 
             # verify_local_files() should have cleared stale local_path
             self.assertEqual(idx.get_book("opds_offline", "off1").local_path, "")
             idx_dl = win.online_lib_status_filter.findData("downloaded")
             win.online_lib_status_filter.setCurrentIndex(idx_dl)
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 0)
 
             # Set search, filter, and checked item, then round-trip through UiStateSnapshot
             idx_cloud = win.online_lib_status_filter.findData("cloud")
             win.online_lib_status_filter.setCurrentIndex(idx_cloud)
             win.online_lib_search_edit.setText("Vanished")
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             win.online_lib_tree.topLevelItem(0).setCheckState(0, Qt.CheckState.Checked)
             self.assertEqual(win._online_checked_rids, {"off1"})
@@ -699,6 +718,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win._online_checked_rids.clear()
 
             restore_ui_state(win, snap)
+            self._wait_online_query(win)
             self.assertEqual(win._active_library_source_id, "opds_offline")
             self.assertEqual(win.online_lib_search_edit.text(), "Vanished")
             self.assertEqual(win.online_lib_status_filter.currentData(), "cloud")
@@ -891,6 +911,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             )
             win._refresh_online_library_view_on_show()
             win._select_library_source("litres_export_test")
+            self._wait_online_query(win)
 
             # Select all undownloaded selects e2 and e3, not e1
             win._select_all_undownloaded_online_books()

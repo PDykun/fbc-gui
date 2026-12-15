@@ -20,7 +20,7 @@ from core.flibrary_7z import (
     resolve_flibrary_extra_sources,
 )
 from core.i18n import tr
-from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_sources
+from core.inpx_library import load_book_preview_details, resolve_book_sources
 from core.logger import get_logger
 from core.online_libraries import DEFAULT_PATH_TEMPLATE
 from core.online_libraries.models import FLIBRARY_EXTRA_COMPILATIONS
@@ -32,6 +32,7 @@ from core.online_libraries.services import (
 )
 from core.workers import BackgroundTaskWorker
 from ui.controllers.library_backup_mixin import LibraryBackupMixin
+from ui.controllers.library_subcontrollers import InpxLibraryController
 from ui.controllers.library_task_runner import LibraryTaskRunner
 from ui.controllers.library_tree_view import (
     _ROLE_BOOK as _ROLE_BOOK,
@@ -138,28 +139,21 @@ class LibraryController(LibraryTreeViewMixin, LibraryBackupMixin, OnlineLibraryC
             sid = src.source_id if src is not None else "default"
         return os.path.join(self.base_dir, "flibrary_cache", sid or "default")
 
+    def _get_inpx_controller(self) -> InpxLibraryController:
+        ctrl = getattr(self, "_inpx_subcontroller", None)
+        if ctrl is None:
+            ctrl = InpxLibraryController(self, bg_worker_factory=lambda: BackgroundTaskWorker)
+            self._inpx_subcontroller = ctrl
+        return ctrl
+
     def _get_library_index(self):
-        db_path = os.path.abspath(self._get_library_db_path())
-        idx = getattr(self, "_lib_index", None)
-        if idx is None or idx.db_path != db_path:
-            if idx is not None:
-                idx.close()
-            idx = InpxLibraryIndex(db_path)
-            self._lib_index = idx
-        return idx
+        return self._get_inpx_controller().get_index()
 
     def _close_library_index(self):
-        idx = getattr(self, "_lib_index", None)
-        if idx is not None:
-            idx.close()
-            self._lib_index = None
+        self._get_inpx_controller().close_index()
 
     def _get_library_task_runner(self) -> LibraryTaskRunner:
-        runner = getattr(self, "_lib_task_runner", None)
-        if runner is None:
-            runner = LibraryTaskRunner(self, bg_worker_factory=lambda: BackgroundTaskWorker)
-            self._lib_task_runner = runner
-        return runner
+        return self._get_inpx_controller().get_task_runner()
 
     def _update_library_nav_visibility(self):
         enabled = self.is_library_enabled()

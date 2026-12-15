@@ -54,6 +54,7 @@ from core.online_libraries.services import (
     summarize_selected_books,
     upsert_online_source,
 )
+from ui.controllers.library_subcontrollers import OnlineLibraryController
 from ui.controllers.online_library_task_runner import (
     OnlineLibraryDownloadWorker as OnlineLibraryDownloadWorker,
 )
@@ -129,28 +130,24 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if not hasattr(self, "_online_current_book"):
             self._online_current_book: RemoteBook | None = None
 
+    def _get_online_controller(self) -> OnlineLibraryController:
+        ctrl = getattr(self, "_online_subcontroller", None)
+        if ctrl is None:
+            ctrl = OnlineLibraryController(self)
+            self._online_subcontroller = ctrl
+        return ctrl
+
     def _get_online_library_task_runner(self) -> OnlineLibraryTaskRunner:
-        runner = getattr(self, "_online_lib_task_runner", None)
-        if runner is None:
-            runner = OnlineLibraryTaskRunner(self)
-            self._online_lib_task_runner = runner
-        return runner
+        return self._get_online_controller().get_task_runner()
 
     def _online_catalog_db_path(self) -> str:
         return os.path.join(getattr(self, "base_dir", "."), ONLINE_CATALOG_DB_FILENAME)
 
     def _get_online_catalog_index(self) -> OnlineLibraryCatalogIndex:
-        self._ensure_online_library_state()
-        db_path = os.path.abspath(self._online_catalog_db_path())
-        if self._online_catalog_index is None or self._online_catalog_index.db_path != db_path:
-            self._online_catalog_index = OnlineLibraryCatalogIndex(db_path)
-        return self._online_catalog_index
+        return self._get_online_controller().get_catalog_index()
 
     def _close_online_catalog_index(self) -> None:
-        runner = getattr(self, "_online_lib_task_runner", None)
-        if runner is not None and hasattr(runner, "stop_verify_task"):
-            runner.stop_verify_task()
-        self._online_catalog_index = None
+        self._get_online_controller().close_catalog_index()
 
     def _get_online_library_sources(self) -> list[LibrarySourceConfig]:
         return load_online_library_sources(self.app_settings)

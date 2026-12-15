@@ -21,6 +21,7 @@ from core.online_libraries import (
     PROVIDER_INPX_7Z,
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
+    OnlineLibraryCatalogIndex,
     RemoteBook,
     get_book_local_files,
     resolve_book_local_file,
@@ -449,17 +450,106 @@ class OnlineLibraryViewMixin:
 
         media_types = tuple(src.include_media_types or (MEDIA_TYPE_TEXT,))
         allow_comics = MEDIA_TYPE_COMIC in media_types
-        index = self._get_online_catalog_index()
-        counts = index.get_counts(src.source_id, media_types=media_types)
+
+        search_edit = getattr(self, "online_lib_search_edit", None)
+        query = search_edit.text().strip() if search_edit is not None else ""
+
+        status_combo = getattr(self, "online_lib_status_filter", None)
+        status_filter = str(status_combo.currentData() or "all") if status_combo is not None else "all"
+        query_media_types = media_types
+        if is_local and status_filter == "text":
+            query_media_types = (MEDIA_TYPE_TEXT,)
+            query_status_filter = "all"
+        elif is_local and status_filter == "comic":
+            query_media_types = (MEDIA_TYPE_COMIC,)
+            query_status_filter = "all"
+        else:
+            query_status_filter = "all" if status_filter == "on_reader" else status_filter
+
+        db_path = os.path.abspath(self._online_catalog_db_path())
+        source_id = src.source_id
+        last_sync_ts = src.last_sync_ts
+
+        def _run_query(
+            p: str = db_path,
+            sid: str = source_id,
+            mtypes: tuple[str, ...] = media_types,
+            local_flag: bool = is_local,
+            q: str = query,
+            qmtypes: tuple[str, ...] = query_media_types,
+            qsf: str = query_status_filter,
+        ) -> dict:
+            index = OnlineLibraryCatalogIndex(p)
+            counts = index.get_counts(sid, media_types=mtypes)
+            media_counts = index.get_media_counts(sid, media_types=mtypes) if local_flag else None
+            res = index.search(
+                sid,
+                q,
+                media_types=qmtypes,
+                status_filter=qsf,
+                limit=500,
+            )
+            return {
+                "counts": counts,
+                "media_counts": media_counts,
+                "search": res,
+            }
+
+        def _on_done(
+            payload: dict,
+            sid: str = source_id,
+            local_flag: bool = is_local,
+            sync_ts: float = last_sync_ts,
+            comics_ok: bool = allow_comics,
+            s_filter: str = status_filter,
+            sel_rid: str | None = select_remote_id,
+        ) -> None:
+            self._apply_online_books_view_result(
+                payload,
+                source_id=sid,
+                is_local=local_flag,
+                last_sync_ts=sync_ts,
+                allow_comics=comics_ok,
+                status_filter=s_filter,
+                select_remote_id=sel_rid,
+            )
+
+        def _on_err(_err: str) -> None:
+            pass
+
+        self._get_online_library_task_runner().start_query_task(
+            _run_query,
+            on_done=_on_done,
+            on_error=_on_err,
+        )
+
+    def _apply_online_books_view_result(
+        self,
+        payload: dict,
+        *,
+        source_id: str,
+        is_local: bool,
+        last_sync_ts: float,
+        allow_comics: bool,
+        status_filter: str,
+        select_remote_id: str | None = None,
+    ) -> None:
+        if getattr(self, "_closing", False):
+            return
+        if getattr(self, "_active_library_source_id", "") != source_id:
+            return
+
+        counts = payload.get("counts") or {"total": 0, "downloaded": 0, "cloud": 0, "drm": 0}
+        media_counts = payload.get("media_counts")
+        res = payload.get("search") or {}
 
         status_lbl = getattr(self, "online_lib_status_lbl", None)
         if status_lbl is not None and not self._is_online_library_busy():
-            if counts["total"] == 0 and src.last_sync_ts <= 0:
+            if counts["total"] == 0 and last_sync_ts <= 0:
                 status_lbl.setText(
                     tr("online_lib.status_not_scanned") if is_local else tr("online_lib.status_not_synced")
                 )
-            elif is_local:
-                media_counts = index.get_media_counts(src.source_id, media_types=media_types)
+            elif is_local and media_counts is not None:
                 status_lbl.setText(
                     tr(
                         "online_lib.status_summary_local",
@@ -479,28 +569,6 @@ class OnlineLibraryViewMixin:
                     )
                 )
 
-        search_edit = getattr(self, "online_lib_search_edit", None)
-        query = search_edit.text().strip() if search_edit is not None else ""
-
-        status_combo = getattr(self, "online_lib_status_filter", None)
-        status_filter = str(status_combo.currentData() or "all") if status_combo is not None else "all"
-        query_media_types = media_types
-        if is_local and status_filter == "text":
-            query_media_types = (MEDIA_TYPE_TEXT,)
-            query_status_filter = "all"
-        elif is_local and status_filter == "comic":
-            query_media_types = (MEDIA_TYPE_COMIC,)
-            query_status_filter = "all"
-        else:
-            query_status_filter = "all" if status_filter == "on_reader" else status_filter
-
-        res = index.search(
-            src.source_id,
-            query,
-            media_types=query_media_types,
-            status_filter=query_status_filter,
-            limit=500,
-        )
         items: list[RemoteBook] = list(res.get("items") or [])
         total = int(res.get("total") or 0)
         truncated = bool(res.get("truncated"))

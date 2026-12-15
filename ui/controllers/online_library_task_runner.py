@@ -380,36 +380,131 @@ class OnlineLibraryTaskRunner:
             return False
         req_id = int(getattr(self._host, "_online_verify_req_id", 0)) + 1
         self._host._online_verify_req_id = req_id
+        workers = getattr(self._host, "_online_lib_verify_workers", None)
+        if workers is None:
+            workers = set()
+            self._host._online_lib_verify_workers = workers
         worker = self._bg_worker_factory(fn, parent=self._parent_qobject())
+        workers.add(worker)
         self._host._online_lib_verify_worker = worker
 
-        def _handle_ok(res: Any, w: Any = worker, rid: int = req_id) -> None:
+        def _cleanup(w: Any = worker) -> None:
+            workers.discard(w)
             if getattr(self._host, "_online_lib_verify_worker", None) is w:
                 self._host._online_lib_verify_worker = None
+
+        def _handle_ok(res: Any, w: Any = worker, rid: int = req_id) -> None:
+            _cleanup(w)
             if self.is_closing() or int(getattr(self._host, "_online_verify_req_id", 0)) != rid:
                 return
             on_done(res)
 
         def _handle_err(err: str, w: Any = worker, rid: int = req_id) -> None:
-            if getattr(self._host, "_online_lib_verify_worker", None) is w:
-                self._host._online_lib_verify_worker = None
+            _cleanup(w)
             if self.is_closing() or int(getattr(self._host, "_online_verify_req_id", 0)) != rid:
                 return
             on_error(err)
 
+        def _handle_finished(w: Any = worker) -> None:
+            _cleanup(w)
+            try:
+                w.deleteLater()
+            except RuntimeError:
+                pass
+
         worker.finished_ok.connect(_handle_ok)
         worker.finished_error.connect(_handle_err)
-        worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(_handle_finished)
         worker.start()
         return True
 
     def stop_verify_task(self, timeout_ms: int = 1500) -> None:
         """Останавливает фоновую сверку локальных файлов при закрытии окна или очистке индекса."""
         self._host._online_verify_req_id = int(getattr(self._host, "_online_verify_req_id", 0)) + 1
-        worker = getattr(self._host, "_online_lib_verify_worker", None)
-        if worker is not None:
-            self._host._online_lib_verify_worker = None
+        workers = getattr(self._host, "_online_lib_verify_workers", None)
+        pending = list(workers) if workers else []
+        cur = getattr(self._host, "_online_lib_verify_worker", None)
+        if cur is not None and cur not in pending:
+            pending.append(cur)
+        if workers is not None:
+            workers.clear()
+        self._host._online_lib_verify_worker = None
+        for worker in pending:
             stop_qthread_safely(worker, timeout_ms=timeout_ms, label="_OnlineVerifyWorker")
+
+    def stop_preview_tasks(self, timeout_ms: int = 1500) -> None:
+        """Инвалидирует и безопасно останавливает все активные воркеры превью."""
+        self._host._online_preview_req_id = int(getattr(self._host, "_online_preview_req_id", 0)) + 1
+        workers = getattr(self._host, "_online_lib_preview_workers", None)
+        pending = list(workers) if workers else []
+        if workers is not None:
+            workers.clear()
+        for worker in pending:
+            stop_qthread_safely(worker, timeout_ms=timeout_ms, label="_OnlinePreviewWorker")
+
+    def start_query_task(
+        self,
+        fn: Callable[[], Any],
+        *,
+        on_done: Callable[[Any], None],
+        on_error: Callable[[str], None],
+    ) -> bool:
+        """Запускает фоновый SQLite-запрос каталога с latest-wins (req_id) и защитой _closing."""
+        if self.is_closing():
+            return False
+        req_id = int(getattr(self._host, "_online_query_req_id", 0)) + 1
+        self._host._online_query_req_id = req_id
+        workers = getattr(self._host, "_online_lib_query_workers", None)
+        if workers is None:
+            workers = set()
+            self._host._online_lib_query_workers = workers
+        worker = self._bg_worker_factory(fn, parent=self._parent_qobject())
+        workers.add(worker)
+        self._host._online_lib_query_worker = worker
+
+        def _cleanup(w: Any = worker) -> None:
+            workers.discard(w)
+            if getattr(self._host, "_online_lib_query_worker", None) is w:
+                self._host._online_lib_query_worker = None
+
+        def _handle_ok(res: Any, w: Any = worker, rid: int = req_id) -> None:
+            _cleanup(w)
+            if self.is_closing() or int(getattr(self._host, "_online_query_req_id", 0)) != rid:
+                return
+            on_done(res)
+
+        def _handle_err(err: str, w: Any = worker, rid: int = req_id) -> None:
+            _cleanup(w)
+            if self.is_closing() or int(getattr(self._host, "_online_query_req_id", 0)) != rid:
+                return
+            on_error(err)
+
+        def _handle_finished(w: Any = worker) -> None:
+            _cleanup(w)
+            try:
+                w.deleteLater()
+            except RuntimeError:
+                pass
+
+        worker.finished_ok.connect(_handle_ok)
+        worker.finished_error.connect(_handle_err)
+        worker.finished.connect(_handle_finished)
+        worker.start()
+        return True
+
+    def stop_query_task(self, timeout_ms: int = 1500) -> None:
+        """Инвалидирует и безопасно останавливает все активные фоновые SQLite-запросы каталога."""
+        self._host._online_query_req_id = int(getattr(self._host, "_online_query_req_id", 0)) + 1
+        workers = getattr(self._host, "_online_lib_query_workers", None)
+        pending = list(workers) if workers else []
+        cur = getattr(self._host, "_online_lib_query_worker", None)
+        if cur is not None and cur not in pending:
+            pending.append(cur)
+        if workers is not None:
+            workers.clear()
+        self._host._online_lib_query_worker = None
+        for worker in pending:
+            stop_qthread_safely(worker, timeout_ms=timeout_ms, label="_OnlineQueryWorker")
 
     def start_import_for_reader(
         self,

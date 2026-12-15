@@ -968,6 +968,18 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
         with open(os.path.join(self.lib_dir, "book.fb2"), "wb") as fh:
             fh.write(_make_fb2_bytes("Книга", "Иван", "Иванов"))
 
+    def _wait_online_query(self, win, timeout: float = 3.0) -> None:
+        import time
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self._app.processEvents()
+            q_workers = getattr(win, "_online_lib_query_workers", None)
+            if not q_workers and getattr(win, "_online_lib_query_worker", None) is None:
+                break
+            time.sleep(0.005)
+        self._app.processEvents()
+
     def tearDown(self) -> None:
         from PyQt6.QtCore import QEvent
 
@@ -1057,6 +1069,7 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             win._get_online_catalog_index().upsert_books(src.source_id, books, prune_missing=True)
             win._active_library_source_id = src.source_id
             win._refresh_online_books_view()
+            self._wait_online_query(win)
 
             # Cloud-only buttons hidden
             self.assertTrue(win.online_lib_download_sel_btn.isHidden())
@@ -1075,6 +1088,7 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             # Filter by comics only
             win.online_lib_status_filter.setCurrentIndex(filter_vals.index("comic"))
             win._refresh_online_books_view()
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertEqual(win.online_lib_tree.topLevelItem(0).text(0), "Chapter One")
 
@@ -1130,6 +1144,7 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             win._get_online_catalog_index().upsert_books(src.source_id, books, prune_missing=True)
             win._active_library_source_id = src.source_id
             win._refresh_online_books_view()
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 2)
 
             # Select Saga_01.cbz -> tracker bar becomes enabled
@@ -1169,12 +1184,14 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             # Reading status filter: reading -> 1 item; after marking read, unread -> 1 item
             win.online_lib_reading_filter.setCurrentIndex(win.online_lib_reading_filter.findData("reading"))
             win._refresh_online_books_view()
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertIn("Chapter One", win.online_lib_tree.topLevelItem(0).text(0))
 
             win._apply_online_books_status([saga_book], "read")
             win.online_lib_reading_filter.setCurrentIndex(win.online_lib_reading_filter.findData("unread"))
             win._refresh_online_books_view()
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertIn("Книга", win.online_lib_tree.topLevelItem(0).text(0))
 
@@ -1185,6 +1202,7 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             win.online_lib_shelf_filter.addItem(shelf.name, shelf.id)
             win.online_lib_shelf_filter.setCurrentIndex(win.online_lib_shelf_filter.findData(shelf.id))
             win._refresh_online_books_view()
+            self._wait_online_query(win)
             self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertIn("Chapter One", win.online_lib_tree.topLevelItem(0).text(0))
         finally:
@@ -1218,6 +1236,7 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             win._get_online_catalog_index().upsert_books(src.source_id, books, prune_missing=True)
             win._active_library_source_id = src.source_id
             win._refresh_online_books_view()
+            self._wait_online_query(win)
 
             saga_book = win._online_books_by_rid["Saga_01.cbz"]
             win._online_checked_rids.add("Saga_01.cbz")
@@ -1229,7 +1248,7 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             while win._online_lib_bg_worker is not None and time.monotonic() < deadline:
                 self._app.processEvents()
                 time.sleep(0.02)
-            self._app.processEvents()
+            self._wait_online_query(win)
 
             # File moved out of root into author/series subfolder and catalog updated
             self.assertNotIn("Saga_01.cbz", win._online_books_by_rid)
