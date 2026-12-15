@@ -191,6 +191,7 @@ class PreviewController:
             return
         from core.vignettes import (
             VIGNETTE_PACK_CLASSIC,
+            VIGNETTE_PACK_CUSTOM,
             VIGNETTE_PACK_NONE,
             VIGNETTE_SLOTS,
             detect_pack_from_slots,
@@ -203,10 +204,13 @@ class PreviewController:
             enabled = str(self.app_settings.get("vignettes_enabled", "false")).strip().lower() == "true"
             slots = normalize_vignettes_map(self.app_settings.get("vignettes_slots"))
             pack_id = str(self.app_settings.get("vignettes_pack", VIGNETTE_PACK_NONE) or VIGNETTE_PACK_NONE).strip().lower()
-            if enabled and not any(slots.values()) and pack_id not in ("", VIGNETTE_PACK_NONE):
+            if enabled and not any(slots.values()) and pack_id not in ("", VIGNETTE_PACK_NONE, VIGNETTE_PACK_CUSTOM):
                 slots = get_pack_slot_mapping(pack_id)
-            detected = detect_pack_from_slots(slots) if any(slots.values()) else pack_id
-            combo_pack = detected if detected not in ("", VIGNETTE_PACK_NONE) else VIGNETTE_PACK_CLASSIC
+            if pack_id == VIGNETTE_PACK_CUSTOM:
+                combo_pack = VIGNETTE_PACK_CUSTOM
+            else:
+                detected = detect_pack_from_slots(slots) if any(slots.values()) else pack_id
+                combo_pack = detected if detected not in ("", VIGNETTE_PACK_NONE) else VIGNETTE_PACK_CLASSIC
 
             self.vignettes_enabled_cb.setChecked(enabled)
             if hasattr(self, "vignettes_pack_cb"):
@@ -251,6 +255,7 @@ class PreviewController:
             return
         from core.vignettes import (
             VIGNETTE_PACK_CLASSIC,
+            VIGNETTE_PACK_CUSTOM,
             VIGNETTE_PACK_NONE,
             detect_pack_from_slots,
             get_pack_slot_mapping,
@@ -261,10 +266,10 @@ class PreviewController:
         slots = normalize_vignettes_map(self.app_settings.get("vignettes_slots"))
         pack_id = str(self.app_settings.get("vignettes_pack", VIGNETTE_PACK_NONE) or VIGNETTE_PACK_NONE).strip().lower()
         if enabled and not any(slots.values()):
-            target_pack = pack_id if pack_id not in ("", VIGNETTE_PACK_NONE, "custom") else VIGNETTE_PACK_CLASSIC
+            target_pack = pack_id if pack_id not in ("", VIGNETTE_PACK_NONE, VIGNETTE_PACK_CUSTOM) else VIGNETTE_PACK_CLASSIC
             slots = get_pack_slot_mapping(target_pack)
             pack_id = target_pack
-        elif enabled:
+        elif enabled and pack_id != VIGNETTE_PACK_CUSTOM:
             pack_id = detect_pack_from_slots(slots)
         self._commit_vignettes_settings(enabled, pack_id, slots)
         self.sync_vignettes_ui_from_settings()
@@ -284,6 +289,9 @@ class PreviewController:
             slots = get_pack_slot_mapping(pack_id)
         self._commit_vignettes_settings(enabled, pack_id, slots)
         self.sync_vignettes_ui_from_settings()
+        if pack_id == VIGNETTE_PACK_CUSTOM and hasattr(self, "btn_toggle_vignette_slots"):
+            if not self.btn_toggle_vignette_slots.isChecked():
+                self.btn_toggle_vignette_slots.setChecked(True)
 
     def on_vignette_slot_changed(self, *_args):
         if getattr(self, "_loading_vignettes", False):

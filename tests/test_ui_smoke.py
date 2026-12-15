@@ -2034,6 +2034,16 @@ class TestUiDialogsSmoke(unittest.TestCase):
                     "vignettes/vintage_book_top.svg",
                 )
 
+                # 2b. Явный выбор «Пользовательский» не сбрасывается обратно и раскрывает настройку по слотам
+                c_idx = win.vignettes_pack_cb.findData("custom")
+                self.assertGreaterEqual(c_idx, 0)
+                win.vignettes_pack_cb.setCurrentIndex(c_idx)
+                self._app.processEvents()
+                self.assertEqual(win.app_settings.get("vignettes_pack"), "custom")
+                self.assertEqual(win.vignettes_pack_cb.currentData(), "custom")
+                self.assertTrue(win.btn_toggle_vignette_slots.isChecked())
+                self.assertFalse(win.vignette_slots_container.isHidden())
+
                 # 3. Точечная правка слота переводит набор в custom
                 ch_end_cb = win.vignette_slot_combos["chapter.end"]
                 b_idx = ch_end_cb.findData("builtin")
