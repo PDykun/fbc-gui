@@ -1,4 +1,4 @@
-# FBC GUI v2.20 (build 432)
+# FBC GUI v2.20 (build 433)
 
 ## Русская версия
 
@@ -28,6 +28,7 @@
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок и безопасность**
+- **Усиление локальных и автономных проверок**: в тестовое окружение добавлена блокировка случайных внешних сетевых соединений и живых вызовов SSH/SFTP, включено отслеживание незакрытых файлов и соединений, а также добавлена автоматическая проверка синтаксиса сценариев сборки.
 - **Проверка состава Windows-сборки в CI**: исправлен синтаксис PowerShell в шаге проверки целостности исполняемого файла Windows при сборке релиза.
 - **Совместимость проверки путей и длинных путей на Windows**: исправлено сравнение путей при наличии расширенного префикса Windows при скачивании книг из онлайн-библиотек, а также повышена стабильность тестов базы данных и ограничений длины пути на Windows.
 - **Надёжность проверки драйвера reMarkable в автономных тестах**: устранена попытка реального подключения по SFTP при проверке неподдерживаемого транспорта reMarkable.
@@ -81,6 +82,7 @@
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes & Security**
+- **Stronger Local & Offline Test Safeguards**: added automatic blocking of accidental live SSH/SFTP calls and outbound network sockets in unit tests, enabled unclosed file/database resource warnings, and added syntax checks for release workflow scripts.
 - **Windows Bundle Verification in CI**: fixed PowerShell here-string syntax in the Windows release build integrity check step.
 - **Windows Extended-Length Path Validation & Test Stability**: fixed path containment checks on Windows when extended-length path prefixes are returned during online library downloads, and improved Windows compatibility of database and path-length tests.
 - **Offline Reliability of reMarkable Driver Tests**: removed an unintended live SFTP connection attempt when verifying unsupported reMarkable transports.

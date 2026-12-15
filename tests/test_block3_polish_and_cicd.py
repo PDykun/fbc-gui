@@ -249,6 +249,55 @@ class TestBlock3UiLocalesAndCicd(unittest.TestCase):
         self.assertIn("pillow-jxl-plugin==", req_headless)
         self.assertIn("qtwebview2==0.5.0;", req_main)
 
+    def test_all_workflows_pwsh_steps_have_valid_heredoc_and_no_bash_syntax(self):
+        from ruamel.yaml import YAML
+
+        wf_dir = REPO_ROOT / ".github" / "workflows"
+        yaml = YAML(typ="safe")
+        for wf_path in sorted(wf_dir.glob("*.yml")):
+            doc = yaml.load(wf_path.read_text(encoding="utf-8"))
+            self.assertIsInstance(doc, dict, f"Invalid YAML in {wf_path.name}")
+            for job_name, job in (doc.get("jobs") or {}).items():
+                for step in job.get("steps") or []:
+                    if step.get("shell") != "pwsh":
+                        continue
+                    script = str(step.get("run") or "")
+                    self.assertNotIn(
+                        "<<",
+                        script,
+                        f"Bash heredoc in pwsh step {wf_path.name}:{job_name}:{step.get('name')}",
+                    )
+                    lines = script.splitlines()
+                    open_sq = sum(1 for ln in lines if ln.rstrip().endswith("@'"))
+                    close_sq = sum(1 for ln in lines if ln.lstrip().startswith("'@"))
+                    self.assertEqual(
+                        open_sq,
+                        close_sq,
+                        f"Unbalanced @' ... '@ here-string in {wf_path.name}:{job_name}:{step.get('name')}",
+                    )
+                    open_dq = sum(1 for ln in lines if ln.rstrip().endswith('@"'))
+                    close_dq = sum(1 for ln in lines if ln.lstrip().startswith('"@'))
+                    self.assertEqual(
+                        open_dq,
+                        close_dq,
+                        f'Unbalanced @" ... "@ here-string in {wf_path.name}:{job_name}:{step.get("name")}',
+                    )
+
+    def test_unit_test_guards_block_live_ssh_and_external_sockets(self):
+        import socket
+        import subprocess
+
+        with self.assertRaises(AssertionError):
+            subprocess.Popen(["sftp", "root@10.11.99.1"])
+        with self.assertRaises(AssertionError):
+            subprocess.Popen(["/usr/bin/ssh", "root@10.11.99.1", "ls"])
+        with self.assertRaises(AssertionError):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s.connect(("10.11.99.1", 22))
+            finally:
+                s.close()
+
 
 if __name__ == "__main__":
     unittest.main()
