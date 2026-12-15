@@ -56,6 +56,7 @@ MAX_SIDECAR_IMAGE_BYTES = 32 * 1024 * 1024  # 32 МБ на одно изобра
 MAX_SIDECAR_TOTAL_BYTES = 256 * 1024 * 1024  # 256 МБ на все изображения одной книги
 MAX_ANNOTATIONS_XML_BYTES = 16 * 1024 * 1024  # 16 МБ на один XML-файл папки аннотаций
 MAX_REVIEWS_ADDITIONAL_BYTES = 128 * 1024 * 1024  # 128 МБ на JSON-сводку отзывов
+MAX_BOOK_REVIEWS_JSON_BYTES = 8 * 1024 * 1024  # 8 МБ на JSON-файл отзывов одной книги
 MAX_COMPILATIONS_JSON_BYTES = 128 * 1024 * 1024  # 128 МБ на JSON сборников
 MAX_JXL_IMAGE_PIXELS = 80_000_000
 DEFAULT_CACHE_MAX_FILES = 100
@@ -64,8 +65,11 @@ _ANNOTATIONS_CACHE_MAX_FOLDERS = 8
 _ANNOTATIONS_CACHE_LOCK = threading.Lock()
 _ANNOTATIONS_FOLDER_CACHE: OrderedDict[tuple[str, float, str], dict[str, str]] = OrderedDict()
 _REVIEWS_CACHE_MAX = 4
+_REVIEWS_ENTRY_INDEX_MAX = 256
 _REVIEWS_CACHE_LOCK = threading.Lock()
 _REVIEWS_ADDITIONAL_CACHE: OrderedDict[tuple[str, float], dict[tuple[str, str], tuple[float, int]]] = OrderedDict()
+_REVIEWS_ENTRY_INDEX_CACHE: OrderedDict[tuple[str, float], dict[tuple[str, str], str]] = OrderedDict()
+_REVIEWS_ARCHIVE_RE = re.compile(r"^\d{6}\.(?:7z|zip)$", re.IGNORECASE)
 
 _JXL_CODESTREAM_MAGIC = b"\xff\x0a"
 _JXL_CONTAINER_MAGIC = b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a"
@@ -746,9 +750,10 @@ def read_flibrary_annotation(
 
 
 def clear_flibrary_reviews_cache() -> None:
-    """Очищает LRU-кэш сводок отзывов из ``reviews/additional.zip``."""
+    """Очищает LRU-кэши сводок и индексов помесячных архивов отзывов FLibrary."""
     with _REVIEWS_CACHE_LOCK:
         _REVIEWS_ADDITIONAL_CACHE.clear()
+        _REVIEWS_ENTRY_INDEX_CACHE.clear()
 
 
 def _parse_reviews_additional_json(json_bytes: bytes) -> dict[tuple[str, str], tuple[float, int]]:
@@ -888,6 +893,208 @@ def read_flibrary_review_summary(
                     "average": round(total_sum / cnt, 2),
                 }
     return None
+
+
+def list_flibrary_review_archives(reviews_dir: str) -> list[str]:
+    """Возвращает отсортированный по убыванию (новые первыми) список помесячных архивов ``YYYYMM.7z`` / ``.zip``."""
+    if not reviews_dir:
+        return []
+    dir_abs = os.path.abspath(reviews_dir)
+    io_dir = prepare_windows_io_path(dir_abs)
+    if not os.path.isdir(io_dir):
+        return []
+    root_real = os.path.realpath(dir_abs)
+    found: list[tuple[str, int, str]] = []
+    try:
+        names = os.listdir(io_dir)
+    except OSError:
+        return []
+    for name in names:
+        if not _REVIEWS_ARCHIVE_RE.match(name):
+            continue
+        cand = os.path.join(dir_abs, name)
+        if os.path.isfile(prepare_windows_io_path(cand)) and _is_within_dir(root_real, cand):
+            ext_prio = 0 if name.lower().endswith(".7z") else 1
+            found.append((name[:6], ext_prio, os.path.abspath(cand)))
+    found.sort(key=lambda item: (item[0], -item[1]), reverse=True)
+    return [item[2] for item in found]
+
+
+def _get_review_archive_entry_map(
+    archive_path: str,
+    *,
+    seven_zip_path: str = "",
+) -> dict[tuple[str, str], str]:
+    """Возвращает кэшированную карту записей ``{(folder_low, file_low): entry_name}`` для архива ``YYYYMM.*``."""
+    io_path = prepare_windows_io_path(archive_path)
+    try:
+        mtime = os.path.getmtime(io_path)
+    except OSError:
+        return {}
+
+    cache_key = (os.path.normcase(os.path.abspath(archive_path)), mtime)
+    with _REVIEWS_CACHE_LOCK:
+        cached = _REVIEWS_ENTRY_INDEX_CACHE.get(cache_key)
+        if cached is not None:
+            _REVIEWS_ENTRY_INDEX_CACHE.move_to_end(cache_key)
+            return cached
+
+    raw_entries: list[str] = []
+    is_zip = zipfile.is_zipfile(io_path)
+    if is_zip:
+        try:
+            with zipfile.ZipFile(io_path, "r") as zf:
+                infos = validate_zip_entries_count(zf, max_entries=DEFAULT_MAX_ZIP_ENTRIES * 16)
+                raw_entries = [info.filename for info in infos if not info.is_dir()]
+        except Exception as exc:
+            logger.debug("Не удалось прочитать список отзывов из %s: %s", archive_path, exc)
+            raw_entries = []
+    else:
+        raw_entries = list_7z_entries(archive_path, seven_zip_path=seven_zip_path)
+
+    mapping: dict[tuple[str, str], str] = {}
+    for raw_entry in raw_entries:
+        norm = str(raw_entry or "").replace("\\", "/").lstrip("/")
+        base = os.path.basename(norm)
+        if "#" not in base:
+            continue
+        folder_part, file_part = base.split("#", 1)
+        f_low = folder_part.strip().lower()
+        n_low = file_part.strip().lower()
+        if not f_low or not n_low:
+            continue
+        mapping[(f_low, n_low)] = raw_entry
+        for suffix in (".7z", ".zip"):
+            if f_low.endswith(suffix):
+                stem_key = (f_low[: -len(suffix)], n_low)
+                if stem_key not in mapping:
+                    mapping[stem_key] = raw_entry
+                break
+
+    if is_zip or raw_entries or find_7z_executable(seven_zip_path):
+        with _REVIEWS_CACHE_LOCK:
+            _REVIEWS_ENTRY_INDEX_CACHE[cache_key] = mapping
+            _REVIEWS_ENTRY_INDEX_CACHE.move_to_end(cache_key)
+            while len(_REVIEWS_ENTRY_INDEX_CACHE) > _REVIEWS_ENTRY_INDEX_MAX:
+                _REVIEWS_ENTRY_INDEX_CACHE.popitem(last=False)
+    return mapping
+
+
+def _parse_book_reviews_json(json_bytes: bytes) -> list[dict[str, str]]:
+    """Парсит JSON-файл отзывов одной книги ``[{name, time, text}]``."""
+    if not json_bytes:
+        return []
+    try:
+        payload = json.loads(json_bytes.decode("utf-8", errors="replace"))
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(payload, list):
+        return []
+    reviews: list[dict[str, str]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        reviews.append(
+            {
+                "name": str(item.get("name") or "").strip(),
+                "time": str(item.get("time") or "").strip(),
+                "text": text,
+            }
+        )
+    return reviews
+
+
+def read_flibrary_book_reviews(
+    inpx_path: str,
+    archive_stem: str,
+    book_stem: str,
+    *,
+    ext: str = "fb2",
+    folder: str = "",
+    books_dir: str = "",
+    seven_zip_path: str = "",
+    extra_sources: dict[str, str] | None = None,
+    extra_sources_disabled: tuple[str, ...] | list[str] | set[str] | None = None,
+    cancel_event=None,
+) -> list[dict[str, str]]:
+    """Читает полные тексты читательских отзывов из помесячных архивов ``reviews/YYYYMM.7z`` / ``.zip``."""
+    if not book_stem:
+        return []
+    extras = resolve_flibrary_extra_sources(
+        inpx_path,
+        books_dir=books_dir,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+    )
+    rev_info = extras.get(FLIBRARY_EXTRA_REVIEWS_DIR)
+    if rev_info is None or not rev_info.exists or not rev_info.path:
+        return []
+
+    archives = list_flibrary_review_archives(rev_info.path)
+    if not archives:
+        return []
+
+    clean_ext = str(ext or "fb2").strip().lstrip(".").lower() or "fb2"
+    file_candidates = [f"{book_stem}.{clean_ext}".lower(), book_stem.lower()]
+    folder_candidates: list[str] = []
+    raw_folder = str(folder or "").strip().replace("\\", "/").strip("/").lower()
+    if raw_folder:
+        folder_candidates.append(raw_folder)
+    if archive_stem:
+        stem_low = archive_stem.strip().lower()
+        for cand in (f"{stem_low}.7z", f"{stem_low}.zip", stem_low):
+            if cand not in folder_candidates:
+                folder_candidates.append(cand)
+
+    reviews: list[dict[str, str]] = []
+    for archive_path in archives:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        entry_map = _get_review_archive_entry_map(archive_path, seven_zip_path=seven_zip_path)
+        if not entry_map:
+            continue
+        matched_entry = ""
+        for f_key in folder_candidates:
+            for name_key in file_candidates:
+                hit = entry_map.get((f_key, name_key))
+                if hit:
+                    matched_entry = hit
+                    break
+            if matched_entry:
+                break
+        if not matched_entry:
+            continue
+
+        raw_json = b""
+        io_arch = prepare_windows_io_path(archive_path)
+        if zipfile.is_zipfile(io_arch):
+            try:
+                with zipfile.ZipFile(io_arch, "r") as zf:
+                    info = zf.getinfo(matched_entry)
+                    raw_json = read_zip_entry_streaming(zf, info, max_bytes=MAX_BOOK_REVIEWS_JSON_BYTES)
+            except Exception as exc:
+                logger.debug("Не удалось прочитать отзыв %s из %s: %s", matched_entry, archive_path, exc)
+                raw_json = b""
+        else:
+            try:
+                raw_json = extract_entry_from_7z(
+                    archive_path,
+                    matched_entry,
+                    seven_zip_path=seven_zip_path,
+                    max_bytes=MAX_BOOK_REVIEWS_JSON_BYTES,
+                    cancel_event=cancel_event,
+                )
+            except SevenZipNotFoundError:
+                break
+            except Exception as exc:
+                logger.debug("Не удалось извлечь отзыв %s из %s: %s", matched_entry, archive_path, exc)
+                raw_json = b""
+        if raw_json:
+            reviews.extend(_parse_book_reviews_json(raw_json))
+    return reviews
 
 
 def list_7z_entries(
@@ -1376,6 +1583,20 @@ def load_flibrary_preview_details(
             )
             if rev is not None:
                 zip_details["review_summary"] = rev
+            book_reviews = read_flibrary_book_reviews(
+                inpx_path,
+                eff_stem,
+                file_stem,
+                ext=ext,
+                folder=str(book_row.get("folder") or ""),
+                books_dir=books_dir,
+                seven_zip_path=seven_zip_path,
+                extra_sources=extra_sources,
+                extra_sources_disabled=extra_sources_disabled,
+                cancel_event=cancel_event,
+            )
+            if book_reviews:
+                zip_details["reviews"] = book_reviews
             return zip_details
 
         # Архив книги недоступен (оффлайн-режим): всё равно пробуем показать обложку и аннотацию из доп. источников
@@ -1416,6 +1637,20 @@ def load_flibrary_preview_details(
         )
         if rev is not None:
             result["review_summary"] = rev
+        book_reviews = read_flibrary_book_reviews(
+            inpx_path,
+            archive_stem,
+            file_stem,
+            ext=ext,
+            folder=str(book_row.get("folder") or ""),
+            books_dir=books_dir,
+            seven_zip_path=seven_zip_path,
+            extra_sources=extra_sources,
+            extra_sources_disabled=extra_sources_disabled,
+            cancel_event=cancel_event,
+        )
+        if book_reviews:
+            result["reviews"] = book_reviews
         return result
 
     entry_name = f"{file_stem}.{ext}"
@@ -1489,6 +1724,20 @@ def load_flibrary_preview_details(
     )
     if rev is not None:
         result["review_summary"] = rev
+    book_reviews = read_flibrary_book_reviews(
+        inpx_path,
+        archive_stem,
+        file_stem,
+        ext=ext,
+        folder=str(book_row.get("folder") or ""),
+        books_dir=books_dir,
+        seven_zip_path=seven_zip_path,
+        extra_sources=extra_sources,
+        extra_sources_disabled=extra_sources_disabled,
+        cancel_event=cancel_event,
+    )
+    if book_reviews:
+        result["reviews"] = book_reviews
 
     return result
 
@@ -1762,7 +2011,11 @@ def check_flibrary_collection(
     ):
         ex_info = resolved_extras.get(extra_key)
         if ex_info and ex_info.exists:
-            parts.append(f"{label}: OK")
+            if extra_key == FLIBRARY_EXTRA_REVIEWS_DIR:
+                rev_archives = list_flibrary_review_archives(ex_info.path)
+                parts.append(f"reviews: OK ({len(rev_archives)})" if rev_archives else "reviews: OK")
+            else:
+                parts.append(f"{label}: OK")
     return FlibraryCollectionCheckResult(
         ok=True,
         inpx_exists=True,

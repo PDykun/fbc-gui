@@ -319,6 +319,36 @@ def build_book_details_html(
         )
     footer_lines.append(f"<b>{html.escape(tr_fn('library.detail_date'))}</b> {html.escape(date_str)}")
 
+    reviews_block_html = ""
+    raw_reviews = details.get("reviews") if details else None
+    if isinstance(raw_reviews, Sequence) and not isinstance(raw_reviews, (str, bytes)) and raw_reviews:
+        review_cards: list[str] = []
+        anon_label = tr_fn("library.detail_review_anonymous")
+        for r in raw_reviews:
+            if not isinstance(r, Mapping):
+                continue
+            r_text = str(r.get("text") or "").strip()
+            if not r_text:
+                continue
+            r_name = str(r.get("name") or "").strip() or anon_label
+            r_time = str(r.get("time") or "").strip()
+            time_html = f" <span style='opacity:0.65;font-size:11px;'>({html.escape(r_time)})</span>" if r_time else ""
+            body_html = html.escape(r_text).replace("\n", "<br>")
+            review_cards.append(
+                f"<div style='margin:4px 0;padding:6px 8px;border-radius:5px;"
+                f"background:rgba(127,127,127,0.08);font-size:12px;line-height:1.4;'>"
+                f"<b>{html.escape(r_name)}</b>{time_html}"
+                f"<div style='margin-top:2px;'>{body_html}</div>"
+                f"</div>"
+            )
+        if review_cards:
+            reviews_block_html = (
+                f"<div style='margin-top:8px;'>"
+                f"<b>{html.escape(tr_fn('library.detail_reader_reviews', count=len(review_cards)))}</b>"
+                f"{''.join(review_cards)}"
+                f"</div>"
+            )
+
     return (
         f"<h2 style='margin:0 0 8px 0;font-size:18px;'>{title}</h2>"
         f"<div style='margin-bottom:8px;line-height:1.45;'>"
@@ -329,6 +359,7 @@ def build_book_details_html(
         f"</div>"
         f"{anno_html}"
         f"{comp_block_html}"
+        f"{reviews_block_html}"
         f"<div style='margin-top:10px;padding:8px 10px;border-radius:6px;"
         f"background:rgba(127,127,127,0.14);font-size:12px;line-height:1.45;'>"
         f"{'<br>'.join(footer_lines)}"

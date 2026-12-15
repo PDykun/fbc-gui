@@ -988,5 +988,174 @@ class TestFlibraryStage2ReviewsAndCompilations(unittest.TestCase):
             sel.deleteLater()
 
 
+class TestFlibraryStage3ReaderReviews(unittest.TestCase):
+    def setUp(self) -> None:
+        from core.flibrary_7z import clear_flibrary_reviews_cache
+
+        clear_flibrary_annotations_cache()
+        clear_flibrary_reviews_cache()
+        self._tmp = tempfile.TemporaryDirectory(prefix="fbc_flibrary_s3_")
+        self.root = self._tmp.name
+        self.inpx_path = os.path.join(self.root, "flibusta.inpx")
+        with zipfile.ZipFile(self.inpx_path, "w") as zf:
+            zf.writestr("fb2-0001-0002.inp", b"")
+        self.reviews_dir = os.path.join(self.root, "reviews")
+        os.makedirs(self.reviews_dir, exist_ok=True)
+        self.book_row = {
+            "folder": "fb2-0001-0002.7z",
+            "file": "807908",
+            "ext": "fb2",
+            "title": "Книга с отзывами",
+        }
+
+    def tearDown(self) -> None:
+        from core.flibrary_7z import clear_flibrary_reviews_cache
+
+        clear_flibrary_annotations_cache()
+        clear_flibrary_reviews_cache()
+        self._tmp.cleanup()
+
+    def test_read_book_reviews_monthly_zip_sorting_and_disabled(self) -> None:
+        import json
+
+        from core.flibrary_7z import list_flibrary_review_archives, read_flibrary_book_reviews
+
+        # additional.zip и посторонние имена не должны попадать в список YYYYMM
+        with zipfile.ZipFile(os.path.join(self.reviews_dir, "additional.zip"), "w") as zf:
+            zf.writestr("books.json", b"[]")
+        with zipfile.ZipFile(os.path.join(self.reviews_dir, "notes.zip"), "w") as zf:
+            zf.writestr("readme.txt", b"ignored")
+
+        with zipfile.ZipFile(os.path.join(self.reviews_dir, "202401.zip"), "w") as zf:
+            zf.writestr(
+                "fb2-0001-0002.7z#807908.fb2",
+                json.dumps(
+                    [
+                        {"name": "Алексей", "time": "2024-01-10", "text": "Старый отзыв"},
+                        {"name": "Пустой", "time": "2024-01-11", "text": "   "},
+                    ]
+                ).encode(),
+            )
+        with zipfile.ZipFile(os.path.join(self.reviews_dir, "202403.zip"), "w") as zf:
+            zf.writestr(
+                "fb2-0001-0002.7z#807908.fb2",
+                json.dumps([{"name": "", "time": "2024-03-05", "text": "Свежий отзыв"}]).encode(),
+            )
+
+        archives = list_flibrary_review_archives(self.reviews_dir)
+        self.assertEqual([os.path.basename(p) for p in archives], ["202403.zip", "202401.zip"])
+
+        reviews = read_flibrary_book_reviews(self.inpx_path, "fb2-0001-0002", "807908", ext="fb2")
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(reviews[0]["text"], "Свежий отзыв")
+        self.assertEqual(reviews[1]["name"], "Алексей")
+        self.assertEqual(reviews[1]["text"], "Старый отзыв")
+
+        self.assertEqual(
+            read_flibrary_book_reviews(
+                self.inpx_path,
+                "fb2-0001-0002",
+                "807908",
+                extra_sources_disabled=(FLIBRARY_EXTRA_REVIEWS_DIR,),
+            ),
+            [],
+        )
+
+    def test_read_book_reviews_7z_entry_index_cache_and_preview_integration(self) -> None:
+        import json
+
+        from core.flibrary_7z import read_flibrary_book_reviews
+
+        arch_with = os.path.join(self.reviews_dir, "202502.7z")
+        arch_without = os.path.join(self.reviews_dir, "202501.7z")
+        for p in (arch_with, arch_without):
+            with open(p, "wb") as fh:
+                fh.write(b"7z\xbc\xaf\x27\x1c")
+
+        review_bytes = json.dumps(
+            [{"name": "Мария", "time": "2025-02-14", "text": "Отличная книга!"}]
+        ).encode()
+
+        def _fake_list(path: str, **_kw) -> list[str]:
+            if os.path.realpath(path) == os.path.realpath(arch_with):
+                return ["fb2-0001-0002.7z#807908.fb2"]
+            return ["fb2-0001-0002.7z#999999.fb2"]
+
+        with (
+            mock.patch("core.flibrary_7z.list_7z_entries", side_effect=_fake_list) as spy_list,
+            mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=review_bytes) as spy_extract,
+        ):
+            r1 = read_flibrary_book_reviews(
+                self.inpx_path, "fb2-0001-0002", "807908", seven_zip_path="/usr/bin/7zz"
+            )
+            r2 = read_flibrary_book_reviews(
+                self.inpx_path, "fb2-0001-0002", "807908", seven_zip_path="/usr/bin/7zz"
+            )
+            self.assertEqual(len(r1), 1)
+            self.assertEqual(r1, r2)
+            # Индекс каждого .7z архива строится ровно один раз и кэшируется
+            self.assertEqual(spy_list.call_count, 2)
+            # extract_entry_from_7z вызывается только для архива, где книга реально есть (по 1 разу на вызов)
+            self.assertEqual(spy_extract.call_count, 2)
+            self.assertEqual(
+                os.path.realpath(spy_extract.call_args[0][0]),
+                os.path.realpath(arch_with),
+            )
+
+            # Оффлайн-превью также подтягивает reviews
+            details = load_flibrary_preview_details(
+                self.inpx_path,
+                self.book_row,
+                seven_zip_path="/usr/bin/7zz",
+            )
+            self.assertEqual(details.get("reviews"), r1)
+
+        # check_flibrary_collection показывает количество помесячных архивов reviews
+        with (
+            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary_7z.is_jxl_decoder_available", return_value=True),
+        ):
+            chk = check_flibrary_collection(self.inpx_path)
+            self.assertTrue(chk.ok)
+            self.assertIn("reviews: OK (2)", chk.summary)
+
+    def test_build_book_details_html_renders_reader_reviews_safely(self) -> None:
+        from core.library_services import build_book_details_html
+
+        base_book = {
+            "title": "Книга",
+            "author": "Автор",
+            "genres": "",
+            "series": "",
+            "serno": 0,
+            "lang": "ru",
+            "ext": "fb2",
+            "size": 1024,
+            "date": "2024-01-01",
+            "folder": "fb2-0001-0002.7z",
+            "file": "807908",
+        }
+        tr_stub = lambda key, **kw: f"{key}:{kw.get('count', '')}"  # noqa: E731
+
+        rendered = build_book_details_html(
+            base_book,
+            {
+                "annotation": "Текст.",
+                "reviews": [
+                    {"name": "", "time": "2025-02-14", "text": "Строка 1\n<script>alert(1)</script>"},
+                    {"name": "Иван <Test>", "time": "", "text": "Второй отзыв"},
+                ],
+            },
+            link_color="#3b82f6",
+            tr_fn=tr_stub,
+        )
+        self.assertIn("library.detail_reader_reviews:2", rendered)
+        self.assertIn("library.detail_review_anonymous:", rendered)
+        self.assertIn("2025-02-14", rendered)
+        self.assertIn("Строка 1<br>&lt;script&gt;alert(1)&lt;/script&gt;", rendered)
+        self.assertNotIn("<script>", rendered)
+        self.assertIn("Иван &lt;Test&gt;", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()

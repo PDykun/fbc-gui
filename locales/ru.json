@@ -1654,6 +1654,8 @@
     "detail_series": "Серия:",
     "detail_reviews": "Отзывы:",
     "detail_reviews_count": "оценок: {count}",
+    "detail_reader_reviews": "Отзывы читателей ({count}):",
+    "detail_review_anonymous": "Читатель",
     "detail_compilation_contents": "Состав сборника ({count}):",
     "detail_in_compilations": "В сборниках:",
     "detail_path": "Путь к файлу:",

@@ -1654,6 +1654,8 @@
     "detail_series": "Series:",
     "detail_reviews": "Reviews:",
     "detail_reviews_count": "{count} rating(s)",
+    "detail_reader_reviews": "Reader reviews ({count}):",
+    "detail_review_anonymous": "Reader",
     "detail_compilation_contents": "Compilation contents ({count}):",
     "detail_in_compilations": "In compilations:",
     "detail_path": "File path:",
