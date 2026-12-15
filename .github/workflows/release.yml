@@ -344,7 +344,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          python - <<'PY'
+          @'
           from pathlib import Path
           from PyInstaller.archive.readers import CArchiveReader
 
@@ -361,7 +361,7 @@ jobs:
           if not any(n.endswith("vignettes/license.txt") for n in lower_names):
               raise SystemExit("ERROR: vignettes/LICENSE.txt is missing from FBC_GUI.exe!")
           print(f"Verified FBC_GUI.exe bundle integrity ({len(names)} entries).")
-          PY
+          '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows Setup EXE with Inno Setup (${{ matrix.arch }})

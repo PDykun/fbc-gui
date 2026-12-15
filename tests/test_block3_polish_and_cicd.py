@@ -226,6 +226,9 @@ class TestBlock3UiLocalesAndCicd(unittest.TestCase):
         self.assertTrue(
             any("fbc.exe" in str(s.get("run", "")) and "ofl-1.1.txt" in str(s.get("run", "")) for s in win_steps)
         )
+        for s in win_steps:
+            if s.get("shell") == "pwsh":
+                self.assertNotIn("<<", str(s.get("run", "")), f"Bash heredoc used in pwsh step: {s.get('name')}")
 
     def test_cicd_requirements_pinned_and_synced(self):
         for fname in ("requirements.txt", "requirements-headless.txt", "requirements-build.txt"):
