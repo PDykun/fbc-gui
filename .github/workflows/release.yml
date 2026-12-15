@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate tag, core/version.py, version.json and release notes
+      - name: Validate tag, core/version.py and release notes
         env:
           GITHUB_REF: ${{ github.ref }}
         run: |
@@ -43,26 +43,32 @@ jobs:
                       f"ERROR: Release tag {ref!r} does not match core/version.py __version__={__version__!r}"
                   )
 
+          # version.json is git-ignored and generated in publish-release; validate only if present
           vj_path = Path("version.json")
-          if not vj_path.is_file():
-              raise SystemExit("ERROR: version.json is missing")
-          vj = json.loads(vj_path.read_text(encoding="utf-8"))
-          if str(vj.get("version", "")).strip() != __version__:
-              raise SystemExit(
-                  f"ERROR: version.json version={vj.get('version')!r} != core/version.py {__version__!r}"
-              )
-          if int(vj.get("build", -1)) != int(__build__):
-              raise SystemExit(
-                  f"ERROR: version.json build={vj.get('build')!r} != core/version.py {__build__!r}"
-              )
+          if vj_path.is_file():
+              vj = json.loads(vj_path.read_text(encoding="utf-8"))
+              if str(vj.get("version", "")).strip() != __version__:
+                  raise SystemExit(
+                      f"ERROR: version.json version={vj.get('version')!r} != core/version.py {__version__!r}"
+                  )
+              if int(vj.get("build", -1)) != int(__build__):
+                  raise SystemExit(
+                      f"ERROR: version.json build={vj.get('build')!r} != core/version.py {__build__!r}"
+                  )
 
           parts = __version__.split(".")
           candidates = [Path(f"docs/RELEASE_NOTES_v{__version__}.md")]
           if len(parts) >= 2:
               candidates.append(Path(f"docs/RELEASE_NOTES_v{parts[0]}.{parts[1]}.md"))
-          if not any(p.is_file() for p in candidates):
+          notes_path = next((p for p in candidates if p.is_file()), None)
+          if notes_path is None:
               raise SystemExit(
                   f"ERROR: Missing release notes file (expected one of: {[str(p) for p in candidates]})"
+              )
+          first_line = notes_path.read_text(encoding="utf-8").splitlines()[0]
+          if f"build {__build__}" not in first_line:
+              raise SystemExit(
+                  f"ERROR: {notes_path} header {first_line!r} does not match core/version.py __build__={__build__}"
               )
           print(f"Verified version={__version__} build={__build__} ref={ref}")
           PY

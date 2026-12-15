@@ -207,9 +207,12 @@ class TestBlock3UiLocalesAndCicd(unittest.TestCase):
         doc = yaml.load(wf_path.read_text(encoding="utf-8"))
         self.assertIsInstance(doc, dict)
         jobs = doc["jobs"]
-        # CICD-07: ruff in verify-version
+        # CICD-07: ruff in verify-version, and do not fail on git-ignored version.json
         verify_steps = jobs["verify-version"]["steps"]
         self.assertTrue(any("ruff check" in str(s.get("run", "")) for s in verify_steps))
+        validate_run = "\n".join(str(s.get("run", "")) for s in verify_steps)
+        self.assertNotIn("version.json is missing", validate_run)
+        self.assertIn("build {__build__}", validate_run)
         # CICD-05: cache-dependency-path in macOS & Windows
         for job_name in ("build-macos", "build-windows"):
             py_steps = [s for s in jobs[job_name]["steps"] if "setup-python" in str(s.get("uses", ""))]
