@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 24" width="240" height="24">
+  <g fill="#111111" stroke="#111111" stroke-linecap="round">
+    <path d="M 24 12 Q 72 12 104 12" fill="none" stroke-width="1.1"/>
+    <path d="M 216 12 Q 168 12 136 12" fill="none" stroke-width="1.1"/>
+    <polygon points="120,6 128,12 120,18 112,12" stroke="none"/>
+    <circle cx="106" cy="12" r="1.7" stroke="none"/>
+    <circle cx="134" cy="12" r="1.7" stroke="none"/>
+  </g>
+</svg>

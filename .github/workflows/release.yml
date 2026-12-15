@@ -131,6 +131,7 @@ jobs:
             --add-data "presets_defaults:presets_defaults" \
             --add-data "cleaner_rules_defaults:cleaner_rules_defaults" \
             --add-data "icons:icons" \
+            --add-data "vignettes:vignettes" \
             --collect-data certifi \
             fbc_gui.py
 
@@ -179,7 +180,7 @@ jobs:
             "$DMG_PATH"
           rm -rf build/dmg_staging
 
-      - name: Verify bundle excludes fbc and includes OFL-1.1.txt
+      - name: Verify bundle excludes fbc and includes license files
         run: |
           if find "dist/FBC GUI.app" -name "fbc" -type f | grep -q .; then
             echo "ERROR: Third-party fbc binary was unexpectedly bundled!"
@@ -187,6 +188,10 @@ jobs:
           fi
           if ! find "dist/FBC GUI.app" -name "OFL-1.1.txt" -type f | grep -q .; then
             echo "ERROR: fonts/OFL-1.1.txt is missing from app bundle!"
+            exit 1
+          fi
+          if ! find "dist/FBC GUI.app" -path "*/vignettes/LICENSE.txt" -type f | grep -q .; then
+            echo "ERROR: vignettes/LICENSE.txt is missing from app bundle!"
             exit 1
           fi
           ls -lh installer/*.dmg
@@ -312,6 +317,7 @@ jobs:
             --add-data "presets_defaults;presets_defaults" `
             --add-data "cleaner_rules_defaults;cleaner_rules_defaults" `
             --add-data "icons;icons" `
+            --add-data "vignettes;vignettes" `
             fbc_gui.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

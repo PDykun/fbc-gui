@@ -1,0 +1,12 @@
+FBC GUI Bundled Book Vignettes
+==============================
+
+All bundled SVG vignette files in this directory (`classic_*.svg`, `minimal_*.svg`,
+`vintage_*.svg`, `geo_*.svg`) are original monochrome typographic ornaments created
+specifically for FBC GUI and dedicated to the Public Domain under the
+CC0 1.0 Universal (CC0 1.0) Public Domain Dedication:
+
+  https://creativecommons.org/publicdomain/zero/1.0/
+
+You can copy, modify, distribute, and embed these vignettes in e-books (including
+commercial and non-commercial works) without asking permission or providing attribution.
