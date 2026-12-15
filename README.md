@@ -404,6 +404,7 @@ fbc-gui/
 ├── cleaner_rules_defaults/ # Built-in RU/EN ad/spam & watermark cleaner rules
 ├── docs/                   # Bilingual User Guides (EN/RU) & Release Notes
 ├── fonts/                  # PT Astra Serif & Pomorsky Unicode + OFL-1.1.txt
+├── vignettes/              # 20 E Ink-ready monochrome CC0 SVG book vignettes + LICENSE.txt
 └── tests/                  # 550 CI unit tests across importers, cleaner, custom rules, structure editor, typography, MTP, Kobo DB, reMarkable, WebDAV/SFTP/KOReader, LAN/QR + OPDS server, Watch Folder, INPX, user_state, AI foundation, Cover AI, X-Ray/Word Wise, TTS -> M4B, Headless CLI, controllers, UI, and workers
 ```
 
@@ -480,4 +481,5 @@ pytest -m local_release
 - **Bundled Fonts** (distributed as separate unmodified assets under their own open font license, not relicensed under GPLv3 — full license text in **[fonts/OFL-1.1.txt](fonts/OFL-1.1.txt)**):
   - **PT Astra Serif** (`fonts/PT-Astra-Serif_*.ttf`) — Copyright © 2016 JSC «RPA RusBITech» (designed by A. Korolkova & I. Chaeva, ParaType Ltd), licensed under the **SIL Open Font License 1.1 (OFL-1.1)** with Reserved Font Name `PT Astra Serif`.
   - **Pomorsky Unicode** (`fonts/PomorskyUnicode.otf`) — Copyright 1999–2000 Nikita Simmons; Copyright 2015 Aleksandr Andreev and Nikita Simmons (Church Slavonic Initiative / Ponomar Project), licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
+- **Bundled Book Vignettes** (`vignettes/*.svg`) — original monochrome vector book ornaments dedicated to the public domain under **CC0 1.0 Universal** (see **[vignettes/LICENSE.txt](vignettes/LICENSE.txt)**).
 - **fb2cng (`fbc`)** — external third-party converter ([rupor-github/fb2cng](https://github.com/rupor-github/fb2cng), GPL-3.0). Not bundled with FBC GUI; located on the user's system or downloaded on demand from GitHub.

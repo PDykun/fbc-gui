@@ -1,8 +1,8 @@
 import hashlib
 import os
 
-from PyQt6.QtCore import QObject, Qt, QTimer, QUrl
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtCore import QObject, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QFileDialog
 
 from core.config import atomic_write_text
@@ -143,15 +143,47 @@ class PreviewController:
         base_dir = getattr(self, "base_dir", "") or os.path.dirname(os.path.abspath(self.fonts_dir))
         return os.path.join(base_dir, "vignettes")
 
+    def _build_vignette_icon(self, abs_path):
+        if not abs_path or not os.path.isfile(abs_path):
+            return QIcon()
+        cache = getattr(self, "_vignette_icon_cache", None)
+        if cache is None:
+            cache = {}
+            self._vignette_icon_cache = cache
+        try:
+            mtime = os.path.getmtime(abs_path)
+        except OSError:
+            return QIcon()
+        cache_key = (abs_path, mtime)
+        if cache_key in cache:
+            return cache[cache_key]
+        pm = QPixmap(abs_path)
+        if pm.isNull():
+            return QIcon()
+        w, h = 56, 16
+        canvas = QPixmap(w, h)
+        canvas.fill(QColor("#FAF7F0"))
+        scaled = pm.scaled(w - 4, h - 2, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        painter = QPainter(canvas)
+        try:
+            x = (w - scaled.width()) // 2
+            y = (h - scaled.height()) // 2
+            painter.drawPixmap(x, y, scaled)
+        finally:
+            painter.end()
+        icon = QIcon(canvas)
+        cache[cache_key] = icon
+        return icon
+
     def _build_vignette_slot_options(self):
         from core.vignettes import VIGNETTE_VALUE_BUILTIN, VIGNETTE_VALUE_NONE, list_available_vignettes
 
         opts = [
-            (tr("styles.vignette_opt_none"), VIGNETTE_VALUE_NONE),
-            (tr("styles.vignette_opt_builtin"), VIGNETTE_VALUE_BUILTIN),
+            (tr("styles.vignette_opt_none"), VIGNETTE_VALUE_NONE, ""),
+            (tr("styles.vignette_opt_builtin"), VIGNETTE_VALUE_BUILTIN, ""),
         ]
         for asset in list_available_vignettes(self._get_vignettes_dir()):
-            opts.append((asset.filename, asset.rel_value))
+            opts.append((asset.filename, asset.rel_value, asset.abs_path))
         return opts
 
     def sync_vignettes_ui_from_settings(self):
@@ -184,15 +216,22 @@ class PreviewController:
                 self.vignettes_pack_cb.setEnabled(enabled)
 
             slot_options = self._build_vignette_slot_options()
+            icon_map = {val: self._build_vignette_icon(path) for _, val, path in slot_options if path}
+            plain_options = [(label, val) for label, val, _ in slot_options]
             for slot in VIGNETTE_SLOTS:
                 cb = (getattr(self, "vignette_slot_combos", None) or {}).get(slot)
                 if cb is None:
                     continue
                 cur_val = slots.get(slot, "")
-                opts = list(slot_options)
+                opts = list(plain_options)
                 if cur_val and all(v != cur_val for _, v in opts):
                     opts.append((os.path.basename(cur_val), cur_val))
+                cb.setIconSize(QSize(56, 16))
                 self._populate_data_combo(cb, opts, cur_val)
+                for i in range(cb.count()):
+                    ico = icon_map.get(cb.itemData(i))
+                    if ico and not ico.isNull():
+                        cb.setItemIcon(i, ico)
                 cb.setEnabled(enabled)
         finally:
             self._loading_vignettes = False
@@ -848,8 +887,14 @@ class PreviewController:
 
             atomic_write_text(self.css_path, default_css)
 
+            from core.vignettes import VIGNETTE_PACK_NONE, get_pack_slot_mapping
+
             self.app_settings["css_ui_state"] = get_default_css_ui_state()
+            self.app_settings["vignettes_enabled"] = "false"
+            self.app_settings["vignettes_pack"] = VIGNETTE_PACK_NONE
+            self.app_settings["vignettes_slots"] = get_pack_slot_mapping(VIGNETTE_PACK_NONE)
             self.load_and_parse_css_to_gui()
+            self.sync_vignettes_ui_from_settings()
             self.save_app_settings()
             self.update_fbc_config_file()
             self.refresh_preview()

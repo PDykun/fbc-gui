@@ -1995,6 +1995,62 @@ class TestUiDialogsSmoke(unittest.TestCase):
                 win.deleteLater()
                 self._app.processEvents()
 
+    def test_styles_tab_vignettes_controls_and_reset(self):
+        import tempfile
+        from unittest.mock import patch
+
+        import fbc_gui
+
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(fbc_gui.MainWindow, "update_fbc_config_file", lambda self: None),
+            patch.object(fbc_gui.MainWindow, "save_app_settings", lambda self: None),
+        ):
+            win = fbc_gui.MainWindow()
+            win.css_path = os.path.join(td, "ebook_styles.css")
+            try:
+                self.assertTrue(hasattr(win, "vignettes_enabled_cb"))
+                self.assertTrue(hasattr(win, "vignettes_pack_cb"))
+                self.assertEqual(len(win.vignette_slot_combos), 8)
+
+                # 1. Включение виньеток активирует набор classic по умолчанию
+                win.vignettes_enabled_cb.setChecked(True)
+                self._app.processEvents()
+                self.assertEqual(win.app_settings.get("vignettes_enabled"), "true")
+                self.assertTrue(win.vignettes_pack_cb.isEnabled())
+                self.assertEqual(win.app_settings.get("vignettes_pack"), "classic")
+
+                # 2. Переключение набора на vintage обновляет слоты
+                v_idx = win.vignettes_pack_cb.findData("vintage")
+                self.assertGreaterEqual(v_idx, 0)
+                win.vignettes_pack_cb.setCurrentIndex(v_idx)
+                self._app.processEvents()
+                self.assertEqual(win.app_settings.get("vignettes_pack"), "vintage")
+                self.assertEqual(
+                    win.app_settings["vignettes_slots"].get("book.title_top"),
+                    "vignettes/vintage_book_top.svg",
+                )
+
+                # 3. Точечная правка слота переводит набор в custom
+                ch_end_cb = win.vignette_slot_combos["chapter.end"]
+                b_idx = ch_end_cb.findData("builtin")
+                self.assertGreaterEqual(b_idx, 0)
+                ch_end_cb.setCurrentIndex(b_idx)
+                self._app.processEvents()
+                self.assertEqual(win.app_settings.get("vignettes_pack"), "custom")
+                self.assertEqual(win.app_settings["vignettes_slots"].get("chapter.end"), "builtin")
+
+                # 4. Сброс стилей отключает виньетки
+                win.reset_visual_css(show_alert=False)
+                self._app.processEvents()
+                self.assertEqual(win.app_settings.get("vignettes_enabled"), "false")
+                self.assertFalse(win.vignettes_enabled_cb.isChecked())
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                self._app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
