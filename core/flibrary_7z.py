@@ -25,9 +25,9 @@ import zipfile
 from dataclasses import dataclass
 from typing import Any
 
-from core.fb2_processor import parse_metadata
+from core.fb2_processor import extract_cover_from_fb2, parse_metadata
 from core.fs_utils import atomic_replace, prepare_windows_io_path
-from core.inpx_parser import build_inpx_library_meta
+from core.inpx_parser import build_inpx_library_meta, load_book_preview_details, resolve_book_source
 from core.logger import get_logger
 from core.zip_security import (
     DEFAULT_MAX_ZIP_ENTRIES,
@@ -639,13 +639,33 @@ def load_flibrary_preview_details(
         "cover_bytes": None,
         "cover_mime": None,
     }
-    archive_path, archive_stem = resolve_flibrary_archive_path(inpx_path, book_row, books_dir=books_dir)
-    if not archive_path:
-        return result
-
     file_stem = str(book_row.get("file") or "").strip()
     ext = str(book_row.get("ext") or "fb2").strip().lstrip(".").lower() or "fb2"
     if not file_stem:
+        return result
+
+    archive_path, archive_stem = resolve_flibrary_archive_path(inpx_path, book_row, books_dir=books_dir)
+    if not archive_path:
+        # Фолбэк для коллекций, где книги упакованы в .zip (или лежат распакованными), а не в .7z
+        zip_details = load_book_preview_details(inpx_path, book_row, books_dir=books_dir)
+        if zip_details.get("found"):
+            if not zip_details.get("cover_bytes"):
+                zip_stem = (
+                    os.path.splitext(os.path.basename(zip_details["path"]))[0]
+                    if zip_details.get("path")
+                    else archive_stem
+                )
+                cov_bytes, cov_mime = read_flibrary_cover(
+                    inpx_path,
+                    zip_stem or archive_stem,
+                    file_stem,
+                    archive_path=zip_details.get("path"),
+                    books_dir=books_dir,
+                )
+                if cov_bytes:
+                    zip_details["cover_bytes"] = cov_bytes
+                    zip_details["cover_mime"] = cov_mime
+            return zip_details
         return result
 
     entry_name = f"{file_stem}.{ext}"
@@ -669,7 +689,7 @@ def load_flibrary_preview_details(
         result["cover_bytes"] = cov_bytes
         result["cover_mime"] = cov_mime
 
-    # 2. Аннотация из FB2 XML внутри .7z
+    # 2. Аннотация (и встроенная обложка при отсутствии sidecar) из FB2 XML внутри .7z
     if ext == "fb2":
         try:
             xml_bytes = extract_entry_from_7z(
@@ -681,6 +701,11 @@ def load_flibrary_preview_details(
             if xml_bytes:
                 meta = parse_metadata(xml_bytes)
                 result["annotation"] = (meta.get("annotation") or "").strip()
+                if not result["cover_bytes"]:
+                    emb_bytes, emb_mime = extract_cover_from_fb2(xml_bytes)
+                    if emb_bytes:
+                        result["cover_bytes"] = emb_bytes
+                        result["cover_mime"] = emb_mime
         except Exception as exc:
             logger.debug("Не удалось извлечь аннотацию для %s (%s): %s", entry_name, archive_path, exc)
 
@@ -828,6 +853,7 @@ def resolve_flibrary_book_sources(
     """Пакетно материализует выбранные книги сжатой коллекции в кэш для конвертера/ридера."""
     resolved: list[dict[str, Any]] = []
     missing: list[str] = []
+    zip_cache: dict[str, Any] = {}
     for book in book_rows or []:
         if cancel_event is not None and cancel_event.is_set():
             break
@@ -843,6 +869,8 @@ def resolve_flibrary_book_sources(
         except Exception as exc:
             logger.warning("Не удалось извлечь книгу из FLibrary 7z (%s): %s", book.get("file"), exc)
             entry = None
+        if entry is None:
+            entry = resolve_book_source(inpx_path, book, zip_cache=zip_cache, books_dir=books_dir)
         if entry is not None:
             resolved.append(entry)
         else:
@@ -910,11 +938,12 @@ def check_flibrary_collection(
     raw_books = str(books_dir or "").strip()
     lib_dir = os.path.abspath(os.path.expanduser(raw_books)) if raw_books else os.path.dirname(abs_inpx)
     seven_z_count = _count_files_with_ext(lib_dir, ".7z")
+    zip_count = _count_files_with_ext(lib_dir, ".zip") if seven_z_count == 0 else 0
     covers_count = _count_files_with_ext(os.path.join(lib_dir, "covers"), ".zip")
     images_count = _count_files_with_ext(os.path.join(lib_dir, "images"), ".zip")
     parts = [
         f"7z: {os.path.basename(exe)}",
-        f".7z: {seven_z_count}",
+        f".zip: {zip_count}" if (seven_z_count == 0 and zip_count > 0) else f".7z: {seven_z_count}",
         f"covers: {covers_count}",
         f"images: {images_count}",
         "JXL: OK" if jxl_ok else "JXL: N/A",

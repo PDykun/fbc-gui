@@ -238,8 +238,11 @@ def resolve_book_source(inpx_path, book_row, zip_cache=None, books_dir=""):
     zip_names = []
     if folder:
         f_clean = folder.strip("/")
-        if f_clean.lower().endswith(".zip"):
+        f_low = f_clean.lower()
+        if f_low.endswith(".zip"):
             zip_names.append(f_clean)
+        elif f_low.endswith(".7z"):
+            zip_names.append(f"{f_clean[:-3]}.zip")
         else:
             zip_names.append(f"{f_clean}.zip")
     if inp_name:

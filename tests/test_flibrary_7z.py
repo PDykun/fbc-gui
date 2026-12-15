@@ -347,6 +347,81 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
         runner.drain_all_workers()
         self.assertTrue(ev2.is_set())
 
+    def test_flibrary_fallback_for_zip_archives_in_separate_books_dir(self):
+        import base64
+
+        png_1x1 = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        fb2_with_cover = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+            'xmlns:l="http://www.w3.org/1999/xlink">'
+            "<description><title-info>"
+            "<book-title>ZIP книга в FLibrary</book-title>"
+            "<annotation><p>Аннотация из ZIP.</p></annotation>"
+            '<coverpage><image l:href="#cover.png"/></coverpage>'
+            "</title-info></description>"
+            "<body><section><p>Текст.</p></section></body>"
+            '<binary id="cover.png" content-type="image/png">'
+            f"{base64.b64encode(png_1x1).decode('ascii')}</binary>"
+            "</FictionBook>"
+        ).encode()
+        fb2_without_cover = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+            "<description><title-info>"
+            "<book-title>ZIP с внешней обложкой</book-title>"
+            "<annotation><p>Аннотация 2.</p></annotation>"
+            "</title-info></description>"
+            "<body><section><p>Текст.</p></section></body>"
+            "</FictionBook>"
+        ).encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            idx_dir = os.path.join(tmp, "inpx_dir")
+            books_dir = os.path.join(tmp, "books_zip_dir")
+            covers_dir = os.path.join(books_dir, "covers")
+            cache_dir = os.path.join(tmp, "cache")
+            os.makedirs(idx_dir, exist_ok=True)
+            os.makedirs(covers_dir, exist_ok=True)
+
+            inpx_path = os.path.join(idx_dir, "flibusta.inpx")
+            with zipfile.ZipFile(inpx_path, "w") as zf:
+                zf.writestr("version.info", "20261215")
+
+            zip_path = os.path.join(books_dir, "fb2-001.zip")
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("100.fb2", fb2_with_cover)
+                zf.writestr("101.fb2", fb2_without_cover)
+
+            with zipfile.ZipFile(os.path.join(covers_dir, "fb2-001.zip"), "w") as zf:
+                zf.writestr("101.png", png_1x1)
+
+            # 1. Встроенная обложка в FB2 внутри ZIP (даже если folder в INPX указан с .7z)
+            book1 = {"folder": "fb2-001.7z", "file": "100", "ext": "fb2", "title": "Книга 1"}
+            d1 = load_flibrary_preview_details(inpx_path, book1, books_dir=books_dir)
+            self.assertTrue(d1["found"])
+            self.assertIn("Аннотация из ZIP.", d1["annotation"])
+            self.assertEqual(d1["cover_bytes"], png_1x1)
+
+            # 2. Внешняя обложка в covers/fb2-001.zip при книге в ZIP без встроенного <binary>
+            book2 = {"folder": "fb2-001.zip", "file": "101", "ext": "fb2", "title": "Книга 2"}
+            d2 = load_flibrary_preview_details(inpx_path, book2, books_dir=books_dir)
+            self.assertTrue(d2["found"])
+            self.assertIn("Аннотация 2.", d2["annotation"])
+            self.assertEqual(d2["cover_bytes"], png_1x1)
+
+            # 3. Пакетное разрешение источников находит книги из ZIP в books_dir
+            resolved, missing = resolve_flibrary_book_sources(
+                inpx_path, [book1, book2], cache_dir=cache_dir, books_dir=books_dir
+            )
+            self.assertEqual(len(resolved), 2)
+            self.assertEqual(missing, [])
+            self.assertEqual(os.path.realpath(resolved[0]["path"]), os.path.realpath(zip_path))
+
 
 if __name__ == "__main__":
     unittest.main()
