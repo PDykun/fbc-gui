@@ -156,9 +156,10 @@ def build_reader_folder_tree(
     book_list = list(books or ())
     folder_list = list(folders or ())
 
-    # Карта: rel_path -> (object_id, parent_id)
-    folder_meta: dict[str, tuple[str, str]] = {}
-    all_folder_paths: set[str] = set()
+    # Карта: node_key -> (rel_path, object_id, parent_id)
+    node_meta: dict[str, tuple[str, str, str]] = {}
+    keys_by_path: dict[str, list[str]] = {}
+    key_by_object_id: dict[str, str] = {}
 
     def _register_ancestors(rel_path: str) -> None:
         if not rel_path:
@@ -167,7 +168,9 @@ def build_reader_folder_tree(
         cur = ""
         for part in parts:
             cur = f"{cur}/{part}" if cur else part
-            all_folder_paths.add(cur)
+            if cur not in keys_by_path:
+                keys_by_path[cur] = [cur]
+                node_meta[cur] = (cur, "", "")
 
     for folder in folder_list:
         if not getattr(folder, "is_dir", True) or _is_in_trash(folder):
@@ -175,11 +178,33 @@ def build_reader_folder_tree(
         rel_p = normalize_reader_rel_path(getattr(folder, "path", "") or getattr(folder, "name", ""))
         if not rel_p:
             continue
-        _register_ancestors(rel_p)
-        folder_meta[rel_p] = (
-            str(getattr(folder, "object_id", "") or ""),
-            str(getattr(folder, "parent_id", "") or ""),
-        )
+        parent_p = rel_p.rsplit("/", 1)[0] if "/" in rel_p else ""
+        _register_ancestors(parent_p)
+        obj_id = str(getattr(folder, "object_id", "") or "")
+        par_id = str(getattr(folder, "parent_id", "") or "")
+        existing_keys = keys_by_path.get(rel_p)
+        if not existing_keys:
+            node_key = rel_p
+            keys_by_path[rel_p] = [node_key]
+            node_meta[node_key] = (rel_p, obj_id, par_id)
+            if obj_id:
+                key_by_object_id[obj_id] = node_key
+        else:
+            first_key = existing_keys[0]
+            first_rel, first_oid, _first_pid = node_meta[first_key]
+            if not first_oid:
+                node_meta[first_key] = (first_rel, obj_id, par_id)
+                if obj_id:
+                    key_by_object_id[obj_id] = first_key
+            elif obj_id and any(node_meta[k][1] == obj_id for k in existing_keys):
+                continue
+            else:
+                suffix = obj_id or str(len(existing_keys) + 1)
+                node_key = f"{rel_p}::{suffix}"
+                existing_keys.append(node_key)
+                node_meta[node_key] = (rel_p, obj_id, par_id)
+                if obj_id:
+                    key_by_object_id[obj_id] = node_key
 
     direct_counts: dict[str, int] = {}
     active_books: list[MtpBookItem] = []
@@ -195,21 +220,25 @@ def build_reader_folder_tree(
             _register_ancestors(b_dir)
 
     children_by_parent: dict[str, list[str]] = {}
-    for rel_p in all_folder_paths:
-        parent_p = rel_p.rsplit("/", 1)[0] if "/" in rel_p else ""
-        children_by_parent.setdefault(parent_p, []).append(rel_p)
+    for node_key, (rel_p, _obj_id, par_id) in node_meta.items():
+        if par_id and par_id in key_by_object_id:
+            parent_key = key_by_object_id[par_id]
+        else:
+            parent_key = rel_p.rsplit("/", 1)[0] if "/" in rel_p else ""
+        children_by_parent.setdefault(parent_key, []).append(node_key)
 
     for child_list in children_by_parent.values():
-        child_list.sort(key=lambda p: p.rsplit("/", 1)[-1].casefold())
+        child_list.sort(key=lambda k: node_meta[k][0].rsplit("/", 1)[-1].casefold())
 
-    def _build_node(rel_p: str) -> ReaderFolderNode:
+    def _build_node(node_key: str) -> ReaderFolderNode:
+        rel_p, obj_id, par_id = node_meta[node_key]
         name = rel_p.rsplit("/", 1)[-1]
-        child_nodes = tuple(_build_node(cp) for cp in children_by_parent.get(rel_p, ()))
-        direct_cnt = direct_counts.get(rel_p, 0)
+        child_nodes = tuple(_build_node(ck) for ck in children_by_parent.get(node_key, ()))
+        siblings = keys_by_path.get(rel_p, [node_key])
+        direct_cnt = direct_counts.get(rel_p, 0) if (len(siblings) == 1 or node_key == siblings[0]) else 0
         total_cnt = direct_cnt + sum(c.total_book_count for c in child_nodes)
-        obj_id, par_id = folder_meta.get(rel_p, ("", ""))
         return ReaderFolderNode(
-            key=rel_p,
+            key=node_key,
             name=name,
             path=rel_p,
             kind="folder",
@@ -220,7 +249,7 @@ def build_reader_folder_tree(
             children=child_nodes,
         )
 
-    root_children = tuple(_build_node(cp) for cp in children_by_parent.get("", ()))
+    root_children = tuple(_build_node(ck) for ck in children_by_parent.get("", ()))
     total_books = len(active_books)
     root_direct = direct_counts.get("", 0)
 
@@ -292,7 +321,7 @@ def book_matches_folder(
     b_dir = book_folder_path(book)
     if key == READER_FOLDER_ROOT:
         return b_dir == ""
-    norm_key = normalize_reader_rel_path(key)
+    norm_key = normalize_reader_rel_path(key.split("::", 1)[0] if "::" in key else key)
     if not norm_key:
         return b_dir == ""
     if b_dir == norm_key:

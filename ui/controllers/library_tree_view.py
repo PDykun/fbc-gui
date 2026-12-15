@@ -46,6 +46,80 @@ class LibraryMenuActionSpec:
     icon_color: str = ""
 
 
+_TRACKER_STATUS_GLYPHS: dict[str, str] = {
+    "read": "✔",
+    "reading": "◉",
+    "want": "★",
+    "dropped": "⊘",
+}
+
+
+def get_tracker_status_labels() -> dict[str, str]:
+    """Возвращает локализованные подписи статусов трекера чтения."""
+    return {
+        "read": tr("library.status_read"),
+        "reading": tr("library.status_reading"),
+        "want": tr("library.status_want"),
+        "dropped": tr("library.status_dropped"),
+    }
+
+
+def apply_tracker_item_presentation(
+    item: QTreeWidgetItem,
+    raw_title: str,
+    *,
+    on_reader: bool,
+    status: str | None,
+    progress_pct: int,
+    col_count: int,
+    reader_color: QColor | None,
+    reader_tip: str,
+    status_colors: Mapping[str, QColor],
+    status_labels: Mapping[str, str],
+) -> None:
+    """Форматирует префикс, подсказку и цвет строки дерева книг по статусу трекера и наличию на ридере."""
+    prefixes: list[str] = []
+    tips: list[str] = []
+    if on_reader:
+        prefixes.append("✓")
+        tips.append(reader_tip)
+    if status:
+        glyph = _TRACKER_STATUS_GLYPHS.get(status, "")
+        if status == "reading" and progress_pct > 0:
+            prefixes.append(f"{glyph} {progress_pct}%")
+            tips.append(f"{status_labels.get(status, status)} ({progress_pct}%)")
+        elif glyph:
+            prefixes.append(glyph)
+            tips.append(status_labels.get(status, status))
+
+    display_title = f"{' '.join(prefixes)} {raw_title}" if prefixes else str(raw_title)
+    item.setText(0, display_title)
+    item.setToolTip(0, "  •  ".join(tips))
+
+    if on_reader and not status:
+        if reader_color is not None:
+            item.setForeground(0, reader_color)
+        for col in range(1, col_count):
+            item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
+    elif status:
+        st_col = status_colors.get(status)
+        if on_reader and reader_color is not None and status != "read":
+            item.setForeground(0, reader_color)
+        elif st_col is not None:
+            item.setForeground(0, st_col)
+        else:
+            item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
+        if status == "read" and st_col is not None:
+            for col in range(1, col_count):
+                item.setForeground(col, st_col)
+        else:
+            for col in range(1, col_count):
+                item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
+    else:
+        for col in range(col_count):
+            item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
+
+
 class LibraryTreeViewMixin:
     """Рендеринг QTreeWidget, левого списка, чекбоксов, подсветки, карточки трекера и меню библиотеки."""
 
@@ -218,18 +292,7 @@ class LibraryTreeViewMixin:
             else tr("reader.tooltip_on_reader")
         )
         status_colors = self._get_tracker_status_colors()
-        status_glyphs = {
-            "read": "✔",
-            "reading": "◉",
-            "want": "★",
-            "dropped": "⊘",
-        }
-        status_labels = {
-            "read": tr("library.status_read"),
-            "reading": tr("library.status_reading"),
-            "want": tr("library.status_want"),
-            "dropped": tr("library.status_dropped"),
-        }
+        status_labels = get_tracker_status_labels()
         has_on_reader_check = hasattr(self, "is_library_book_on_reader")
         col_count = self.lib_book_tree.columnCount()
 
@@ -277,26 +340,6 @@ class LibraryTreeViewMixin:
                         b_item = QTreeWidgetItem(parent_node)
                         b_item.setData(0, _ROLE_RAW_TITLE, b_node.raw_title)
                         on_r = bool(b_node.book) and has_on_reader_check and self.is_library_book_on_reader(b_node.book)
-                        prefixes: list[str] = []
-                        tips: list[str] = []
-                        if on_r:
-                            prefixes.append("✓")
-                            tips.append(reader_tip)
-                        if b_node.status:
-                            glyph = status_glyphs.get(b_node.status, "")
-                            if b_node.status == "reading" and b_node.progress_pct > 0:
-                                prefixes.append(f"{glyph} {b_node.progress_pct}%")
-                                tips.append(
-                                    f"{status_labels.get(b_node.status, b_node.status)} ({b_node.progress_pct}%)"
-                                )
-                            elif glyph:
-                                prefixes.append(glyph)
-                                tips.append(status_labels.get(b_node.status, b_node.status))
-
-                        display_title = f"{' '.join(prefixes)} {b_node.raw_title}" if prefixes else b_node.raw_title
-                        b_item.setText(0, display_title)
-                        if tips:
-                            b_item.setToolTip(0, "  •  ".join(tips))
                         b_item.setText(1, b_node.serno)
                         b_item.setText(2, b_node.size_label)
                         b_item.setText(3, b_node.rating_stars)
@@ -310,19 +353,18 @@ class LibraryTreeViewMixin:
                         )
                         b_item.setData(0, _ROLE_KIND, "book")
                         b_item.setData(0, _ROLE_BOOK, b_node.book)
-
-                        if on_r and not b_node.status:
-                            if reader_color is not None:
-                                b_item.setForeground(0, reader_color)
-                        elif b_node.status:
-                            st_col = status_colors.get(b_node.status)
-                            if on_r and reader_color is not None and b_node.status != "read":
-                                b_item.setForeground(0, reader_color)
-                            elif st_col is not None:
-                                b_item.setForeground(0, st_col)
-                            if b_node.status == "read" and st_col is not None:
-                                for col in range(1, col_count):
-                                    b_item.setForeground(col, st_col)
+                        apply_tracker_item_presentation(
+                            b_item,
+                            b_node.raw_title,
+                            on_reader=on_r,
+                            status=b_node.status,
+                            progress_pct=b_node.progress_pct,
+                            col_count=col_count,
+                            reader_color=reader_color,
+                            reader_tip=reader_tip,
+                            status_colors=status_colors,
+                            status_labels=status_labels,
+                        )
 
                         if is_checked:
                             checked_book_items.append(b_item)
@@ -370,18 +412,8 @@ class LibraryTreeViewMixin:
                 logger.debug("Не удалось открыть user_state_store для подсветки: %s", e)
                 store = None
 
-            status_glyphs = {
-                "read": "✔",
-                "reading": "◉",
-                "want": "★",
-                "dropped": "⊘",
-            }
-            status_labels = {
-                "read": tr("library.status_read"),
-                "reading": tr("library.status_reading"),
-                "want": tr("library.status_want"),
-                "dropped": tr("library.status_dropped"),
-            }
+            status_labels = get_tracker_status_labels()
+            col_count = self.lib_book_tree.columnCount()
 
             def _walk(node: QTreeWidgetItem) -> None:
                 kind = node.data(0, _ROLE_KIND)
@@ -416,47 +448,18 @@ class LibraryTreeViewMixin:
                         and self.is_library_book_on_reader(bk)
                     )
                     item = store.get_item(book_row=bk) if (store is not None and bk) else None
-
-                    prefixes: list[str] = []
-                    tips: list[str] = []
-                    if on_r:
-                        prefixes.append("✓")
-                        tips.append(reader_tip)
-                    if item is not None:
-                        glyph = status_glyphs.get(item.status, "")
-                        if item.status == "reading" and item.progress_pct > 0:
-                            prefixes.append(f"{glyph} {item.progress_pct}%")
-                            tips.append(f"{status_labels.get(item.status, item.status)} ({item.progress_pct}%)")
-                        elif glyph:
-                            prefixes.append(glyph)
-                            tips.append(status_labels.get(item.status, item.status))
-
-                    display_title = f"{' '.join(prefixes)} {raw_title}" if prefixes else raw_title
-                    node.setText(0, display_title)
-                    node.setToolTip(0, "  •  ".join(tips))
-
-                    if on_r and item is None:
-                        if reader_color is not None:
-                            node.setForeground(0, reader_color)
-                        for col in range(1, self.lib_book_tree.columnCount()):
-                            node.setData(col, Qt.ItemDataRole.ForegroundRole, None)
-                    elif item is not None:
-                        st_col = status_colors.get(item.status)
-                        if on_r and reader_color is not None and item.status != "read":
-                            node.setForeground(0, reader_color)
-                        elif st_col is not None:
-                            node.setForeground(0, st_col)
-                        else:
-                            node.setData(0, Qt.ItemDataRole.ForegroundRole, None)
-                        if item.status == "read" and st_col is not None:
-                            for col in range(1, self.lib_book_tree.columnCount()):
-                                node.setForeground(col, st_col)
-                        else:
-                            for col in range(1, self.lib_book_tree.columnCount()):
-                                node.setData(col, Qt.ItemDataRole.ForegroundRole, None)
-                    else:
-                        for col in range(self.lib_book_tree.columnCount()):
-                            node.setData(col, Qt.ItemDataRole.ForegroundRole, None)
+                    apply_tracker_item_presentation(
+                        node,
+                        str(raw_title),
+                        on_reader=on_r,
+                        status=item.status if item is not None else None,
+                        progress_pct=item.progress_pct if item is not None else 0,
+                        col_count=col_count,
+                        reader_color=reader_color,
+                        reader_tip=reader_tip,
+                        status_colors=status_colors,
+                        status_labels=status_labels,
+                    )
                 for i in range(node.childCount()):
                     _walk(node.child(i))
 

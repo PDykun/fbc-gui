@@ -21,7 +21,6 @@ from core.flibrary_7z import (
 )
 from core.i18n import tr
 from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_sources
-from core.library_services import LibraryBackupService, atomic_copy_sqlite_file
 from core.logger import get_logger
 from core.online_libraries import DEFAULT_PATH_TEMPLATE
 from core.online_libraries.models import FLIBRARY_EXTRA_COMPILATIONS
@@ -31,8 +30,8 @@ from core.online_libraries.services import (
     remove_online_source_from_settings,
     upsert_online_source,
 )
-from core.user_state import UserStateStore
 from core.workers import BackgroundTaskWorker
+from ui.controllers.library_backup_mixin import LibraryBackupMixin
 from ui.controllers.library_task_runner import LibraryTaskRunner
 from ui.controllers.library_tree_view import (
     _ROLE_BOOK as _ROLE_BOOK,
@@ -62,16 +61,12 @@ from ui.dialogs import (
     show_themed_confirm,
     show_themed_message,
 )
-from ui.dialogs.library_dialogs import (
-    BackupImportModeDialog,
-    ManageShelvesDialog,
-)
 from ui.pages import PAGE_CONVERTER_INDEX, PAGE_LIBRARY_INDEX
 
 logger = get_logger("app")
 
 
-class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
+class LibraryController(LibraryTreeViewMixin, LibraryBackupMixin, OnlineLibraryControllerMixin):
     """Фасад экрана «Библиотека»: связывает INPX-индекс, user_state, дерево книг, воркеры и сетевые библиотеки."""
 
     def is_library_enabled(self):
@@ -159,48 +154,12 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             idx.close()
             self._lib_index = None
 
-    # --- Независимое хранилище user_state.db и сервисы ---
-
-    def _get_default_user_state_db_path(self):
-        return os.path.join(getattr(self, "base_dir", "."), "user_state.db")
-
-    def _get_user_state_db_path(self):
-        custom = str(getattr(self, "app_settings", {}).get("user_state_db_path", "") or "").strip()
-        return os.path.abspath(custom) if custom else os.path.abspath(self._get_default_user_state_db_path())
-
-    def _get_user_state_store(self):
-        db_path = self._get_user_state_db_path()
-        store = getattr(self, "_user_state_store", None)
-        if store is None or store.db_path != db_path:
-            if store is not None:
-                store.close()
-            store = UserStateStore(db_path)
-            self._user_state_store = store
-        return store
-
-    def _close_user_state_store(self):
-        store = getattr(self, "_user_state_store", None)
-        if store is not None:
-            store.close()
-            self._user_state_store = None
-
     def _get_library_task_runner(self) -> LibraryTaskRunner:
         runner = getattr(self, "_lib_task_runner", None)
         if runner is None:
             runner = LibraryTaskRunner(self, bg_worker_factory=lambda: BackgroundTaskWorker)
             self._lib_task_runner = runner
         return runner
-
-    def _get_library_backup_service(self) -> LibraryBackupService:
-        svc = getattr(self, "_lib_backup_service", None)
-        if svc is None:
-            svc = LibraryBackupService(
-                self._get_user_state_store,
-                self._get_library_index,
-                get_online_catalog_index=getattr(self, "_get_online_catalog_index", None),
-            )
-            self._lib_backup_service = svc
-        return svc
 
     def _update_library_nav_visibility(self):
         enabled = self.is_library_enabled()
@@ -392,17 +351,29 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             return
         cur_data = self.lib_lang_combo.currentData() or "all"
         hide_del = self.chk_lib_hide_deleted.isChecked() if hasattr(self, "chk_lib_hide_deleted") else True
-        langs = [c for c in self._get_library_index().list_languages(hide_deleted=hide_del)[:100] if c and len(c) <= 12]
-        self.lib_lang_combo.blockSignals(True)
-        try:
-            self.lib_lang_combo.clear()
-            self.lib_lang_combo.addItem(tr("library.lang_all"), "all")
-            for code in langs:
-                self.lib_lang_combo.addItem(code.upper(), code)
-            idx = self.lib_lang_combo.findData(cur_data)
-            self.lib_lang_combo.setCurrentIndex(idx if idx >= 0 else 0)
-        finally:
-            self.lib_lang_combo.blockSignals(False)
+        index = self._get_library_index()
+
+        def _fetch():
+            return [c for c in index.list_languages(hide_deleted=hide_del)[:100] if c and len(c) <= 12]
+
+        def _on_done(langs, err):
+            if err is not None:
+                logger.error("Ошибка загрузки языков библиотеки: %s", err)
+                return
+            if not hasattr(self, "lib_lang_combo"):
+                return
+            self.lib_lang_combo.blockSignals(True)
+            try:
+                self.lib_lang_combo.clear()
+                self.lib_lang_combo.addItem(tr("library.lang_all"), "all")
+                for code in (langs or []):
+                    self.lib_lang_combo.addItem(code.upper(), code)
+                idx = self.lib_lang_combo.findData(cur_data)
+                self.lib_lang_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            finally:
+                self.lib_lang_combo.blockSignals(False)
+
+        self._run_library_bg_query("_lib_lang_req_id", _fetch, _on_done)
 
     def choose_library_inpx_clicked(self):
         cur_path = self._get_active_inpx_path()
@@ -958,31 +929,64 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             hide_deleted=hide_del,
         )
 
+    def _run_series_books_action(self, book_row, on_loaded, *, filter_unread=False):
+        series_name = str((book_row or {}).get("series") or "").strip()
+        if not series_name:
+            return
+        hide_del = self.chk_lib_hide_deleted.isChecked() if hasattr(self, "chk_lib_hide_deleted") else True
+        index = self._get_library_index()
+        author_hint = (book_row or {}).get("author") or ""
+        store = self._get_user_state_store() if filter_unread else None
+
+        def _fetch():
+            books = index.get_series_books(
+                series_name,
+                author_hint=author_hint,
+                hide_deleted=hide_del,
+            )
+            if filter_unread and books and store is not None:
+                return books, store.filter_unread_books(books)
+            return books
+
+        def _on_done(res, err):
+            if err is not None:
+                logger.error("Ошибка загрузки книг серии: %s", err)
+                return
+            on_loaded(res)
+
+        self._run_library_bg_query("_lib_series_req_id", _fetch, _on_done)
+
     def add_unread_library_series_to_converter(self, book_row):
         series_name = str((book_row or {}).get("series") or "").strip()
-        series_books = self._get_series_books_for_row(book_row)
-        if not series_books:
-            return
-        unread = self._get_user_state_store().filter_unread_books(series_books)
-        if not unread:
-            show_themed_message(self, tr("common.info"), tr("library.msg_series_no_unread", series=series_name), "info")
-            return
-        self._send_library_books_to_converter(unread)
+
+        def _on_loaded(res):
+            series_books, unread = res if isinstance(res, tuple) else (res or [], [])
+            if not series_books:
+                return
+            if not unread:
+                show_themed_message(self, tr("common.info"), tr("library.msg_series_no_unread", series=series_name), "info")
+                return
+            self._send_library_books_to_converter(unread)
+
+        self._run_series_books_action(book_row, _on_loaded, filter_unread=True)
 
     def mark_library_series_status(self, book_row, status):
         series_name = str((book_row or {}).get("series") or "").strip()
-        series_books = self._get_series_books_for_row(book_row)
-        if not series_books:
-            return
-        if status == "read" and len(series_books) > 20:
-            if not show_themed_confirm(
-                self,
-                tr("common.warning"),
-                tr("library.confirm_series_mark_read", series=series_name, count=len(series_books)),
-            ):
+
+        def _on_loaded(series_books):
+            if not series_books:
                 return
-        self._get_user_state_store().set_status_bulk(series_books, status)
-        self._after_library_state_mutated(recheck_filter=True)
+            if status == "read" and len(series_books) > 20:
+                if not show_themed_confirm(
+                    self,
+                    tr("common.warning"),
+                    tr("library.confirm_series_mark_read", series=series_name, count=len(series_books)),
+                ):
+                    return
+            self._get_user_state_store().set_status_bulk(series_books, status)
+            self._after_library_state_mutated(recheck_filter=True)
+
+        self._run_series_books_action(book_row, _on_loaded)
 
     def _resolve_active_library_books(self, inpx_path, rows, *, cancel_event=None):
         active_src = self._get_active_inpx_source()
@@ -1010,24 +1014,22 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             show_themed_message(self, tr("common.warning"), tr("library.warn_no_inpx"), "warning")
             return
         rows = list(book_rows or [])
-        is_7z = is_inpx_7z_source(self._get_active_inpx_source())
-        if len(rows) > 1 or is_7z:
-            if hasattr(self, "lbl_lib_results_info"):
-                self.lbl_lib_results_info.setText(tr("library.details_loading"))
-            cancel_ev = threading.Event() if is_7z else None
-            self._run_library_bg_query(
-                "_lib_resolve_req_id",
-                lambda p=inpx_path, b=rows, ce=cancel_ev: self._resolve_active_library_books(p, b, cancel_event=ce),
-                lambda res, err: (
-                    self._start_library_books_to_reader(*(res or ([], [])))
-                    if err is None
-                    else logger.error("Ошибка поиска файлов библиотеки: %s", err)
-                ),
-                cancel_event=cancel_ev,
-            )
+        if not rows:
             return
-        resolved, missing = self._resolve_active_library_books(inpx_path, rows)
-        self._start_library_books_to_reader(resolved, missing)
+        is_7z = is_inpx_7z_source(self._get_active_inpx_source())
+        if hasattr(self, "lbl_lib_results_info"):
+            self.lbl_lib_results_info.setText(tr("library.details_loading"))
+        cancel_ev = threading.Event() if is_7z else None
+        self._run_library_bg_query(
+            "_lib_resolve_req_id",
+            lambda p=inpx_path, b=rows, ce=cancel_ev: self._resolve_active_library_books(p, b, cancel_event=ce),
+            lambda res, err: (
+                self._start_library_books_to_reader(*(res or ([], [])))
+                if err is None
+                else logger.error("Ошибка поиска файлов библиотеки: %s", err)
+            ),
+            cancel_event=cancel_ev,
+        )
 
     def _start_library_books_to_reader(self, resolved, missing):
         if self._has_blocking_workers():
@@ -1082,9 +1084,10 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             self._send_library_books_to_reader(books)
 
     def add_library_series_to_converter(self, book_row):
-        series_books = self._get_series_books_for_row(book_row)
-        if series_books:
-            self._send_library_books_to_converter(series_books)
+        self._run_series_books_action(
+            book_row,
+            lambda series_books: self._send_library_books_to_converter(series_books) if series_books else None,
+        )
 
     def _send_library_books_to_converter(self, book_rows):
         inpx_path = self._get_active_inpx_path()
@@ -1092,24 +1095,22 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             show_themed_message(self, tr("common.warning"), tr("library.warn_no_inpx"), "warning")
             return
         rows = list(book_rows or [])
-        is_7z = is_inpx_7z_source(self._get_active_inpx_source())
-        if len(rows) > 1 or is_7z:
-            if hasattr(self, "lbl_lib_results_info"):
-                self.lbl_lib_results_info.setText(tr("library.details_loading"))
-            cancel_ev = threading.Event() if is_7z else None
-            self._run_library_bg_query(
-                "_lib_resolve_req_id",
-                lambda p=inpx_path, b=rows, ce=cancel_ev: self._resolve_active_library_books(p, b, cancel_event=ce),
-                lambda res, err: (
-                    self._finish_send_library_books_to_converter(*(res or ([], [])))
-                    if err is None
-                    else logger.error("Ошибка поиска файлов библиотеки: %s", err)
-                ),
-                cancel_event=cancel_ev,
-            )
+        if not rows:
             return
-        resolved, missing = self._resolve_active_library_books(inpx_path, rows)
-        self._finish_send_library_books_to_converter(resolved, missing)
+        is_7z = is_inpx_7z_source(self._get_active_inpx_source())
+        if hasattr(self, "lbl_lib_results_info"):
+            self.lbl_lib_results_info.setText(tr("library.details_loading"))
+        cancel_ev = threading.Event() if is_7z else None
+        self._run_library_bg_query(
+            "_lib_resolve_req_id",
+            lambda p=inpx_path, b=rows, ce=cancel_ev: self._resolve_active_library_books(p, b, cancel_event=ce),
+            lambda res, err: (
+                self._finish_send_library_books_to_converter(*(res or ([], [])))
+                if err is None
+                else logger.error("Ошибка поиска файлов библиотеки: %s", err)
+            ),
+            cancel_event=cancel_ev,
+        )
 
     def _notify_library_info(self, title, text):
         """Показывает неблокирующий toast при наличии show_toast, иначе тематический диалог."""
@@ -1145,159 +1146,4 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         elif hasattr(self, "show_toast"):
             self.show_toast(added_msg, kind="success")
 
-    # --- Настройки user_state.db, бэкап JSON/CSV и управление полками ---
 
-    def _switch_user_state_db_path(self, new_path: str, *, save_empty: bool = False):
-        self.flush_library_card_note_save()
-        old_path = self._get_user_state_db_path()
-        target = os.path.abspath(new_path)
-        if os.path.normcase(old_path) == os.path.normcase(target) and not save_empty:
-            return
-        self._close_user_state_store()
-
-        def _on_done(_copied, err):
-            if err is not None:
-                logger.error("Ошибка переключения user_state.db на %s: %s", target, err)
-                show_themed_message(self, tr("common.error"), tr("library.err_user_state_db", e=err), "error")
-                return
-            try:
-                self.app_settings["user_state_db_path"] = "" if save_empty else target
-                self.save_app_settings()
-                self._get_user_state_store()
-                if hasattr(self, "lbl_user_state_db_path"):
-                    self.lbl_user_state_db_path.setText(self._get_user_state_db_path())
-                self._refresh_library_shelves_filter()
-                self._after_library_state_mutated(recheck_filter=True)
-                self._notify_library_info(
-                    tr("common.success"),
-                    tr("library.msg_user_state_db_switched", path=self._get_user_state_db_path()),
-                )
-            except Exception as e:
-                logger.error("Ошибка переключения user_state.db на %s: %s", target, e)
-                show_themed_message(self, tr("common.error"), tr("library.err_user_state_db", e=e), "error")
-
-        self._get_library_task_runner().run_latest_query(
-            "switch_db",
-            lambda src=old_path, dst=target: atomic_copy_sqlite_file(src, dst),
-            _on_done,
-            allow_during_indexing=True,
-        )
-
-    def choose_user_state_db_clicked(self):
-        cur = self._get_user_state_db_path()
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            tr("library.dlg_choose_user_state_db"),
-            cur,
-            tr("library.filter_sqlite_db"),
-            options=QFileDialog.Option.DontConfirmOverwrite,
-        )
-        if not path:
-            return
-        self._switch_user_state_db_path(path, save_empty=False)
-
-    def reset_user_state_db_default_clicked(self):
-        self._switch_user_state_db_path(self._get_default_user_state_db_path(), save_empty=True)
-
-    def export_user_state_json_clicked(self):
-        default_fp = os.path.join(os.path.expanduser("~"), "fbc_reading_backup.json")
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            tr("library.dlg_export_json"),
-            default_fp,
-            tr("library.filter_json"),
-        )
-        if not path:
-            return
-        self._get_user_state_store()
-        svc = self._get_library_backup_service()
-
-        def _on_done(stats, err):
-            if err is not None:
-                logger.error("Ошибка экспорта JSON бэкапа: %s", err)
-                show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=err), "error")
-                return
-            self._notify_library_info(
-                tr("common.success"),
-                tr("library.msg_export_json_ok", items=stats.items, shelves=stats.shelves),
-            )
-
-        self._get_library_task_runner().run_latest_query(
-            "backup",
-            lambda p=path: svc.export_json(p),
-            _on_done,
-            allow_during_indexing=True,
-        )
-
-    def _ask_backup_import_mode(self):
-        return BackupImportModeDialog.ask(self)
-
-    def import_user_state_json_clicked(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            tr("library.dlg_import_json"),
-            os.path.expanduser("~"),
-            tr("library.filter_json"),
-        )
-        if not path:
-            return
-        mode = self._ask_backup_import_mode()
-        if not mode:
-            return
-        self._get_user_state_store()
-        svc = self._get_library_backup_service()
-
-        def _on_done(stats, err):
-            if err is not None:
-                logger.error("Ошибка импорта JSON бэкапа: %s", err)
-                show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=err), "error")
-                return
-            self._refresh_library_shelves_filter()
-            self._after_library_state_mutated(recheck_filter=True)
-            self._notify_library_info(
-                tr("common.success"),
-                tr("library.msg_import_json_ok", items=stats.items, shelves=stats.shelves),
-            )
-
-        self._get_library_task_runner().run_latest_query(
-            "backup",
-            lambda p=path, m=mode: svc.import_json(p, mode=m),
-            _on_done,
-            allow_during_indexing=True,
-        )
-
-    def export_user_state_csv_clicked(self):
-        default_fp = os.path.join(os.path.expanduser("~"), "fbc_reading_list.csv")
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            tr("library.dlg_export_csv"),
-            default_fp,
-            tr("library.filter_csv"),
-        )
-        if not path:
-            return
-        self._get_user_state_store()
-        self._get_library_index()
-        svc = self._get_library_backup_service()
-
-        def _on_done(count, err):
-            if err is not None:
-                logger.error("Ошибка экспорта CSV: %s", err)
-                show_themed_message(self, tr("common.error"), tr("library.err_backup_io", e=err), "error")
-                return
-            self._notify_library_info(tr("common.success"), tr("library.msg_export_csv_ok", count=count))
-
-        self._get_library_task_runner().run_latest_query(
-            "backup",
-            lambda p=path: svc.export_csv(p),
-            _on_done,
-            allow_during_indexing=False,
-        )
-
-    def manage_shelves_clicked(self):
-        ManageShelvesDialog.open_modal(
-            self._get_user_state_store(),
-            self,
-            on_shelves_changed=self._refresh_library_shelves_filter,
-            on_state_mutated=lambda: self._after_library_state_mutated(recheck_filter=True),
-        )

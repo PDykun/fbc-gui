@@ -821,23 +821,20 @@ QPushButton#TokenResetBtn:hover {
 }
 
 /* Вкладки в модальных диалогах (сегментированная капсула) */
-QTabWidget::pane {
+QTabWidget#SegmentedTabWidget::pane {
     border: none;
     background: transparent;
     margin-top: 10px;
 }
 
-QTabWidget::tab-bar {
+QTabWidget#SegmentedTabWidget::tab-bar {
     alignment: left;
 }
 
-QTabBar {
+QTabBar#SegmentedTabBar {
     background: transparent;
     border: none;
     qproperty-drawBase: 0;
-}
-
-QTabBar#SegmentedTabBar {
     qproperty-trackColor: {{surface_alt}};
     qproperty-trackBorderColor: {{tab_track_border}};
 }

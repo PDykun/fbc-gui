@@ -188,11 +188,13 @@ def _build_xochitl_bundle(
     bundle_dir: str,
     *,
     parent_id: str = "",
+    visible_name: str | None = None,
 ) -> tuple[str, list[str]]:
     """Создаёт нативный пакет документа reMarkable xochitl (<uuid>.pdf/.epub, .metadata, .content)."""
     doc_uuid = str(uuid.uuid4())
     fname = os.path.basename(book_path)
     stem, ext = os.path.splitext(fname)
+    display_name = str(visible_name if visible_name is not None else stem).strip() or stem
     ext_low = ext.lower() if ext.lower() in (".pdf", ".epub") else ".pdf"
     file_type = "pdf" if ext_low == ".pdf" else "epub"
 
@@ -212,7 +214,7 @@ def _build_xochitl_bundle(
         "synced": False,
         "type": "DocumentType",
         "version": 1,
-        "visibleName": stem,
+        "visibleName": display_name,
     }
     content = {
         "extraMetadata": {},
@@ -431,10 +433,16 @@ def sync_to_remarkable_ssh(
 
     with tempfile.TemporaryDirectory(prefix="fbc_rm_ssh_") as tmp_dir:
         batch_lines = [f"cd {_quote_sftp_arg(REMARKABLE_XOCHITL_REL_DIR)}"]
+        used_names: dict[str, int] = {}
         for fp in files:
             if cancel_event is not None and cancel_event.is_set():
                 raise ConversionCancelledError("Отправка на reMarkable по SSH отменена.")
-            _, bundle_paths = _build_xochitl_bundle(fp, tmp_dir, parent_id=parent_id)
+            stem = os.path.splitext(os.path.basename(fp))[0] or "document"
+            key = stem.casefold()
+            cnt = used_names.get(key, 0) + 1
+            used_names[key] = cnt
+            vis_name = stem if cnt == 1 else f"{stem} ({cnt})"
+            _, bundle_paths = _build_xochitl_bundle(fp, tmp_dir, parent_id=parent_id, visible_name=vis_name)
             for bp in bundle_paths:
                 batch_lines.append(f"put {_quote_sftp_arg(bp)} {_quote_sftp_arg(os.path.basename(bp))}")
 

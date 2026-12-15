@@ -147,6 +147,9 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         return self._online_catalog_index
 
     def _close_online_catalog_index(self) -> None:
+        runner = getattr(self, "_online_lib_task_runner", None)
+        if runner is not None and hasattr(runner, "stop_verify_task"):
+            runner.stop_verify_task()
         self._online_catalog_index = None
 
     def _get_online_library_sources(self) -> list[LibrarySourceConfig]:
@@ -199,11 +202,26 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
                 self._on_inpx_source_selected(src)
         else:
             stack.setCurrentIndex(LIB_SOURCE_VIEW_ONLINE)
-            try:
-                self._get_online_catalog_index().verify_local_files(sid)
-            except Exception as exc:
-                logger.debug("Не удалось сверить локальные файлы источника %s: %s", sid, exc)
             self._refresh_online_books_view()
+            db_path = self._online_catalog_db_path()
+            if os.path.isfile(db_path):
+                def _verify_files(s_id=sid, path=db_path) -> dict[str, int]:
+                    return OnlineLibraryCatalogIndex(path).verify_local_files(s_id)
+
+                def _on_verified(stats: dict[str, int], s_id=sid) -> None:
+                    if getattr(self, "_closing", False):
+                        return
+                    cleared = int(stats.get("cleared", 0)) if isinstance(stats, dict) else 0
+                    if cleared > 0 and getattr(self, "_active_library_source_id", "") == s_id:
+                        self._refresh_online_books_view()
+
+                self._get_online_library_task_runner().start_verify_task(
+                    _verify_files,
+                    on_done=_on_verified,
+                    on_error=lambda err, s_id=sid: logger.debug(
+                        "Не удалось сверить локальные файлы источника %s: %s", s_id, err
+                    ),
+                )
 
     def _refresh_online_library_view_on_show(self, *, preserve_checks: bool = False) -> None:
         self._ensure_online_library_state()

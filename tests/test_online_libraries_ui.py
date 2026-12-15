@@ -668,6 +668,10 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             os.remove(vanished_fp)
             win._refresh_online_library_view_on_show()
             win._select_library_source("opds_offline")
+            deadline = time.monotonic() + 2.0
+            while getattr(win, "_online_lib_verify_worker", None) is not None and time.monotonic() < deadline:
+                self._app.processEvents()
+                time.sleep(0.01)
 
             # verify_local_files() should have cleared stale local_path
             self.assertEqual(idx.get_book("opds_offline", "off1").local_path, "")

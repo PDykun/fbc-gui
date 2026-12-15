@@ -18,6 +18,7 @@ from core.online_libraries import (
     create_provider,
     extract_local_file_preview,
 )
+from core.workers import stop_qthread_safely
 from ui.controllers.library_task_runner import LibraryTaskRunner
 
 
@@ -366,6 +367,49 @@ class OnlineLibraryTaskRunner:
         worker.finished.connect(worker.deleteLater)
         worker.start()
         return True
+
+    def start_verify_task(
+        self,
+        fn: Callable[[], Any],
+        *,
+        on_done: Callable[[Any], None],
+        on_error: Callable[[str], None],
+    ) -> bool:
+        """Запускает фоновую сверку локальных файлов без блокировки основных операций источника."""
+        if self.is_closing():
+            return False
+        req_id = int(getattr(self._host, "_online_verify_req_id", 0)) + 1
+        self._host._online_verify_req_id = req_id
+        worker = self._bg_worker_factory(fn, parent=self._parent_qobject())
+        self._host._online_lib_verify_worker = worker
+
+        def _handle_ok(res: Any, w: Any = worker, rid: int = req_id) -> None:
+            if getattr(self._host, "_online_lib_verify_worker", None) is w:
+                self._host._online_lib_verify_worker = None
+            if self.is_closing() or int(getattr(self._host, "_online_verify_req_id", 0)) != rid:
+                return
+            on_done(res)
+
+        def _handle_err(err: str, w: Any = worker, rid: int = req_id) -> None:
+            if getattr(self._host, "_online_lib_verify_worker", None) is w:
+                self._host._online_lib_verify_worker = None
+            if self.is_closing() or int(getattr(self._host, "_online_verify_req_id", 0)) != rid:
+                return
+            on_error(err)
+
+        worker.finished_ok.connect(_handle_ok)
+        worker.finished_error.connect(_handle_err)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        return True
+
+    def stop_verify_task(self, timeout_ms: int = 1500) -> None:
+        """Останавливает фоновую сверку локальных файлов при закрытии окна или очистке индекса."""
+        self._host._online_verify_req_id = int(getattr(self._host, "_online_verify_req_id", 0)) + 1
+        worker = getattr(self._host, "_online_lib_verify_worker", None)
+        if worker is not None:
+            self._host._online_lib_verify_worker = None
+            stop_qthread_safely(worker, timeout_ms=timeout_ms, label="_OnlineVerifyWorker")
 
     def start_import_for_reader(
         self,

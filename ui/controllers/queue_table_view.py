@@ -349,26 +349,6 @@ class QueueTableViewMixin(QueueTableMenusMixin):
             if hasattr(self.btn_remove_duplicates, "set_badge_count"):
                 self.btn_remove_duplicates.set_badge_count(cnt)
             self.btn_remove_duplicates.setVisible(cnt > 0)
-        if hasattr(self, "table"):
-            self._updating_table_items = True
-            try:
-                for r in range(self.table.rowCount()):
-                    it0 = self.table.item(r, 0)
-                    if not it0:
-                        continue
-                    iid = it0.data(Qt.ItemDataRole.UserRole)
-                    data = self.files_data.get(iid)
-                    if data and not data.get("status"):
-                        on_r = hasattr(self, "is_converter_book_on_reader") and self.is_converter_book_on_reader(data)
-                        self.table.setItem(
-                            r,
-                            8,
-                            self._make_status_item(
-                                "", "", data.get("warnings"), data.get("is_duplicate", False), on_reader=on_r
-                            ),
-                        )
-            finally:
-                self._updating_table_items = False
         self._refresh_converter_reader_highlights()
         return dup_ids
 

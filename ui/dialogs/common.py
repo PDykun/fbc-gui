@@ -408,6 +408,7 @@ class SegmentedTabBar(QTabBar):
 def create_segmented_tabs(parent=None):
     """Создаёт QTabWidget с сегментированной капсулой вкладок."""
     tabs = QTabWidget(parent)
+    tabs.setObjectName("SegmentedTabWidget")
     tabs.setDocumentMode(False)
     bar = SegmentedTabBar(tabs)
     tabs._segmented_tab_bar = bar

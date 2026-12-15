@@ -45,6 +45,10 @@ from core.online_libraries.services import (
     sort_online_library_sources,
     summarize_selected_books,
 )
+from ui.controllers.library_tree_view import (
+    apply_tracker_item_presentation,
+    get_tracker_status_labels,
+)
 from ui.dialogs import show_themed_message
 from ui.dialogs.library_dialogs import make_color_dot_icon
 from ui.svg_icons import SvgTextButton
@@ -622,18 +626,8 @@ class OnlineLibraryViewMixin:
                 store = self._get_user_state_store()
             except Exception:
                 store = None
-        status_glyphs = {
-            "read": "✔",
-            "reading": "◉",
-            "want": "★",
-            "dropped": "⊘",
-        }
-        status_labels = {
-            "read": tr("library.status_read"),
-            "reading": tr("library.status_reading"),
-            "want": tr("library.status_want"),
-            "dropped": tr("library.status_dropped"),
-        }
+        status_labels = get_tracker_status_labels()
+        col_count = tree.columnCount()
 
         tree.blockSignals(True)
         try:
@@ -657,47 +651,18 @@ class OnlineLibraryViewMixin:
                     if (store is not None and book is not None)
                     else None
                 )
-
-                prefixes: list[str] = []
-                tips: list[str] = []
-                if on_r:
-                    prefixes.append("✓")
-                    tips.append(reader_tip)
-                if tr_item is not None:
-                    glyph = status_glyphs.get(tr_item.status, "")
-                    if tr_item.status == "reading" and tr_item.progress_pct > 0:
-                        prefixes.append(f"{glyph} {tr_item.progress_pct}%")
-                        tips.append(f"{status_labels.get(tr_item.status, tr_item.status)} ({tr_item.progress_pct}%)")
-                    elif glyph:
-                        prefixes.append(glyph)
-                        tips.append(status_labels.get(tr_item.status, tr_item.status))
-
-                display_title = f"{' '.join(prefixes)} {raw_title}" if prefixes else str(raw_title)
-                item.setText(0, display_title)
-                item.setToolTip(0, "  •  ".join(tips))
-
-                if on_r and tr_item is None:
-                    if reader_color is not None:
-                        item.setForeground(0, reader_color)
-                    for col in range(1, tree.columnCount()):
-                        item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
-                elif tr_item is not None:
-                    st_col = status_colors.get(tr_item.status)
-                    if on_r and reader_color is not None and tr_item.status != "read":
-                        item.setForeground(0, reader_color)
-                    elif st_col is not None:
-                        item.setForeground(0, st_col)
-                    else:
-                        item.setData(0, Qt.ItemDataRole.ForegroundRole, None)
-                    if tr_item.status == "read" and st_col is not None:
-                        for col in range(1, tree.columnCount()):
-                            item.setForeground(col, st_col)
-                    else:
-                        for col in range(1, tree.columnCount()):
-                            item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
-                else:
-                    for col in range(tree.columnCount()):
-                        item.setData(col, Qt.ItemDataRole.ForegroundRole, None)
+                apply_tracker_item_presentation(
+                    item,
+                    str(raw_title),
+                    on_reader=on_r,
+                    status=tr_item.status if tr_item is not None else None,
+                    progress_pct=tr_item.progress_pct if tr_item is not None else 0,
+                    col_count=col_count,
+                    reader_color=reader_color,
+                    reader_tip=reader_tip,
+                    status_colors=status_colors,
+                    status_labels=status_labels,
+                )
         finally:
             tree.blockSignals(False)
 

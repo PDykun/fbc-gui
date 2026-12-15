@@ -221,7 +221,7 @@ def _author_full_name(meta: Mapping[str, Any]) -> str:
 
 
 def _build_fixed_layout_epub(
-    pages: list[tuple[bytes, str, int, int]],
+    pages: list[tuple[bytes | str, str, int, int]],
     meta: Mapping[str, Any],
     out_path: str,
     *,
@@ -274,7 +274,7 @@ def _build_fixed_layout_epub(
     nav_links = []
     ncx_points = []
     xhtml_entries: list[tuple[str, str]] = []
-    image_entries: list[tuple[str, bytes]] = []
+    image_entries: list[tuple[str, bytes | str]] = []
 
     bookmark_map: dict[int, str] = {}
     for raw_idx, raw_lbl in (chapter_bookmarks or ()):
@@ -431,7 +431,10 @@ def _build_fixed_layout_epub(
         for path_in_zip, xhtml_text in xhtml_entries:
             zf.writestr(path_in_zip, xhtml_text.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
         for path_in_zip, img_data in image_entries:
-            zf.writestr(path_in_zip, img_data, compress_type=zipfile.ZIP_STORED)
+            if isinstance(img_data, str):
+                zf.write(img_data, path_in_zip, compress_type=zipfile.ZIP_STORED)
+            else:
+                zf.writestr(path_in_zip, img_data, compress_type=zipfile.ZIP_STORED)
 
     with zipfile.ZipFile(out_path, "r") as zcheck:
         bad = zcheck.testzip()
@@ -440,7 +443,7 @@ def _build_fixed_layout_epub(
 
 
 def _build_comic_pdf(
-    pages: list[tuple[bytes, str, int, int]],
+    pages: list[tuple[bytes | str, str, int, int]],
     meta: Mapping[str, Any],
     out_path: str,
     *,
@@ -452,8 +455,12 @@ def _build_comic_pdf(
 
     pil_pages = []
     try:
-        for img_bytes, _mime, _w, _h in pages:
-            im = open_raster_image_safely(img_bytes, load=True)
+        for img_src, _mime, _w, _h in pages:
+            if isinstance(img_src, str):
+                im = Image.open(img_src)
+                im.load()
+            else:
+                im = open_raster_image_safely(img_src, load=True)
             if im.mode not in ("RGB", "L"):
                 converted = _normalize_image_mode(im)
                 im.close()
@@ -566,97 +573,103 @@ def convert_comic_file(
 
     tmp_cbz_from_cbr: str | None = None
     zip_source_path = src_path
-    processed_pages: list[tuple[bytes, str, int, int]] = []
-    try:
-        if src_path.lower().endswith(".cbr"):
-            from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
-
-            if not is_zip_renamed_as_cbr(src_path):
-                fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
-                os.close(fd_cbr)
-                convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True, cancel_event=cancel_event)
-                zip_source_path = tmp_cbz_from_cbr
-
-        with zipfile.ZipFile(zip_source_path, "r") as zf:
-            infos = validate_zip_entries_count(zf)
-            max_entry = MAX_COMIC_COVER_BYTES * 4
-            budget = ZipReadBudget(
-                max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
-                max_entry_bytes=max_entry,
-            )
-            entries = _list_comic_image_entries(infos)
-            if not entries:
-                raise RuntimeError(f"В архиве комикса не найдены изображения страниц: {os.path.basename(src_path)}")
-
-            ci_info = _select_comic_info_entry(infos)
-            if ci_info is not None:
-                try:
-                    raw_xml = read_zip_entry_streaming(zf, ci_info, max_bytes=MAX_COMIC_XML_BYTES, budget=budget)
-                    parsed = parse_comic_info_xml(raw_xml)
-                    if not manga_tag:
-                        manga_tag = str(parsed.get("manga") or "")
-                    fc_idx = parsed.get("front_cover_index")
-                    if isinstance(fc_idx, int) and 0 <= fc_idx < len(entries):
-                        front_cover_idx = fc_idx
-                    if not chapter_bookmarks and parsed.get("bookmarks"):
-                        chapter_bookmarks = list(parsed["bookmarks"])
-                except Exception as exc:
-                    logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
-
-            for idx, info in enumerate(entries):
-                if cancel_event is not None and cancel_event.is_set():
-                    raise ConversionCancelledError("Conversion cancelled")
-
-                if idx == front_cover_idx and cover_bytes and not no_cover:
-                    raw_page = cover_bytes
-                else:
-                    raw_page = read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
-
-                page_tuple = _process_comic_page(
-                    raw_page,
-                    crop_margins=crop_margins,
-                    fit_screen=fit_screen,
-                    screen_width=screen_w,
-                    screen_height=screen_h,
-                    image_color_profile=image_color_profile,
-                    jpeg_quality=jpeg_quality,
-                    custom_profile=image_color_profile_custom,
-                )
-                processed_pages.append(page_tuple)
-    finally:
-        if tmp_cbz_from_cbr and os.path.exists(tmp_cbz_from_cbr):
-            try:
-                os.remove(tmp_cbz_from_cbr)
-            except OSError:
-                pass
-
-    if cancel_event is not None and cancel_event.is_set():
-        raise ConversionCancelledError("Conversion cancelled")
-
-    rtl = resolve_comic_rtl(manga_tag, manga_mode)
-    target_filename = _resolve_comic_target_filename(data, fmt, settings)
-
+    processed_pages: list[tuple[bytes | str, str, int, int]] = []
     os.makedirs(dest_dir, exist_ok=True)
     fd_tmp, tmp_dst = tempfile.mkstemp(prefix=".fbc_comic_", suffix=".tmp", dir=dest_dir)
     os.close(fd_tmp)
     try:
-        if fmt in _COMIC_EPUB_FORMATS:
-            _build_fixed_layout_epub(
-                processed_pages,
-                meta,
-                tmp_dst,
-                selected_format=fmt,
-                rtl=rtl,
-                no_cover=no_cover,
-                chapter_bookmarks=chapter_bookmarks,
-            )
-        else:
-            _build_comic_pdf(
-                processed_pages,
-                meta,
-                tmp_dst,
-                screen_dpi=screen_dpi,
-            )
+        with tempfile.TemporaryDirectory(prefix="fbc_comic_pages_") as pages_dir:
+            try:
+                if src_path.lower().endswith(".cbr"):
+                    from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
+
+                    if not is_zip_renamed_as_cbr(src_path):
+                        fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
+                        os.close(fd_cbr)
+                        convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True, cancel_event=cancel_event)
+                        zip_source_path = tmp_cbz_from_cbr
+
+                with zipfile.ZipFile(zip_source_path, "r") as zf:
+                    infos = validate_zip_entries_count(zf)
+                    max_entry = MAX_COMIC_COVER_BYTES * 4
+                    budget = ZipReadBudget(
+                        max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
+                        max_entry_bytes=max_entry,
+                    )
+                    entries = _list_comic_image_entries(infos)
+                    if not entries:
+                        raise RuntimeError(
+                            f"В архиве комикса не найдены изображения страниц: {os.path.basename(src_path)}"
+                        )
+
+                    ci_info = _select_comic_info_entry(infos)
+                    if ci_info is not None:
+                        try:
+                            raw_xml = read_zip_entry_streaming(zf, ci_info, max_bytes=MAX_COMIC_XML_BYTES, budget=budget)
+                            parsed = parse_comic_info_xml(raw_xml)
+                            if not manga_tag:
+                                manga_tag = str(parsed.get("manga") or "")
+                            fc_idx = parsed.get("front_cover_index")
+                            if isinstance(fc_idx, int) and 0 <= fc_idx < len(entries):
+                                front_cover_idx = fc_idx
+                            if not chapter_bookmarks and parsed.get("bookmarks"):
+                                chapter_bookmarks = list(parsed["bookmarks"])
+                        except Exception as exc:
+                            logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
+
+                    for idx, info in enumerate(entries):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise ConversionCancelledError("Conversion cancelled")
+
+                        if idx == front_cover_idx and cover_bytes and not no_cover:
+                            raw_page = cover_bytes
+                        else:
+                            raw_page = read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
+
+                        page_bytes, out_mime, w, h = _process_comic_page(
+                            raw_page,
+                            crop_margins=crop_margins,
+                            fit_screen=fit_screen,
+                            screen_width=screen_w,
+                            screen_height=screen_h,
+                            image_color_profile=image_color_profile,
+                            jpeg_quality=jpeg_quality,
+                            custom_profile=image_color_profile_custom,
+                        )
+                        page_fp = os.path.join(pages_dir, f"page_{idx + 1:05d}{_mime_to_ext(out_mime)}")
+                        with open(page_fp, "wb") as pfh:
+                            pfh.write(page_bytes)
+                        processed_pages.append((page_fp, out_mime, w, h))
+            finally:
+                if tmp_cbz_from_cbr and os.path.exists(tmp_cbz_from_cbr):
+                    try:
+                        os.remove(tmp_cbz_from_cbr)
+                    except OSError:
+                        pass
+
+            if cancel_event is not None and cancel_event.is_set():
+                raise ConversionCancelledError("Conversion cancelled")
+
+            rtl = resolve_comic_rtl(manga_tag, manga_mode)
+            target_filename = _resolve_comic_target_filename(data, fmt, settings)
+
+            if fmt in _COMIC_EPUB_FORMATS:
+                _build_fixed_layout_epub(
+                    processed_pages,
+                    meta,
+                    tmp_dst,
+                    selected_format=fmt,
+                    rtl=rtl,
+                    no_cover=no_cover,
+                    chapter_bookmarks=chapter_bookmarks,
+                )
+            else:
+                _build_comic_pdf(
+                    processed_pages,
+                    meta,
+                    tmp_dst,
+                    screen_dpi=screen_dpi,
+                )
 
         if cancel_event is not None and cancel_event.is_set():
             raise ConversionCancelledError("Conversion cancelled")
