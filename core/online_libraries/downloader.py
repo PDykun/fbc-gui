@@ -6,6 +6,7 @@ import os
 import tempfile
 import threading
 import time
+import unicodedata
 import zipfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -44,6 +45,54 @@ _ZIP_MAGIC = b"PK\x03\x04"
 _ZIP_BASED_FORMATS = frozenset({"zip", "fb2.zip", "fb3", "epub", "docx", "cbz"})
 _NATIVE_ZIP_BOOK_FORMATS = frozenset({"fb2", "fb2.zip", "cbz"})
 _UNWRAPPABLE_BOOK_EXTS = (".fb3", ".epub", ".azw3", ".mobi", ".prc", ".azw", ".docx", ".txt", ".md")
+_EQUIVALENT_FORMAT_PAIRS: dict[str, tuple[str, ...]] = {
+    "fb2": ("fb2", "fb2.zip"),
+    "fb2.zip": ("fb2.zip", "fb2"),
+}
+
+
+def _norm_path_key(path: str) -> str:
+    """Нормализует путь (NFC + normcase + abspath) для кроссплатформенного сравнения."""
+    return os.path.normcase(unicodedata.normalize("NFC", os.path.abspath(path)))
+
+
+def _is_non_empty_file(path: str) -> bool:
+    """Возвращает True, если путь указывает на существующий непустой регулярный файл."""
+    if not path:
+        return False
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def _build_candidate_formats(
+    book: RemoteBook,
+    primary_fmt: str,
+    preferred_formats: Sequence[str] | None,
+) -> list[str]:
+    """Собирает упорядоченный список вероятных форматов книги для поиска уже скачанного файла."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw_fmt: str) -> None:
+        norm = str(raw_fmt or "").strip().lower().lstrip(".")
+        if not norm:
+            return
+        for item in _EQUIVALENT_FORMAT_PAIRS.get(norm, (norm,)):
+            if item not in seen:
+                seen.add(item)
+                out.append(item)
+
+    _add(primary_fmt)
+    for fmt in preferred_formats or ():
+        _add(fmt)
+    for fmt in book.available_formats or ():
+        _add(fmt)
+    if not out:
+        for fmt in ("fb2.zip", "fb2", "epub", "fb3"):
+            _add(fmt)
+    return out
 
 
 def _has_zip_magic(filepath: str) -> bool:
@@ -183,6 +232,7 @@ class OnlineLibraryDownloadManager:
         filename_mode: str | None = None,
         filename_tokens: Sequence[dict] | None = None,
         preferred_formats: Sequence[str] | None = None,
+        skip_existing: bool = True,
     ) -> None:
         self.provider = provider
         self.catalog_index = catalog_index
@@ -193,10 +243,12 @@ class OnlineLibraryDownloadManager:
         self.filename_mode = filename_mode or provider.source.filename_mode
         self.filename_tokens = list(filename_tokens) if filename_tokens else None
         self.preferred_formats = tuple(preferred_formats) if preferred_formats else None
+        self.skip_existing = bool(skip_existing)
 
         self._rate_lock = threading.Lock()
         self._last_request_ts = 0.0
         self._path_lock = threading.Lock()
+        self._in_flight_paths: set[str] = set()
         self._progress_lock = threading.Lock()
 
     def _wait_rate_limit(self, cancel_event: threading.Event | None) -> bool:
@@ -219,13 +271,30 @@ class OnlineLibraryDownloadManager:
                 time.sleep(wait_sec)
 
     def _find_existing_local_path(self, book: RemoteBook) -> str:
-        if book.local_path and os.path.isfile(book.local_path):
+        if _is_non_empty_file(book.local_path):
             return os.path.abspath(book.local_path)
         if self.catalog_index is not None:
             indexed = self.catalog_index.get_book(book.source_id, book.remote_id)
-            if indexed is not None and indexed.local_path and os.path.isfile(indexed.local_path):
+            if indexed is not None and _is_non_empty_file(indexed.local_path):
                 return os.path.abspath(indexed.local_path)
         return ""
+
+    def _find_existing_in_storage_dir(self, book: RemoteBook, primary_fmt: str) -> tuple[str, str]:
+        """Ищет уже существующий непустой файл книги в целевой папке хранилища без сетевого запроса."""
+        if not os.path.isdir(self.storage_root):
+            return "", ""
+        for cand_fmt in _build_candidate_formats(book, primary_fmt, self.preferred_formats):
+            candidate = build_book_target_path(
+                book,
+                self.storage_root,
+                ext_or_format=cand_fmt,
+                path_template=self.path_template,
+                filename_mode=self.filename_mode,
+                filename_tokens=self.filename_tokens,
+            )
+            if _is_non_empty_file(candidate):
+                return os.path.abspath(candidate), cand_fmt
+        return "", ""
 
     def _cleanup_temp_file(self, path: str) -> None:
         if not path:
@@ -298,11 +367,17 @@ class OnlineLibraryDownloadManager:
                 return task
             task.target_format = fmt or ""
 
-            if not self._wait_rate_limit(cancel_event):
-                task.status = "cancelled"
-                return task
+            # Рубеж 1: файл уже лежит в целевой папке — пропускаем скачивание и привязываем к индексу
+            if self.skip_existing:
+                found_path, found_fmt = self._find_existing_in_storage_dir(book, fmt)
+                if found_path:
+                    if self.catalog_index is not None:
+                        self.catalog_index.mark_downloaded(book.source_id, book.remote_id, found_path, found_fmt)
+                    task.status = "skipped"
+                    task.local_path = found_path
+                    task.target_format = found_fmt
+                    return task
 
-            task.status = "running"
             candidate_path = build_book_target_path(
                 book,
                 self.storage_root,
@@ -311,11 +386,37 @@ class OnlineLibraryDownloadManager:
                 filename_mode=self.filename_mode,
                 filename_tokens=self.filename_tokens,
             )
-            target_dir = os.path.dirname(candidate_path)
-            os.makedirs(target_dir, exist_ok=True)
+
+            reserved_key = ""
+            if self.skip_existing and fmt:
+                cand_key = _norm_path_key(candidate_path)
+                with self._path_lock:
+                    if _is_non_empty_file(candidate_path):
+                        abs_cand = os.path.abspath(candidate_path)
+                        if self.catalog_index is not None:
+                            self.catalog_index.mark_downloaded(book.source_id, book.remote_id, abs_cand, fmt)
+                        task.status = "skipped"
+                        task.local_path = abs_cand
+                        task.target_format = fmt
+                        return task
+                    if cand_key in self._in_flight_paths:
+                        task.status = "skipped"
+                        task.local_path = os.path.abspath(candidate_path)
+                        task.target_format = fmt
+                        return task
+                    self._in_flight_paths.add(cand_key)
+                    reserved_key = cand_key
 
             tmp_path = ""
             try:
+                if not self._wait_rate_limit(cancel_event):
+                    task.status = "cancelled"
+                    return task
+
+                task.status = "running"
+                target_dir = os.path.dirname(candidate_path)
+                os.makedirs(target_dir, exist_ok=True)
+
                 fd, tmp_path = tempfile.mkstemp(prefix=".fbc_dl_", suffix=".tmp", dir=target_dir)
                 os.close(fd)
 
@@ -339,6 +440,7 @@ class OnlineLibraryDownloadManager:
 
                 if cancel_event is not None and cancel_event.is_set():
                     self._cleanup_temp_file(tmp_path)
+                    tmp_path = ""
                     task.status = "cancelled"
                     return task
 
@@ -357,8 +459,25 @@ class OnlineLibraryDownloadManager:
                     )
                     os.makedirs(os.path.dirname(candidate_path), exist_ok=True)
 
+                # Рубеж 2 (TOCTOU / ленивый формат): если итоговый файл уже существует, не создаём дубликат
                 with self._path_lock:
-                    final_path = resolve_non_colliding_path(candidate_path, self.storage_root)
+                    if self.skip_existing and _is_non_empty_file(candidate_path):
+                        self._cleanup_temp_file(tmp_path)
+                        tmp_path = ""
+                        abs_cand = os.path.abspath(candidate_path)
+                        resolved_fmt = actual_fmt or fmt
+                        if self.catalog_index is not None:
+                            self.catalog_index.mark_downloaded(book.source_id, book.remote_id, abs_cand, resolved_fmt)
+                        task.status = "skipped"
+                        task.local_path = abs_cand
+                        task.target_format = resolved_fmt
+                        return task
+
+                    final_path = (
+                        candidate_path
+                        if self.skip_existing
+                        else resolve_non_colliding_path(candidate_path, self.storage_root)
+                    )
                     atomic_replace(
                         prepare_windows_io_path(tmp_path),
                         prepare_windows_io_path(final_path),
@@ -398,6 +517,10 @@ class OnlineLibraryDownloadManager:
                     logger.warning("Ошибка скачивания книги '%s': %s", book.title, exc)
                 return task
             finally:
+                self._cleanup_temp_file(tmp_path)
+                if reserved_key:
+                    with self._path_lock:
+                        self._in_flight_paths.discard(reserved_key)
                 with self._progress_lock:
                     completed_count += 1
                 _emit_progress(book.title)

@@ -624,6 +624,87 @@ class OnlineLibraryCatalogIndex:
                 conn.commit()
         return {"present": present, "cleared": cleared}
 
+    def reconcile_existing_files(
+        self,
+        source: LibrarySourceConfig,
+        storage_root: str,
+        *,
+        filename_tokens: Sequence[dict] | None = None,
+    ) -> int:
+        """Привязывает к каталогу уже существующие в целевой папке непустые файлы книг."""
+        root = os.path.abspath(str(storage_root or "").strip())
+        if not root or not os.path.isdir(root):
+            return 0
+        sid = sanitize_source_id(source.source_id)
+        path_template = source.path_template or DEFAULT_PATH_TEMPLATE
+        filename_mode = source.filename_mode
+        pref_fmt = str(getattr(source, "preferred_format", "") or "").strip()
+        pref_formats = (pref_fmt,) if pref_fmt else ()
+        now_ts = time.time()
+        updates: list[tuple[str, str, int, int, float, int]] = []
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM remote_books
+                WHERE source_id = ? AND local_path = '' AND is_drm_only = 0
+                """,
+                (sid,),
+            ).fetchall()
+            for r in rows:
+                book = _row_to_remote_book(r)
+                candidates: list[str] = []
+                seen: set[str] = set()
+                for raw_fmt in (*pref_formats, *(book.available_formats or ()), "fb2.zip", "fb2", "epub", "fb3"):
+                    nf = str(raw_fmt or "").strip().lower().lstrip(".")
+                    if not nf:
+                        continue
+                    pair = ("fb2", "fb2.zip") if nf in ("fb2", "fb2.zip") else (nf,)
+                    for item in pair:
+                        if item not in seen:
+                            seen.add(item)
+                            candidates.append(item)
+
+                for cand_fmt in candidates:
+                    cand_path = build_book_target_path(
+                        book,
+                        root,
+                        ext_or_format=cand_fmt,
+                        path_template=path_template,
+                        filename_mode=filename_mode,
+                        filename_tokens=filename_tokens,
+                    )
+                    try:
+                        if os.path.isfile(cand_path):
+                            st = os.stat(cand_path)
+                            if st.st_size > 0:
+                                updates.append(
+                                    (
+                                        os.path.abspath(cand_path),
+                                        cand_fmt,
+                                        int(st.st_size),
+                                        int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))),
+                                        now_ts,
+                                        int(r["id"]),
+                                    )
+                                )
+                                break
+                    except OSError:
+                        continue
+
+            if updates:
+                conn.executemany(
+                    """
+                    UPDATE remote_books
+                    SET local_path = ?, local_format = ?, local_size = ?,
+                        local_mtime_ns = ?, downloaded_at = ?
+                    WHERE id = ?
+                    """,
+                    updates,
+                )
+                conn.commit()
+        return len(updates)
+
     def get_counts(
         self,
         source_id: str,

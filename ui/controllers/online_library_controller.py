@@ -12,9 +12,11 @@ from core.i18n import tr
 from core.library_services import build_shelf_membership_list
 from core.logger import get_logger
 from core.online_libraries import (
+    AUTH_NONE,
     DEFAULT_PATH_TEMPLATE,
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
+    PROVIDER_OPDS,
     LibrarySourceConfig,
     LocalOrganizeSummary,
     OnlineLibraryCatalogIndex,
@@ -239,6 +241,25 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             self._notify_online_toast(tr("online_lib.warn_keyring_session_only"), kind="warning")
         return persisted
 
+    def _can_auto_sync_source(self, source: LibrarySourceConfig | None) -> bool:
+        """Возвращает True, если источник готов к автоматическому сканированию/синхронизации."""
+        if source is None or is_inpx_source(source):
+            return False
+        if is_local_folder_source(source):
+            folder = str(source.custom_dir or "").strip()
+            return bool(folder and os.path.isdir(folder))
+        if source.provider_type == PROVIDER_OPDS:
+            return bool(str(source.url or "").strip())
+        if source.auth_type == AUTH_NONE:
+            return True
+        creds = getattr(self, "_online_credentials", None)
+        if creds is None:
+            return False
+        return bool(
+            creds.has_credentials(source.source_id)
+            or creds.load_session_json(source.source_id)
+        )
+
     def _add_online_library_source(self) -> None:
         self._ensure_online_library_state()
         if self._is_online_library_busy():
@@ -268,6 +289,8 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
                 self._rebuild_library_source_rail()
                 self._select_library_source(new_src.source_id)
                 self._notify_online_toast(tr("online_lib.toast_source_added", name=new_src.name), kind="success")
+                if self._can_auto_sync_source(new_src) and not self._is_online_library_busy():
+                    self._sync_active_online_source()
         finally:
             dlg.deleteLater()
 
@@ -294,6 +317,10 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         try:
             if dlg.exec() == dlg.DialogCode.Accepted and dlg.result_source is not None:
                 updated = dlg.result_source
+                local_scan_needed = is_local_folder_source(updated) and (
+                    str(updated.custom_dir or "").strip() != str(src.custom_dir or "").strip()
+                    or tuple(updated.include_media_types or ()) != tuple(src.include_media_types or ())
+                )
                 self._apply_source_secret(
                     updated,
                     dlg.result_secret,
@@ -303,6 +330,8 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
                 self._rebuild_library_source_rail()
                 self._select_library_source(updated.source_id)
                 self._notify_online_toast(tr("online_lib.toast_source_saved", name=updated.name), kind="success")
+                if local_scan_needed and self._can_auto_sync_source(updated) and not self._is_online_library_busy():
+                    self._sync_active_online_source()
         finally:
             dlg.deleteLater()
 
@@ -395,6 +424,15 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         index = self._get_online_catalog_index()
         stats = index.upsert_books(source_id, books, prune_missing=True)
         index.verify_local_files(source_id)
+        synced_src = self._get_online_source_by_id(source_id)
+        if synced_src is not None and not is_local_folder_source(synced_src) and not is_inpx_source(synced_src):
+            try:
+                storage_root = resolve_source_storage_dir(synced_src, getattr(self, "base_dir", "."))
+                raw_tokens = self.app_settings.get("filename_tokens")
+                fn_tokens = raw_tokens if isinstance(raw_tokens, list) else None
+                index.reconcile_existing_files(synced_src, storage_root, filename_tokens=fn_tokens)
+            except Exception as exc:
+                logger.debug("Не удалось сопоставить локальные файлы источника %s: %s", source_id, exc)
 
         sources = mark_source_synced(self._get_online_library_sources(), source_id)
         self._save_online_library_sources(sources)
@@ -986,6 +1024,15 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         self._active_library_source_id = str(self.app_settings.get("online_libraries_active_source") or "").strip()
         self._rebuild_library_source_rail()
         self._select_library_source(self._active_library_source_id)
+        active_src = self._get_online_source_by_id(self._active_library_source_id)
+        if (
+            active_src is not None
+            and is_local_folder_source(active_src)
+            and not active_src.last_sync_ts
+            and self._can_auto_sync_source(active_src)
+            and not self._is_online_library_busy()
+        ):
+            self._sync_active_online_source()
 
         notes: list[str] = [
             tr(

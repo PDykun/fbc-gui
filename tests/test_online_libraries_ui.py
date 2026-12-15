@@ -1183,6 +1183,67 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             win3._close_online_catalog_index()
             win3.deleteLater()
 
+    def test_add_and_edit_library_auto_scans_contents(self) -> None:
+        from unittest.mock import patch
+
+        win = _DummyLibraryWindow(self.base_dir, self.creds)
+        try:
+            scan_dir = os.path.join(self.base_dir, "my_books")
+            os.makedirs(scan_dir, exist_ok=True)
+            new_local = LibrarySourceConfig(
+                source_id="local_auto",
+                provider_type=PROVIDER_LOCAL_FOLDER,
+                name="Новые книги",
+                custom_dir=scan_dir,
+            )
+
+            class _FakeAddDialog:
+                class DialogCode:
+                    Accepted = 1
+
+                def __init__(self, *args, **kwargs):
+                    self.result_source = new_local
+                    self.result_secret = None
+                    self.result_web_session = None
+
+                def exec(self):
+                    return self.DialogCode.Accepted
+
+                def deleteLater(self):
+                    pass
+
+            synced_ids: list[str] = []
+            win._sync_active_online_source = lambda: synced_ids.append(win._active_library_source_id)
+
+            with patch("ui.controllers.online_library_controller.OnlineLibrarySourceDialog", _FakeAddDialog):
+                win._add_online_library_source()
+
+            self.assertEqual(win._active_library_source_id, "local_auto")
+            self.assertEqual(synced_ids, ["local_auto"])
+
+            # При редактировании пути локальной папки также запускается повторное сканирование
+            scan_dir2 = os.path.join(self.base_dir, "my_books_v2")
+            os.makedirs(scan_dir2, exist_ok=True)
+            edited_local = LibrarySourceConfig(
+                source_id="local_auto",
+                provider_type=PROVIDER_LOCAL_FOLDER,
+                name="Новые книги",
+                custom_dir=scan_dir2,
+            )
+
+            class _FakeEditDialog(_FakeAddDialog):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    self.result_source = edited_local
+
+            with patch("ui.controllers.online_library_controller.OnlineLibrarySourceDialog", _FakeEditDialog):
+                win._edit_active_online_source()
+
+            self.assertEqual(synced_ids, ["local_auto", "local_auto"])
+        finally:
+            win._close_online_catalog_index()
+            win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

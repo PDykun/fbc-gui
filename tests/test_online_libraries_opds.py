@@ -450,6 +450,185 @@ class TestOnlineLibraryDownloadManager(unittest.TestCase):
         self.assertEqual(summary.cancelled, 3)
         self.assertEqual(summary.failed, 0)
 
+    def test_download_skips_preexisting_file_in_storage_dir_without_network_and_updates_index(self):
+        from core.online_libraries.storage import build_book_target_path
+
+        book = RemoteBook(
+            source_id="opds_dl",
+            remote_id="pre_1",
+            title="Already On Disk",
+            authors=("Author Alpha",),
+            available_formats=("fb2",),
+            download_urls={"fb2": "https://a.test/item/pre_1.fb2"},
+            local_path="",
+        )
+        self.index.upsert_books("opds_dl", [book])
+
+        target_path = build_book_target_path(book, self.storage_dir, ext_or_format="fb2")
+        os.makedirs(os.path.dirname(target_path), exist_ok=True)
+        with open(target_path, "wb") as fh:
+            fh.write(b"<FictionBook>existing</FictionBook>")
+
+        prov = _StubDownloadProvider(self.source, payloads={"pre_1": b"<FictionBook>new</FictionBook>"})
+        mgr = OnlineLibraryDownloadManager(prov, self.index, self.storage_dir, max_workers=1, min_request_interval=0.0)
+        summary = mgr.download_books([book])
+
+        self.assertEqual(summary.downloaded, 0)
+        self.assertEqual(summary.skipped, 1)
+        self.assertEqual(summary.failed, 0)
+        self.assertEqual(prov.download_calls, [])
+        self.assertEqual(summary.tasks[0].local_path, os.path.abspath(target_path))
+
+        # Файл не перезаписан и дубликат "(2)" не создан
+        with open(target_path, "rb") as fh:
+            self.assertEqual(fh.read(), b"<FictionBook>existing</FictionBook>")
+        self.assertEqual(os.listdir(os.path.dirname(target_path)), [os.path.basename(target_path)])
+
+        # Индекс обновлён путём к уже существующему файлу
+        indexed = self.index.get_book("opds_dl", "pre_1")
+        assert indexed is not None
+        self.assertEqual(indexed.local_path, os.path.abspath(target_path))
+        self.assertEqual(indexed.local_format, "fb2")
+
+    def test_download_replaces_zero_byte_stub_and_skips_lazy_format_collision(self):
+        from core.online_libraries.storage import build_book_target_path
+
+        # 1. Пустой (0 байт) битый файл в папке не блокирует скачивание
+        b_stub = RemoteBook(
+            source_id="opds_dl",
+            remote_id="stub_1",
+            title="Zero Byte Stub",
+            authors=("Author Alpha",),
+            available_formats=("fb2",),
+            download_urls={"fb2": "https://a.test/item/stub_1.fb2"},
+        )
+        stub_path = build_book_target_path(b_stub, self.storage_dir, ext_or_format="fb2")
+        os.makedirs(os.path.dirname(stub_path), exist_ok=True)
+        with open(stub_path, "wb") as fh:
+            fh.write(b"")
+
+        # 2. Ленивый провайдер возвращает fb2.zip, но такой файл уже есть — дубликат "(2)" не создаётся
+        b_lazy = RemoteBook(
+            source_id="opds_dl",
+            remote_id="lazy_1",
+            title="Lazy Book",
+            authors=("Author Beta",),
+            available_formats=(),
+            download_urls={},
+        )
+        lazy_target = build_book_target_path(b_lazy, self.storage_dir, ext_or_format="fb2.zip")
+        os.makedirs(os.path.dirname(lazy_target), exist_ok=True)
+        with open(lazy_target, "wb") as fh:
+            fh.write(self._make_zip_bytes("lazy.fb2", b"<FictionBook>original</FictionBook>"))
+
+        self.index.upsert_books("opds_dl", [b_stub, b_lazy])
+
+        class _LazyStubProvider(_StubDownloadProvider):
+            supports_lazy_formats = True
+
+            def select_best_format(self, book, preferred_formats=None):
+                if book.remote_id == "lazy_1":
+                    return ""
+                return super().select_best_format(book, preferred_formats=preferred_formats)
+
+            def download_book(self, book, dest_path, **kwargs):
+                if book.remote_id == "lazy_1":
+                    self.download_calls.append(book.remote_id)
+                    with open(dest_path, "wb") as out:
+                        out.write(self._payloads["lazy_1"])
+                    return dest_path, "fb2.zip"
+                return super().download_book(book, dest_path, **kwargs)
+
+        prov = _LazyStubProvider(
+            self.source,
+            payloads={
+                "stub_1": b"<FictionBook>fixed</FictionBook>",
+                "lazy_1": self._make_zip_bytes("lazy.fb2", b"<FictionBook>duplicate</FictionBook>"),
+            },
+        )
+        mgr = OnlineLibraryDownloadManager(prov, self.index, self.storage_dir, max_workers=1, min_request_interval=0.0)
+        summary = mgr.download_books([b_stub, b_lazy])
+
+        self.assertEqual(summary.downloaded, 1)
+        self.assertEqual(summary.skipped, 1)
+        self.assertEqual(summary.failed, 0)
+        with open(stub_path, "rb") as fh:
+            self.assertEqual(fh.read(), b"<FictionBook>fixed</FictionBook>")
+        self.assertEqual(os.listdir(os.path.dirname(lazy_target)), [os.path.basename(lazy_target)])
+
+    def test_download_concurrent_same_target_skips_duplicate_in_flight(self):
+        b1 = RemoteBook(
+            source_id="opds_dl",
+            remote_id="dup_a",
+            title="Same Name Book",
+            authors=("Author Alpha",),
+            available_formats=("fb2",),
+            download_urls={"fb2": "https://a.test/item/dup_a.fb2"},
+        )
+        b2 = RemoteBook(
+            source_id="opds_dl",
+            remote_id="dup_b",
+            title="Same Name Book",
+            authors=("Author Alpha",),
+            available_formats=("fb2",),
+            download_urls={"fb2": "https://a.test/item/dup_b.fb2"},
+        )
+        self.index.upsert_books("opds_dl", [b1, b2])
+        prov = _StubDownloadProvider(
+            self.source,
+            payloads={
+                "dup_a": b"<FictionBook>A</FictionBook>",
+                "dup_b": b"<FictionBook>B</FictionBook>",
+            },
+            delay=0.05,
+        )
+        mgr = OnlineLibraryDownloadManager(prov, self.index, self.storage_dir, max_workers=2, min_request_interval=0.0)
+        summary = mgr.download_books([b1, b2])
+
+        self.assertEqual(summary.downloaded, 1)
+        self.assertEqual(summary.skipped, 1)
+        self.assertEqual(summary.failed, 0)
+        self.assertEqual(len(prov.download_calls), 1)
+        saved_dir = os.path.dirname(summary.tasks[0].local_path)
+        self.assertEqual(len(os.listdir(saved_dir)), 1)
+
+    def test_reconcile_existing_files_links_disk_files_to_catalog(self):
+        from core.online_libraries.storage import build_book_target_path
+
+        b_hit = RemoteBook(
+            source_id="opds_dl",
+            remote_id="rec_1",
+            title="Present Book",
+            authors=("Author Alpha",),
+            available_formats=("fb2",),
+            download_urls={"fb2": "https://a.test/item/rec_1.fb2"},
+        )
+        b_empty = RemoteBook(
+            source_id="opds_dl",
+            remote_id="rec_2",
+            title="Empty Stub",
+            authors=("Author Alpha",),
+            available_formats=("fb2",),
+            download_urls={"fb2": "https://a.test/item/rec_2.fb2"},
+        )
+        self.index.upsert_books("opds_dl", [b_hit, b_empty])
+
+        hit_path = build_book_target_path(b_hit, self.storage_dir, ext_or_format="fb2")
+        empty_path = build_book_target_path(b_empty, self.storage_dir, ext_or_format="fb2")
+        os.makedirs(os.path.dirname(hit_path), exist_ok=True)
+        with open(hit_path, "wb") as fh:
+            fh.write(b"<FictionBook>ok</FictionBook>")
+        with open(empty_path, "wb") as fh:
+            fh.write(b"")
+
+        matched = self.index.reconcile_existing_files(self.source, self.storage_dir)
+        self.assertEqual(matched, 1)
+        got_hit = self.index.get_book("opds_dl", "rec_1")
+        got_empty = self.index.get_book("opds_dl", "rec_2")
+        assert got_hit is not None and got_empty is not None
+        self.assertEqual(got_hit.local_path, os.path.abspath(hit_path))
+        self.assertEqual(got_empty.local_path, "")
+
 
 if __name__ == "__main__":
     unittest.main()
