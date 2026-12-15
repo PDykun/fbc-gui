@@ -89,6 +89,16 @@ def _col_header(text: str) -> QLabel:
     return lbl
 
 
+def _make_size_combo(sizes_list, default_val: str, on_change) -> QComboBox:
+    cb = QComboBox()
+    cb.setObjectName("CssSizeCombo")
+    cb.addItems(sizes_list)
+    cb.setCurrentText(default_val)
+    cb.setFixedWidth(88)
+    cb.currentTextChanged.connect(on_change)
+    return cb
+
+
 def _build_css_top_bar(win):
     top_bar = QHBoxLayout()
     top_bar.setContentsMargins(0, 0, 0, 0)
@@ -250,7 +260,7 @@ def _build_fonts_section(win, available_fonts):
 def _build_headings_section(win, colors_list, sizes_list, align_options, style_options):
     c_hdr, l_hdr = create_section_card(tr("styles.sec_headings"))
     g_hdr = QGridLayout()
-    g_hdr.setHorizontalSpacing(8)
+    g_hdr.setHorizontalSpacing(6)
     g_hdr.setVerticalSpacing(8)
     g_hdr.setColumnStretch(0, 1)
 
@@ -259,11 +269,7 @@ def _build_headings_section(win, colors_list, sizes_list, align_options, style_o
     g_hdr.addWidget(_col_header(tr("styles.lbl_align")), 0, 3)
     g_hdr.addWidget(_col_header(tr("styles.lbl_style")), 0, 4)
 
-    win.h1_sz_cb = QComboBox()
-    win.h1_sz_cb.addItems(sizes_list)
-    win.h1_sz_cb.setCurrentText("150%")
-    win.h1_sz_cb.setFixedWidth(74)
-    win.h1_sz_cb.currentTextChanged.connect(win.on_style_param_changed)
+    win.h1_sz_cb = _make_size_combo(sizes_list, "150%", win.on_style_param_changed)
     win.h1_cl_cb = ColorPickerWidget(values=colors_list, default_color="red", width=102)
     win.h1_cl_cb.bind("<<ComboboxSelected>>", win.on_style_param_changed)
     win.h1_al_cb = QComboBox()
@@ -275,11 +281,7 @@ def _build_headings_section(win, colors_list, sizes_list, align_options, style_o
     g_hdr.addWidget(win.h1_cl_cb, 1, 2)
     g_hdr.addWidget(win.h1_al_cb, 1, 3)
 
-    win.auth_sz_cb = QComboBox()
-    win.auth_sz_cb.addItems(sizes_list)
-    win.auth_sz_cb.setCurrentText("110%")
-    win.auth_sz_cb.setFixedWidth(74)
-    win.auth_sz_cb.currentTextChanged.connect(win.on_style_param_changed)
+    win.auth_sz_cb = _make_size_combo(sizes_list, "110%", win.on_style_param_changed)
     win.auth_cl_cb = ColorPickerWidget(values=colors_list, default_color="green", width=102)
     win.auth_cl_cb.bind("<<ComboboxSelected>>", win.on_style_param_changed)
     win.auth_al_cb = QComboBox()
@@ -303,11 +305,7 @@ def _build_headings_section(win, colors_list, sizes_list, align_options, style_o
         (tr("styles.lbl_h5"), "h5", "120%", "magenta", "center"),
     ]
     for idx, (lbl_text, key, def_sz, def_cl, def_al) in enumerate(h_configs, start=3):
-        sz_cb = QComboBox()
-        sz_cb.addItems(sizes_list)
-        sz_cb.setCurrentText(def_sz)
-        sz_cb.setFixedWidth(74)
-        sz_cb.currentTextChanged.connect(win.on_style_param_changed)
+        sz_cb = _make_size_combo(sizes_list, def_sz, win.on_style_param_changed)
         cl_cb = ColorPickerWidget(values=colors_list, default_color=def_cl, width=102)
         cl_cb.bind("<<ComboboxSelected>>", win.on_style_param_changed)
         al_cb = QComboBox()
@@ -401,7 +399,7 @@ def _build_body_section(win, colors_list, align_options):
 def _build_extra_elements_section(win, colors_list, sizes_list, align_options, style_options):
     c_extra, l_extra = create_section_card(tr("styles.sec_extra"))
     g_extra = QGridLayout()
-    g_extra.setHorizontalSpacing(8)
+    g_extra.setHorizontalSpacing(6)
     g_extra.setVerticalSpacing(8)
     g_extra.setColumnStretch(0, 1)
 
@@ -416,11 +414,7 @@ def _build_extra_elements_section(win, colors_list, sizes_list, align_options, s
         ("poem", "styles.lbl_poem", "100%", "purple", get_align_options(("left", "center", "justify")), "left", "italic"),
     )
     for row_idx, (prefix, lbl_key, def_sz, def_cl, al_opts, def_al, def_st) in enumerate(block_rows, start=1):
-        sz_cb = QComboBox()
-        sz_cb.addItems(sizes_list)
-        sz_cb.setCurrentText(def_sz)
-        sz_cb.setFixedWidth(74)
-        sz_cb.currentTextChanged.connect(win.on_style_param_changed)
+        sz_cb = _make_size_combo(sizes_list, def_sz, win.on_style_param_changed)
         cl_cb = ColorPickerWidget(values=colors_list, default_color=def_cl, width=102)
         cl_cb.bind("<<ComboboxSelected>>", win.on_style_param_changed)
         al_cb = QComboBox()
@@ -441,11 +435,7 @@ def _build_extra_elements_section(win, colors_list, sizes_list, align_options, s
         g_extra.addWidget(al_cb, row_idx, 3)
         g_extra.addWidget(st_cb, row_idx, 4)
 
-    win.note_size_cb = QComboBox()
-    win.note_size_cb.addItems(sizes_list)
-    win.note_size_cb.setCurrentText("80%")
-    win.note_size_cb.setFixedWidth(74)
-    win.note_size_cb.currentTextChanged.connect(win.on_style_param_changed)
+    win.note_size_cb = _make_size_combo(sizes_list, "80%", win.on_style_param_changed)
     win.note_color_cb = ColorPickerWidget(values=colors_list, default_color="black", width=102)
     win.note_color_cb.bind("<<ComboboxSelected>>", win.on_style_param_changed)
     win.note_bg_cb = QComboBox()
@@ -491,11 +481,7 @@ def _build_images_section(win, colors_list, sizes_list, style_options):
     win.img_width_cb.setCurrentText("100%")
     win.img_width_cb.currentTextChanged.connect(win.on_style_param_changed)
 
-    win.img_cap_sz_cb = QComboBox()
-    win.img_cap_sz_cb.addItems(sizes_list)
-    win.img_cap_sz_cb.setCurrentText("85%")
-    win.img_cap_sz_cb.setFixedWidth(74)
-    win.img_cap_sz_cb.currentTextChanged.connect(win.on_style_param_changed)
+    win.img_cap_sz_cb = _make_size_combo(sizes_list, "85%", win.on_style_param_changed)
 
     win.img_cap_cl_cb = ColorPickerWidget(values=colors_list, default_color="dimgray", width=102)
     win.img_cap_cl_cb.bind("<<ComboboxSelected>>", win.on_style_param_changed)

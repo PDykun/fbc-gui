@@ -558,6 +558,66 @@ class TestThemeRegistry(unittest.TestCase):
                 app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
 
+    def test_css_percentage_size_combos_fit_200_percent_without_clipping(self):
+        from unittest.mock import patch
+
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtGui import QFontMetrics
+        from PyQt6.QtWidgets import QApplication, QStyle, QStyleOptionComboBox
+
+        import fbc_gui
+
+        app = QApplication.instance() or QApplication([])
+        with patch.object(fbc_gui.MainWindow, "init_tray_and_watch"), patch.object(
+            fbc_gui.MainWindow, "init_reader_monitor"
+        ), patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"), patch.object(
+            fbc_gui.MainWindow, "_schedule_startup_update_check"
+        ), patch.object(fbc_gui.MainWindow, "save_app_settings"), patch.object(
+            fbc_gui.MainWindow, "update_fbc_config_file"
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                win.app_settings["theme_mode"] = "light"
+                win.apply_theme("Modern", save=False)
+                win.show()
+                app.processEvents()
+
+                size_combos = [
+                    win.h1_sz_cb,
+                    win.auth_sz_cb,
+                    win.header_vars["h2"]["size"],
+                    win.header_vars["h3"]["size"],
+                    win.header_vars["h4"]["size"],
+                    win.header_vars["h5"]["size"],
+                    win.anno_size_cb,
+                    win.epi_size_cb,
+                    win.poem_size_cb,
+                    win.note_size_cb,
+                    win.img_cap_sz_cb,
+                ]
+                for cb in size_combos:
+                    self.assertEqual(cb.objectName(), "CssSizeCombo")
+                    opt = QStyleOptionComboBox()
+                    cb.initStyleOption(opt)
+                    edit_rect = cb.style().subControlRect(
+                        QStyle.ComplexControl.CC_ComboBox,
+                        opt,
+                        QStyle.SubControl.SC_ComboBoxEditField,
+                        cb,
+                    )
+                    fm = QFontMetrics(cb.font())
+                    self.assertGreaterEqual(
+                        edit_rect.width(),
+                        fm.horizontalAdvance("200%") + 4,
+                        f"Percentage combo too narrow: edit_rect={edit_rect.width()} vs 200%={fm.horizontalAdvance('200%')}",
+                    )
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

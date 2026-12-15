@@ -1,4 +1,4 @@
-# FBC GUI v2.20 (build 427)
+# FBC GUI v2.20 (build 428)
 
 ## Русская версия
 
@@ -28,6 +28,7 @@
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок и безопасность**
+- **Отображение процентов в полях размера шрифта во вкладке «Стили»**: расширены выпадающие списки выбора размера в процентах для заголовков, дополнительных элементов и подписей изображений и оптимизированы их внутренние отступы — знак `%` больше не обрезается даже для значений до `200%`.
 - **Потоковая сборка PDF для комиксов и отзывчивость сетевых библиотек**: сборка многостраничных PDF из комиксов теперь выполняется постранично без одновременного удержания всех страниц в оперативной памяти, фильтрация и поиск по каталогам сетевых библиотек и локальных папок вынесены в фоновый поток с защитой от устаревших ответов, а внутренняя структура контроллеров библиотеки разделена на независимые компоненты.
 - **Воспроизводимость сборок и зависимостей**: зафиксированы точные версии ключевых зависимостей для настольного приложения и автономного режима, синхронизирована поддержка декодирования JPEG XL и нативного предпросмотра на Windows, а локальные сценарии сборки macOS приведены к единому описанию ресурсов.
 - **Архитектура, производительность и надёжность работы с ридерами и комиксами**: устранены коллизии папок и книг с одинаковыми именами на reMarkable (в дереве папок и при загрузке по SSH), ограничена область действия стилей сегментированных вкладок без влияния на системные диалоги, снижено потребление оперативной памяти при конвертации крупных комиксов за счёт буферизации страниц на диске, переведены в фоновый поток оставшиеся обращения к базе данных и проверке локальных файлов при выборе библиотек, а также упрощена внутренняя структура контроллеров библиотеки и очереди.
@@ -76,6 +77,7 @@
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes & Security**
+- **Percentage Size Fields in the Styles Tab**: widened percentage font-size dropdowns for headings, extra elements, and image captions with more compact horizontal padding so the `%` sign is no longer clipped even at values up to `200%`.
 - **Streaming Comic PDF Assembly & Responsive Online Libraries**: multi-page comic PDFs are now assembled page by page without keeping all pages open in memory simultaneously, catalog filtering and search in online libraries and local folders now run asynchronously off the UI thread with stale-response protection, and library controllers are decomposed into dedicated components.
 - **Build & Dependency Reproducibility**: pinned exact versions of core dependencies for desktop and headless modes, synchronized JPEG XL decoding and native Windows preview dependencies, and unified local macOS packaging resource definitions.
 - **Architecture, Memory Efficiency & E-Reader Reliability**: resolved name collisions for identically named folders and documents on reMarkable (in the folder tree and during SSH uploads), scoped segmented tab styles so system and dialog tabs remain unaffected, reduced peak memory usage during large comic conversions by buffering processed pages on disk, moved remaining library database queries and local file verification off the UI thread, and streamlined the internal structure of library and queue controllers.

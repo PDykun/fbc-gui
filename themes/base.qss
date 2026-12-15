@@ -391,6 +391,14 @@ QComboBox::drop-down {
     width: 22px;
 }
 
+QComboBox#CssSizeCombo {
+    padding: 5px 4px 5px 8px;
+}
+
+QComboBox#CssSizeCombo::drop-down {
+    width: 18px;
+}
+
 QComboBoxPrivateContainer {
     background: transparent;
     border: none;
