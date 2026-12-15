@@ -22,6 +22,8 @@ from core.online_libraries import (
     FILENAME_MODE_TEMPLATE,
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
+    PROVIDER_INPX,
+    PROVIDER_INPX_7Z,
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
     PROVIDER_OPDS,
@@ -40,6 +42,7 @@ from ui.controllers.online_library_controller import (
 from ui.controllers.reader_controller import ReaderController
 from ui.dialogs.online_library_dialog import OnlineLibrarySourceDialog
 from ui.pages.library_page import (
+    LIB_SOURCE_VIEW_EMPTY,
     LIB_SOURCE_VIEW_LOCAL,
     LIB_SOURCE_VIEW_ONLINE,
     build_library_page,
@@ -121,7 +124,11 @@ class _DummyLibraryWindow(OnlineLibraryControllerMixin, ReaderController, QMainW
 
     def __getattr__(self, name: str):
         # No-op stubs for local INPX slots connected by build_library_page
-        if any(
+        if name in (
+            "_edit_active_inpx_source",
+            "_delete_active_inpx_source",
+            "_on_inpx_source_selected",
+        ) or any(
             name.startswith(p)
             for p in (
                 "choose_library_",
@@ -271,6 +278,12 @@ class TestOnlineLibrariesUI(unittest.TestCase):
     def test_collapsible_rail_and_source_switching(self) -> None:
         win = _DummyLibraryWindow(self.base_dir, self.creds)
         try:
+            src_inpx = LibrarySourceConfig(
+                source_id="inpx_main",
+                provider_type=PROVIDER_INPX,
+                name="Flibusta INPX",
+                custom_dir=os.path.join(self.base_dir, "flibusta.inpx"),
+            )
             src = LibrarySourceConfig(
                 source_id="opds_home",
                 provider_type=PROVIDER_OPDS,
@@ -278,22 +291,24 @@ class TestOnlineLibrariesUI(unittest.TestCase):
                 url="https://books.example.test/opds",
                 auth_type=AUTH_NONE,
             )
-            win.app_settings["online_libraries"] = [src.to_dict()]
+            win.app_settings["online_libraries"] = [src_inpx.to_dict(), src.to_dict()]
             win._refresh_online_library_view_on_show()
 
-            # Expanded by default
+            # Expanded by default, first sorted source (INPX) is selected
             self.assertEqual(win.lib_source_rail.width(), ONLINE_RAIL_WIDTH_EXPANDED)
             self.assertTrue(win.lib_rail_title_lbl.isVisibleTo(win.lib_source_rail))
             self.assertEqual(win.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_LOCAL)
+            self.assertIn("inpx_main", win._online_rail_buttons)
             self.assertIn("opds_home", win._online_rail_buttons)
 
             # Toggle collapse
             win._toggle_library_source_rail()
             self.assertEqual(win.lib_source_rail.width(), ONLINE_RAIL_WIDTH_COLLAPSED)
             self.assertEqual(win.app_settings["online_libraries_sidebar_collapsed"], "true")
-            self.assertEqual(win.lib_rail_local_btn.text(), "")
+            self.assertEqual(win._online_rail_buttons["inpx_main"].text(), "")
             self.assertEqual(win._online_rail_buttons["opds_home"].text(), "")
             self.assertEqual(win.lib_rail_add_btn.text(), "")
+            self.assertEqual(win.lib_rail_io_btn.text(), "")
             self.assertGreaterEqual(win.saved_count, 1)
 
             # Switch to online source
@@ -304,7 +319,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             # UiStateSnapshot preserves active source across language switch
             snap = capture_ui_state(win)
             self.assertEqual(snap.library_active_source_id, "opds_home")
-            win._select_library_source("local")
+            win._select_library_source("inpx_main")
             self.assertEqual(win.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_LOCAL)
             restore_ui_state(win, snap)
             self.assertEqual(win._active_library_source_id, "opds_home")
@@ -674,7 +689,7 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             self.assertEqual(snap.online_lib_checked_rids, {"off1"})
 
             # Mutate state and restore snapshot (simulating apply_language())
-            win._select_library_source("local")
+            win._select_library_source("")
             win.online_lib_search_edit.setText("")
             win.online_lib_status_filter.setCurrentIndex(0)
             win._online_checked_rids.clear()
@@ -1016,7 +1031,14 @@ class TestOnlineLibrariesUI(unittest.TestCase):
             providers = [dlg.provider_combo.itemData(i) for i in range(dlg.provider_combo.count())]
             self.assertEqual(
                 providers,
-                [PROVIDER_LOCAL_FOLDER, PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS],
+                [
+                    PROVIDER_LOCAL_FOLDER,
+                    PROVIDER_INPX,
+                    PROVIDER_INPX_7Z,
+                    PROVIDER_LITRES,
+                    PROVIDER_AUTHOR_TODAY,
+                    PROVIDER_OPDS,
+                ],
             )
             self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
         finally:
@@ -1048,10 +1070,22 @@ class TestOnlineLibrariesUI(unittest.TestCase):
                     auth_type=AUTH_WEB_SESSION,
                 ),
                 LibrarySourceConfig(
+                    source_id="inpx_7z_1",
+                    provider_type=PROVIDER_INPX_7Z,
+                    name="FLibrary 7z",
+                    custom_dir=os.path.join(self.base_dir, "flibusta7z.inpx"),
+                ),
+                LibrarySourceConfig(
                     source_id="local_1",
                     provider_type=PROVIDER_LOCAL_FOLDER,
                     name="Комиксы",
                     custom_dir=self.base_dir,
+                ),
+                LibrarySourceConfig(
+                    source_id="inpx_1",
+                    provider_type=PROVIDER_INPX,
+                    name="Флибуста ZIP",
+                    custom_dir=os.path.join(self.base_dir, "flibusta.inpx"),
                 ),
                 LibrarySourceConfig(
                     source_id="litres_2",
@@ -1077,17 +1111,22 @@ class TestOnlineLibrariesUI(unittest.TestCase):
                 if layout.itemAt(i).widget() is not None
             ]
             btn_to_id = {btn: sid for sid, btn in win._online_rail_buttons.items()}
-            btn_to_id[win.lib_rail_local_btn] = "local_inpx"
             actual_order = [btn_to_id[w] for w in ordered_widgets if w in btn_to_id]
             self.assertEqual(
                 actual_order,
-                ["local_1", "local_2", "local_inpx", "litres_1", "litres_2", "at_1", "opds_1"],
+                ["local_1", "local_2", "inpx_1", "inpx_7z_1", "litres_1", "litres_2", "at_1", "opds_1"],
             )
         finally:
             win._close_online_catalog_index()
             win.deleteLater()
 
     def test_remembers_last_opened_library_source_and_falls_back_when_missing(self) -> None:
+        src_inpx = LibrarySourceConfig(
+            source_id="inpx_main",
+            provider_type=PROVIDER_INPX,
+            name="Флибуста",
+            custom_dir=os.path.join(self.base_dir, "flibusta.inpx"),
+        )
         src = LibrarySourceConfig(
             source_id="local_books",
             provider_type=PROVIDER_LOCAL_FOLDER,
@@ -1098,14 +1137,14 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         # Сессия 1: выбираем локальную папку-библиотеку — ID сохраняется в app_settings
         win1 = _DummyLibraryWindow(self.base_dir, self.creds)
         try:
-            win1.app_settings["online_libraries"] = [src.to_dict()]
+            win1.app_settings["online_libraries"] = [src_inpx.to_dict(), src.to_dict()]
             win1._refresh_online_library_view_on_show()
-            self.assertEqual(win1._active_library_source_id, "local")
+            self.assertEqual(win1._active_library_source_id, "local_books")
             saves_before = win1.saved_count
 
-            win1._select_library_source("local_books")
-            self.assertEqual(win1._active_library_source_id, "local_books")
-            self.assertEqual(win1.app_settings["online_libraries_active_source"], "local_books")
+            win1._select_library_source("inpx_main")
+            self.assertEqual(win1._active_library_source_id, "inpx_main")
+            self.assertEqual(win1.app_settings["online_libraries_active_source"], "inpx_main")
             self.assertEqual(win1.saved_count, saves_before + 1)
 
             # Повторный показ вкладки не делает лишнюю запись настроек
@@ -1121,24 +1160,24 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         try:
             win2.app_settings.update(persisted_settings)
             win2._refresh_online_library_view_on_show()
-            self.assertEqual(win2._active_library_source_id, "local_books")
-            self.assertEqual(win2.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_ONLINE)
-            self.assertEqual(win2._online_rail_buttons["local_books"].property("active"), "true")
-            self.assertEqual(win2.lib_rail_local_btn.property("active"), "false")
+            self.assertEqual(win2._active_library_source_id, "inpx_main")
+            self.assertEqual(win2.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_LOCAL)
+            self.assertEqual(win2._online_rail_buttons["inpx_main"].property("active"), "true")
+            self.assertEqual(win2._online_rail_buttons["local_books"].property("active"), "false")
             self.assertEqual(win2.saved_count, 0)
         finally:
             win2._close_online_catalog_index()
             win2.deleteLater()
 
-        # Сессия 3: если сохранённый источник удалён/отсутствует, происходит откат на local (INPX)
+        # Сессия 3: если источников нет — показывается пустой экран LIB_SOURCE_VIEW_EMPTY
         win3 = _DummyLibraryWindow(self.base_dir, self.creds)
         try:
             win3.app_settings["online_libraries"] = []
             win3.app_settings["online_libraries_active_source"] = "removed_source"
             win3._refresh_online_library_view_on_show()
-            self.assertEqual(win3._active_library_source_id, "local")
-            self.assertEqual(win3.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_LOCAL)
-            self.assertEqual(win3.app_settings["online_libraries_active_source"], "local")
+            self.assertEqual(win3._active_library_source_id, "")
+            self.assertEqual(win3.lib_source_stack.currentIndex(), LIB_SOURCE_VIEW_EMPTY)
+            self.assertEqual(win3.app_settings["online_libraries_active_source"], "")
             self.assertGreaterEqual(win3.saved_count, 1)
         finally:
             win3._close_online_catalog_index()

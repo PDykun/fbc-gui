@@ -10,7 +10,16 @@ PROVIDER_LITRES = "litres"
 PROVIDER_AUTHOR_TODAY = "author_today"
 PROVIDER_OPDS = "opds"
 PROVIDER_LOCAL_FOLDER = "local_folder"
-VALID_PROVIDER_TYPES = (PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS, PROVIDER_LOCAL_FOLDER)
+PROVIDER_INPX = "inpx"
+PROVIDER_INPX_7Z = "inpx_7z"
+VALID_PROVIDER_TYPES = (
+    PROVIDER_LITRES,
+    PROVIDER_AUTHOR_TODAY,
+    PROVIDER_OPDS,
+    PROVIDER_LOCAL_FOLDER,
+    PROVIDER_INPX,
+    PROVIDER_INPX_7Z,
+)
 
 MEDIA_TYPE_TEXT = "text"
 MEDIA_TYPE_AUDIO = "audio"
@@ -143,11 +152,13 @@ class LibrarySourceConfig:
     litres_page_size: int = DEFAULT_LITRES_PAGE_SIZE
     litres_max_pages: int = DEFAULT_MAX_LITRES_PAGES
     last_sync_ts: float = 0.0
+    seven_zip_path: str = ""
 
     def __post_init__(self) -> None:
         self.source_id = sanitize_source_id(self.source_id, fallback=self.provider_type or "source")
         if self.provider_type not in VALID_PROVIDER_TYPES:
             raise ValueError(f"Unsupported provider_type: {self.provider_type!r}")
+        is_local_type = self.provider_type in (PROVIDER_LOCAL_FOLDER, PROVIDER_INPX, PROVIDER_INPX_7Z)
         if not str(self.name or "").strip():
             if self.provider_type == PROVIDER_LITRES:
                 self.name = "Литрес"
@@ -155,12 +166,16 @@ class LibrarySourceConfig:
                 self.name = "Author.Today"
             elif self.provider_type == PROVIDER_LOCAL_FOLDER:
                 self.name = "Локальная папка"
+            elif self.provider_type == PROVIDER_INPX:
+                self.name = "Библиотека INPX"
+            elif self.provider_type == PROVIDER_INPX_7Z:
+                self.name = "Коллекция FLibrary (7z)"
             else:
                 self.name = self.source_id
         else:
             self.name = str(self.name).strip()
         self.enabled = bool(self.enabled)
-        self.url = "" if self.provider_type == PROVIDER_LOCAL_FOLDER else str(self.url or "").strip()
+        self.url = "" if is_local_type else str(self.url or "").strip()
         if not self.url:
             if self.provider_type == PROVIDER_LITRES:
                 self.url = DEFAULT_LITRES_URL
@@ -170,16 +185,17 @@ class LibrarySourceConfig:
             self.auth_type = AUTH_WEB_SESSION
         elif self.provider_type == PROVIDER_AUTHOR_TODAY:
             self.auth_type = AUTH_BEARER
-        elif self.provider_type == PROVIDER_LOCAL_FOLDER:
+        elif is_local_type:
             self.auth_type = AUTH_NONE
         elif self.auth_type not in VALID_AUTH_TYPES:
             self.auth_type = AUTH_NONE
         self.username = str(self.username or "").strip()
-        if self.provider_type == PROVIDER_LOCAL_FOLDER:
+        if is_local_type:
             self.storage_mode = STORAGE_MODE_CUSTOM
         elif self.storage_mode not in VALID_STORAGE_MODES:
             self.storage_mode = STORAGE_MODE_APP
         self.custom_dir = str(self.custom_dir or "").strip()
+        self.seven_zip_path = str(self.seven_zip_path or "").strip()
         tpl = str(self.path_template or "").strip()
         self.path_template = tpl or DEFAULT_PATH_TEMPLATE
         if self.filename_mode not in VALID_FILENAME_MODES:
@@ -243,6 +259,7 @@ class LibrarySourceConfig:
             "litres_page_size": self.litres_page_size,
             "litres_max_pages": self.litres_max_pages,
             "last_sync_ts": self.last_sync_ts,
+            "seven_zip_path": self.seven_zip_path,
         }
 
     @classmethod
@@ -278,7 +295,9 @@ class LibrarySourceConfig:
             else (AUTH_BEARER if provider_type == PROVIDER_AUTHOR_TODAY else AUTH_NONE)
         )
         default_storage = (
-            STORAGE_MODE_CUSTOM if provider_type == PROVIDER_LOCAL_FOLDER else STORAGE_MODE_APP
+            STORAGE_MODE_CUSTOM
+            if provider_type in (PROVIDER_LOCAL_FOLDER, PROVIDER_INPX, PROVIDER_INPX_7Z)
+            else STORAGE_MODE_APP
         )
         return cls(
             source_id=str(clean.get("source_id") or provider_type),
@@ -300,6 +319,7 @@ class LibrarySourceConfig:
             litres_page_size=clean.get("litres_page_size", DEFAULT_LITRES_PAGE_SIZE),
             litres_max_pages=clean.get("litres_max_pages", DEFAULT_MAX_LITRES_PAGES),
             last_sync_ts=float(clean.get("last_sync_ts") or 0.0),
+            seven_zip_path=str(clean.get("seven_zip_path") or ""),
         )
 
 

@@ -6,6 +6,7 @@ import os
 import re
 import urllib.parse
 import uuid
+import zipfile
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -24,6 +25,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from core.flibrary_7z import check_flibrary_collection
 from core.i18n import tr
 from core.online_libraries import (
     AUTH_BASIC,
@@ -43,6 +45,8 @@ from core.online_libraries import (
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
+    PROVIDER_INPX,
+    PROVIDER_INPX_7Z,
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
     PROVIDER_OPDS,
@@ -223,6 +227,8 @@ class OnlineLibrarySourceDialog(QDialog):
 
         self.provider_combo = QComboBox()
         self.provider_combo.addItem(tr("online_lib.provider_local_folder"), PROVIDER_LOCAL_FOLDER)
+        self.provider_combo.addItem(tr("online_lib.provider_inpx"), PROVIDER_INPX)
+        self.provider_combo.addItem(tr("online_lib.provider_inpx_7z"), PROVIDER_INPX_7Z)
         self.provider_combo.addItem(tr("online_lib.provider_litres"), PROVIDER_LITRES)
         self.provider_combo.addItem(tr("online_lib.provider_author_today"), PROVIDER_AUTHOR_TODAY)
         self.provider_combo.addItem(tr("online_lib.provider_opds"), PROVIDER_OPDS)
@@ -366,6 +372,19 @@ class OnlineLibrarySourceDialog(QDialog):
         storage_dir_lay.addWidget(self.btn_choose_dir)
         storage_form.addRow(self.storage_dir_lbl, self.storage_dir_row)
 
+        self.seven_zip_lbl = QLabel(tr("online_lib.lbl_7z_path"))
+        self.seven_zip_row = QFrame()
+        seven_zip_lay = QHBoxLayout(self.seven_zip_row)
+        seven_zip_lay.setContentsMargins(0, 0, 0, 0)
+        seven_zip_lay.setSpacing(8)
+        self.seven_zip_edit = QLineEdit()
+        self.seven_zip_edit.setPlaceholderText(tr("online_lib.ph_7z_path"))
+        seven_zip_lay.addWidget(self.seven_zip_edit, 1)
+        self.btn_choose_7z = QPushButton(tr("online_lib.btn_browse"))
+        self.btn_choose_7z.clicked.connect(self._choose_7z_executable)
+        seven_zip_lay.addWidget(self.btn_choose_7z)
+        storage_form.addRow(self.seven_zip_lbl, self.seven_zip_row)
+
         self.filename_mode_lbl = QLabel(tr("online_lib.lbl_filename_mode"))
         self.filename_mode_combo = QComboBox()
         self.filename_mode_combo.addItem(tr("online_lib.fn_mode_template"), FILENAME_MODE_TEMPLATE)
@@ -438,6 +457,7 @@ class OnlineLibrarySourceDialog(QDialog):
             if s_idx >= 0:
                 self.storage_mode_combo.setCurrentIndex(s_idx)
             self.storage_dir_edit.setText(src.custom_dir)
+            self.seven_zip_edit.setText(getattr(src, "seven_zip_path", "") or "")
 
             f_idx = self.filename_mode_combo.findData(src.filename_mode)
             if f_idx >= 0:
@@ -447,6 +467,7 @@ class OnlineLibrarySourceDialog(QDialog):
             self._rebuild_auth_options(PROVIDER_LOCAL_FOLDER)
             self.name_edit.setText(tr("online_lib.default_name_local_folder"))
             self.url_edit.clear()
+            self.seven_zip_edit.clear()
             self.include_books_chk.setChecked(True)
             self.include_comics_chk.setChecked(True)
             self.litres_page_size_spin.setValue(DEFAULT_LITRES_PAGE_SIZE)
@@ -482,7 +503,7 @@ class OnlineLibrarySourceDialog(QDialog):
             self.auth_combo.addItem(tr("online_lib.auth_web_session"), AUTH_WEB_SESSION)
         elif provider_type == PROVIDER_AUTHOR_TODAY:
             self.auth_combo.addItem(tr("online_lib.auth_bearer"), AUTH_BEARER)
-        elif provider_type == PROVIDER_LOCAL_FOLDER:
+        elif provider_type in (PROVIDER_LOCAL_FOLDER, PROVIDER_INPX, PROVIDER_INPX_7Z):
             self.auth_combo.addItem(tr("online_lib.auth_none"), AUTH_NONE)
         else:
             self.auth_combo.addItem(tr("online_lib.auth_none"), AUTH_NONE)
@@ -495,11 +516,14 @@ class OnlineLibrarySourceDialog(QDialog):
         is_at = provider_type == PROVIDER_AUTHOR_TODAY
         is_litres = provider_type == PROVIDER_LITRES
         is_local = provider_type == PROVIDER_LOCAL_FOLDER
+        is_inpx = provider_type in (PROVIDER_INPX, PROVIDER_INPX_7Z)
+        is_inpx_7z = provider_type == PROVIDER_INPX_7Z
+        is_file_based = is_local or is_inpx
 
-        self.url_lbl.setVisible(not is_local)
-        self.url_edit.setVisible(not is_local)
-        self.auth_lbl.setVisible(not is_local)
-        self.auth_combo.setVisible(not is_local)
+        self.url_lbl.setVisible(not is_file_based)
+        self.url_edit.setVisible(not is_file_based)
+        self.auth_lbl.setVisible(not is_file_based)
+        self.auth_combo.setVisible(not is_file_based)
         self.allow_private_chk.setVisible(is_opds)
         self.auto_clean_fb2_chk.setVisible(is_at)
         self.include_books_chk.setVisible(is_local)
@@ -513,16 +537,24 @@ class OnlineLibrarySourceDialog(QDialog):
         self.format_priority_lbl.setVisible(show_fmt_pref)
         self.format_priority_combo.setVisible(show_fmt_pref)
         self.format_priority_hint_lbl.setVisible(show_fmt_pref)
-        self.storage_mode_lbl.setVisible(not is_local)
-        self.storage_mode_combo.setVisible(not is_local)
-        self.filename_mode_lbl.setVisible(True)
-        self.filename_mode_combo.setVisible(True)
-        self.storage_dir_lbl.setText(
-            tr("online_lib.lbl_local_folder_dir") if is_local else tr("online_lib.lbl_storage_dir")
-        )
-        self.btn_test.setText(
-            tr("online_lib.btn_check_folder") if is_local else tr("online_lib.btn_test_conn")
-        )
+        self.storage_mode_lbl.setVisible(not is_file_based)
+        self.storage_mode_combo.setVisible(not is_file_based)
+        self.seven_zip_lbl.setVisible(is_inpx_7z)
+        self.seven_zip_row.setVisible(is_inpx_7z)
+        self.filename_mode_lbl.setVisible(not is_inpx)
+        self.filename_mode_combo.setVisible(not is_inpx)
+        if is_inpx:
+            self.storage_dir_lbl.setText(tr("online_lib.lbl_inpx_path"))
+            self.storage_dir_edit.setPlaceholderText(tr("online_lib.ph_inpx_path"))
+            self.btn_test.setText(tr("online_lib.btn_check_inpx"))
+        elif is_local:
+            self.storage_dir_lbl.setText(tr("online_lib.lbl_local_folder_dir"))
+            self.storage_dir_edit.setPlaceholderText(tr("online_lib.ph_storage_dir"))
+            self.btn_test.setText(tr("online_lib.btn_check_folder"))
+        else:
+            self.storage_dir_lbl.setText(tr("online_lib.lbl_storage_dir"))
+            self.storage_dir_edit.setPlaceholderText(tr("online_lib.ph_storage_dir"))
+            self.btn_test.setText(tr("online_lib.btn_test_conn"))
         if is_opds:
             self.url_lbl.setText(tr("online_lib.lbl_opds_url"))
             self.url_edit.setPlaceholderText(tr("online_lib.ph_opds_url"))
@@ -544,6 +576,8 @@ class OnlineLibrarySourceDialog(QDialog):
                 tr("online_lib.default_name_at"),
                 tr("online_lib.default_name_opds"),
                 tr("online_lib.default_name_local_folder"),
+                tr("online_lib.default_name_inpx"),
+                tr("online_lib.default_name_inpx_7z"),
             }
             if ptype == PROVIDER_LITRES:
                 if cur_name in default_names:
@@ -559,6 +593,14 @@ class OnlineLibrarySourceDialog(QDialog):
                 self.url_edit.clear()
                 self.include_books_chk.setChecked(True)
                 self.include_comics_chk.setChecked(True)
+            elif ptype == PROVIDER_INPX:
+                if cur_name in default_names:
+                    self.name_edit.setText(tr("online_lib.default_name_inpx"))
+                self.url_edit.clear()
+            elif ptype == PROVIDER_INPX_7Z:
+                if cur_name in default_names:
+                    self.name_edit.setText(tr("online_lib.default_name_inpx_7z"))
+                self.url_edit.clear()
             else:
                 if cur_name in default_names:
                     self.name_edit.setText(tr("online_lib.default_name_opds"))
@@ -571,9 +613,11 @@ class OnlineLibrarySourceDialog(QDialog):
     def _on_auth_changed(self) -> None:
         ptype = self._current_provider_type()
         is_local = ptype == PROVIDER_LOCAL_FOLDER
-        auth_type = AUTH_NONE if is_local else str(self.auth_combo.currentData() or AUTH_NONE)
-        show_user = (not is_local) and auth_type == AUTH_BASIC
-        show_secret = (not is_local) and auth_type != AUTH_NONE
+        is_inpx = ptype in (PROVIDER_INPX, PROVIDER_INPX_7Z)
+        is_file_based = is_local or is_inpx
+        auth_type = AUTH_NONE if is_file_based else str(self.auth_combo.currentData() or AUTH_NONE)
+        show_user = (not is_file_based) and auth_type == AUTH_BASIC
+        show_secret = (not is_file_based) and auth_type != AUTH_NONE
         show_browser_login = ptype == PROVIDER_LITRES and auth_type == AUTH_WEB_SESSION
         show_at_login = ptype == PROVIDER_AUTHOR_TODAY and auth_type == AUTH_BEARER
 
@@ -586,6 +630,12 @@ class OnlineLibrarySourceDialog(QDialog):
 
         if is_local:
             self.auth_hint_lbl.setText(tr("online_lib.hint_local_folder"))
+            self.auth_hint_lbl.setVisible(True)
+        elif ptype == PROVIDER_INPX:
+            self.auth_hint_lbl.setText(tr("online_lib.hint_inpx"))
+            self.auth_hint_lbl.setVisible(True)
+        elif ptype == PROVIDER_INPX_7Z:
+            self.auth_hint_lbl.setText(tr("online_lib.hint_inpx_7z"))
             self.auth_hint_lbl.setVisible(True)
         elif auth_type == AUTH_WEB_SESSION:
             self.secret_lbl.setText(tr("online_lib.lbl_sid_cookie"))
@@ -615,12 +665,21 @@ class OnlineLibrarySourceDialog(QDialog):
             self.auth_hint_lbl.setVisible(False)
 
     def _on_storage_mode_changed(self) -> None:
-        is_local = self._current_provider_type() == PROVIDER_LOCAL_FOLDER
-        is_custom = is_local or str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP) == STORAGE_MODE_CUSTOM
+        is_file_based = self._current_provider_type() in (
+            PROVIDER_LOCAL_FOLDER,
+            PROVIDER_INPX,
+            PROVIDER_INPX_7Z,
+        )
+        is_custom = is_file_based or str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP) == STORAGE_MODE_CUSTOM
         self.storage_dir_lbl.setVisible(is_custom)
         self.storage_dir_row.setVisible(is_custom)
 
     def _on_filename_mode_changed(self) -> None:
+        if self._current_provider_type() in (PROVIDER_INPX, PROVIDER_INPX_7Z):
+            self.template_lbl.setVisible(False)
+            self.template_edit.setVisible(False)
+            self.template_preview_lbl.setVisible(False)
+            return
         is_template = (
             str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE) == FILENAME_MODE_TEMPLATE
         )
@@ -666,10 +725,34 @@ class OnlineLibrarySourceDialog(QDialog):
             dlg.deleteLater()
 
     def _choose_storage_dir(self) -> None:
-        start = self.storage_dir_edit.text().strip() or os.path.expanduser("~")
+        ptype = self._current_provider_type()
+        cur = self.storage_dir_edit.text().strip()
+        if ptype in (PROVIDER_INPX, PROVIDER_INPX_7Z):
+            start = os.path.dirname(cur) if cur else os.path.expanduser("~")
+            chosen, _flt = QFileDialog.getOpenFileName(
+                self,
+                tr("online_lib.dlg_choose_inpx"),
+                start,
+                tr("online_lib.filter_inpx"),
+            )
+            if chosen:
+                self.storage_dir_edit.setText(chosen)
+            return
+        start = cur or os.path.expanduser("~")
         chosen = QFileDialog.getExistingDirectory(self, tr("online_lib.dlg_choose_dir"), start)
         if chosen:
             self.storage_dir_edit.setText(chosen)
+
+    def _choose_7z_executable(self) -> None:
+        cur = self.seven_zip_edit.text().strip()
+        start = os.path.dirname(cur) if cur else os.path.expanduser("~")
+        chosen, _flt = QFileDialog.getOpenFileName(
+            self,
+            tr("online_lib.dlg_choose_7z"),
+            start,
+        )
+        if chosen:
+            self.seven_zip_edit.setText(chosen)
 
     def _update_template_preview(self) -> None:
         tpl = self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE
@@ -710,25 +793,28 @@ class OnlineLibrarySourceDialog(QDialog):
     def _collect_and_validate(self) -> tuple[LibrarySourceConfig | None, str | None]:
         ptype = self._current_provider_type()
         is_local = ptype == PROVIDER_LOCAL_FOLDER
+        is_inpx = ptype in (PROVIDER_INPX, PROVIDER_INPX_7Z)
+        is_inpx_7z = ptype == PROVIDER_INPX_7Z
+        is_file_based = is_local or is_inpx
         name = self.name_edit.text().strip()
         if not name:
             self._set_status(tr("online_lib.err_empty_name"), "err")
             self.name_edit.setFocus()
             return None, None
 
-        url = "" if is_local else self.url_edit.text().strip()
+        url = "" if is_file_based else self.url_edit.text().strip()
         if ptype == PROVIDER_LITRES and not url:
             url = DEFAULT_LITRES_URL
         elif ptype == PROVIDER_AUTHOR_TODAY and not url:
             url = DEFAULT_AUTHOR_TODAY_URL
-        if not is_local and not url:
+        if not is_file_based and not url:
             self._set_status(tr("online_lib.err_empty_url"), "err")
             self.url_edit.setFocus()
             return None, None
 
-        auth_type = AUTH_NONE if is_local else str(self.auth_combo.currentData() or AUTH_NONE)
+        auth_type = AUTH_NONE if is_file_based else str(self.auth_combo.currentData() or AUTH_NONE)
         username = self.user_edit.text().strip() if auth_type == AUTH_BASIC else ""
-        raw_secret = "" if is_local else self.secret_edit.text().strip()
+        raw_secret = "" if is_file_based else self.secret_edit.text().strip()
 
         if auth_type == AUTH_WEB_SESSION and raw_secret:
             cookies = parse_cookie_header(raw_secret)
@@ -737,16 +823,35 @@ class OnlineLibrarySourceDialog(QDialog):
                 self.secret_edit.setFocus()
                 return None, None
 
-        storage_mode = STORAGE_MODE_CUSTOM if is_local else str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP)
+        storage_mode = (
+            STORAGE_MODE_CUSTOM
+            if is_file_based
+            else str(self.storage_mode_combo.currentData() or STORAGE_MODE_APP)
+        )
         custom_dir = self.storage_dir_edit.text().strip()
-        if storage_mode == STORAGE_MODE_CUSTOM and not custom_dir:
-            self._set_status(tr("online_lib.err_empty_storage_dir"), "err")
-            self.storage_dir_edit.setFocus()
-            return None, None
-        if is_local and not os.path.isdir(os.path.expanduser(custom_dir)):
-            self._set_status(tr("online_lib.err_folder_not_found"), "err")
-            self.storage_dir_edit.setFocus()
-            return None, None
+        if is_inpx:
+            if not custom_dir:
+                self._set_status(tr("online_lib.err_empty_inpx_path"), "err")
+                self.storage_dir_edit.setFocus()
+                return None, None
+            expanded_inpx = os.path.expanduser(custom_dir)
+            if not os.path.isfile(expanded_inpx):
+                self._set_status(tr("online_lib.err_inpx_not_found"), "err")
+                self.storage_dir_edit.setFocus()
+                return None, None
+            if not expanded_inpx.lower().endswith(".inpx"):
+                self._set_status(tr("online_lib.err_inpx_not_inpx"), "err")
+                self.storage_dir_edit.setFocus()
+                return None, None
+        else:
+            if storage_mode == STORAGE_MODE_CUSTOM and not custom_dir:
+                self._set_status(tr("online_lib.err_empty_storage_dir"), "err")
+                self.storage_dir_edit.setFocus()
+                return None, None
+            if is_local and not os.path.isdir(os.path.expanduser(custom_dir)):
+                self._set_status(tr("online_lib.err_folder_not_found"), "err")
+                self.storage_dir_edit.setFocus()
+                return None, None
 
         local_media_types: list[str] = []
         if is_local:
@@ -758,9 +863,17 @@ class OnlineLibrarySourceDialog(QDialog):
                 self._set_status(tr("online_lib.err_empty_media_types"), "err")
                 return None, None
 
-        filename_mode = str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE)
-        path_template = self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE
-        if filename_mode == FILENAME_MODE_TEMPLATE:
+        filename_mode = (
+            FILENAME_MODE_TEMPLATE
+            if is_inpx
+            else str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE)
+        )
+        path_template = (
+            self._default_path_template
+            if is_inpx
+            else (self.template_edit.text().strip() or DEFAULT_PATH_TEMPLATE)
+        )
+        if not is_inpx and filename_mode == FILENAME_MODE_TEMPLATE:
             ok_tpl, tpl_err = validate_path_template(path_template)
             if not ok_tpl:
                 self._set_status(tr("online_lib.err_template", error=tpl_err), "err")
@@ -800,6 +913,8 @@ class OnlineLibrarySourceDialog(QDialog):
         else:
             inc_media = (MEDIA_TYPE_TEXT,)
 
+        seven_zip_path = self.seven_zip_edit.text().strip() if is_inpx_7z else ""
+
         src = LibrarySourceConfig(
             source_id=source_id,
             provider_type=ptype,
@@ -834,6 +949,7 @@ class OnlineLibrarySourceDialog(QDialog):
                     else DEFAULT_MAX_LITRES_PAGES
                 )
             ),
+            seven_zip_path=seven_zip_path,
             last_sync_ts=last_sync_ts,
         )
 
@@ -875,6 +991,40 @@ class OnlineLibrarySourceDialog(QDialog):
         )
 
         def _run():
+            if src.provider_type == PROVIDER_INPX:
+                inpx_path = os.path.expanduser(src.custom_dir)
+                try:
+                    with zipfile.ZipFile(inpx_path, "r") as zf:
+                        inp_files = [n for n in zf.namelist() if n.lower().endswith(".inp")]
+                except zipfile.BadZipFile:
+                    return False, tr("online_lib.test_inpx_invalid")
+                except OSError as exc:
+                    return False, str(exc)
+                if not inp_files:
+                    return False, tr("online_lib.test_inpx_empty")
+                return True, tr("online_lib.test_inpx_ok", count=len(inp_files))
+
+            if src.provider_type == PROVIDER_INPX_7Z:
+                info = check_flibrary_collection(
+                    os.path.expanduser(src.custom_dir),
+                    seven_zip_path=src.seven_zip_path,
+                )
+                if not info.ok:
+                    parts: list[str] = []
+                    if not info.inpx_exists:
+                        parts.append(tr("online_lib.err_inpx_not_found"))
+                    if not info.seven_zip_path:
+                        parts.append(tr("online_lib.test_7z_missing"))
+                    return False, "; ".join(parts) or tr("common.error")
+                details = tr(
+                    "online_lib.test_inpx_7z_ok",
+                    archives=info.archives_7z_count,
+                    covers=info.covers_zip_count,
+                    images=info.images_zip_count,
+                    jxl=tr("common.yes") if info.jxl_available else tr("common.no"),
+                )
+                return True, details
+
             provider = create_provider(src, credentials=creds)
             if isinstance(provider, LitresLibraryProvider):
                 if src.auth_type == AUTH_WEB_SESSION:

@@ -6,7 +6,7 @@ import os
 
 from PyQt6.QtCore import QObject, QTimer, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices
-from PyQt6.QtWidgets import QMenu, QWidget
+from PyQt6.QtWidgets import QFileDialog, QMenu, QWidget
 
 from core.i18n import tr
 from core.library_services import build_shelf_membership_list
@@ -26,19 +26,27 @@ from core.online_libraries import (
     organize_local_folder_books,
     resolve_source_storage_dir,
 )
+from core.online_libraries.export_import import (
+    apply_libraries_import,
+    export_libraries_config,
+    parse_libraries_import_file,
+)
 from core.online_libraries.services import (
     apply_source_credentials,
     build_online_import_entry,
     can_write_back_local_book,
     describe_download_summary,
     find_online_source_by_id,
+    is_inpx_source,
     is_local_cbr_book,
     is_local_folder_source,
     load_online_library_sources,
     make_online_book_tracker_row,
     mark_source_synced,
+    migrate_legacy_inpx_setting,
     remove_online_source_from_settings,
     serialize_online_library_sources,
+    sort_online_library_sources,
     summarize_selected_books,
     upsert_online_source,
 )
@@ -72,8 +80,9 @@ from ui.dialogs import (
     show_themed_confirm,
     show_themed_message,
 )
-from ui.dialogs.library_dialogs import make_color_dot_icon
+from ui.dialogs.library_dialogs import BackupImportModeDialog, make_color_dot_icon
 from ui.pages.library_page import (
+    LIB_SOURCE_VIEW_EMPTY,
     LIB_SOURCE_VIEW_LOCAL,
     LIB_SOURCE_VIEW_ONLINE,
 )
@@ -85,7 +94,7 @@ ONLINE_CATALOG_DB_FILENAME = "online_libraries_cache.sqlite"
 
 
 class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
-    """Тонкий координатор вкладки «Библиотека» для управления сетевыми источниками."""
+    """Тонкий координатор вкладки «Библиотека» для управления сетевыми и локальными источниками."""
 
     def _ensure_online_library_state(self) -> None:
         if not hasattr(self, "_online_catalog_index"):
@@ -94,8 +103,8 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             self._online_credentials = OnlineLibraryCredentials()
         if not hasattr(self, "_active_library_source_id"):
             saved_src = str(
-                (getattr(self, "app_settings", None) or {}).get("online_libraries_active_source") or "local"
-            ).strip() or "local"
+                (getattr(self, "app_settings", None) or {}).get("online_libraries_active_source") or ""
+            ).strip()
             self._active_library_source_id: str = saved_src
         if not hasattr(self, "_online_rail_buttons"):
             self._online_rail_buttons: dict[str, SvgTextButton] = {}
@@ -152,14 +161,20 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
     def _select_library_source(self, source_id: str, *, preserve_checks: bool = False) -> None:
         self._ensure_online_library_state()
         self._flush_online_card_note_save()
-        sid = str(source_id or "local").strip() or "local"
-        if sid != "local" and self._get_online_source_by_id(sid) is None:
-            sid = "local"
+        sid = str(source_id or "").strip()
+        src = self._get_online_source_by_id(sid) if sid else None
+        if src is None:
+            sorted_all = sort_online_library_sources(self._get_online_library_sources())
+            if sorted_all:
+                src = sorted_all[0]
+                sid = src.source_id
+            else:
+                sid = ""
 
         self._active_library_source_id = sid
         app_settings = getattr(self, "app_settings", None)
         if isinstance(app_settings, dict):
-            prev_saved = str(app_settings.get("online_libraries_active_source") or "local").strip() or "local"
+            prev_saved = str(app_settings.get("online_libraries_active_source") or "").strip()
             if prev_saved != sid:
                 app_settings["online_libraries_active_source"] = sid
                 if hasattr(self, "save_app_settings"):
@@ -172,8 +187,12 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if stack is None:
             return
 
-        if sid == "local":
+        if src is None:
+            stack.setCurrentIndex(LIB_SOURCE_VIEW_EMPTY)
+        elif is_inpx_source(src):
             stack.setCurrentIndex(LIB_SOURCE_VIEW_LOCAL)
+            if hasattr(self, "_on_inpx_source_selected"):
+                self._on_inpx_source_selected(src)
         else:
             stack.setCurrentIndex(LIB_SOURCE_VIEW_ONLINE)
             try:
@@ -184,6 +203,17 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
 
     def _refresh_online_library_view_on_show(self, *, preserve_checks: bool = False) -> None:
         self._ensure_online_library_state()
+        app_settings = getattr(self, "app_settings", None)
+        if isinstance(app_settings, dict):
+            migrated = migrate_legacy_inpx_setting(
+                app_settings,
+                default_name=tr("online_lib.default_name_inpx"),
+            )
+            if migrated and hasattr(self, "save_app_settings"):
+                self.save_app_settings()
+            saved_sid = str(app_settings.get("online_libraries_active_source") or "").strip()
+            if not self._active_library_source_id or self._active_library_source_id == "local":
+                self._active_library_source_id = saved_sid
         self._rebuild_library_source_rail()
         self._select_library_source(self._active_library_source_id, preserve_checks=preserve_checks)
 
@@ -308,9 +338,10 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if dirty_book is not None and dirty_book.source_id == src.source_id:
             self._online_dirty_note_book = None
 
-        self._active_library_source_id = "local"
+        next_sid = str(self.app_settings.get("online_libraries_active_source") or "").strip()
+        self._active_library_source_id = next_sid
         self._rebuild_library_source_rail()
-        self._select_library_source("local")
+        self._select_library_source(next_sid)
         self._notify_online_toast(tr("online_lib.toast_source_deleted", name=src.name), kind="info")
 
     def _open_active_online_folder(self) -> None:
@@ -876,3 +907,101 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             menu.exec(anchor)
         finally:
             menu.deleteLater()
+
+    # --- Экспорт и импорт настроек библиотек ---
+
+    def _show_library_rail_io_menu(self) -> None:
+        self._ensure_online_library_state()
+        btn = getattr(self, "lib_rail_io_btn", None)
+        parent = self if isinstance(self, QWidget) else None
+        menu = QMenu(parent)
+        try:
+            act_exp = menu.addAction(tr("online_lib.menu_export_libs"))
+            act_exp.triggered.connect(self._export_libraries_config_clicked)
+            act_imp = menu.addAction(tr("online_lib.menu_import_libs"))
+            act_imp.triggered.connect(self._import_libraries_config_clicked)
+            if btn is not None:
+                menu.exec(btn.mapToGlobal(btn.rect().topRight()))
+            else:
+                menu.exec()
+        finally:
+            menu.deleteLater()
+
+    def _export_libraries_config_clicked(self) -> None:
+        self._ensure_online_library_state()
+        default_fp = os.path.join(os.path.expanduser("~"), "fbc_libraries_config.json")
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("online_lib.dlg_export_libs_title"),
+            default_fp,
+            tr("library.filter_json"),
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        try:
+            count = export_libraries_config(path, self.app_settings)
+        except OSError as exc:
+            show_themed_message(self, tr("common.error"), tr("online_lib.err_export_libs", error=str(exc)), "error")
+            return
+        self._notify_online_toast(
+            tr("online_lib.toast_libs_exported", count=count, path=os.path.basename(path)),
+            kind="success",
+        )
+
+    def _import_libraries_config_clicked(self) -> None:
+        self._ensure_online_library_state()
+        if self._is_online_library_busy():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("online_lib.dlg_import_libs_title"),
+            os.path.expanduser("~"),
+            tr("library.filter_json"),
+        )
+        if not path:
+            return
+        try:
+            preview = parse_libraries_import_file(path)
+        except (OSError, ValueError) as exc:
+            show_themed_message(self, tr("common.error"), tr("online_lib.err_import_libs", error=str(exc)), "error")
+            return
+
+        if not preview.sources:
+            show_themed_message(self, tr("common.info"), tr("online_lib.msg_import_libs_empty"), "info")
+            return
+
+        existing_sources = self._get_online_library_sources()
+        if existing_sources:
+            mode = BackupImportModeDialog.ask(self)
+            if not mode:
+                return
+        else:
+            mode = "merge"
+
+        summary = apply_libraries_import(self.app_settings, preview, mode=mode)
+        self.save_app_settings()
+        self._active_library_source_id = str(self.app_settings.get("online_libraries_active_source") or "").strip()
+        self._rebuild_library_source_rail()
+        self._select_library_source(self._active_library_source_id)
+
+        notes: list[str] = [
+            tr(
+                "online_lib.msg_import_libs_summary",
+                added=summary.added,
+                updated=summary.updated,
+                total=summary.total_after,
+            )
+        ]
+        if summary.missing_local_paths:
+            shown = summary.missing_local_paths[:5]
+            notes.append(tr("online_lib.msg_import_libs_missing_paths", items="\n• ".join(shown)))
+        if summary.reauth_required:
+            notes.append(tr("online_lib.msg_import_libs_reauth", names=", ".join(summary.reauth_required)))
+
+        if summary.missing_local_paths or summary.reauth_required:
+            show_themed_message(self, tr("common.info"), "\n\n".join(notes), "info")
+        else:
+            self._notify_online_toast(notes[0], kind="success")

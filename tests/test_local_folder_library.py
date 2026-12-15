@@ -34,6 +34,8 @@ from core.online_libraries import (
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
+    PROVIDER_INPX,
+    PROVIDER_INPX_7Z,
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
     PROVIDER_OPDS,
@@ -979,7 +981,14 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             providers = [dlg.provider_combo.itemData(i) for i in range(dlg.provider_combo.count())]
             self.assertEqual(
                 providers,
-                [PROVIDER_LOCAL_FOLDER, PROVIDER_LITRES, PROVIDER_AUTHOR_TODAY, PROVIDER_OPDS],
+                [
+                    PROVIDER_LOCAL_FOLDER,
+                    PROVIDER_INPX,
+                    PROVIDER_INPX_7Z,
+                    PROVIDER_LITRES,
+                    PROVIDER_AUTHOR_TODAY,
+                    PROVIDER_OPDS,
+                ],
             )
             self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
 

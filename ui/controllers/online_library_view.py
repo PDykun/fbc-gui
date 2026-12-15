@@ -16,6 +16,8 @@ from core.online_libraries import (
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
     PROVIDER_AUTHOR_TODAY,
+    PROVIDER_INPX,
+    PROVIDER_INPX_7Z,
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
     RemoteBook,
@@ -29,6 +31,7 @@ from core.online_libraries.services import (
     format_book_formats,
     format_book_series,
     get_book_web_url,
+    is_inpx_source,
     is_local_cbr_book,
     is_local_folder_source,
     make_online_book_key,
@@ -85,11 +88,6 @@ class OnlineLibraryViewMixin:
                 tr("online_lib.tip_expand_rail") if is_col else tr("online_lib.tip_collapse_rail")
             )
 
-        local_btn = getattr(self, "lib_rail_local_btn", None)
-        if local_btn is not None:
-            local_btn.set_icon_only(is_col)
-            local_btn.setToolTip(tr("online_lib.source_local"))
-
         for btn in self._online_rail_buttons.values():
             btn.set_icon_only(is_col)
 
@@ -98,15 +96,16 @@ class OnlineLibraryViewMixin:
             add_btn.set_icon_only(is_col)
             add_btn.setToolTip(tr("online_lib.btn_add_source"))
 
+        io_btn = getattr(self, "lib_rail_io_btn", None)
+        if io_btn is not None:
+            io_btn.set_icon_only(is_col)
+            io_btn.setToolTip(tr("online_lib.btn_io_menu"))
+
     def _rebuild_library_source_rail(self) -> None:
         self._ensure_online_library_state()
         lay = getattr(self, "lib_rail_sources_layout", None)
         if lay is None:
             return
-
-        local_btn = getattr(self, "lib_rail_local_btn", None)
-        if local_btn is not None:
-            lay.removeWidget(local_btn)
 
         for btn in list(self._online_rail_buttons.values()):
             lay.removeWidget(btn)
@@ -115,10 +114,8 @@ class OnlineLibraryViewMixin:
 
         collapsed = self._is_library_rail_collapsed()
         sorted_sources = sort_online_library_sources(self._get_online_library_sources())
-        local_folder_sources = [s for s in sorted_sources if s.provider_type == PROVIDER_LOCAL_FOLDER]
-        other_sources = [s for s in sorted_sources if s.provider_type != PROVIDER_LOCAL_FOLDER]
 
-        def _add_source_button(src) -> None:
+        for src in sorted_sources:
             if src.provider_type == PROVIDER_LITRES:
                 icon_name = "litres"
                 ptype_label = "LitRes"
@@ -128,6 +125,12 @@ class OnlineLibraryViewMixin:
             elif src.provider_type == PROVIDER_LOCAL_FOLDER:
                 icon_name = "folder"
                 ptype_label = tr("online_lib.provider_local_folder_short")
+            elif src.provider_type == PROVIDER_INPX:
+                icon_name = "books"
+                ptype_label = tr("online_lib.provider_inpx_short")
+            elif src.provider_type == PROVIDER_INPX_7Z:
+                icon_name = "books"
+                ptype_label = tr("online_lib.provider_inpx_7z_short")
             else:
                 icon_name = "globe"
                 ptype_label = src.provider_type.upper()
@@ -140,30 +143,15 @@ class OnlineLibraryViewMixin:
             lay.addWidget(btn)
             self._online_rail_buttons[sid] = btn
 
-        for src in local_folder_sources:
-            _add_source_button(src)
-        if local_btn is not None:
-            lay.addWidget(local_btn)
-        for src in other_sources:
-            _add_source_button(src)
-
-        if self._active_library_source_id != "local" and self._active_library_source_id not in self._online_rail_buttons:
-            self._active_library_source_id = "local"
+        if self._active_library_source_id not in self._online_rail_buttons:
+            self._active_library_source_id = next(iter(self._online_rail_buttons), "")
 
         self._apply_library_rail_collapsed(collapsed, save=False)
         self._update_library_rail_active_styles()
 
     def _update_library_rail_active_styles(self) -> None:
         self._ensure_online_library_state()
-        active_id = self._active_library_source_id or "local"
-        local_btn = getattr(self, "lib_rail_local_btn", None)
-        if local_btn is not None:
-            local_btn.setProperty("active", "true" if active_id == "local" else "false")
-            st = local_btn.style()
-            if st is not None:
-                st.unpolish(local_btn)
-                st.polish(local_btn)
-
+        active_id = self._active_library_source_id or ""
         for sid, btn in self._online_rail_buttons.items():
             btn.setProperty("active", "true" if sid == active_id else "false")
             st = btn.style()
@@ -583,8 +571,10 @@ class OnlineLibraryViewMixin:
         self._ensure_online_library_state()
         if not _from_view:
             status_combo = getattr(self, "online_lib_status_filter", None)
+            active_src = self._get_online_source_by_id(self._active_library_source_id)
             if (
-                self._active_library_source_id != "local"
+                active_src is not None
+                and not is_inpx_source(active_src)
                 and status_combo is not None
                 and str(status_combo.currentData() or "all") == "on_reader"
             ):

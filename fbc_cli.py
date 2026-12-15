@@ -569,10 +569,28 @@ def cmd_serve(args: argparse.Namespace) -> int:
     lan_only = not bool(args.allow_external)
 
     inpx_path = str(args.inpx or settings.get("library_inpx_path") or "").strip()
+    inpx_source_id = ""
+    if not inpx_path:
+        from core.online_libraries.services import is_inpx_source, load_online_library_sources
+
+        sources = load_online_library_sources(settings)
+        active_sid = str(settings.get("online_libraries_active_source") or "").strip()
+        chosen = next((s for s in sources if s.source_id == active_sid and is_inpx_source(s) and s.enabled), None)
+        if chosen is None:
+            chosen = next((s for s in sources if is_inpx_source(s) and s.enabled), None)
+        if chosen is not None:
+            inpx_path = os.path.expanduser(str(chosen.custom_dir or "").strip())
+            inpx_source_id = chosen.source_id
+
     inpx_index = None
     user_state = None
     if inpx_path and os.path.isfile(inpx_path):
-        db_path = os.path.join(rt["base_dir"], "library_cache.sqlite")
+        db_name = (
+            "library_cache.sqlite"
+            if (not inpx_source_id or inpx_source_id in ("inpx_default", "local"))
+            else f"library_cache_{inpx_source_id}.sqlite"
+        )
+        db_path = os.path.join(rt["base_dir"], db_name)
         if os.path.isfile(db_path):
             inpx_index = InpxLibraryIndex(db_path)
         ustate_path = str(settings.get("user_state_db_path") or "").strip() or os.path.join(

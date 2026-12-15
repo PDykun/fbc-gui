@@ -441,9 +441,9 @@ def load_app_settings(settings_path, app_settings):
         if str(app_settings.get("online_libraries_sidebar_collapsed", "false")).strip().lower() not in ("true", "false"):
             app_settings["online_libraries_sidebar_collapsed"] = "false"
             changed = True
-        raw_active_src = app_settings.get("online_libraries_active_source", "local")
-        if not isinstance(raw_active_src, str) or not raw_active_src.strip():
-            app_settings["online_libraries_active_source"] = "local"
+        raw_active_src = app_settings.get("online_libraries_active_source", "")
+        if not isinstance(raw_active_src, str):
+            app_settings["online_libraries_active_source"] = ""
             changed = True
         elif raw_active_src != raw_active_src.strip():
             app_settings["online_libraries_active_source"] = raw_active_src.strip()

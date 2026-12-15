@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 from urllib.parse import unquote
 
@@ -12,10 +13,18 @@ from PyQt6.QtWidgets import QFileDialog
 
 from core.fb2_genres import get_genre_label
 from core.fb2_processor import DEFAULT_LIBRARY_METADATA_POLICY, normalize_library_metadata_policy
+from core.flibrary_7z import load_flibrary_preview_details, resolve_flibrary_book_sources
 from core.i18n import tr
 from core.inpx_library import InpxLibraryIndex, load_book_preview_details, resolve_book_sources
 from core.library_services import LibraryBackupService, atomic_copy_sqlite_file
 from core.logger import get_logger
+from core.online_libraries import DEFAULT_PATH_TEMPLATE
+from core.online_libraries.services import (
+    is_inpx_7z_source,
+    is_inpx_source,
+    remove_online_source_from_settings,
+    upsert_online_source,
+)
 from core.user_state import UserStateStore
 from core.workers import BackgroundTaskWorker
 from ui.controllers.library_task_runner import LibraryTaskRunner
@@ -42,6 +51,7 @@ from ui.controllers.library_tree_view import (
 )
 from ui.controllers.online_library_controller import OnlineLibraryControllerMixin
 from ui.dialogs import (
+    OnlineLibrarySourceDialog,
     ask_themed_text,
     show_themed_confirm,
     show_themed_message,
@@ -61,8 +71,34 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
     def is_library_enabled(self):
         return str(self.app_settings.get("library_enabled", "false")).lower() == "true"
 
-    def _get_library_db_path(self):
-        return os.path.join(self.base_dir, "library_cache.sqlite")
+    def _get_active_inpx_source(self):
+        sid = getattr(self, "_active_library_source_id", "") or ""
+        if not sid:
+            return None
+        src = self._get_online_source_by_id(sid)
+        return src if is_inpx_source(src) else None
+
+    def _get_active_inpx_path(self) -> str:
+        src = self._get_active_inpx_source()
+        if src is not None:
+            return os.path.expanduser(str(src.custom_dir or "").strip())
+        return str(self.app_settings.get("library_inpx_path", "") or "").strip()
+
+    def _get_library_db_path(self, source_id: str | None = None):
+        sid = source_id
+        if sid is None:
+            src = self._get_active_inpx_source()
+            sid = src.source_id if src is not None else ""
+        if not sid or sid in ("inpx_default", "local"):
+            return os.path.join(self.base_dir, "library_cache.sqlite")
+        return os.path.join(self.base_dir, f"library_cache_{sid}.sqlite")
+
+    def _get_flibrary_cache_dir(self, source_id: str | None = None) -> str:
+        sid = source_id
+        if sid is None:
+            src = self._get_active_inpx_source()
+            sid = src.source_id if src is not None else "default"
+        return os.path.join(self.base_dir, "flibrary_cache", sid or "default")
 
     def _get_library_index(self):
         db_path = os.path.abspath(self._get_library_db_path())
@@ -146,7 +182,26 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
     def on_library_page_opened(self):
         self._refresh_online_library_view_on_show()
         self._refresh_library_shelves_filter()
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        if (
+            self._get_active_inpx_source() is None
+            and not self._get_online_library_sources()
+            and str(self.app_settings.get("library_inpx_path", "") or "").strip()
+        ):
+            self._load_active_inpx_view()
+
+    def _on_inpx_source_selected(self, src):
+        title_lbl = getattr(self, "lbl_lib_source_title", None)
+        if title_lbl is not None:
+            badge = (
+                tr("online_lib.provider_inpx_7z_short")
+                if is_inpx_7z_source(src)
+                else tr("online_lib.provider_inpx_short")
+            )
+            title_lbl.setText(f"{src.name}  ({badge})")
+        self._load_active_inpx_view()
+
+    def _load_active_inpx_view(self):
+        inpx_path = self._get_active_inpx_path()
         if hasattr(self, "lib_inpx_path_edit"):
             self.lib_inpx_path_edit.setText(inpx_path)
         if not inpx_path:
@@ -159,27 +214,109 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             return
 
         abs_inpx = os.path.abspath(inpx_path)
+        abs_db = os.path.abspath(self._get_library_db_path())
+        loaded_key = (abs_inpx, abs_db)
         index = self._get_library_index()
         if index.needs_reindex(inpx_path):
             self._lib_loaded_inpx_path = None
+            self._lib_loaded_inpx_key = None
             self._start_library_indexing(inpx_path)
         else:
             self._refresh_library_status_from_meta(index.get_meta())
-            already_loaded = (
-                getattr(self, "_lib_loaded_inpx_path", None) == abs_inpx
-                and (
-                    (hasattr(self, "lib_entity_list") and self.lib_entity_list.count() > 0)
-                    or (hasattr(self, "lib_book_tree") and self.lib_book_tree.topLevelItemCount() > 0)
-                    or self._get_library_mode() == "search"
-                )
+            prev_key = getattr(self, "_lib_loaded_inpx_key", None)
+            same_loaded = prev_key == loaded_key or (
+                prev_key is None and getattr(self, "_lib_loaded_inpx_path", None) == abs_inpx
+            )
+            already_loaded = same_loaded and (
+                (hasattr(self, "lib_entity_list") and self.lib_entity_list.count() > 0)
+                or (hasattr(self, "lib_book_tree") and self.lib_book_tree.topLevelItemCount() > 0)
+                or self._get_library_mode() == "search"
             )
             if already_loaded:
+                self._lib_loaded_inpx_key = loaded_key
                 self._refresh_library_reader_highlights()
                 self.on_library_selection_changed()
             else:
                 self._lib_loaded_inpx_path = abs_inpx
+                self._lib_loaded_inpx_key = loaded_key
+                self._clear_library_views()
                 self._refresh_library_languages()
                 self._reload_library_left_list()
+
+    def _edit_active_inpx_source(self):
+        if self._is_library_indexing_running():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        src = self._get_active_inpx_source()
+        if src is None:
+            return
+        sources = self._get_online_library_sources()
+        existing_ids = {s.source_id for s in sources}
+        default_tpl = str(
+            self.app_settings.get("online_libraries_path_template", DEFAULT_PATH_TEMPLATE) or DEFAULT_PATH_TEMPLATE
+        )
+        dlg = OnlineLibrarySourceDialog(
+            self,
+            source=src,
+            existing_ids=existing_ids,
+            default_path_template=default_tpl,
+            credentials=self._online_credentials,
+        )
+        try:
+            if dlg.exec() == dlg.DialogCode.Accepted and dlg.result_source is not None:
+                updated = dlg.result_source
+                self._save_online_library_sources(upsert_online_source(sources, updated))
+                if updated.source_id == "inpx_default":
+                    self.app_settings["library_inpx_path"] = updated.custom_dir
+                    self.save_app_settings()
+                self._lib_loaded_inpx_key = None
+                self._rebuild_library_source_rail()
+                self._select_library_source(updated.source_id)
+                self._notify_online_toast(tr("online_lib.toast_source_saved", name=updated.name), kind="success")
+        finally:
+            dlg.deleteLater()
+
+    def _delete_active_inpx_source(self):
+        if self._is_library_indexing_running():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        src = self._get_active_inpx_source()
+        if src is None:
+            return
+        if not show_themed_confirm(
+            self,
+            tr("online_lib.confirm_delete_title"),
+            tr("online_lib.confirm_delete_msg", name=src.name),
+        ):
+            return
+
+        db_path = self._get_library_db_path(src.source_id)
+        cache_dir = self._get_flibrary_cache_dir(src.source_id)
+        self._wait_for_library_query_workers()
+        self._close_library_index()
+        self._clear_library_views()
+        self._lib_loaded_inpx_path = None
+        self._lib_loaded_inpx_key = None
+
+        remove_online_source_from_settings(self.app_settings, src.source_id)
+        if src.source_id == "inpx_default":
+            self.app_settings["library_inpx_path"] = ""
+        self.save_app_settings()
+
+        for fp in (db_path, f"{db_path}-wal", f"{db_path}-shm"):
+            try:
+                if os.path.isfile(fp):
+                    os.remove(fp)
+            except OSError:
+                pass
+        if os.path.isdir(cache_dir):
+            shutil.rmtree(cache_dir, ignore_errors=True)
+
+        next_sid = str(self.app_settings.get("online_libraries_active_source") or "").strip()
+        self._active_library_source_id = next_sid
+        self._rebuild_library_source_rail()
+        self._select_library_source(next_sid)
+        self._notify_online_toast(tr("online_lib.toast_source_deleted", name=src.name), kind="info")
 
     def _set_library_status(self, text):
         if hasattr(self, "lbl_lib_status"):
@@ -215,7 +352,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             self.lib_lang_combo.blockSignals(False)
 
     def choose_library_inpx_clicked(self):
-        cur_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        cur_path = self._get_active_inpx_path()
         start_dir = os.path.dirname(cur_path) if (cur_path and os.path.isdir(os.path.dirname(cur_path))) else os.path.expanduser("~")
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -225,14 +362,24 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         )
         if not path:
             return
-        self.app_settings["library_inpx_path"] = path
-        self.save_app_settings()
+        active_src = self._get_active_inpx_source()
+        if active_src is not None:
+            from dataclasses import replace as _dc_replace
+
+            updated = _dc_replace(active_src, custom_dir=path)
+            self._save_online_library_sources(upsert_online_source(self._get_online_library_sources(), updated))
+            if active_src.source_id == "inpx_default":
+                self.app_settings["library_inpx_path"] = path
+                self.save_app_settings()
+        else:
+            self.app_settings["library_inpx_path"] = path
+            self.save_app_settings()
         if hasattr(self, "lib_inpx_path_edit"):
             self.lib_inpx_path_edit.setText(path)
         self._start_library_indexing(path)
 
     def reindex_library_clicked(self):
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        inpx_path = self._get_active_inpx_path()
         if not inpx_path or not os.path.isfile(inpx_path):
             show_themed_message(self, tr("common.warning"), tr("library.warn_no_inpx"), "warning")
             return
@@ -274,8 +421,11 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             show_themed_message(self, tr("common.error"), tr("library.err_index", e=payload), "error")
             return
 
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        inpx_path = self._get_active_inpx_path()
         self._lib_loaded_inpx_path = os.path.abspath(inpx_path) if inpx_path else None
+        self._lib_loaded_inpx_key = (
+            (os.path.abspath(inpx_path), os.path.abspath(self._get_library_db_path())) if inpx_path else None
+        )
         self._refresh_library_status_from_meta(self._get_library_index().get_meta())
         self._refresh_library_languages()
         self._reload_library_left_list()
@@ -352,7 +502,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
     def _reload_library_left_list(self):
         if not hasattr(self, "lib_entity_list"):
             return
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        inpx_path = self._get_active_inpx_path()
         if not inpx_path or not os.path.isfile(self._get_library_db_path()):
             self._clear_library_views()
             return
@@ -529,8 +679,10 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         cur_book = getattr(self, "_lib_current_book", None)
         if cur_book is not None:
             self._sync_library_card_tracker(cur_book)
+        active_src = self._get_online_source_by_id(getattr(self, "_active_library_source_id", ""))
         if (
-            getattr(self, "_active_library_source_id", "local") != "local"
+            active_src is not None
+            and not is_inpx_source(active_src)
             and hasattr(self, "_after_online_tracker_mutated")
         ):
             self._after_online_tracker_mutated(recheck_filter=recheck_filter)
@@ -621,22 +773,29 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             self._load_book_details_async(book)
 
     def _load_book_details_async(self, book):
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        inpx_path = self._get_active_inpx_path()
         runner = self._get_library_task_runner()
         if not inpx_path or not os.path.isfile(inpx_path):
             req_id = runner.invalidate_channel("preview")
             self._apply_book_preview_result(req_id, book, {"found": False})
             return
 
+        active_src = self._get_active_inpx_source()
+        is_7z = is_inpx_7z_source(active_src)
+        seven_zip_path = str(active_src.seven_zip_path or "") if active_src is not None else ""
+
         def _on_done(res, err, bk=book):
             cur_rid = getattr(self, "_lib_preview_req_id", 0)
             self._apply_book_preview_result(cur_rid, bk, res if err is None else {"found": False})
 
-        runner.run_latest_query(
-            "preview",
-            lambda p=inpx_path, b=dict(book): load_book_preview_details(p, b),
-            _on_done,
-        )
+        if is_7z:
+            task_fn = lambda p=inpx_path, b=dict(book), sz=seven_zip_path: load_flibrary_preview_details(
+                p, b, seven_zip_path=sz
+            )
+        else:
+            task_fn = lambda p=inpx_path, b=dict(book): load_book_preview_details(p, b)
+
+        runner.run_latest_query("preview", task_fn, _on_done)
 
     def on_library_detail_link_clicked(self, url):
         scheme = url.scheme()
@@ -708,22 +867,34 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
         self._get_user_state_store().set_status_bulk(series_books, status)
         self._after_library_state_mutated(recheck_filter=True)
 
+    def _resolve_active_library_books(self, inpx_path, rows):
+        active_src = self._get_active_inpx_source()
+        if is_inpx_7z_source(active_src):
+            return resolve_flibrary_book_sources(
+                inpx_path,
+                rows,
+                cache_dir=self._get_flibrary_cache_dir(active_src.source_id),
+                seven_zip_path=str(active_src.seven_zip_path or ""),
+            )
+        return resolve_book_sources(inpx_path, rows)
+
     def _send_library_books_to_reader(self, book_rows):
         """Загружает метаданные выбранных книг из INPX, конвертирует и отправляет на ридер выбранным в настройках способом."""
         if self._has_blocking_workers():
             show_themed_message(self, tr("common.warning"), tr("common.busy_workers_warning"), "warning")
             return
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        inpx_path = self._get_active_inpx_path()
         if not inpx_path or not os.path.isfile(inpx_path):
             show_themed_message(self, tr("common.warning"), tr("library.warn_no_inpx"), "warning")
             return
         rows = list(book_rows or [])
-        if len(rows) > 1:
+        is_7z = is_inpx_7z_source(self._get_active_inpx_source())
+        if len(rows) > 1 or is_7z:
             if hasattr(self, "lbl_lib_results_info"):
                 self.lbl_lib_results_info.setText(tr("library.details_loading"))
             self._run_library_bg_query(
                 "_lib_resolve_req_id",
-                lambda p=inpx_path, b=rows: resolve_book_sources(p, b),
+                lambda p=inpx_path, b=rows: self._resolve_active_library_books(p, b),
                 lambda res, err: (
                     self._start_library_books_to_reader(*(res or ([], [])))
                     if err is None
@@ -731,7 +902,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                 ),
             )
             return
-        resolved, missing = resolve_book_sources(inpx_path, rows)
+        resolved, missing = self._resolve_active_library_books(inpx_path, rows)
         self._start_library_books_to_reader(resolved, missing)
 
     def _start_library_books_to_reader(self, resolved, missing):
@@ -792,17 +963,18 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
             self._send_library_books_to_converter(series_books)
 
     def _send_library_books_to_converter(self, book_rows):
-        inpx_path = str(self.app_settings.get("library_inpx_path", "")).strip()
+        inpx_path = self._get_active_inpx_path()
         if not inpx_path or not os.path.isfile(inpx_path):
             show_themed_message(self, tr("common.warning"), tr("library.warn_no_inpx"), "warning")
             return
         rows = list(book_rows or [])
-        if len(rows) > 1:
+        is_7z = is_inpx_7z_source(self._get_active_inpx_source())
+        if len(rows) > 1 or is_7z:
             if hasattr(self, "lbl_lib_results_info"):
                 self.lbl_lib_results_info.setText(tr("library.details_loading"))
             self._run_library_bg_query(
                 "_lib_resolve_req_id",
-                lambda p=inpx_path, b=rows: resolve_book_sources(p, b),
+                lambda p=inpx_path, b=rows: self._resolve_active_library_books(p, b),
                 lambda res, err: (
                     self._finish_send_library_books_to_converter(*(res or ([], [])))
                     if err is None
@@ -810,7 +982,7 @@ class LibraryController(LibraryTreeViewMixin, OnlineLibraryControllerMixin):
                 ),
             )
             return
-        resolved, missing = resolve_book_sources(inpx_path, rows)
+        resolved, missing = self._resolve_active_library_books(inpx_path, rows)
         self._finish_send_library_books_to_converter(resolved, missing)
 
     def _notify_library_info(self, title, text):

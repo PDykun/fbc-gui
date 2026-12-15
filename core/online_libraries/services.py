@@ -29,6 +29,8 @@ from core.online_libraries.models import (
     MEDIA_TYPE_AUDIO,
     MEDIA_TYPE_COMIC,
     PROVIDER_AUTHOR_TODAY,
+    PROVIDER_INPX,
+    PROVIDER_INPX_7Z,
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
     PROVIDER_OPDS,
@@ -41,9 +43,11 @@ logger = get_logger("online_library_services")
 
 PROVIDER_DISPLAY_ORDER: dict[str, int] = {
     PROVIDER_LOCAL_FOLDER: 0,
-    PROVIDER_LITRES: 1,
-    PROVIDER_AUTHOR_TODAY: 2,
-    PROVIDER_OPDS: 3,
+    PROVIDER_INPX: 1,
+    PROVIDER_INPX_7Z: 2,
+    PROVIDER_LITRES: 3,
+    PROVIDER_AUTHOR_TODAY: 4,
+    PROVIDER_OPDS: 5,
 }
 
 
@@ -145,11 +149,66 @@ def remove_online_source_from_settings(
     remaining = remove_online_source(load_online_library_sources(app_settings), source_id)
     app_settings["online_libraries"] = serialize_online_library_sources(remaining)
     if str(app_settings.get("online_libraries_active_source") or "").strip() == str(source_id or "").strip():
-        app_settings["online_libraries_active_source"] = "local"
+        app_settings["online_libraries_active_source"] = remaining[0].source_id if remaining else ""
     raw_global_tpl = str(app_settings.get("online_libraries_path_template") or "").strip()
     if not remaining or not raw_global_tpl or raw_global_tpl == LEGACY_DEFAULT_ONLINE_PATH_TEMPLATE:
         app_settings["online_libraries_path_template"] = DEFAULT_PATH_TEMPLATE
     return remaining
+
+
+def is_inpx_source(source: LibrarySourceConfig | None) -> bool:
+    """Возвращает True, если источник является библиотекой INPX (классической ZIP или сжатой 7z)."""
+    return bool(source is not None and source.provider_type in (PROVIDER_INPX, PROVIDER_INPX_7Z))
+
+
+def is_inpx_7z_source(source: LibrarySourceConfig | None) -> bool:
+    """Возвращает True, если источник является сжатой коллекцией FLibrary 7z."""
+    return bool(source is not None and source.provider_type == PROVIDER_INPX_7Z)
+
+
+def migrate_legacy_inpx_setting(
+    app_settings: dict[str, Any],
+    *,
+    default_name: str = "Библиотека INPX",
+) -> bool:
+    """Однократно переносит устаревший library_inpx_path в подключаемый источник INPX без потери кэша."""
+    if not isinstance(app_settings, dict):
+        return False
+    if str(app_settings.get("library_inpx_migrated", "false")).strip().lower() == "true":
+        return False
+    legacy_path = str(app_settings.get("library_inpx_path") or "").strip()
+    sources = load_online_library_sources(app_settings)
+    if not legacy_path:
+        return False
+
+    norm_legacy = os.path.normcase(os.path.abspath(legacy_path))
+    for src in sources:
+        if is_inpx_source(src) and src.custom_dir:
+            if os.path.normcase(os.path.abspath(src.custom_dir)) == norm_legacy:
+                app_settings["library_inpx_migrated"] = "true"
+                return False
+
+    stem = os.path.splitext(os.path.basename(legacy_path))[0].strip()
+    name = stem or str(default_name or "").strip() or "Библиотека INPX"
+    existing_ids = {s.source_id for s in sources}
+    sid = "inpx_default"
+    idx = 2
+    while sid in existing_ids:
+        sid = f"inpx_default_{idx}"
+        idx += 1
+    migrated_src = LibrarySourceConfig(
+        source_id=sid,
+        provider_type=PROVIDER_INPX,
+        name=name,
+        custom_dir=legacy_path,
+    )
+    updated_sources = upsert_online_source(sources, migrated_src)
+    app_settings["online_libraries"] = serialize_online_library_sources(updated_sources)
+    app_settings["library_inpx_migrated"] = "true"
+    cur_active = str(app_settings.get("online_libraries_active_source") or "").strip()
+    if not cur_active or cur_active == "local":
+        app_settings["online_libraries_active_source"] = sid
+    return True
 
 
 def mark_source_synced(

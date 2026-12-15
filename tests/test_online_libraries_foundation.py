@@ -425,7 +425,7 @@ class TestOnlineLibrariesConfigIntegration(unittest.TestCase):
         self.assertEqual(defaults["online_libraries"], [])
         self.assertEqual(defaults["online_libraries_path_template"], DEFAULT_PATH_TEMPLATE)
         self.assertEqual(defaults["online_libraries_sidebar_collapsed"], "false")
-        self.assertEqual(defaults["online_libraries_active_source"], "local")
+        self.assertEqual(defaults["online_libraries_active_source"], "")
 
         with tempfile.TemporaryDirectory() as tmp:
             settings_path = os.path.join(tmp, "settings.json")
@@ -455,7 +455,7 @@ class TestOnlineLibrariesConfigIntegration(unittest.TestCase):
             self.assertEqual(len(reloaded["online_libraries"]), 1)
             self.assertEqual(reloaded["online_libraries"][0]["source_id"], "litres_main")
             self.assertEqual(reloaded["online_libraries_sidebar_collapsed"], "false")
-            self.assertEqual(reloaded["online_libraries_active_source"], "local")
+            self.assertEqual(reloaded["online_libraries_active_source"], "")
             self.assertEqual(reloaded["online_libraries_path_template"], DEFAULT_PATH_TEMPLATE)
 
             # Пользовательский глобальный шаблон (не legacy) и активный источник сохраняются при загрузке
@@ -505,14 +505,14 @@ class TestOnlineLibrariesConfigIntegration(unittest.TestCase):
             self.assertEqual(rem_empty, [])
             self.assertEqual(app_settings["online_libraries"], [])
             self.assertEqual(app_settings["online_libraries_path_template"], DEFAULT_PATH_TEMPLATE)
-            self.assertEqual(app_settings["online_libraries_active_source"], "local")
+            self.assertEqual(app_settings["online_libraries_active_source"], "")
 
             save_app_settings(settings_path, app_settings)
             with open(settings_path, encoding="utf-8") as fh:
                 persisted = json.load(fh)
             self.assertEqual(persisted["online_libraries"], [])
             self.assertEqual(persisted["online_libraries_path_template"], DEFAULT_PATH_TEMPLATE)
-            self.assertEqual(persisted["online_libraries_active_source"], "local")
+            self.assertEqual(persisted["online_libraries_active_source"], "")
 
     def test_presets_exclude_online_libraries_and_core_is_qt_free(self):
         import ast

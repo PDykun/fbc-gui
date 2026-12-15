@@ -206,12 +206,40 @@ class LanServerController:
         password = str(self.app_settings.get("lan_server_password", "") or "")
 
         inpx_index = None
-        inpx_path = str(self.app_settings.get("library_inpx_path", "") or "").strip()
-        if opds_enabled and inpx_path and os.path.isfile(inpx_path) and hasattr(self, "_get_library_db_path"):
-            db_path = self._get_library_db_path()
-            if os.path.isfile(db_path) and hasattr(self, "_get_library_index"):
+        inpx_path = ""
+        if opds_enabled:
+            active_inpx = self._get_active_inpx_source() if hasattr(self, "_get_active_inpx_source") else None
+            target_inpx_src = active_inpx
+            if target_inpx_src is None and hasattr(self, "_get_online_library_sources"):
+                from core.online_libraries.services import is_inpx_source
+
+                for cand in (self._get_online_library_sources() or []):
+                    if is_inpx_source(cand) and getattr(cand, "enabled", True):
+                        target_inpx_src = cand
+                        break
+            if target_inpx_src is not None:
+                inpx_path = os.path.expanduser(str(target_inpx_src.custom_dir or "").strip())
+                db_path = (
+                    self._get_library_db_path(target_inpx_src.source_id)
+                    if hasattr(self, "_get_library_db_path")
+                    else ""
+                )
+            else:
+                inpx_path = str(self.app_settings.get("library_inpx_path", "") or "").strip()
+                db_path = self._get_library_db_path() if hasattr(self, "_get_library_db_path") else ""
+
+            if inpx_path and os.path.isfile(inpx_path) and db_path and os.path.isfile(db_path):
                 try:
-                    inpx_index = self._get_library_index()
+                    from core.inpx_library import InpxLibraryIndex
+
+                    if (
+                        active_inpx is not None
+                        and target_inpx_src is active_inpx
+                        and hasattr(self, "_get_library_index")
+                    ):
+                        inpx_index = self._get_library_index()
+                    else:
+                        inpx_index = InpxLibraryIndex(db_path)
                 except Exception as e:
                     logger.debug("Не удалось подключить INPX-индекс к OPDS: %s", e)
 

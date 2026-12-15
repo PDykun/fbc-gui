@@ -29,6 +29,7 @@ from ui.theme import BadgeButton, FormatComboBox, PillSelector
 
 LIB_SOURCE_VIEW_LOCAL = 0
 LIB_SOURCE_VIEW_ONLINE = 1
+LIB_SOURCE_VIEW_EMPTY = 2
 
 
 class StarRatingWidget(QWidget):
@@ -404,12 +405,66 @@ def _build_online_library_view(win):
     return online_page
 
 
+def _build_empty_library_view(win):
+    empty_page = QWidget()
+    outer = QVBoxLayout(empty_page)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.addStretch(1)
+
+    card = QFrame()
+    card.setObjectName("SectionCard")
+    card.setMaximumWidth(520)
+    card_lay = QVBoxLayout(card)
+    card_lay.setContentsMargins(24, 24, 24, 24)
+    card_lay.setSpacing(12)
+
+    title_lbl = QLabel(tr("online_lib.empty_title"))
+    title_lbl.setObjectName("RowTitle")
+    title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    card_lay.addWidget(title_lbl)
+
+    desc_lbl = QLabel(tr("online_lib.empty_desc"))
+    desc_lbl.setObjectName("RowDesc")
+    desc_lbl.setWordWrap(True)
+    desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    card_lay.addWidget(desc_lbl)
+
+    btn_row = QHBoxLayout()
+    btn_row.setSpacing(10)
+    btn_row.addStretch(1)
+
+    win.lib_empty_add_btn = QPushButton(tr("online_lib.btn_add_source"))
+    win.lib_empty_add_btn.setObjectName("AccentButton")
+    win.lib_empty_add_btn.setProperty("variant", "primary")
+    win.lib_empty_add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.lib_empty_add_btn.clicked.connect(win._add_online_library_source)
+    btn_row.addWidget(win.lib_empty_add_btn)
+
+    win.lib_empty_import_btn = QPushButton(tr("online_lib.btn_import_config"))
+    win.lib_empty_import_btn.setObjectName("SecondaryButton")
+    win.lib_empty_import_btn.setProperty("variant", "secondary")
+    win.lib_empty_import_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.lib_empty_import_btn.clicked.connect(win._import_libraries_config_clicked)
+    btn_row.addWidget(win.lib_empty_import_btn)
+
+    btn_row.addStretch(1)
+    card_lay.addLayout(btn_row)
+
+    center_row = QHBoxLayout()
+    center_row.addStretch(1)
+    center_row.addWidget(card)
+    center_row.addStretch(1)
+    outer.addLayout(center_row)
+    outer.addStretch(1)
+    return empty_page
+
+
 def build_library_page(win, parent):
     root_layout = QHBoxLayout(parent)
     root_layout.setContentsMargins(0, 0, 0, 0)
     root_layout.setSpacing(10)
 
-    # --- Сворачиваемое левое меню источников (Локальная INPX + сетевые библиотеки) ---
+    # --- Сворачиваемое левое меню источников (INPX / FLibrary 7z / Папки / Сетевые библиотеки) ---
     win.lib_source_rail = QFrame()
     win.lib_source_rail.setObjectName("LibrarySourceRail")
     win.lib_source_rail.setFixedWidth(192)
@@ -436,13 +491,6 @@ def build_library_page(win, parent):
     win.lib_rail_sources_layout.setContentsMargins(0, 0, 0, 0)
     win.lib_rail_sources_layout.setSpacing(4)
 
-    win.lib_rail_local_btn = SvgTextButton("books", tr("online_lib.source_local"), icon_size=15)
-    win.lib_rail_local_btn.setObjectName("SourceRailBtn")
-    win.lib_rail_local_btn.setProperty("active", "true")
-    win.lib_rail_local_btn.setToolTip(tr("online_lib.source_local"))
-    win.lib_rail_local_btn.clicked.connect(lambda _checked=False: win._select_library_source("local"))
-    win.lib_rail_sources_layout.addWidget(win.lib_rail_local_btn)
-
     rail_lay.addLayout(win.lib_rail_sources_layout)
     rail_lay.addStretch(1)
 
@@ -452,9 +500,15 @@ def build_library_page(win, parent):
     win.lib_rail_add_btn.clicked.connect(win._add_online_library_source)
     rail_lay.addWidget(win.lib_rail_add_btn)
 
+    win.lib_rail_io_btn = SvgTextButton("gear", tr("online_lib.btn_io_menu"), icon_size=15)
+    win.lib_rail_io_btn.setObjectName("SourceRailAddBtn")
+    win.lib_rail_io_btn.setToolTip(tr("online_lib.tip_io_menu"))
+    win.lib_rail_io_btn.clicked.connect(win._show_library_rail_io_menu)
+    rail_lay.addWidget(win.lib_rail_io_btn)
+
     root_layout.addWidget(win.lib_source_rail)
 
-    # --- Стек содержимого: 0 = Локальная (INPX), 1 = Сетевая библиотека ---
+    # --- Стек содержимого: 0 = Локальная (INPX/7z), 1 = Сетевая/Папка, 2 = Пусто ---
     win.lib_source_stack = QStackedWidget()
     root_layout.addWidget(win.lib_source_stack, 1)
 
@@ -470,12 +524,33 @@ def build_library_page(win, parent):
     conn_lay.setContentsMargins(12, 8, 12, 8)
     conn_lay.setSpacing(4)
 
+    title_row = QHBoxLayout()
+    title_row.setContentsMargins(0, 0, 0, 0)
+    title_row.setSpacing(8)
+
+    win.lbl_lib_source_title = QLabel(tr("online_lib.source_local"))
+    win.lbl_lib_source_title.setObjectName("RowTitle")
+    title_row.addWidget(win.lbl_lib_source_title, 1)
+
+    win.btn_lib_edit_inpx = QPushButton(tr("online_lib.btn_edit"))
+    win.btn_lib_edit_inpx.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_edit_inpx.clicked.connect(win._edit_active_inpx_source)
+    title_row.addWidget(win.btn_lib_edit_inpx)
+
+    win.btn_lib_delete_inpx = QPushButton(tr("online_lib.btn_delete"))
+    win.btn_lib_delete_inpx.setObjectName("DangerBtn")
+    win.btn_lib_delete_inpx.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_lib_delete_inpx.clicked.connect(win._delete_active_inpx_source)
+    title_row.addWidget(win.btn_lib_delete_inpx)
+
+    conn_lay.addLayout(title_row)
+
     conn_row = QHBoxLayout()
     conn_row.setContentsMargins(0, 0, 0, 0)
     conn_row.setSpacing(8)
 
     lbl_inpx = QLabel("INPX:")
-    lbl_inpx.setObjectName("RowTitle")
+    lbl_inpx.setObjectName("RowDesc")
     conn_row.addWidget(lbl_inpx)
 
     win.lib_inpx_path_edit = QLineEdit(str(win.app_settings.get("library_inpx_path", "")))
@@ -880,4 +955,5 @@ def build_library_page(win, parent):
 
     win.lib_source_stack.addWidget(local_page)
     win.lib_source_stack.addWidget(_build_online_library_view(win))
-    win.lib_source_stack.setCurrentIndex(LIB_SOURCE_VIEW_LOCAL)
+    win.lib_source_stack.addWidget(_build_empty_library_view(win))
+    win.lib_source_stack.setCurrentIndex(LIB_SOURCE_VIEW_EMPTY)

@@ -176,24 +176,44 @@ def get_default_library_output_dir():
 
 
 def is_library_book_item(data, app_settings=None):
-    """Определяет, относится ли книга к локальной Библиотеке INPX (по флагу или расположению рядом с .inpx)."""
+    """Определяет, относится ли книга к подключённой Библиотеке INPX/FLibrary (по флагу или пути)."""
     if not isinstance(data, dict):
         return False
     if data.get("from_library"):
         return True
-    inpx_path = str((app_settings or {}).get("library_inpx_path", "")).strip()
     book_path = str(data.get("path") or "").strip()
-    if not inpx_path or not book_path:
+    if not book_path or not isinstance(app_settings, dict):
         return False
-    lib_dir = os.path.dirname(os.path.abspath(inpx_path))
-    if not lib_dir:
+
+    candidate_inpx_paths: list[str] = []
+    legacy_inpx = str(app_settings.get("library_inpx_path", "")).strip()
+    if legacy_inpx:
+        candidate_inpx_paths.append(legacy_inpx)
+    raw_sources = app_settings.get("online_libraries")
+    if isinstance(raw_sources, list):
+        for item in raw_sources:
+            if isinstance(item, dict) and str(item.get("provider_type") or "").strip().lower() in ("inpx", "inpx_7z"):
+                cdir = str(item.get("custom_dir") or "").strip()
+                if cdir:
+                    candidate_inpx_paths.append(cdir)
+
+    if not candidate_inpx_paths:
         return False
     try:
-        lib_real = os.path.realpath(lib_dir)
         book_real = os.path.realpath(book_path)
-        return os.path.commonpath([lib_real, book_real]) == lib_real
-    except (ValueError, OSError):
+    except OSError:
         return False
+    for inpx_path in candidate_inpx_paths:
+        lib_dir = os.path.dirname(os.path.abspath(inpx_path))
+        if not lib_dir:
+            continue
+        try:
+            lib_real = os.path.realpath(lib_dir)
+            if os.path.commonpath([lib_real, book_real]) == lib_real:
+                return True
+        except (ValueError, OSError):
+            continue
+    return False
 
 
 def resolve_book_output_dir(data, save_mode, custom_dir, app_settings=None, library_temp_dir="", temp_for_all=False):
@@ -345,6 +365,7 @@ def get_default_app_settings():
         "watch_folders": [],
         "library_enabled": "false",
         "library_inpx_path": "",
+        "library_inpx_migrated": "false",
         "library_output_dir": get_default_library_output_dir(),
         "library_metadata_policy": DEFAULT_LIBRARY_METADATA_POLICY,
         "user_state_db_path": "",
@@ -352,7 +373,7 @@ def get_default_app_settings():
         "online_libraries_dir": "",
         "online_libraries_path_template": DEFAULT_ONLINE_PATH_TEMPLATE,
         "online_libraries_sidebar_collapsed": "false",
-        "online_libraries_active_source": "local",
+        "online_libraries_active_source": "",
         "ai_enabled": "false",
         "ai_allow_local_endpoints": "true",
         "ai_llm_enabled": "false",
