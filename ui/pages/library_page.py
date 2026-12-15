@@ -27,6 +27,7 @@ from ui.dialogs.common import ItemViewCheckboxProxyStyle
 from ui.svg_icons import SvgIconButton, SvgTextButton
 from ui.theme import BadgeButton, FormatComboBox, PillSelector
 from ui.widgets import (
+    FormatBadgesColumnDelegate,
     create_book_details_card,
     create_library_action_bar,
     create_source_header_card,
@@ -316,6 +317,8 @@ def _build_online_library_view(win):
     ohdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
     ohdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
     ohdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+    win.online_lib_format_delegate = FormatBadgesColumnDelegate(win.online_lib_tree)
+    win.online_lib_tree.setItemDelegateForColumn(3, win.online_lib_format_delegate)
     win.online_lib_tree.setColumnWidth(1, 180)
     win.online_lib_tree.setColumnWidth(2, 170)
     win.online_lib_splitter.addWidget(win.online_lib_tree)

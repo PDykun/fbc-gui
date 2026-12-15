@@ -24,6 +24,7 @@ from core.online_libraries import (
     RemoteBook,
     apply_local_book_edit_and_sync,
     convert_local_cbr_to_cbz_and_sync,
+    is_strict_format_priority,
     load_local_book_for_edit,
     organize_local_folder_books,
     resolve_source_storage_dir,
@@ -39,6 +40,7 @@ from core.online_libraries.services import (
     can_write_back_local_book,
     describe_download_summary,
     find_online_source_by_id,
+    is_book_downloadable,
     is_inpx_source,
     is_local_cbr_book,
     is_local_folder_source,
@@ -461,7 +463,11 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if src is None:
             return
         allow_comics = MEDIA_TYPE_COMIC in (src.include_media_types or ())
-        selection = summarize_selected_books(self._get_selected_online_books(), allow_comics=allow_comics)
+        selection = summarize_selected_books(
+            self._get_selected_online_books(),
+            allow_comics=allow_comics,
+            preferred_formats=src.format_priority,
+        )
         if not selection.downloadable:
             self._notify_online_toast(tr("online_lib.msg_nothing_to_download"), kind="info")
             return
@@ -473,15 +479,26 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if src is None:
             return
         media_types = tuple(src.include_media_types or (MEDIA_TYPE_TEXT,))
+        allow_comics = MEDIA_TYPE_COMIC in media_types
+        strict_fmt = is_strict_format_priority(src.format_priority)
         index = self._get_online_catalog_index()
         res = index.search(
             src.source_id,
             "",
             media_types=media_types,
-            status_filter="cloud",
-            limit=500,
+            status_filter="all" if strict_fmt else "cloud",
+            limit=5000 if strict_fmt else 500,
         )
-        books = list(res.get("items") or [])
+        raw_books = list(res.get("items") or [])
+        books = [
+            b
+            for b in raw_books
+            if is_book_downloadable(
+                b,
+                allow_comics=allow_comics,
+                preferred_formats=src.format_priority,
+            )
+        ]
         if not books:
             self._notify_online_toast(tr("online_lib.msg_nothing_to_download"), kind="info")
             return
@@ -548,15 +565,32 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
     def _build_online_import_entry(book: RemoteBook) -> dict:
         return build_online_import_entry(book)
 
-    def _add_online_books_to_converter(self) -> None:
-        entries = summarize_selected_books(self._get_selected_online_books()).import_entries
+    def _resolve_online_import_entries(self, *, explicit_format: str = "") -> list[dict]:
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        pref = src.format_priority if src is not None else None
+        selected = self._get_selected_online_books()
+        if explicit_format:
+            entries: list[dict] = []
+            for book in selected:
+                entry = build_online_import_entry(
+                    book,
+                    preferred_formats=pref,
+                    explicit_format=explicit_format,
+                )
+                if entry.get("path"):
+                    entries.append(entry)
+            return entries
+        return summarize_selected_books(selected, preferred_formats=pref).import_entries
+
+    def _add_online_books_to_converter(self, _checked: bool = False, *, explicit_format: str = "") -> None:
+        entries = self._resolve_online_import_entries(explicit_format=explicit_format)
         if not entries:
             self._notify_online_toast(tr("online_lib.msg_no_downloaded_selected"), kind="info")
             return
         self.enqueue_library_entries(entries)
         self._notify_online_toast(tr("library.msg_added_to_converter", count=len(entries)), kind="success")
 
-    def _send_online_books_to_reader(self) -> None:
+    def _send_online_books_to_reader(self, _checked: bool = False, *, explicit_format: str = "") -> None:
         self._ensure_online_library_state()
         if hasattr(self, "_has_blocking_workers") and self._has_blocking_workers():
             show_themed_message(self, tr("common.warning"), tr("common.busy_workers_warning"), "warning")
@@ -564,7 +598,7 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         if self._is_online_library_busy():
             show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
             return
-        entries = summarize_selected_books(self._get_selected_online_books()).import_entries
+        entries = self._resolve_online_import_entries(explicit_format=explicit_format)
         if not entries:
             self._notify_online_toast(tr("online_lib.msg_no_downloaded_selected"), kind="info")
             return

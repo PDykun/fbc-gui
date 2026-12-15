@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace as dataclass_replace
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices, QPixmap
@@ -21,10 +22,14 @@ from core.online_libraries import (
     PROVIDER_LITRES,
     PROVIDER_LOCAL_FOLDER,
     RemoteBook,
+    get_book_local_files,
+    resolve_book_local_file,
 )
 from core.online_libraries.services import (
+    build_book_format_badges,
     build_online_book_details_html,
     can_write_back_local_book,
+    describe_book_formats_tooltip,
     describe_book_status,
     describe_book_status_tooltip,
     filter_undownloaded_books,
@@ -43,6 +48,7 @@ from core.online_libraries.services import (
 from ui.dialogs import show_themed_message
 from ui.dialogs.library_dialogs import make_color_dot_icon
 from ui.svg_icons import SvgTextButton
+from ui.widgets import ONLINE_FORMAT_BADGES_ROLE
 
 ONLINE_RAIL_WIDTH_EXPANDED = 192
 ONLINE_RAIL_WIDTH_COLLAPSED = 52
@@ -387,11 +393,22 @@ class OnlineLibraryViewMixin:
         self._sync_online_card_tracker(book)
         self._online_preview_req_id = int(getattr(self, "_online_preview_req_id", 0)) + 1
         req_id = self._online_preview_req_id
-        if book.local_path and os.path.isfile(book.local_path):
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        resolved_path, resolved_fmt = resolve_book_local_file(
+            book,
+            preferred_formats=src.format_priority if src is not None else None,
+            verify_exists=True,
+        )
+        if resolved_path:
+            preview_book = (
+                dataclass_replace(book, local_path=resolved_path, local_format=resolved_fmt)
+                if resolved_path != book.local_path
+                else book
+            )
             self._render_online_book_details(book, details=None)
             self._get_online_library_task_runner().start_preview(
                 req_id,
-                book,
+                preview_book,
                 on_done=self._apply_online_book_preview,
             )
         else:
@@ -535,6 +552,10 @@ class OnlineLibraryViewMixin:
             item = QTreeWidgetItem([book.title, book.author_display, series_txt, fmts_txt, status_txt])
             item.setData(0, _ROLE_REMOTE_ID, book.remote_id)
             item.setData(0, _ROLE_ONLINE_RAW_TITLE, book.title)
+            item.setData(3, ONLINE_FORMAT_BADGES_ROLE, build_book_format_badges(book, max_items=5))
+            fmt_tip = describe_book_formats_tooltip(book, tr_fn=tr)
+            if fmt_tip:
+                item.setToolTip(3, fmt_tip)
             if book.is_text or (allow_comics and book.is_comic):
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 checked = book.remote_id in self._online_checked_rids
@@ -809,9 +830,14 @@ class OnlineLibraryViewMixin:
     def _update_online_selection_buttons(self) -> None:
         self._ensure_online_library_state()
         busy = self._is_online_library_busy()
-        allow_comics = self._active_online_allow_comics()
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        allow_comics = self._active_online_allow_comics(src)
         selected_books = self._get_selected_online_books()
-        selection = summarize_selected_books(selected_books, allow_comics=allow_comics)
+        selection = summarize_selected_books(
+            selected_books,
+            allow_comics=allow_comics,
+            preferred_formats=src.format_priority if src is not None else None,
+        )
         to_dl = len(selection.downloadable)
         downloaded_sel = len(selection.downloaded)
         undownloaded_visible = filter_undownloaded_books(
@@ -870,8 +896,13 @@ class OnlineLibraryViewMixin:
 
         src = self._get_online_source_by_id(self._active_library_source_id)
         allow_comics = self._active_online_allow_comics(src)
+        pref_formats = src.format_priority if src is not None else None
         menu = QMenu(self)
-        selection = summarize_selected_books(books, allow_comics=allow_comics)
+        selection = summarize_selected_books(
+            books,
+            allow_comics=allow_comics,
+            preferred_formats=pref_formats,
+        )
         to_dl = selection.downloadable
         downloaded = selection.downloaded
         undownloaded = filter_undownloaded_books(books, allow_comics=allow_comics)
@@ -896,6 +927,30 @@ class OnlineLibraryViewMixin:
             act_reader.setEnabled(not self._is_online_library_busy())
             act_reader.triggered.connect(self._send_online_books_to_reader)
 
+            if len(downloaded) == 1:
+                single_book = downloaded[0]
+                local_copies = get_book_local_files(single_book, verify_exists=True)
+                if len(local_copies) > 1:
+                    add_fmt_menu = menu.addMenu(tr("online_lib.ctx_format_add_menu"))
+                    reader_fmt_menu = menu.addMenu(tr("online_lib.ctx_format_reader_menu"))
+                    reader_fmt_menu.setEnabled(not self._is_online_library_busy())
+                    folder_fmt_menu = menu.addMenu(tr("online_lib.ctx_format_folder_menu"))
+                    for fmt_key, meta in local_copies.items():
+                        fmt_label = fmt_key.upper()
+                        act_add_f = add_fmt_menu.addAction(fmt_label)
+                        act_add_f.triggered.connect(
+                            lambda _=False, f=fmt_key: self._add_online_books_to_converter(explicit_format=f)
+                        )
+                        act_rdr_f = reader_fmt_menu.addAction(fmt_label)
+                        act_rdr_f.triggered.connect(
+                            lambda _=False, f=fmt_key: self._send_online_books_to_reader(explicit_format=f)
+                        )
+                        copy_dir = os.path.dirname(str(meta.get("path") or ""))
+                        act_dir_f = folder_fmt_menu.addAction(fmt_label)
+                        act_dir_f.triggered.connect(
+                            lambda _=False, d=copy_dir: QDesktopServices.openUrl(QUrl.fromLocalFile(d))
+                        )
+
             if is_local_folder_source(src):
                 act_organize = menu.addAction(
                     tr("online_lib.ctx_organize_one")
@@ -918,7 +973,13 @@ class OnlineLibraryViewMixin:
                     act_cbr.setEnabled(not self._is_online_library_busy())
                     act_cbr.triggered.connect(lambda _=False, b=single_book: self._convert_online_local_cbr(b))
                 act_open = menu.addAction(tr("online_lib.ctx_show_in_folder"))
-                folder = os.path.dirname(single_book.local_path)
+                resolved_path, _resolved_fmt = resolve_book_local_file(
+                    single_book,
+                    preferred_formats=pref_formats,
+                    verify_exists=True,
+                )
+                target_path = resolved_path or single_book.local_path
+                folder = os.path.dirname(target_path)
                 act_open.triggered.connect(lambda _=False, d=folder: QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
 
         if hasattr(self, "_get_user_state_store"):

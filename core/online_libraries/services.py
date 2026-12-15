@@ -24,6 +24,7 @@ from core.online_libraries.models import (
     AUTH_NONE,
     AUTH_WEB_SESSION,
     DEFAULT_AUTHOR_TODAY_URL,
+    DEFAULT_FORMAT_PRIORITY,
     DEFAULT_LITRES_URL,
     DEFAULT_PATH_TEMPLATE,
     MEDIA_TYPE_AUDIO,
@@ -36,6 +37,11 @@ from core.online_libraries.models import (
     PROVIDER_OPDS,
     LibrarySourceConfig,
     RemoteBook,
+    expand_equivalent_formats,
+    get_book_local_files,
+    has_local_format,
+    is_strict_format_priority,
+    resolve_book_local_file,
 )
 from core.updater import is_safe_http_url
 
@@ -306,10 +312,25 @@ def make_online_book_tracker_row(book: RemoteBook) -> dict[str, Any]:
     }
 
 
-def is_book_downloadable(book: RemoteBook, *, allow_comics: bool = False) -> bool:
+def is_book_downloadable(
+    book: RemoteBook,
+    *,
+    allow_comics: bool = False,
+    preferred_formats: Sequence[str] | None = None,
+    file_exists: Callable[[str], bool] | None = None,
+) -> bool:
     """Возвращает True, если книгу (или комикс при allow_comics=True) можно скачать из облака."""
     media_ok = book.is_text or (allow_comics and book.media_type == MEDIA_TYPE_COMIC)
-    return bool(not book.is_drm_only and not book.is_downloaded and media_ok)
+    if book.is_drm_only or not media_ok:
+        return False
+    if is_strict_format_priority(preferred_formats):
+        return not has_local_format(
+            book,
+            preferred_formats,
+            verify_exists=file_exists is not None,
+            file_exists=file_exists,
+        )
+    return not book.is_downloaded
 
 
 def is_book_ready_local(
@@ -317,11 +338,11 @@ def is_book_ready_local(
     *,
     file_exists: Callable[[str], bool] | None = None,
 ) -> bool:
-    """Возвращает True, если книга скачана и локальный файл существует на диске."""
-    if not book.is_downloaded or not book.local_path:
-        return False
+    """Возвращает True, если книга скачана и хотя бы один локальный файл существует на диске."""
     exists_fn = file_exists or os.path.isfile
-    return bool(exists_fn(book.local_path))
+    if book.is_downloaded and book.local_path and exists_fn(book.local_path):
+        return True
+    return bool(get_book_local_files(book, verify_exists=True, file_exists=exists_fn))
 
 
 def _resolve_local_book_format(book: RemoteBook) -> str:
@@ -404,13 +425,32 @@ def build_online_book_details_html(
     if book.lang:
         meta_badges.append(str(book.lang).upper())
 
+    local_files = get_book_local_files(book, verify_exists=False)
+    ordered_local = _order_format_keys(local_files.keys())
+    cloud_only = _collect_cloud_only_formats(book, local_files)
+
     footer_lines: list[str] = []
     if meta_badges:
         footer_lines.append(
             f"<b>{_html.escape(tr_fn('online_lib.detail_format_info'))}</b> "
             f"{_html.escape(' • '.join(meta_badges))}"
         )
-    if book.local_path:
+    if len(ordered_local) > 1:
+        copy_rows: list[str] = []
+        for lfmt in ordered_local:
+            info = local_files[lfmt]
+            lpath = str(info.get("path") or "")
+            lsize = int(info.get("size") or 0)
+            sz_part = f" ({format_bytes_human(lsize)})" if lsize > 0 else ""
+            copy_rows.append(
+                f"&nbsp;&nbsp;• <b>{_html.escape(lfmt.upper())}</b>"
+                f"{_html.escape(sz_part)} — {_html.escape(lpath)}"
+            )
+        footer_lines.append(
+            f"<b>{_html.escape(tr_fn('online_lib.detail_downloaded_formats'))}</b><br>"
+            + "<br>".join(copy_rows)
+        )
+    elif book.local_path:
         footer_lines.append(
             f"<b>{_html.escape(tr_fn('library.detail_path'))}</b> "
             f"{_html.escape(book.local_path)}"
@@ -420,6 +460,11 @@ def build_online_book_details_html(
         footer_lines.append(
             f"<b>{_html.escape(tr_fn('online_lib.detail_status'))}</b> "
             f"{_html.escape(tr_fn(st_key, **st_params))}"
+        )
+    if not is_local_folder and cloud_only:
+        footer_lines.append(
+            f"<b>{_html.escape(tr_fn('online_lib.detail_cloud_formats'))}</b> "
+            f"{_html.escape(', '.join(f.upper() for f in cloud_only))}"
         )
 
     footer_html = (
@@ -453,9 +498,99 @@ def format_book_series(book: RemoteBook) -> str:
     return series_txt
 
 
+def _order_format_keys(keys: Sequence[str] | Any) -> list[str]:
+    norm_keys = [str(k or "").strip().lower().lstrip(".") for k in keys if str(k or "").strip()]
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for prio in DEFAULT_FORMAT_PRIORITY:
+        if prio in norm_keys and prio not in seen:
+            seen.add(prio)
+            ordered.append(prio)
+    for k in norm_keys:
+        if k not in seen:
+            seen.add(k)
+            ordered.append(k)
+    return ordered
+
+
+def _collect_cloud_only_formats(
+    book: RemoteBook,
+    local_files: Mapping[str, Any],
+) -> list[str]:
+    covered: set[str] = set()
+    for lfmt in local_files:
+        covered.update(expand_equivalent_formats(lfmt))
+    cloud: list[str] = []
+    for raw_fmt in book.available_formats or ():
+        fmt = str(raw_fmt or "").strip().lower().lstrip(".")
+        if not fmt or fmt in covered:
+            continue
+        cloud.append(fmt)
+        covered.update(expand_equivalent_formats(fmt))
+    return cloud
+
+
+def build_book_format_badges(
+    book: RemoteBook,
+    *,
+    max_items: int = 5,
+    file_exists: Callable[[str], bool] | None = None,
+) -> tuple[list[tuple[str, bool]], int]:
+    """Возвращает список бейджей (FORMAT_UPPER, is_downloaded) и число скрытых форматов."""
+    local_files = get_book_local_files(
+        book,
+        verify_exists=file_exists is not None,
+        file_exists=file_exists,
+    )
+    ordered_local = _order_format_keys(local_files.keys())
+    cloud_only = _collect_cloud_only_formats(book, local_files)
+    badges: list[tuple[str, bool]] = [(f.upper(), True) for f in ordered_local]
+    badges.extend((f.upper(), False) for f in cloud_only)
+    limit = max(1, int(max_items or 5))
+    if len(badges) <= limit:
+        return badges, 0
+    return badges[:limit], len(badges) - limit
+
+
+def describe_book_formats_tooltip(
+    book: RemoteBook,
+    *,
+    tr_fn: Callable[..., str] | None = None,
+    file_exists: Callable[[str], bool] | None = None,
+) -> str:
+    """Формирует подробный tooltip для колонки форматов (скачанные копии и доступные в облаке)."""
+    local_files = get_book_local_files(
+        book,
+        verify_exists=file_exists is not None,
+        file_exists=file_exists,
+    )
+    ordered_local = _order_format_keys(local_files.keys())
+    cloud_only = _collect_cloud_only_formats(book, local_files)
+    if not ordered_local and not cloud_only:
+        return ""
+    dl_hdr = tr_fn("online_lib.formats_tooltip_downloaded") if tr_fn else "Downloaded:"
+    cloud_hdr = tr_fn("online_lib.formats_tooltip_cloud") if tr_fn else "Available in cloud:"
+    lines: list[str] = []
+    if ordered_local:
+        lines.append(dl_hdr)
+        for lfmt in ordered_local:
+            info = local_files[lfmt]
+            lpath = str(info.get("path") or "")
+            lsize = int(info.get("size") or 0)
+            sz_part = f" ({format_bytes_human(lsize)})" if lsize > 0 else ""
+            lines.append(f"  • {lfmt.upper()}{sz_part} — {lpath}" if lpath else f"  • {lfmt.upper()}{sz_part}")
+    if cloud_only:
+        lines.append(f"{cloud_hdr} {', '.join(f.upper() for f in cloud_only)}")
+    return "\n".join(lines)
+
+
 def format_book_formats(book: RemoteBook, *, max_items: int = 4) -> str:
     """Форматирует список доступных форматов книги."""
-    return ", ".join(f.upper() for f in book.available_formats[:max_items])
+    badges, overflow = build_book_format_badges(book, max_items=max_items)
+    if not badges:
+        return ""
+    text = ", ".join(fmt for fmt, _dl in badges)
+    return f"{text} +{overflow}" if overflow > 0 else text
 
 
 def _parse_book_extra(book: RemoteBook) -> dict[str, Any]:
@@ -490,8 +625,6 @@ def describe_book_status(
             if fmt:
                 return ("online_lib.status_local_fmt", {"fmt": fmt})
             return ("online_lib.status_local_file", {})
-        if fmt:
-            return ("online_lib.status_downloaded_fmt", {"fmt": fmt})
         return ("online_lib.status_downloaded", {})
     extra = _parse_book_extra(book)
     dl_allowed = extra.get("download_allowed")
@@ -683,14 +816,40 @@ def render_undownloaded_books_html(
     )
 
 
-def build_online_import_entry(book: RemoteBook) -> dict[str, Any]:
+def build_online_import_entry(
+    book: RemoteBook,
+    *,
+    preferred_formats: Sequence[str] | None = None,
+    explicit_format: str = "",
+    file_exists: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
     """Собирает структуру импорта локально скачанной книги для конвертера/ридера."""
+    resolved_path = ""
+    if explicit_format:
+        norm_explicit = str(explicit_format).strip().lower().lstrip(".")
+        local_files = get_book_local_files(
+            book,
+            verify_exists=file_exists is not None,
+            file_exists=file_exists,
+        )
+        entry = local_files.get(norm_explicit)
+        if entry and entry.get("path"):
+            resolved_path = str(entry["path"])
+    if not resolved_path:
+        resolved_path, _fmt = resolve_book_local_file(
+            book,
+            preferred_formats=preferred_formats,
+            verify_exists=file_exists is not None,
+            file_exists=file_exists,
+        )
+    if not resolved_path:
+        resolved_path = book.local_path
     series = str(book.series or "").strip()
     serno = str(book.series_index or "").strip() if series else ""
     return {
-        "path": book.local_path,
+        "path": resolved_path,
         "archive_entry": None,
-        "display_name": os.path.basename(book.local_path),
+        "display_name": os.path.basename(resolved_path),
         "from_library": True,
         "library_meta": {
             "title": str(book.title or "").strip(),
@@ -710,11 +869,28 @@ def summarize_selected_books(
     *,
     file_exists: Callable[[str], bool] | None = None,
     allow_comics: bool = False,
+    preferred_formats: Sequence[str] | None = None,
 ) -> SelectionSummary:
     """Разделяет выбранные книги на доступные к скачиванию и готовые локально."""
-    downloadable = [b for b in books if is_book_downloadable(b, allow_comics=allow_comics)]
+    downloadable = [
+        b
+        for b in books
+        if is_book_downloadable(
+            b,
+            allow_comics=allow_comics,
+            preferred_formats=preferred_formats,
+            file_exists=file_exists,
+        )
+    ]
     downloaded = [b for b in books if is_book_ready_local(b, file_exists=file_exists)]
-    import_entries = [build_online_import_entry(b) for b in downloaded]
+    import_entries = [
+        build_online_import_entry(
+            b,
+            preferred_formats=preferred_formats,
+            file_exists=file_exists,
+        )
+        for b in downloaded
+    ]
     return SelectionSummary(
         downloadable=downloadable,
         downloaded=downloaded,

@@ -352,8 +352,8 @@ class TestAuthorTodayProviderApi(unittest.TestCase):
             extra_json=json.dumps({"download_allowed": True, "download_error_message": "ignored"}),
         )
         key, params = describe_book_status(downloaded_bk, file_exists=lambda _p: True)
-        self.assertEqual(key, "online_lib.status_downloaded_fmt")
-        self.assertEqual(params, {"fmt": "FB2.ZIP"})
+        self.assertEqual(key, "online_lib.status_downloaded")
+        self.assertEqual(params, {})
         self.assertEqual(describe_book_status_tooltip(downloaded_bk), "/tmp/book.fb2.zip")
 
         # Подсказка с текстом ограничения от Author.Today

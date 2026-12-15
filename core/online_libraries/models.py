@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 PROVIDER_LITRES = "litres"
 PROVIDER_AUTHOR_TODAY = "author_today"
@@ -98,12 +101,52 @@ _LEGACY_DEFAULT_FORMAT_PRIORITIES = (
 )
 
 
+_EQUIVALENT_FORMAT_GROUPS: dict[str, tuple[str, ...]] = {
+    "fb2": ("fb2", "fb2.zip"),
+    "fb2.zip": ("fb2.zip", "fb2"),
+}
+
+
 def build_format_priority(preferred_format: str = "") -> tuple[str, ...]:
     """Строит приоритет скачивания: Авто (все поддерживаемые форматы) или строго выбранный формат."""
     pref = str(preferred_format or "").strip().lower().lstrip(".")
     if not pref or pref == "auto":
         return DEFAULT_FORMAT_PRIORITY
     return ("fb2", "fb2.zip") if pref == "fb2" else (pref,)
+
+
+def is_strict_format_priority(preferred_formats: Sequence[str] | None) -> bool:
+    """Возвращает True, если задан строгий выбор формата (а не режим «Авто»)."""
+    if not preferred_formats:
+        return False
+    norm = tuple(
+        dict.fromkeys(
+            str(f or "").strip().lower().lstrip(".")
+            for f in preferred_formats
+            if str(f or "").strip()
+        )
+    )
+    return bool(norm and norm != DEFAULT_FORMAT_PRIORITY)
+
+
+def expand_equivalent_formats(fmt: str) -> tuple[str, ...]:
+    """Возвращает эквивалентные обозначения формата (например, fb2 <-> fb2.zip)."""
+    norm = str(fmt or "").strip().lower().lstrip(".")
+    if not norm:
+        return ()
+    return _EQUIVALENT_FORMAT_GROUPS.get(norm, (norm,))
+
+
+def _infer_format_from_path(path: str) -> str:
+    low = os.path.basename(str(path or "")).strip().lower()
+    if not low:
+        return ""
+    if low.endswith(".fb2.zip"):
+        return "fb2.zip"
+    if low.endswith(".mobi.prc"):
+        return "prc"
+    _stem, ext = os.path.splitext(low)
+    return ext.lstrip(".")
 
 
 def _migrate_legacy_format_priority(norm_raw: tuple[str, ...]) -> tuple[str, ...]:
@@ -538,3 +581,120 @@ class SyncResult:
     skipped_media: int = 0
     drm_only: int = 0
     error: str = ""
+
+
+def _is_valid_existing_file(path: str, file_exists: Callable[[str], bool] | None = None) -> bool:
+    if not path:
+        return False
+    if file_exists is not None:
+        return bool(file_exists(path))
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def get_book_local_files(
+    book: RemoteBook,
+    *,
+    verify_exists: bool = False,
+    file_exists: Callable[[str], bool] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Возвращает словарь локально скачанных форматов книги {fmt: {path, size, mtime_ns, downloaded_at}}."""
+    result: dict[str, dict[str, Any]] = {}
+    raw_extra: dict[str, Any] = {}
+    if book.extra_json:
+        try:
+            parsed = json.loads(book.extra_json)
+            if isinstance(parsed, dict):
+                raw_extra = parsed
+        except (ValueError, TypeError):
+            raw_extra = {}
+
+    raw_map = raw_extra.get("local_files")
+    if isinstance(raw_map, dict):
+        for raw_fmt, entry in raw_map.items():
+            fmt = str(raw_fmt or "").strip().lower().lstrip(".")
+            if isinstance(entry, str):
+                path = entry.strip()
+                info = {"path": path, "size": 0, "mtime_ns": 0, "downloaded_at": 0.0}
+            elif isinstance(entry, dict):
+                path = str(entry.get("path") or "").strip()
+                info = {
+                    "path": path,
+                    "size": max(0, int(entry.get("size") or 0)),
+                    "mtime_ns": max(0, int(entry.get("mtime_ns") or 0)),
+                    "downloaded_at": max(0.0, float(entry.get("downloaded_at") or 0.0)),
+                }
+            else:
+                continue
+            if not fmt:
+                fmt = _infer_format_from_path(path)
+            if not fmt or not path:
+                continue
+            if verify_exists and not _is_valid_existing_file(path, file_exists):
+                continue
+            result[fmt] = info
+
+    if book.local_path:
+        primary_fmt = (
+            str(book.local_format or "").strip().lower().lstrip(".")
+            or _infer_format_from_path(book.local_path)
+        )
+        if primary_fmt and primary_fmt not in result:
+            if not verify_exists or _is_valid_existing_file(book.local_path, file_exists):
+                result[primary_fmt] = {
+                    "path": book.local_path,
+                    "size": max(0, int(book.local_size or 0)),
+                    "mtime_ns": max(0, int(book.local_mtime_ns or 0)),
+                    "downloaded_at": max(0.0, float(book.downloaded_at or 0.0)),
+                }
+    return result
+
+
+def has_local_format(
+    book: RemoteBook,
+    preferred_formats: Sequence[str] | None = None,
+    *,
+    verify_exists: bool = False,
+    file_exists: Callable[[str], bool] | None = None,
+) -> bool:
+    """Проверяет, скачана ли книга в нужном формате (в режиме Авто достаточно любого локального файла)."""
+    local_files = get_book_local_files(book, verify_exists=verify_exists, file_exists=file_exists)
+    if not local_files:
+        return False
+    if not is_strict_format_priority(preferred_formats):
+        return True
+    for raw_fmt in preferred_formats or ():
+        for eq in expand_equivalent_formats(raw_fmt):
+            if eq in local_files:
+                return True
+    return False
+
+
+def resolve_book_local_file(
+    book: RemoteBook,
+    preferred_formats: Sequence[str] | None = None,
+    *,
+    verify_exists: bool = False,
+    file_exists: Callable[[str], bool] | None = None,
+) -> tuple[str, str]:
+    """Возвращает (path, fmt) наиболее подходящей локальной копии книги с учётом preferred_formats."""
+    local_files = get_book_local_files(book, verify_exists=verify_exists, file_exists=file_exists)
+    if not local_files:
+        return "", ""
+    if preferred_formats:
+        for raw_fmt in preferred_formats:
+            for eq in expand_equivalent_formats(raw_fmt):
+                entry = local_files.get(eq)
+                if entry and entry.get("path"):
+                    return str(entry["path"]), eq
+    primary_fmt = str(book.local_format or "").strip().lower().lstrip(".")
+    if primary_fmt and primary_fmt in local_files and local_files[primary_fmt].get("path"):
+        return str(local_files[primary_fmt]["path"]), primary_fmt
+    for fmt in DEFAULT_FORMAT_PRIORITY:
+        entry = local_files.get(fmt)
+        if entry and entry.get("path"):
+            return str(entry["path"]), fmt
+    first_fmt, first_entry = next(iter(local_files.items()))
+    return str(first_entry.get("path") or ""), first_fmt

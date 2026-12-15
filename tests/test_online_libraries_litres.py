@@ -1489,6 +1489,162 @@ class TestLitresCatalogAndDownload(unittest.TestCase):
             self.assertEqual(saved_after_auto.local_format, "fb2.zip")
             self.assertTrue(os.path.isfile(saved_after_auto.local_path))
 
+    def test_multi_format_redownload_preserves_both_copies_and_strict_failure_keeps_existing(self):
+        from core.online_libraries import build_format_priority, get_book_local_files
+
+        prov = self._make_authed_provider()
+        fb2_zip_bytes = _make_valid_fb2_zip_bytes()
+        fb3_buf = io.BytesIO()
+        with zipfile.ZipFile(fb3_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("[Content_Types].xml", b"<Types/>")
+            zf.writestr("fb3/description.xml", b"<fb3-description/>")
+            zf.writestr("fb3/body.xml", b"<fb3-body/>")
+        fb3_bytes = fb3_buf.getvalue()
+
+        book_both = RemoteBook(
+            source_id="litres_main",
+            remote_id="9961",
+            title="Два формата",
+            authors=("Иван Петров",),
+            available_formats=("fb2.zip", "fb3", "epub"),
+            download_urls={
+                "fb2.zip": "https://api.lr.test/foundation/api/arts/9961/files/1/download",
+                "fb3": "https://api.lr.test/foundation/api/arts/9961/files/2/download",
+                "epub": "https://api.lr.test/foundation/api/arts/9961/files/3/download",
+            },
+        )
+        book_no_fb3 = RemoteBook(
+            source_id="litres_main",
+            remote_id="9962",
+            title="Только FB2",
+            authors=("Иван Петров",),
+            available_formats=("fb2.zip", "epub"),
+            download_urls={
+                "fb2.zip": "https://api.lr.test/foundation/api/arts/9962/files/1/download",
+                "epub": "https://api.lr.test/foundation/api/arts/9962/files/2/download",
+            },
+        )
+
+        def _fake_open(req, **_kw):
+            u = req.full_url
+            if u.endswith("/9961/files/1/download") or u.endswith("/9962/files/1/download"):
+                return _FakeResponse(
+                    fb2_zip_bytes,
+                    content_type="application/zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.fb2.zip"'},
+                )
+            if u.endswith("/9961/files/2/download"):
+                return _FakeResponse(
+                    fb3_bytes,
+                    content_type="application/fb3+zip",
+                    extra_headers={"Content-Disposition": 'attachment; filename="book.fb3"'},
+                )
+            if u.endswith("/arts/9962/files"):
+                return _FakeResponse(
+                    json.dumps(
+                        {
+                            "payload": {
+                                "data": [
+                                    {"id": 1, "encoding_type": "fb2.zip", "is_drm": False},
+                                    {"id": 2, "encoding_type": "epub", "is_drm": False},
+                                ]
+                            }
+                        }
+                    ).encode("utf-8")
+                )
+            raise AssertionError(f"Unexpected URL: {u}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = OnlineLibraryCatalogIndex(os.path.join(tmp, "online.sqlite"))
+            idx.upsert_books("litres_main", [book_both, book_no_fb3])
+            storage_root = os.path.join(tmp, "books")
+
+            # Шаг 1: Авто -> обе книги скачиваются в fb2.zip
+            mgr_auto = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=storage_root,
+                max_workers=1,
+                min_request_interval=0.0,
+                preferred_formats=build_format_priority(""),
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                s1 = mgr_auto.download_books([book_both, book_no_fb3])
+            self.assertEqual(s1.downloaded, 2)
+            self.assertEqual(s1.failed, 0)
+
+            # Шаг 2: Переключаемся на строгий FB3 и инициируем повторную загрузку
+            reloaded = [idx.get_book("litres_main", "9961"), idx.get_book("litres_main", "9962")]
+            mgr_fb3 = OnlineLibraryDownloadManager(
+                prov,
+                idx,
+                storage_root=storage_root,
+                max_workers=1,
+                min_request_interval=0.0,
+                preferred_formats=build_format_priority("fb3"),
+            )
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                s2 = mgr_fb3.download_books(reloaded)
+            self.assertEqual(s2.downloaded, 1)
+            self.assertEqual(s2.failed, 1)
+
+            # У 9961 сохранены ОБЕ локальные копии (fb2.zip и fb3)
+            b_both_after = idx.get_book("litres_main", "9961")
+            copies_both = get_book_local_files(b_both_after, verify_exists=True)
+            self.assertEqual(set(copies_both.keys()), {"fb2.zip", "fb3"})
+            self.assertTrue(os.path.isfile(copies_both["fb2.zip"]["path"]))
+            self.assertTrue(os.path.isfile(copies_both["fb3"]["path"]))
+
+            # У 9962 нет fb3 — загрузка fb3 упала, но существующий fb2.zip остался целым
+            b_no_fb3_after = idx.get_book("litres_main", "9962")
+            copies_no_fb3 = get_book_local_files(b_no_fb3_after, verify_exists=True)
+            self.assertEqual(set(copies_no_fb3.keys()), {"fb2.zip"})
+            self.assertTrue(os.path.isfile(copies_no_fb3["fb2.zip"]["path"]))
+
+            # Шаг 3: Повторный запуск строгого FB3 пропускает 9961 (fb3 уже на диске)
+            with patch("core.online_libraries.litres_provider.safe_urlopen", side_effect=_fake_open):
+                s3 = mgr_fb3.download_books([b_both_after])
+            self.assertEqual(s3.downloaded, 0)
+            self.assertEqual(s3.skipped, 1)
+            self.assertEqual(s3.failed, 0)
+
+    def test_format_badges_column_delegate_paint_and_size_hint(self):
+        from PyQt6.QtCore import QRect
+        from PyQt6.QtGui import QPainter, QPixmap
+        from PyQt6.QtWidgets import QApplication, QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem
+
+        from ui.widgets import ONLINE_FORMAT_BADGES_ROLE, FormatBadgesColumnDelegate
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        tree = QTreeWidget()
+        tree.setColumnCount(5)
+        delegate = FormatBadgesColumnDelegate(tree)
+        tree.setItemDelegateForColumn(3, delegate)
+        item = QTreeWidgetItem(["Title", "Author", "", "FB2, FB3, EPUB", "✓ Скачано"])
+        item.setData(
+            3,
+            ONLINE_FORMAT_BADGES_ROLE,
+            ([("FB2.ZIP", True), ("FB3", True), ("EPUB", False)], 0),
+        )
+        tree.addTopLevelItem(item)
+        idx = tree.indexFromItem(item, 3)
+
+        opt = QStyleOptionViewItem()
+        opt.rect = QRect(0, 0, 180, 28)
+        hint = delegate.sizeHint(opt, idx)
+        self.assertGreater(hint.width(), 0)
+        self.assertGreaterEqual(hint.height(), 22)
+
+        pix = QPixmap(200, 32)
+        pix.fill()
+        painter = QPainter(pix)
+        try:
+            delegate.paint(painter, opt, idx)
+        finally:
+            painter.end()
+        tree.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

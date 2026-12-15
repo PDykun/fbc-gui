@@ -24,6 +24,8 @@ from core.online_libraries.models import (
     DEFAULT_PATH_TEMPLATE,
     DownloadTask,
     RemoteBook,
+    has_local_format,
+    resolve_book_local_file,
 )
 from core.online_libraries.storage import (
     OnlineLibraryCatalogIndex,
@@ -278,14 +280,22 @@ class OnlineLibraryDownloadManager:
             else:
                 time.sleep(wait_sec)
 
-    def _find_existing_local_path(self, book: RemoteBook) -> str:
-        if _is_non_empty_file(book.local_path):
-            return os.path.abspath(book.local_path)
+    def _find_existing_local_copy(self, book: RemoteBook) -> tuple[str, str]:
+        candidates: list[RemoteBook] = [book]
         if self.catalog_index is not None:
             indexed = self.catalog_index.get_book(book.source_id, book.remote_id)
-            if indexed is not None and _is_non_empty_file(indexed.local_path):
-                return os.path.abspath(indexed.local_path)
-        return ""
+            if indexed is not None:
+                candidates.insert(0, indexed)
+        for cand in candidates:
+            if has_local_format(cand, self.preferred_formats, verify_exists=True):
+                path, fmt = resolve_book_local_file(
+                    cand,
+                    preferred_formats=self.preferred_formats,
+                    verify_exists=True,
+                )
+                if path:
+                    return os.path.abspath(path), fmt
+        return "", ""
 
     def _find_existing_in_storage_dir(self, book: RemoteBook, primary_fmt: str) -> tuple[str, str]:
         """Ищет уже существующий непустой файл книги в целевой папке хранилища без сетевого запроса."""
@@ -360,11 +370,11 @@ class OnlineLibraryDownloadManager:
                 task.error = "DRM-protected / online-only"
                 return task
 
-            existing = self._find_existing_local_path(book)
-            if existing:
+            existing_path, existing_fmt = self._find_existing_local_copy(book)
+            if existing_path:
                 task.status = "skipped"
-                task.local_path = existing
-                task.target_format = book.local_format
+                task.local_path = existing_path
+                task.target_format = existing_fmt or book.local_format
                 return task
 
             fmt = self.provider.select_best_format(book, preferred_formats=self.preferred_formats)
@@ -380,7 +390,13 @@ class OnlineLibraryDownloadManager:
                 found_path, found_fmt = self._find_existing_in_storage_dir(book, fmt)
                 if found_path:
                     if self.catalog_index is not None:
-                        self.catalog_index.mark_downloaded(book.source_id, book.remote_id, found_path, found_fmt)
+                        self.catalog_index.mark_downloaded(
+                            book.source_id,
+                            book.remote_id,
+                            found_path,
+                            found_fmt,
+                            available_formats=book.available_formats,
+                        )
                     task.status = "skipped"
                     task.local_path = found_path
                     task.target_format = found_fmt
@@ -402,7 +418,13 @@ class OnlineLibraryDownloadManager:
                     if _is_non_empty_file(candidate_path):
                         abs_cand = os.path.abspath(candidate_path)
                         if self.catalog_index is not None:
-                            self.catalog_index.mark_downloaded(book.source_id, book.remote_id, abs_cand, fmt)
+                            self.catalog_index.mark_downloaded(
+                                book.source_id,
+                                book.remote_id,
+                                abs_cand,
+                                fmt,
+                                available_formats=book.available_formats,
+                            )
                         task.status = "skipped"
                         task.local_path = abs_cand
                         task.target_format = fmt
@@ -475,7 +497,13 @@ class OnlineLibraryDownloadManager:
                         abs_cand = os.path.abspath(candidate_path)
                         resolved_fmt = actual_fmt or fmt
                         if self.catalog_index is not None:
-                            self.catalog_index.mark_downloaded(book.source_id, book.remote_id, abs_cand, resolved_fmt)
+                            self.catalog_index.mark_downloaded(
+                                book.source_id,
+                                book.remote_id,
+                                abs_cand,
+                                resolved_fmt,
+                                available_formats=book.available_formats,
+                            )
                         task.status = "skipped"
                         task.local_path = abs_cand
                         task.target_format = resolved_fmt
@@ -507,6 +535,7 @@ class OnlineLibraryDownloadManager:
                         book.remote_id,
                         final_path,
                         task.target_format,
+                        available_formats=book.available_formats,
                     )
                 return task
             except DrmRestrictedError as exc:

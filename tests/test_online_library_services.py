@@ -23,7 +23,10 @@ from core.online_libraries import (
 )
 from core.online_libraries.services import (
     apply_source_credentials,
+    build_book_format_badges,
+    build_online_book_details_html,
     build_online_import_entry,
+    describe_book_formats_tooltip,
     describe_book_status,
     describe_download_summary,
     filter_undownloaded_books,
@@ -209,9 +212,9 @@ class TestOnlineLibraryServices(unittest.TestCase):
 
             self.assertEqual(format_book_series(downloaded), "Space Cycle #2")
             self.assertEqual(format_book_series(cloud), "#5")
-            self.assertEqual(format_book_formats(downloaded), "FB2, EPUB, MOBI, PDF")
+            self.assertEqual(format_book_formats(downloaded), "FB2, EPUB, MOBI, PDF +1")
 
-            self.assertEqual(describe_book_status(downloaded), ("online_lib.status_downloaded_fmt", {"fmt": "FB2"}))
+            self.assertEqual(describe_book_status(downloaded), ("online_lib.status_downloaded", {}))
             self.assertEqual(describe_book_status(cloud), ("online_lib.status_cloud", {}))
             self.assertEqual(describe_book_status(drm), ("online_lib.status_drm", {}))
             self.assertEqual(describe_book_status(audio), ("online_lib.status_audio_skipped", {}))
@@ -357,6 +360,91 @@ class TestOnlineLibraryServices(unittest.TestCase):
         self.assertIn("Иван &amp; Co", html_doc)
         self.assertIn(litres_url, html_doc)
         self.assertNotIn("ftp://unsafe.example.test", html_doc)
+
+    def test_multi_format_badges_tooltip_import_and_downloadable(self) -> None:
+        import json
+
+        from core.online_libraries import DEFAULT_FORMAT_PRIORITY, build_format_priority
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fb2_path = os.path.join(tmp, "book.fb2.zip")
+            fb3_path = os.path.join(tmp, "book.fb3")
+            with open(fb2_path, "wb") as f:
+                f.write(b"fb2-data-123456")
+            with open(fb3_path, "wb") as f:
+                f.write(b"fb3-data-1234567890")
+
+            extra = {
+                "local_files": {
+                    "fb2.zip": {"path": fb2_path, "size": 15},
+                    "fb3": {"path": fb3_path, "size": 19},
+                }
+            }
+            book_two = RemoteBook(
+                source_id="litres_1",
+                remote_id="m1",
+                title="Multi Book",
+                authors=("Author",),
+                available_formats=("fb2", "fb2.zip", "fb3", "epub", "mobi", "pdf", "txt"),
+                local_path=fb2_path,
+                local_format="fb2.zip",
+                extra_json=json.dumps(extra),
+            )
+
+            # Badges: downloaded first (solid), cloud-only after (deduplicated against fb2.zip), +N overflow
+            badges, overflow = build_book_format_badges(book_two, max_items=4)
+            self.assertEqual(
+                badges,
+                [("FB2.ZIP", True), ("FB3", True), ("EPUB", False), ("MOBI", False)],
+            )
+            self.assertEqual(overflow, 2)
+
+            # Tooltip lists downloaded copies and cloud-only formats
+            tip = describe_book_formats_tooltip(book_two, tr_fn=lambda k, **_kw: k)
+            self.assertIn("online_lib.formats_tooltip_downloaded", tip)
+            self.assertIn("FB2.ZIP", tip)
+            self.assertIn("FB3", tip)
+            self.assertIn("online_lib.formats_tooltip_cloud", tip)
+            self.assertIn("EPUB", tip)
+
+            # Downloadable check with Auto vs strict preferred format
+            book_only_fb2 = RemoteBook(
+                source_id="litres_1",
+                remote_id="m2",
+                title="Only FB2",
+                available_formats=("fb2.zip", "fb3", "epub"),
+                local_path=fb2_path,
+                local_format="fb2.zip",
+                extra_json=json.dumps({"local_files": {"fb2.zip": {"path": fb2_path, "size": 15}}}),
+            )
+            self.assertFalse(is_book_downloadable(book_only_fb2, preferred_formats=DEFAULT_FORMAT_PRIORITY))
+            self.assertFalse(is_book_downloadable(book_only_fb2, preferred_formats=build_format_priority("fb2")))
+            self.assertTrue(is_book_downloadable(book_only_fb2, preferred_formats=build_format_priority("fb3")))
+            self.assertFalse(is_book_downloadable(book_two, preferred_formats=build_format_priority("fb3")))
+            self.assertTrue(is_book_downloadable(book_two, preferred_formats=build_format_priority("epub")))
+
+            # Import entry picks preferred format or explicit format
+            entry_fb3 = build_online_import_entry(book_two, preferred_formats=build_format_priority("fb3"))
+            self.assertEqual(entry_fb3["path"], fb3_path)
+            self.assertEqual(entry_fb3["display_name"], "book.fb3")
+            entry_explicit = build_online_import_entry(book_two, explicit_format="fb2.zip")
+            self.assertEqual(entry_explicit["path"], fb2_path)
+            self.assertEqual(entry_explicit["display_name"], "book.fb2.zip")
+
+            summary = summarize_selected_books(
+                [book_only_fb2, book_two],
+                preferred_formats=build_format_priority("fb3"),
+            )
+            self.assertEqual([b.remote_id for b in summary.downloadable], ["m2"])
+            self.assertEqual([b.remote_id for b in summary.downloaded], ["m2", "m1"])
+            self.assertEqual([e["path"] for e in summary.import_entries], [fb2_path, fb3_path])
+
+            # Details HTML includes both downloaded formats and cloud formats
+            html_out = build_online_book_details_html(book_two, {}, tr_fn=lambda k, **_kw: k)
+            self.assertIn("online_lib.detail_downloaded_formats", html_out)
+            self.assertIn("online_lib.detail_cloud_formats", html_out)
+            self.assertIn("book.fb2.zip", html_out)
+            self.assertIn("book.fb3", html_out)
 
 
 if __name__ == "__main__":

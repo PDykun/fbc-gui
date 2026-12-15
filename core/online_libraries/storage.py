@@ -20,6 +20,7 @@ from core.fs_utils import (
 )
 from core.logger import get_logger
 from core.online_libraries.models import (
+    DEFAULT_FORMAT_PRIORITY,
     DEFAULT_PATH_TEMPLATE,
     DEFAULT_STORAGE_SUBDIR,
     FILENAME_MODE_SETTINGS,
@@ -28,6 +29,7 @@ from core.online_libraries.models import (
     STORAGE_MODE_CUSTOM,
     LibrarySourceConfig,
     RemoteBook,
+    expand_equivalent_formats,
     parse_series_index_int,
     sanitize_source_id,
 )
@@ -271,6 +273,34 @@ def _has_fts5_support(conn: sqlite3.Connection) -> bool:
     return has_fts5_support(conn, probe_table="_online_fts5_probe")
 
 
+def _parse_extra_dict(raw: str | None) -> dict:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _pick_primary_local_copy(
+    local_files: dict[str, dict],
+    preferred_formats: Sequence[str] | None = None,
+) -> tuple[str, dict] | None:
+    if not local_files:
+        return None
+    if preferred_formats:
+        for raw_fmt in preferred_formats:
+            for eq in expand_equivalent_formats(raw_fmt):
+                if eq in local_files:
+                    return eq, local_files[eq]
+    for fmt in DEFAULT_FORMAT_PRIORITY:
+        if fmt in local_files:
+            return fmt, local_files[fmt]
+    first_fmt = next(iter(local_files))
+    return first_fmt, local_files[first_fmt]
+
+
 def _row_to_remote_book(row: sqlite3.Row) -> RemoteBook:
     def _loads_list(raw: str) -> tuple[str, ...]:
         try:
@@ -422,7 +452,8 @@ class OnlineLibraryCatalogIndex:
 
         with self._connect() as conn:
             existing_rows = conn.execute(
-                "SELECT remote_id, local_path, local_format, local_size, local_mtime_ns, downloaded_at "
+                "SELECT remote_id, local_path, local_format, local_size, local_mtime_ns, "
+                "downloaded_at, extra_json, available_formats_json "
                 "FROM remote_books WHERE source_id = ?",
                 (sid,),
             ).fetchall()
@@ -436,6 +467,28 @@ class OnlineLibraryCatalogIndex:
                 local_size = book.local_size or (int(prev["local_size"]) if prev else 0)
                 local_mtime_ns = book.local_mtime_ns or (int(prev["local_mtime_ns"]) if prev else 0)
                 downloaded_at = book.downloaded_at or (float(prev["downloaded_at"]) if prev else 0.0)
+                merged_extra_json = book.extra_json
+                merged_avail_fmts = list(book.available_formats)
+                if prev is not None:
+                    prev_extra = _parse_extra_dict(prev.get("extra_json"))
+                    prev_lf = prev_extra.get("local_files")
+                    if isinstance(prev_lf, dict) and prev_lf:
+                        new_extra = _parse_extra_dict(book.extra_json)
+                        new_lf = new_extra.get("local_files")
+                        if isinstance(new_lf, dict) and new_lf:
+                            combined_lf = dict(prev_lf)
+                            combined_lf.update(new_lf)
+                            new_extra["local_files"] = combined_lf
+                        else:
+                            new_extra["local_files"] = dict(prev_lf)
+                        merged_extra_json = json.dumps(new_extra, ensure_ascii=False)
+                    if not merged_avail_fmts:
+                        try:
+                            prev_fmts = json.loads(prev.get("available_formats_json") or "[]")
+                            if isinstance(prev_fmts, list) and prev_fmts:
+                                merged_avail_fmts = list(prev_fmts)
+                        except (ValueError, TypeError):
+                            pass
 
                 author_disp = book.author_display
                 genres_text = ", ".join(book.genres)
@@ -457,7 +510,7 @@ class OnlineLibraryCatalogIndex:
                     book.annotation,
                     book.cover_url,
                     book.media_type,
-                    json.dumps(list(book.available_formats), ensure_ascii=False),
+                    json.dumps(merged_avail_fmts, ensure_ascii=False),
                     json.dumps(book.download_urls, ensure_ascii=False),
                     1 if book.is_drm_only else 0,
                     int(book.size_bytes or 0),
@@ -468,7 +521,7 @@ class OnlineLibraryCatalogIndex:
                     local_size,
                     local_mtime_ns,
                     downloaded_at,
-                    book.extra_json,
+                    merged_extra_json,
                     now,
                 )
                 if prev is None:
@@ -546,9 +599,12 @@ class OnlineLibraryCatalogIndex:
         *,
         local_size: int | None = None,
         local_mtime_ns: int | None = None,
+        available_formats: Sequence[str] | None = None,
     ) -> bool:
         sid = sanitize_source_id(source_id)
+        rid = str(remote_id or "").strip()
         abs_path = os.path.abspath(local_path)
+        norm_fmt = str(local_format or "").strip().lower().lstrip(".")
         size_val = local_size
         mtime_val = local_mtime_ns
         if (size_val is None or mtime_val is None) and os.path.isfile(abs_path):
@@ -560,21 +616,77 @@ class OnlineLibraryCatalogIndex:
                     mtime_val = st.st_mtime_ns
             except OSError:
                 pass
+        clean_size = max(0, int(size_val or 0))
+        clean_mtime = max(0, int(mtime_val or 0))
+        now_ts = time.time()
         with self._connect() as conn:
+            row = conn.execute(
+                "SELECT local_path, local_format, local_size, local_mtime_ns, downloaded_at, "
+                "extra_json, available_formats_json "
+                "FROM remote_books WHERE source_id = ? AND remote_id = ?",
+                (sid, rid),
+            ).fetchone()
+            if row is None:
+                return False
+            extra = _parse_extra_dict(row["extra_json"])
+            local_files = extra.get("local_files")
+            if not isinstance(local_files, dict):
+                local_files = {}
+            else:
+                local_files = dict(local_files)
+            prev_lp = str(row["local_path"] or "").strip()
+            prev_lf = str(row["local_format"] or "").strip().lower().lstrip(".")
+            if prev_lp and prev_lf and prev_lf not in local_files:
+                local_files[prev_lf] = {
+                    "path": prev_lp,
+                    "size": max(0, int(row["local_size"] or 0)),
+                    "mtime_ns": max(0, int(row["local_mtime_ns"] or 0)),
+                    "downloaded_at": max(0.0, float(row["downloaded_at"] or 0.0)),
+                }
+            if norm_fmt:
+                local_files[norm_fmt] = {
+                    "path": abs_path,
+                    "size": clean_size,
+                    "mtime_ns": clean_mtime,
+                    "downloaded_at": now_ts,
+                }
+            extra["local_files"] = local_files
+            new_extra_json = json.dumps(extra, ensure_ascii=False)
+
+            avail_json = row["available_formats_json"] or "[]"
+            if available_formats:
+                try:
+                    existing_avail = json.loads(avail_json)
+                    if not isinstance(existing_avail, list):
+                        existing_avail = []
+                except (ValueError, TypeError):
+                    existing_avail = []
+                merged_avail = list(
+                    dict.fromkeys(
+                        str(f or "").strip().lower().lstrip(".")
+                        for f in (*existing_avail, *available_formats)
+                        if str(f or "").strip()
+                    )
+                )
+                avail_json = json.dumps(merged_avail, ensure_ascii=False)
+
             cur = conn.execute(
                 """
                 UPDATE remote_books
-                SET local_path = ?, local_format = ?, local_size = ?, local_mtime_ns = ?, downloaded_at = ?
+                SET local_path = ?, local_format = ?, local_size = ?, local_mtime_ns = ?,
+                    downloaded_at = ?, extra_json = ?, available_formats_json = ?
                 WHERE source_id = ? AND remote_id = ?
                 """,
                 (
                     abs_path,
-                    str(local_format or "").strip().lower().lstrip("."),
-                    max(0, int(size_val or 0)),
-                    max(0, int(mtime_val or 0)),
-                    time.time(),
+                    norm_fmt,
+                    clean_size,
+                    clean_mtime,
+                    now_ts,
+                    new_extra_json,
+                    avail_json,
                     sid,
-                    str(remote_id or "").strip(),
+                    rid,
                 ),
             )
             conn.commit()
@@ -582,14 +694,25 @@ class OnlineLibraryCatalogIndex:
 
     def clear_local_copy(self, source_id: str, remote_id: str) -> bool:
         sid = sanitize_source_id(source_id)
+        rid = str(remote_id or "").strip()
         with self._connect() as conn:
+            row = conn.execute(
+                "SELECT extra_json FROM remote_books WHERE source_id = ? AND remote_id = ?",
+                (sid, rid),
+            ).fetchone()
+            if row is None:
+                return False
+            extra = _parse_extra_dict(row["extra_json"])
+            extra.pop("local_files", None)
+            new_extra_json = json.dumps(extra, ensure_ascii=False)
             cur = conn.execute(
                 """
                 UPDATE remote_books
-                SET local_path = '', local_format = '', local_size = 0, local_mtime_ns = 0, downloaded_at = 0.0
+                SET local_path = '', local_format = '', local_size = 0, local_mtime_ns = 0,
+                    downloaded_at = 0.0, extra_json = ?
                 WHERE source_id = ? AND remote_id = ?
                 """,
-                (sid, str(remote_id or "").strip()),
+                (new_extra_json, sid, rid),
             )
             conn.commit()
             return cur.rowcount > 0
@@ -601,26 +724,84 @@ class OnlineLibraryCatalogIndex:
         cleared = 0
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, local_path FROM remote_books WHERE source_id = ? AND local_path != ''",
+                "SELECT id, local_path, local_format, local_size, local_mtime_ns, downloaded_at, extra_json "
+                'FROM remote_books WHERE source_id = ? AND (local_path != \'\' OR extra_json LIKE \'%"local_files"%\')',
                 (sid,),
             ).fetchall()
-            stale_ids = []
+            updates: list[tuple[str, str, int, int, float, str, int]] = []
             for r in rows:
-                lp = r["local_path"]
-                if lp and os.path.isfile(lp):
+                extra = _parse_extra_dict(r["extra_json"])
+                raw_lf = extra.get("local_files")
+                had_lf = isinstance(raw_lf, dict) and bool(raw_lf)
+                alive_lf: dict[str, dict] = {}
+                changed = False
+                if isinstance(raw_lf, dict):
+                    for k, v in raw_lf.items():
+                        fmt_k = str(k or "").strip().lower().lstrip(".")
+                        p = str(v.get("path") if isinstance(v, dict) else (v if isinstance(v, str) else "")).strip()
+                        if fmt_k and p and os.path.isfile(p):
+                            alive_lf[fmt_k] = (
+                                dict(v)
+                                if isinstance(v, dict)
+                                else {"path": p, "size": 0, "mtime_ns": 0, "downloaded_at": 0.0}
+                            )
+                        else:
+                            changed = True
+                lp = str(r["local_path"] or "").strip()
+                lf = str(r["local_format"] or "").strip().lower().lstrip(".")
+                lp_alive = bool(lp and os.path.isfile(lp))
+                if lp_alive:
+                    if lf and lf not in alive_lf:
+                        alive_lf[lf] = {
+                            "path": lp,
+                            "size": max(0, int(r["local_size"] or 0)),
+                            "mtime_ns": max(0, int(r["local_mtime_ns"] or 0)),
+                            "downloaded_at": max(0.0, float(r["downloaded_at"] or 0.0)),
+                        }
                     present += 1
+                    if changed:
+                        extra["local_files"] = alive_lf
+                        updates.append(
+                            (
+                                lp,
+                                lf,
+                                int(r["local_size"] or 0),
+                                int(r["local_mtime_ns"] or 0),
+                                float(r["downloaded_at"] or 0.0),
+                                json.dumps(extra, ensure_ascii=False),
+                                int(r["id"]),
+                            )
+                        )
+                elif alive_lf:
+                    picked = _pick_primary_local_copy(alive_lf)
+                    assert picked is not None
+                    new_fmt, new_info = picked
+                    extra["local_files"] = alive_lf
+                    present += 1
+                    updates.append(
+                        (
+                            str(new_info.get("path") or ""),
+                            new_fmt,
+                            max(0, int(new_info.get("size") or 0)),
+                            max(0, int(new_info.get("mtime_ns") or 0)),
+                            max(0.0, float(new_info.get("downloaded_at") or 0.0)),
+                            json.dumps(extra, ensure_ascii=False),
+                            int(r["id"]),
+                        )
+                    )
                 else:
-                    stale_ids.append(r["id"])
-            for start in range(0, len(stale_ids), 400):
-                chunk = stale_ids[start : start + 400]
-                placeholders = ",".join("?" for _ in chunk)
-                cur = conn.execute(
-                    f"UPDATE remote_books SET local_path = '', local_format = '', local_size = 0, "
-                    f"local_mtime_ns = 0, downloaded_at = 0.0 WHERE id IN ({placeholders})",
-                    chunk,
+                    if lp or had_lf:
+                        extra.pop("local_files", None)
+                        cleared += 1
+                        updates.append(
+                            ("", "", 0, 0, 0.0, json.dumps(extra, ensure_ascii=False), int(r["id"]))
+                        )
+            if updates:
+                conn.executemany(
+                    "UPDATE remote_books SET local_path = ?, local_format = ?, local_size = ?, "
+                    "local_mtime_ns = ?, downloaded_at = ?, extra_json = ? WHERE id = ?",
+                    updates,
                 )
-                cleared += cur.rowcount
-            if cleared:
                 conn.commit()
         return {"present": present, "cleared": cleared}
 
@@ -631,41 +812,54 @@ class OnlineLibraryCatalogIndex:
         *,
         filename_tokens: Sequence[dict] | None = None,
     ) -> int:
-        """Привязывает к каталогу уже существующие в целевой папке непустые файлы книг."""
+        """Привязывает к каталогу уже существующие в целевой папке непустые файлы книг (все форматы)."""
         root = os.path.abspath(str(storage_root or "").strip())
         if not root or not os.path.isdir(root):
             return 0
         sid = sanitize_source_id(source.source_id)
         path_template = source.path_template or DEFAULT_PATH_TEMPLATE
         filename_mode = source.filename_mode
-        pref_fmt = str(getattr(source, "preferred_format", "") or "").strip()
-        pref_formats = (pref_fmt,) if pref_fmt else ()
+        pref_formats = tuple(source.format_priority or DEFAULT_FORMAT_PRIORITY)
         now_ts = time.time()
-        updates: list[tuple[str, str, int, int, float, int]] = []
+        updates: list[tuple[str, str, int, int, float, str, int]] = []
 
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM remote_books
-                WHERE source_id = ? AND local_path = '' AND is_drm_only = 0
+                WHERE source_id = ? AND is_drm_only = 0
                 """,
                 (sid,),
             ).fetchall()
             for r in rows:
                 book = _row_to_remote_book(r)
+                extra = _parse_extra_dict(r["extra_json"])
+                raw_lf = extra.get("local_files")
+                local_files: dict[str, dict] = dict(raw_lf) if isinstance(raw_lf, dict) else {}
+                if book.local_path and book.local_format and book.local_format not in local_files:
+                    if os.path.isfile(book.local_path):
+                        local_files[book.local_format] = {
+                            "path": book.local_path,
+                            "size": book.local_size,
+                            "mtime_ns": book.local_mtime_ns,
+                            "downloaded_at": book.downloaded_at,
+                        }
+
                 candidates: list[str] = []
                 seen: set[str] = set()
-                for raw_fmt in (*pref_formats, *(book.available_formats or ()), "fb2.zip", "fb2", "epub", "fb3"):
+                for raw_fmt in (*pref_formats, *(book.available_formats or ()), "fb2.zip", "fb2", "fb3", "epub"):
                     nf = str(raw_fmt or "").strip().lower().lstrip(".")
                     if not nf:
                         continue
-                    pair = ("fb2", "fb2.zip") if nf in ("fb2", "fb2.zip") else (nf,)
-                    for item in pair:
+                    for item in expand_equivalent_formats(nf):
                         if item not in seen:
                             seen.add(item)
                             candidates.append(item)
 
+                found_new = False
                 for cand_fmt in candidates:
+                    if cand_fmt in local_files and os.path.isfile(str(local_files[cand_fmt].get("path") or "")):
+                        continue
                     cand_path = build_book_target_path(
                         book,
                         root,
@@ -678,26 +872,39 @@ class OnlineLibraryCatalogIndex:
                         if os.path.isfile(cand_path):
                             st = os.stat(cand_path)
                             if st.st_size > 0:
-                                updates.append(
-                                    (
-                                        os.path.abspath(cand_path),
-                                        cand_fmt,
-                                        int(st.st_size),
-                                        int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))),
-                                        now_ts,
-                                        int(r["id"]),
-                                    )
-                                )
-                                break
+                                local_files[cand_fmt] = {
+                                    "path": os.path.abspath(cand_path),
+                                    "size": int(st.st_size),
+                                    "mtime_ns": int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))),
+                                    "downloaded_at": now_ts,
+                                }
+                                found_new = True
                     except OSError:
                         continue
+
+                if found_new and local_files:
+                    picked = _pick_primary_local_copy(local_files, preferred_formats=pref_formats)
+                    assert picked is not None
+                    prim_fmt, prim_info = picked
+                    extra["local_files"] = local_files
+                    updates.append(
+                        (
+                            str(prim_info.get("path") or ""),
+                            prim_fmt,
+                            max(0, int(prim_info.get("size") or 0)),
+                            max(0, int(prim_info.get("mtime_ns") or 0)),
+                            max(0.0, float(prim_info.get("downloaded_at") or now_ts)),
+                            json.dumps(extra, ensure_ascii=False),
+                            int(r["id"]),
+                        )
+                    )
 
             if updates:
                 conn.executemany(
                     """
                     UPDATE remote_books
                     SET local_path = ?, local_format = ?, local_size = ?,
-                        local_mtime_ns = ?, downloaded_at = ?
+                        local_mtime_ns = ?, downloaded_at = ?, extra_json = ?
                     WHERE id = ?
                     """,
                     updates,

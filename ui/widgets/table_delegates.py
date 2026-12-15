@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QFont,
@@ -14,13 +14,22 @@ from PyQt6.QtGui import (
     QPalette,
     QPen,
 )
-from PyQt6.QtWidgets import QHeaderView, QLineEdit, QStyle, QStyledItemDelegate, QToolTip
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHeaderView,
+    QLineEdit,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QToolTip,
+)
 
 from ui.theme import DEFAULT_THEME_TOKENS, parse_qcolor
 
 BOOK_FORMAT_BADGE_ROLE = Qt.ItemDataRole.UserRole + 21
+ONLINE_FORMAT_BADGES_ROLE = Qt.ItemDataRole.UserRole + 22
 
-# Цвета мини-бейджей формата в правом верхнем углу столбца «Исходный файл»: (bg_hex, fg_hex)
+# Цвета мини-бейджей формата: (bg_hex, fg_hex)
 FORMAT_BADGE_STYLES = {
     "EPUB": ("#86B918", "#0F172A"),
     "EPUB3": ("#65A30D", "#FFFFFF"),
@@ -32,8 +41,13 @@ FORMAT_BADGE_STYLES = {
     "AZW3": ("#D97706", "#FFFFFF"),
     "KFX": ("#D97706", "#FFFFFF"),
     "MOBI": ("#D97706", "#FFFFFF"),
+    "PRC": ("#D97706", "#FFFFFF"),
+    "AZW": ("#D97706", "#FFFFFF"),
     "TXT": ("#64748B", "#FFFFFF"),
     "MD": ("#64748B", "#FFFFFF"),
+    "RTF": ("#64748B", "#FFFFFF"),
+    "CBZ": ("#7C3AED", "#FFFFFF"),
+    "CBR": ("#6D28D9", "#FFFFFF"),
 }
 
 
@@ -416,5 +430,144 @@ class RoundedRowDelegate(QStyledItemDelegate):
                 painter.setFont(badge_font)
                 painter.setPen(QColor(fg_hex))
                 painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_txt)
+
+        painter.restore()
+
+
+class FormatBadgesColumnDelegate(QStyledItemDelegate):
+    """Отрисовывает колонку «Форматы» в таблице сетевых библиотек: сплошные бейджи для скачанных и полупрозрачные для облачных."""
+
+    _H_MARGIN = 6
+    _GAP = 4
+    _PAD_X = 6
+    _RADIUS = 4.0
+
+    @staticmethod
+    def _pill_font(base_font: QFont) -> QFont:
+        font = QFont(base_font)
+        pt = font.pointSizeF()
+        font.setPointSizeF(max(7.0, min(8.5, pt * 0.75 if pt > 0 else 8.0)))
+        font.setBold(True)
+        return font
+
+    @staticmethod
+    def _extract_payload(index) -> tuple[list[tuple[str, bool]], int]:
+        raw = index.data(ONLINE_FORMAT_BADGES_ROLE)
+        if not isinstance(raw, (tuple, list)) or len(raw) != 2:
+            return [], 0
+        raw_badges, raw_overflow = raw
+        if not isinstance(raw_badges, (tuple, list)):
+            return [], 0
+        badges: list[tuple[str, bool]] = []
+        for item in raw_badges:
+            if isinstance(item, (tuple, list)) and len(item) >= 2:
+                label = str(item[0] or "").strip().upper()
+                if label:
+                    badges.append((label, bool(item[1])))
+        try:
+            overflow = max(0, int(raw_overflow or 0))
+        except (TypeError, ValueError):
+            overflow = 0
+        return badges, overflow
+
+    def sizeHint(self, option, index) -> QSize:
+        base = super().sizeHint(option, index)
+        badges, overflow = self._extract_payload(index)
+        if not badges and overflow <= 0:
+            return base
+        font = self._pill_font(option.font)
+        fm = QFontMetrics(font)
+        total_w = self._H_MARGIN * 2
+        pill_count = 0
+        for label, _is_dl in badges:
+            if pill_count > 0:
+                total_w += self._GAP
+            total_w += fm.horizontalAdvance(label) + self._PAD_X * 2
+            pill_count += 1
+        if overflow > 0:
+            if pill_count > 0:
+                total_w += self._GAP
+            total_w += fm.horizontalAdvance(f"+{overflow}") + self._PAD_X * 2
+        pill_h = max(16, fm.height() + 4)
+        return QSize(max(base.width(), total_w), max(base.height(), pill_h + 6))
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        badges, overflow = self._extract_payload(index)
+        if not badges and overflow <= 0:
+            super().paint(painter, option, index)
+            return
+
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget is not None else QApplication.style()
+        if style is not None:
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setClipRect(opt.rect)
+
+        font = self._pill_font(opt.font)
+        fm = QFontMetrics(font)
+        painter.setFont(font)
+
+        pill_h = float(max(16, fm.height() + 4))
+        y = float(opt.rect.top()) + (float(opt.rect.height()) - pill_h) / 2.0
+        x = float(opt.rect.left() + self._H_MARGIN)
+        max_right = float(opt.rect.right() - self._H_MARGIN)
+        is_selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+
+        def _draw_pill(label: str, *, is_downloaded: bool, is_overflow: bool = False) -> bool:
+            nonlocal x
+            w = float(fm.horizontalAdvance(label) + self._PAD_X * 2)
+            if x + w > max_right + 1.0 and x > float(opt.rect.left() + self._H_MARGIN):
+                return False
+            rect = QRectF(x, y, min(w, max(12.0, max_right - x)), pill_h)
+            path = QPainterPath()
+            path.addRoundedRect(rect, self._RADIUS, self._RADIUS)
+
+            if is_overflow:
+                bg_col = QColor(127, 127, 127, 55)
+                brd_col = QColor(127, 127, 127, 130)
+                fg_col = QColor(
+                    opt.palette.highlightedText().color() if is_selected else opt.palette.text().color()
+                )
+                fg_col.setAlpha(195)
+                painter.fillPath(path, bg_col)
+                painter.setPen(QPen(brd_col, 1.0))
+                painter.drawPath(path)
+                painter.setPen(fg_col)
+            elif is_downloaded:
+                bg_hex, fg_hex = FORMAT_BADGE_STYLES.get(label, ("#64748B", "#FFFFFF"))
+                painter.fillPath(path, QColor(bg_hex))
+                painter.setPen(QColor(fg_hex))
+            else:
+                bg_hex, _fg_hex = FORMAT_BADGE_STYLES.get(label, ("#64748B", "#FFFFFF"))
+                bg_col = QColor(bg_hex)
+                bg_col.setAlpha(46)
+                brd_col = QColor(bg_hex)
+                brd_col.setAlpha(135)
+                fg_col = QColor(
+                    opt.palette.highlightedText().color() if is_selected else opt.palette.text().color()
+                )
+                fg_col.setAlpha(185 if is_selected else 165)
+                painter.fillPath(path, bg_col)
+                painter.setPen(QPen(brd_col, 1.0))
+                painter.drawPath(path)
+                painter.setPen(fg_col)
+
+            painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), label)
+            x += rect.width() + self._GAP
+            return True
+
+        hidden_extra = overflow
+        for idx_b, (label, is_dl) in enumerate(badges):
+            if not _draw_pill(label, is_downloaded=is_dl):
+                hidden_extra += len(badges) - idx_b
+                break
+
+        if hidden_extra > 0:
+            _draw_pill(f"+{hidden_extra}", is_downloaded=False, is_overflow=True)
 
         painter.restore()

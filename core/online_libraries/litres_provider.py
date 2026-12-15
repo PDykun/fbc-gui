@@ -682,6 +682,7 @@ class LitresLibraryProvider(_LitresParserMixin, OnlineLibraryProvider):
             download_urls.update(refreshed_urls)
             file_ids.update(refreshed_fids)
             if refreshed_fmts:
+                book.available_formats = tuple(dict.fromkeys((*book.available_formats, *refreshed_fmts)))
                 temp_book = RemoteBook(
                     source_id=book.source_id,
                     remote_id=book.remote_id,

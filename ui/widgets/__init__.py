@@ -39,7 +39,9 @@ from ui.widgets.library_chrome import (
 from ui.widgets.table_delegates import (
     BOOK_FORMAT_BADGE_ROLE,
     FORMAT_BADGE_STYLES,
+    ONLINE_FORMAT_BADGES_ROLE,
     CheckableHeaderView,
+    FormatBadgesColumnDelegate,
     RoundedRowDelegate,
     draw_vector_checkbox,
 )
@@ -61,6 +63,7 @@ from ui.widgets.template_builder import (
 __all__ = [
     "BOOK_FORMAT_BADGE_ROLE",
     "FORMAT_BADGE_STYLES",
+    "ONLINE_FORMAT_BADGES_ROLE",
     "AboutIconButton",
     "AdaptiveProfileInfoLabel",
     "BadgeButton",
@@ -69,6 +72,7 @@ __all__ = [
     "FilenameTemplateBuilder",
     "FlowLayout",
     "FontPreviewDelegate",
+    "FormatBadgesColumnDelegate",
     "FormatComboBox",
     "NavTabButton",
     "PillSelector",
