@@ -380,10 +380,15 @@ _CSS_FORBIDDEN_TOKEN_RE = re.compile(
     r'(?:url\s*\(|(?:-webkit-)?image-set\s*\(|expression\s*\(|@import\b|javascript\s*:|vbscript\s*:)',
     re.IGNORECASE,
 )
-_CSS_URL_RE = re.compile(r'url\s*\(([^)]*)\)', re.IGNORECASE)
-_CSS_IMAGE_SET_RE = re.compile(r'(?:-webkit-)?image-set\s*\([^)]*\)', re.IGNORECASE)
-_CSS_EXPRESSION_RE = re.compile(r'expression\s*\([^)]*\)', re.IGNORECASE)
-_CSS_IMPORT_RE = re.compile(r'@import\b[^;\n]*;?', re.IGNORECASE)
+_DANGEROUS_CSS_IMPORT_RE = re.compile(r"@import\b[^;{}]*(?:;|$)", re.IGNORECASE)
+_DANGEROUS_CSS_EXPR_RE = re.compile(r"expression\s*\([^)]*\)", re.IGNORECASE)
+_DANGEROUS_CSS_BEHAVIOR_RE = re.compile(r"(?:behavior|-moz-binding)\s*:[^;{}]*(?:;|$)", re.IGNORECASE)
+_CSS_URL_CALL_RE = re.compile(r"(?<![a-zA-Z0-9_-])url\s*\(([^)]*)\)", re.IGNORECASE)
+_SAFE_PRESET_FONT_URL_RE = re.compile(r"^fonts/([A-Za-z0-9._ -]+)$")
+_DANGEROUS_CSS_IMAGE_SET_START_RE = re.compile(
+    r"(?<![a-zA-Z0-9_-])(?:-webkit-)?image-set\s*\(",
+    re.IGNORECASE,
+)
 
 
 def normalize_css_obfuscation(text):
@@ -512,37 +517,90 @@ def _normalize_css_margin(val, fallback="0pt"):
     return s.lower() if s.lower() == "auto" else s
 
 
-def sanitize_preset_css(css_text):
-    """Санитизирует пользовательский CSS, оставляя только локальные url('fonts/...') и безопасные правила."""
-    if not isinstance(css_text, str):
+def _sanitize_css_url_match(match):
+    """Разрешает только локальные шрифты вида url(\"fonts/<safe_basename>\") без .., / и \\."""
+    inner = (match.group(1) or "").strip()
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("'", '"'):
+        inner = inner[1:-1].strip()
+    if not inner or "\\" in inner or ".." in inner or inner.startswith("/"):
+        return "none"
+    m = _SAFE_PRESET_FONT_URL_RE.fullmatch(inner)
+    if not m:
+        return "none"
+    basename = m.group(1)
+    if basename.startswith(".") or ".." in basename:
+        return "none"
+    return f'url("fonts/{basename}")'
+
+
+def _strip_css_function_calls(css_text, start_re, replacement="none"):
+    """Заменяет вызовы CSS-функций (например, image-set(...)) с учётом вложенных скобок и кавычек."""
+    out = []
+    pos = 0
+    n = len(css_text)
+    while pos < n:
+        m = start_re.search(css_text, pos)
+        if not m:
+            out.append(css_text[pos:])
+            break
+        out.append(css_text[pos : m.start()])
+        out.append(replacement)
+        idx = m.end()
+        depth = 1
+        quote = None
+        while idx < n and depth > 0:
+            ch = css_text[idx]
+            if quote is not None:
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            idx += 1
+        pos = idx
+    return "".join(out)
+
+
+def _sanitize_preset_css_chunk(css_text):
+    """Удаляет потенциально опасные директивы (@import, expression, image-set, небезопасные url) из фрагмента CSS."""
+    raw = str(css_text or "")
+    if not raw:
         return ""
-    cleaned = css_text.replace("<", "").replace(">", "")
-    normalized = normalize_css_obfuscation(cleaned)
-    if re.search(r'(?:expression\s*\(|@import\b|(?:-webkit-)?image-set\s*\(|javascript\s*:|vbscript\s*:)', normalized, re.IGNORECASE):
-        cleaned = _CSS_COMMENT_RE.sub("", cleaned)
-    cleaned = _CSS_IMPORT_RE.sub("/* blocked-import */", cleaned)
-    cleaned = _CSS_EXPRESSION_RE.sub("none", cleaned)
-    cleaned = _CSS_IMAGE_SET_RE.sub("none", cleaned)
-
-    def _filter_url(match):
-        inner = match.group(1).strip().strip("\'").strip('"').strip()
-        if inner.startswith("fonts/"):
-            fname = os.path.basename(inner[len("fonts/"):])
-            safe_name = _sanitize_font_filename(fname, "")
-            if safe_name and safe_name != "__none__":
-                return f'url("fonts/{safe_name}")'
-        return 'none'
-
-    cleaned = _CSS_URL_RE.sub(_filter_url, cleaned)
+    cleaned = normalize_css_obfuscation(raw)
+    cleaned = _DANGEROUS_CSS_IMPORT_RE.sub("", cleaned)
+    cleaned = _DANGEROUS_CSS_EXPR_RE.sub("", cleaned)
+    cleaned = _DANGEROUS_CSS_BEHAVIOR_RE.sub("", cleaned)
+    cleaned = _strip_css_function_calls(cleaned, _DANGEROUS_CSS_IMAGE_SET_START_RE, "none")
+    cleaned = _CSS_URL_CALL_RE.sub(_sanitize_css_url_match, cleaned)
     return cleaned
+
+
+def sanitize_preset_css(css_text):
+    """Удаляет потенциально опасные директивы (@import, expression, image-set, небезопасные url) из CSS пресета."""
+    raw = str(css_text or "")
+    if not raw:
+        return ""
+    if CUSTOM_CSS_MARKER in raw:
+        base_part, custom_part = raw.split(CUSTOM_CSS_MARKER, 1)
+        clean_base = _sanitize_preset_css_chunk(base_part).rstrip()
+        clean_custom = _sanitize_preset_css_chunk(
+            custom_part.replace(CUSTOM_CSS_MARKER, "").replace("<", "").replace(">", "")
+        ).strip()
+        if clean_custom:
+            return f"{clean_base}\n\n{CUSTOM_CSS_MARKER}\n{clean_custom}\n"
+        return f"{clean_base}\n" if clean_base else ""
+    return _sanitize_preset_css_chunk(raw)
 
 
 def sanitize_custom_css(css_text):
     """Очищает блок дополнительного CSS пользователя от опасных конструкций и маркеров."""
     if not isinstance(css_text, str) or not css_text.strip():
         return ""
-    cleaned = css_text.replace(CUSTOM_CSS_MARKER, "")
-    return sanitize_preset_css(cleaned).strip()
+    cleaned = css_text.replace(CUSTOM_CSS_MARKER, "").replace("<", "").replace(">", "")
+    return _sanitize_preset_css_chunk(cleaned).strip()
 
 
 def _sanitize_css_state(st):

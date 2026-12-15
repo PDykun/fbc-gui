@@ -294,7 +294,7 @@
     "btn_save": "Save Styles to File",
     "msg_saved": "Styles saved successfully to:\n{path}",
     "err_save": "Failed to save styles:\n{e}",
-    "sec_fonts": "1. BOOK FONTS",
+    "sec_fonts": "1. FONTS & PAGE",
     "lbl_font_para": "Body text font:",
     "lbl_font_drop": "Drop cap font:",
     "lbl_font_title": "Book title font:",

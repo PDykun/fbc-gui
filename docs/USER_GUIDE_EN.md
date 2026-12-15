@@ -129,7 +129,7 @@ Right-click any book and select **FB2 Inspector...** for a full audit:
 </picture>
 
 Every setting auto-saves to `ebook_styles.css` and updates the live preview immediately:
-- **1. Book Fonts:** choose fonts for body text, drop caps, book title, and author name, plus the optional PDF page frame and customizable **Page margins** (top, bottom, left, right). Selecting **None** omits `@font-face` rules so your e-reader's built-in fonts are used. Each dropdown entry (both here and in **Cover Studio**) is rendered in its **own typeface** (including exact weight and italic style), with an “Аа” / “Aa” glyph preview on the right and a family/style tooltip on hover.
+- **1. Fonts & Page:** choose fonts for body text, drop caps, book title, and author name, plus the optional PDF page frame and customizable **Page margins** (top, bottom, left, right). Selecting **None** omits `@font-face` rules so your e-reader's built-in fonts are used. Each dropdown entry (both here and in **Cover Studio**) is rendered in its **own typeface** (including exact weight and italic style), with an “Аа” / “Aa” glyph preview on the right and a family/style tooltip on hover.
   - On the right, the **Font Drop Zone** accepts `.ttf`, `.otf`, `.woff`, and `.woff2` files via Drag & Drop (or click the zone / **Add Fonts...**). FBC GUI validates each font header, copies it to `fonts/`, and refreshes all pickers and preview instantly.
 - **2. Title Page & Headings:** size, color, alignment, and font style for book title, author, and `H2–H5`.
 - **3. Body Text & Drop Cap:** paragraph alignment, first-line indent, **Paragraph margins** (top, bottom, left, right — including negative values such as `-10pt` or `-15pt`), scene subtitles, drop cap color and size.

@@ -633,8 +633,14 @@ class TestCssPreview(unittest.TestCase):
             p_margin_right="-15pt",
         )
         css_text = generate_css_content(st, FONTS_DIR)
-        self.assertIn("@page { margin: -5pt 15px 0 -10px; }", css_text)
-        self.assertIn("margin: -10pt -15pt -10pt -15pt;", css_text)
+        self.assertIn(
+            "@page { margin-left: -10px; margin-right: 15px; margin-top: -5pt; margin-bottom: 0;",
+            css_text,
+        )
+        self.assertIn(
+            "margin-top: -10pt; margin-bottom: -10pt; margin-left: -15pt; margin-right: -15pt;",
+            css_text,
+        )
 
         with tempfile.TemporaryDirectory() as td:
             css_path = os.path.join(td, "margins.css")
