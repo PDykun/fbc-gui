@@ -1,13 +1,13 @@
 # Minimal runtime dependencies for Linux / Docker / NAS Headless CLI (fbc_cli.py)
 # Does not include PyQt6, pyobjc, or PyInstaller.
-certifi>=2024.8.30
+certifi==2026.11.20
 packaging==26.3
 pillow==11.3.0
-pillow-jxl-plugin>=1.3.0
+pillow-jxl-plugin==1.3.8
 ruamel.yaml==0.19.1
 
 # Optional: faster recovery of malformed FB2 XML
 # lxml>=5.0.0
 
 # Optional: OS keyring support (in headless Docker/SSH, use FBC_LLM_API_KEY / FBC_IMAGE_API_KEY env vars)
-# keyring>=25.0.0,<27
+# keyring==25.7.0

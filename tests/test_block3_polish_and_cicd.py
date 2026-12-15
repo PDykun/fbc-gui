@@ -224,6 +224,25 @@ class TestBlock3UiLocalesAndCicd(unittest.TestCase):
             any("fbc.exe" in str(s.get("run", "")) and "ofl-1.1.txt" in str(s.get("run", "")) for s in win_steps)
         )
 
+    def test_cicd_requirements_pinned_and_synced(self):
+        for fname in ("requirements.txt", "requirements-headless.txt", "requirements-build.txt"):
+            lines = (REPO_ROOT / fname).read_text(encoding="utf-8").splitlines()
+            active = [
+                ln.strip()
+                for ln in lines
+                if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith("-r ")
+            ]
+            for req in active:
+                pkg_part = req.split(";", 1)[0].strip()
+                self.assertIn("==", pkg_part, msg=f"Unpinned dependency in {fname}: {req}")
+                self.assertNotIn(">=", pkg_part, msg=f"Range dependency in {fname}: {req}")
+
+        req_main = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
+        req_headless = (REPO_ROOT / "requirements-headless.txt").read_text(encoding="utf-8")
+        self.assertIn("pillow-jxl-plugin==", req_main)
+        self.assertIn("pillow-jxl-plugin==", req_headless)
+        self.assertIn("qtwebview2==0.5.0;", req_main)
+
 
 if __name__ == "__main__":
     unittest.main()

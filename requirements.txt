@@ -1,14 +1,15 @@
-certifi>=2024.8.30
-keyring>=25.0.0,<27
+certifi==2026.11.20
+keyring==25.7.0
 packaging==26.3
 pillow==11.3.0
-pillow-jxl-plugin>=1.3.0
+pillow-jxl-plugin==1.3.8
 pyobjc-core==11.1; sys_platform == "darwin"
 pyobjc-framework-Cocoa==11.1; sys_platform == "darwin"
 pyobjc-framework-WebKit==11.1; sys_platform == "darwin"
 PyQt6==6.10.2
 PyQt6-Qt6==6.10.2
 PyQt6_sip==13.10.2
+qtwebview2==0.5.0; sys_platform == "win32" and platform_machine == "AMD64"
 ruamel.yaml==0.19.1
 
 # Опционально: lxml ускоряет восстановление сильно повреждённых FB2
