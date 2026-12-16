@@ -192,6 +192,7 @@ class MainWindowLifecycleMixin:
             "_ai_test_worker",
             "_ai_voices_worker",
             "_ai_ollama_models_worker",
+            "_ai_image_models_worker",
             "_device_sync_worker",
             "_reader_scan_worker",
             "_reader_op_worker",

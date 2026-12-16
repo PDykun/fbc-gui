@@ -286,6 +286,7 @@ class TestImageOptimizer(unittest.TestCase):
             self.assertEqual(dlg_bw.selected_hex(), "#000000")
         finally:
             dlg_bw.close()
+            dlg_bw.deleteLater()
 
         # 2. Диалог Kaleido 3: без слайдера серого, квантует в 4-битную сетку
         k3_pal = get_display_color_palette("eink_kaleido3")
@@ -295,15 +296,20 @@ class TestImageOptimizer(unittest.TestCase):
             self.assertEqual(dlg_k3.selected_hex(), "#11aaee")
         finally:
             dlg_k3.close()
+            dlg_k3.deleteLater()
 
         # 3. ColorPickerWidget переключает список на Ч/Б, не затирая текущее значение
         picker = ColorPickerWidget(values=["red", "blue", "black"], default_color="red")
-        picker.set_display_profile("eink_bw", grayscale=False)
-        self.assertEqual(picker.get(), "red")
-        items = [picker.combo.itemText(i) for i in range(picker.combo.count())]
-        self.assertIn("black", items)
-        self.assertIn("dimgray", items)
-        self.assertNotIn("blue", items)
+        try:
+            picker.set_display_profile("eink_bw", grayscale=False)
+            self.assertEqual(picker.get(), "red")
+            items = [picker.combo.itemText(i) for i in range(picker.combo.count())]
+            self.assertIn("black", items)
+            self.assertIn("dimgray", items)
+            self.assertNotIn("blue", items)
+        finally:
+            picker.close()
+            picker.deleteLater()
 
         # 4. get_note_bg_options(monochrome=True) возвращает только монохромные фоны сносок
         mono_bg_vals = [v for _, v in get_note_bg_options(monochrome=True)]

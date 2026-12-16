@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import re
 import tempfile
 import threading
@@ -25,6 +26,7 @@ from core.ai.client import (
     DEFAULT_IMAGE_URLS,
     ENV_IMAGE_API_KEY,
     LOCAL_IMAGE_PROVIDERS,
+    _extract_comfyui_checkpoint_names,
     chat_completion,
     resolve_ai_secret,
 )
@@ -49,6 +51,8 @@ __all__ = [
 
 MAX_AI_IMAGE_PIXELS = 40_000_000  # ~6324x6324 safeguard against decompression bombs
 DEFAULT_COVER_AI_TTL_SEC = 30 * 24 * 3600  # 30 days TTL for generated AI cover backgrounds
+LOCAL_IMAGE_MIN_TIMEOUT_SEC = 300.0  # Local ComfyUI/A1111/Forge cold-start + render floor (5 min)
+CLOUD_IMAGE_MIN_TIMEOUT_SEC = 90.0
 
 AI_STYLES: dict[str, dict[str, str]] = {
     "auto": {
@@ -401,6 +405,143 @@ def _build_comfyui_workflow(
     }
 
 
+def _list_comfyui_checkpoints(
+    root: str,
+    *,
+    allow_local: bool,
+    cancel_event: threading.Event | None,
+) -> list[str] | None:
+    """Запрашивает список чекпоинтов ComfyUI; возвращает None, если эндпоинты недоступны."""
+    got_response = False
+    for path in ("/object_info/CheckpointLoaderSimple", "/models/checkpoints"):
+        try:
+            data = ai_http_json(
+                f"{root}{path}",
+                method="GET",
+                timeout=15.0,
+                allow_local=allow_local,
+                cancel_event=cancel_event,
+            )
+            got_response = True
+            names = _extract_comfyui_checkpoint_names(data)
+            if names:
+                return names
+        except AiCancelledError:
+            raise
+        except AiHttpError:
+            continue
+    return [] if got_response else None
+
+
+def _select_comfyui_checkpoint(
+    available: list[str],
+    *,
+    is_flux: bool,
+) -> str:
+    default_ckpt = "flux1-schnell-fp8.safetensors" if is_flux else "v1-5-pruned-emaonly.safetensors"
+    if default_ckpt in available:
+        return default_ckpt
+    if is_flux:
+        for name in available:
+            if "flux" in name.lower():
+                return name
+    return available[0]
+
+
+def _format_comfyui_prompt_error(
+    err: AiHttpError,
+    ckpt_name: str,
+    available: list[str] | None = None,
+) -> str:
+    """Преобразует HTTP 400 JSON с node_errors ComfyUI в понятное сообщение."""
+    if err.status_code != 400 or not err.body:
+        return str(err)
+    try:
+        payload = json.loads(err.body)
+    except Exception:
+        return str(err)
+    if not isinstance(payload, dict):
+        return str(err)
+
+    node_errors = payload.get("node_errors")
+    if isinstance(node_errors, dict) and node_errors:
+        parts: list[str] = []
+        for node_id, node_info in node_errors.items():
+            if not isinstance(node_info, dict):
+                continue
+            errs = node_info.get("errors")
+            if not isinstance(errs, list):
+                continue
+            for item in errs:
+                if not isinstance(item, dict):
+                    continue
+                etype = str(item.get("type") or "").strip()
+                msg = str(item.get("message") or "").strip()
+                details = str(item.get("details") or "").strip()
+                extra = item.get("extra_info") if isinstance(item.get("extra_info"), dict) else {}
+                input_name = str(extra.get("input_name") or "").strip()
+                if etype == "value_not_in_list" and (str(node_id) == "4" or input_name == "ckpt_name"):
+                    avail_hint = ""
+                    if available:
+                        preview = ", ".join(available[:5])
+                        if len(available) > 5:
+                            preview += f" (+{len(available) - 5})"
+                        avail_hint = f" Available: {preview}."
+                    elif available == []:
+                        avail_hint = " ComfyUI models/checkpoints folder is empty."
+                    return (
+                        f"ComfyUI checkpoint '{ckpt_name}' not found.{avail_hint}"
+                        " Select an installed checkpoint in Settings → AI → Image Generation."
+                    )
+                summary = f"{msg}: {details}" if (msg and details) else (details or msg or etype)
+                if summary:
+                    parts.append(f"node {node_id}: {summary}")
+        if parts:
+            return "ComfyUI validation error — " + "; ".join(parts)
+
+    top_err = payload.get("error")
+    if isinstance(top_err, dict):
+        top_msg = str(top_err.get("message") or "").strip()
+        top_det = str(top_err.get("details") or "").strip()
+        if top_msg and top_det:
+            return f"ComfyUI error: {top_msg} ({top_det})"
+        if top_msg:
+            return f"ComfyUI error: {top_msg}"
+    return str(err)
+
+
+def _extract_comfyui_history_error(entry: Mapping[str, Any]) -> str:
+    """Возвращает текст ошибки выполнения из /history/{prompt_id}, если статус равен error."""
+    status = entry.get("status")
+    if not isinstance(status, Mapping):
+        return ""
+    if str(status.get("status_str") or "").strip().lower() != "error":
+        return ""
+    messages = status.get("messages")
+    if isinstance(messages, list):
+        for msg in messages:
+            if isinstance(msg, list) and len(msg) >= 2 and msg[0] == "execution_error" and isinstance(msg[1], Mapping):
+                info = msg[1]
+                exc_msg = str(info.get("exception_message") or "").strip()
+                node_type = str(info.get("node_type") or "").strip()
+                if node_type and exc_msg:
+                    return f"{node_type}: {exc_msg}"
+                if exc_msg:
+                    return exc_msg
+    return "Execution failed in ComfyUI"
+
+
+def _extract_comfyui_history_image(entry: Mapping[str, Any]) -> dict[str, Any] | None:
+    outputs = entry.get("outputs")
+    if not isinstance(outputs, Mapping):
+        return None
+    for node_out in outputs.values():
+        imgs = node_out.get("images") if isinstance(node_out, Mapping) else None
+        if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+            return imgs[0]
+    return None
+
+
 def _generate_comfyui(
     base_url: str,
     prompt: str,
@@ -415,28 +556,57 @@ def _generate_comfyui(
     cancel_event: threading.Event | None,
 ) -> bytes:
     root = base_url.rstrip("/")
+    eff_model = (model or "").strip()
+    available_checkpoints: list[str] | None = None
+    if not eff_model:
+        available_checkpoints = _list_comfyui_checkpoints(
+            root, allow_local=allow_local, cancel_event=cancel_event
+        )
+        if available_checkpoints == []:
+            raise CoverAiError(
+                "ComfyUI has no checkpoints installed in models/checkpoints. "
+                "Add a .safetensors checkpoint and restart ComfyUI."
+            )
+        if available_checkpoints:
+            eff_model = _select_comfyui_checkpoint(available_checkpoints, is_flux=is_flux)
+
     workflow = _build_comfyui_workflow(
-        prompt, model=model, seed=seed, width=width, height=height, is_flux=is_flux
+        prompt, model=eff_model, seed=seed, width=width, height=height, is_flux=is_flux
     )
-    submit = ai_http_json(
-        f"{root}/prompt",
-        method="POST",
-        payload={"prompt": workflow},
-        timeout=min(30.0, timeout),
-        allow_local=allow_local,
-        cancel_event=cancel_event,
-    )
+    used_ckpt = str(workflow["4"]["inputs"]["ckpt_name"])
+    try:
+        submit = ai_http_json(
+            f"{root}/prompt",
+            method="POST",
+            payload={"prompt": workflow},
+            timeout=min(30.0, timeout),
+            allow_local=allow_local,
+            cancel_event=cancel_event,
+        )
+    except AiHttpError as e:
+        if e.status_code == 400:
+            if available_checkpoints is None and "value_not_in_list" in (e.body or ""):
+                available_checkpoints = _list_comfyui_checkpoints(
+                    root, allow_local=allow_local, cancel_event=cancel_event
+                )
+            raise CoverAiError(
+                _format_comfyui_prompt_error(e, used_ckpt, available_checkpoints)
+            ) from e
+        raise
+
     prompt_id = str(submit.get("prompt_id") or "").strip() if isinstance(submit, dict) else ""
     if not prompt_id:
         raise CoverAiError("ComfyUI did not return prompt_id")
 
-    deadline = time.monotonic() + max(15.0, float(timeout))
+    wait_sec = max(15.0, float(timeout))
+    deadline = time.monotonic() + wait_sec
     image_meta: dict[str, Any] | None = None
-    while time.monotonic() < deadline:
+    history_url = f"{root}/history/{urllib.parse.quote(prompt_id, safe='')}"
+    while True:
         if cancel_event is not None and cancel_event.is_set():
             raise AiCancelledError("Generation cancelled")
         history = ai_http_json(
-            f"{root}/history/{urllib.parse.quote(prompt_id, safe='')}",
+            history_url,
             method="GET",
             timeout=15.0,
             allow_local=allow_local,
@@ -444,19 +614,22 @@ def _generate_comfyui(
         )
         entry = history.get(prompt_id) if isinstance(history, dict) else None
         if isinstance(entry, dict):
-            outputs = entry.get("outputs")
-            if isinstance(outputs, dict):
-                for node_out in outputs.values():
-                    imgs = node_out.get("images") if isinstance(node_out, dict) else None
-                    if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
-                        image_meta = imgs[0]
-                        break
+            exec_err = _extract_comfyui_history_error(entry)
+            if exec_err:
+                raise CoverAiError(f"ComfyUI execution error: {exec_err}")
+            image_meta = _extract_comfyui_history_image(entry)
             if image_meta is not None:
                 break
-        time.sleep(0.5)
+        if time.monotonic() >= deadline:
+            break
+        if cancel_event is not None:
+            if cancel_event.wait(0.5):
+                raise AiCancelledError("Generation cancelled")
+        else:
+            time.sleep(0.5)
 
     if image_meta is None:
-        raise CoverAiError("ComfyUI timed out waiting for rendered image")
+        raise CoverAiError(f"ComfyUI timed out waiting for rendered image after {int(round(wait_sec))}s")
 
     qs = urllib.parse.urlencode(
         {
@@ -566,10 +739,12 @@ def generate_cover_background(
     allow_local = allow_local_endpoints(app_settings) and provider in LOCAL_IMAGE_PROVIDERS
 
     model = str(app_settings.get("ai_image_model", "") or "").strip()
+    min_timeout = LOCAL_IMAGE_MIN_TIMEOUT_SEC if provider in LOCAL_IMAGE_PROVIDERS else CLOUD_IMAGE_MIN_TIMEOUT_SEC
     try:
-        timeout = max(15.0, float(app_settings.get("ai_llm_timeout_sec", 90) or 90))
+        configured_timeout = float(app_settings.get("ai_llm_timeout_sec", min_timeout) or min_timeout)
     except (TypeError, ValueError):
-        timeout = 90.0
+        configured_timeout = min_timeout
+    timeout = max(min_timeout, configured_timeout)
 
     eff_seed = int(seed) if seed is not None else derive_series_seed("", clean_prompt)
     cache_key = AiCache.make_key(

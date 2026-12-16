@@ -498,7 +498,7 @@ def apply_ai_setting_change(
             value=clean,
             save_immediately=True,
             refresh_visibility=True,
-            refresh_ollama=False,
+            refresh_ollama=True,
             updated_url_field="ai_image_url_edit" if url_updated else None,
             updated_url=new_default if url_updated else None,
             updated_url_placeholder=(new_default or "https://...") if url_updated else None,

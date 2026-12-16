@@ -196,6 +196,105 @@ def test_image_connection(app_settings: dict[str, Any], *, cancel_event=None) ->
         return False, str(e)
 
 
+def _extract_comfyui_checkpoint_names(data: Any) -> list[str]:
+    """Извлекает список чекпоинтов из ответа /object_info/CheckpointLoaderSimple или /models/checkpoints."""
+    raw_list: list[Any] = []
+    if isinstance(data, list):
+        raw_list = data
+    elif isinstance(data, dict):
+        node = data.get("CheckpointLoaderSimple")
+        if isinstance(node, dict):
+            req = (node.get("input") or {}).get("required") if isinstance(node.get("input"), dict) else None
+            ckpt_spec = req.get("ckpt_name") if isinstance(req, dict) else None
+            if isinstance(ckpt_spec, list) and ckpt_spec:
+                if isinstance(ckpt_spec[0], list):
+                    raw_list = ckpt_spec[0]
+                elif all(isinstance(x, str) for x in ckpt_spec):
+                    raw_list = ckpt_spec
+    names: list[str] = []
+    seen: set[str] = set()
+    for item in raw_list:
+        if isinstance(item, str):
+            clean = item.strip()
+            if clean and clean not in seen:
+                seen.add(clean)
+                names.append(clean)
+    return names
+
+
+def fetch_image_models(
+    app_settings: Mapping[str, Any] | None,
+    *,
+    base_url: str = "",
+    cancel_event=None,
+) -> tuple[list[str], str]:
+    """Возвращает список доступных чекпоинтов/моделей генератора изображений."""
+    cfg = dict(app_settings or {})
+    provider = str(cfg.get("ai_image_provider") or "comfyui").strip().lower()
+    if provider not in IMAGE_PROVIDERS:
+        raise AiHttpError(f"Unsupported image provider: {provider}")
+
+    url = _normalize_base_url(base_url or str(cfg.get("ai_image_base_url") or ""), DEFAULT_IMAGE_URLS[provider])
+    if not url:
+        raise AiHttpError(f"Missing base URL for {provider}")
+    allow_local = _allow_local_for_provider(provider, LOCAL_IMAGE_PROVIDERS, cfg)
+    timeout = min(15.0, _get_timeout(cfg, 15.0))
+
+    if provider in ("comfyui", "comfyui_flux"):
+        first_err: AiHttpError | None = None
+        names: list[str] = []
+        try:
+            data = ai_http_json(
+                f"{url}/object_info/CheckpointLoaderSimple",
+                method="GET",
+                timeout=timeout,
+                allow_local=allow_local,
+                cancel_event=cancel_event,
+            )
+            names = _extract_comfyui_checkpoint_names(data)
+        except AiHttpError as e:
+            first_err = e
+
+        if not names:
+            try:
+                data2 = ai_http_json(
+                    f"{url}/models/checkpoints",
+                    method="GET",
+                    timeout=timeout,
+                    allow_local=allow_local,
+                    cancel_event=cancel_event,
+                )
+                names = _extract_comfyui_checkpoint_names(data2)
+            except AiHttpError:
+                if first_err is not None:
+                    raise first_err from None
+
+        note = f"{len(names)} checkpoint(s) at {url}" if names else f"No checkpoints found at {url}"
+        return names, note
+
+    if provider in ("a1111", "forge"):
+        data = ai_http_json(
+            f"{url}/sdapi/v1/sd-models",
+            method="GET",
+            timeout=timeout,
+            allow_local=allow_local,
+            cancel_event=cancel_event,
+        )
+        names = []
+        seen: set[str] = set()
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    val = str(item.get("title") or item.get("model_name") or "").strip()
+                    if val and val not in seen:
+                        seen.add(val)
+                        names.append(val)
+        note = f"{len(names)} checkpoint(s) at {url}" if names else f"No checkpoints found at {url}"
+        return names, note
+
+    return ["gpt-image-1", "dall-e-3", "dall-e-2"], "OpenAI Images models"
+
+
 def chat_completion(
     app_settings: dict[str, Any],
     messages: list[dict[str, str]],

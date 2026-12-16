@@ -309,8 +309,14 @@ class AiSettingsControllerMixin:
         self._run_ai_connection_test(test_tts_connection, "btn_ai_test_tts")
 
     def refresh_ai_ollama_controls(self) -> None:
+        from core.ai import LOCAL_IMAGE_PROVIDERS
+
         llm_is_ollama = (
             str(self.app_settings.get("ai_llm_provider", "ollama") or "ollama").strip().lower() == "ollama"
+        )
+        img_is_local = (
+            str(self.app_settings.get("ai_image_provider", "comfyui") or "comfyui").strip().lower()
+            in LOCAL_IMAGE_PROVIDERS
         )
         tts_is_ollama = (
             str(self.app_settings.get("ai_tts_engine", "kokoro") or "kokoro").strip().lower() == "ollama_tts"
@@ -318,6 +324,7 @@ class AiSettingsControllerMixin:
         for attr, visible in (
             ("btn_ai_llm_fetch_models", llm_is_ollama),
             ("btn_ai_llm_pull_model", llm_is_ollama),
+            ("btn_ai_image_fetch_models", img_is_local),
             ("btn_ai_tts_fetch_models", tts_is_ollama),
             ("btn_ai_tts_pull_model", tts_is_ollama),
         ):
@@ -426,6 +433,59 @@ class AiSettingsControllerMixin:
                     self.refresh_ai_status_badges()
         finally:
             dlg.deleteLater()
+
+    def fetch_ai_image_models_clicked(self) -> None:
+        from core.ai import fetch_image_models
+
+        cfg_snapshot = dict(self.app_settings)
+
+        def _on_result(res: Any, err: Any) -> None:
+            parent = self if isinstance(self, QWidget) else None
+            if err is not None:
+                show_themed_message(
+                    parent,
+                    tr("settings.dlg_ai_image_models_title"),
+                    tr("settings.msg_ai_image_models_err", e=str(err)),
+                    "warning",
+                )
+                return
+            models, note = res
+            if not models:
+                show_themed_message(
+                    parent,
+                    tr("settings.dlg_ai_image_models_title"),
+                    tr("settings.msg_ai_image_models_empty", note=note),
+                    "info",
+                )
+                return
+            cur_model = str(self.app_settings.get("ai_image_model") or "").strip()
+            cur_idx = models.index(cur_model) if cur_model in models else 0
+            chosen, ok = ask_themed_item(
+                parent,
+                tr("settings.dlg_ai_image_models_title"),
+                tr("settings.dlg_ai_image_models_prompt", note=note),
+                models,
+                current=cur_idx,
+                editable=False,
+            )
+            if ok and chosen:
+                self.app_settings["ai_image_model"] = chosen
+                ed = getattr(self, "ai_image_model_edit", None)
+                if ed is not None:
+                    ed.blockSignals(True)
+                    ed.setText(chosen)
+                    ed.blockSignals(False)
+                self.save_app_settings()
+                self.refresh_ai_status_badges()
+
+        self._run_ai_bg_button_task(
+            worker_attr="_ai_image_models_worker",
+            btn_attr="btn_ai_image_fetch_models",
+            busy_text=tr("settings.btn_ai_tts_fetching"),
+            idle_text=tr("settings.btn_ai_image_models"),
+            task_fn=lambda: fetch_image_models(cfg_snapshot),
+            on_result=_on_result,
+        )
 
     def fetch_ai_llm_ollama_models_clicked(self) -> None:
         self._fetch_ollama_models_into(mode="llm")

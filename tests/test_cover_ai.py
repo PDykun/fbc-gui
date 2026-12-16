@@ -226,6 +226,11 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
     def test_comfyui_flux_and_forge_providers(self, mock_json, mock_bytes):
         sample_png = _make_sample_png_bytes((256, 384), (60, 90, 120))
         mock_json.side_effect = [
+            {
+                "CheckpointLoaderSimple": {
+                    "input": {"required": {"ckpt_name": [["sd_xl_base.safetensors", "flux1-schnell-fp8.safetensors"]]}}
+                }
+            },
             {"prompt_id": "flux-1"},
             {"flux-1": {"outputs": {"9": {"images": [{"filename": "flux.png", "subfolder": "", "type": "output"}]}}}},
             {"images": [base64.b64encode(sample_png).decode("ascii")]},
@@ -240,7 +245,8 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         }
         png_flux, _ = generate_cover_background("epic castle", flux_settings, seed=11)
         self.assertTrue(png_flux.startswith(b"\x89PNG"))
-        submitted_wf = mock_json.call_args_list[0].kwargs["payload"]["prompt"]
+        submitted_wf = mock_json.call_args_list[1].kwargs["payload"]["prompt"]
+        self.assertEqual(submitted_wf["4"]["inputs"]["ckpt_name"], "flux1-schnell-fp8.safetensors")
         self.assertEqual(submitted_wf["3"]["inputs"]["cfg"], 1.0)
         self.assertEqual(submitted_wf["3"]["inputs"]["scheduler"], "simple")
 
@@ -253,10 +259,148 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         }
         png_forge, _ = generate_cover_background("epic castle", forge_settings, seed=12)
         self.assertTrue(png_forge.startswith(b"\x89PNG"))
-        forge_payload = mock_json.call_args_list[2].kwargs["payload"]
+        forge_payload = mock_json.call_args_list[3].kwargs["payload"]
         self.assertEqual(forge_payload["cfg_scale"], 1.0)
         self.assertEqual(forge_payload["distilled_cfg_scale"], 3.5)
         self.assertEqual(forge_payload["steps"], 4)
+
+    @mock.patch("core.cover_ai.ai_http_bytes")
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_auto_selects_checkpoint_and_handles_empty(self, mock_json, mock_bytes):
+        sample_png = _make_sample_png_bytes((256, 384), (70, 80, 90))
+        mock_json.side_effect = [
+            {
+                "CheckpointLoaderSimple": {
+                    "input": {"required": {"ckpt_name": [["juggernautXL.safetensors"]]}}
+                }
+            },
+            {"prompt_id": "auto-1"},
+            {"auto-1": {"outputs": {"9": {"images": [{"filename": "auto.png", "subfolder": "", "type": "output"}]}}}},
+        ]
+        mock_bytes.return_value = (200, {"content-type": "image/png"}, sample_png)
+
+        settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "comfyui",
+            "ai_image_base_url": "http://localhost:8188",
+            "ai_image_model": "",
+        }
+        png_bytes, _ = generate_cover_background("serene library", settings, seed=5)
+        self.assertTrue(png_bytes.startswith(b"\x89PNG"))
+        submitted_wf = mock_json.call_args_list[1].kwargs["payload"]["prompt"]
+        self.assertEqual(submitted_wf["4"]["inputs"]["ckpt_name"], "juggernautXL.safetensors")
+
+        # Empty checkpoints list must fail cleanly before POST /prompt
+        mock_json.reset_mock()
+        mock_json.side_effect = [
+            {"CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [[]]}}}},
+            [],
+        ]
+        with self.assertRaises(CoverAiError) as ctx:
+            generate_cover_background("serene library", settings, seed=6)
+        self.assertIn("no checkpoints installed", str(ctx.exception).lower())
+
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_http_400_node_errors_parsed_cleanly(self, mock_json):
+        from core.ai.http import AiHttpError
+
+        body = (
+            '{"error": {"type": "prompt_outputs_failed_validation", '
+            '"message": "Prompt outputs failed validation", "details": "", "extra_info": {}}, '
+            '"node_errors": {"4": {"errors": [{"type": "value_not_in_list", '
+            '"message": "Value not in list", "details": "ckpt_name: \'missing.safetensors\' not in []", '
+            '"extra_info": {"input_name": "ckpt_name"}}]}}}'
+        )
+        mock_json.side_effect = [
+            AiHttpError(f"HTTP 400: {body[:240]}", status_code=400, body=body),
+            {
+                "CheckpointLoaderSimple": {
+                    "input": {"required": {"ckpt_name": [["sd_xl_base_1.0.safetensors", "dreamshaper.safetensors"]]}}
+                }
+            },
+        ]
+        settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "comfyui",
+            "ai_image_base_url": "http://localhost:8188",
+            "ai_image_model": "missing.safetensors",
+        }
+        with self.assertRaises(CoverAiError) as ctx:
+            generate_cover_background("stormy sea", settings, seed=7)
+        msg = str(ctx.exception)
+        self.assertIn("missing.safetensors", msg)
+        self.assertIn("sd_xl_base_1.0.safetensors", msg)
+        self.assertNotIn("prompt_outputs_failed_validation", msg)
+
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_history_execution_error_fails_fast(self, mock_json):
+        mock_json.side_effect = [
+            {"prompt_id": "err-1"},
+            {
+                "err-1": {
+                    "status": {
+                        "status_str": "error",
+                        "messages": [
+                            [
+                                "execution_error",
+                                {"node_type": "VAEDecode", "exception_message": "Out of memory"},
+                            ]
+                        ],
+                    },
+                    "outputs": {},
+                }
+            },
+        ]
+        settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "comfyui",
+            "ai_image_base_url": "http://localhost:8188",
+            "ai_image_model": "sd_xl_base.safetensors",
+        }
+        with self.assertRaises(CoverAiError) as ctx:
+            generate_cover_background("dark tower", settings, seed=8)
+        self.assertIn("VAEDecode: Out of memory", str(ctx.exception))
+        self.assertEqual(mock_json.call_count, 2)
+
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_local_image_provider_uses_extended_timeout_floor(self, mock_json):
+        from core.cover_ai import LOCAL_IMAGE_MIN_TIMEOUT_SEC
+
+        sample_png = _make_sample_png_bytes((256, 384), (40, 50, 60))
+        mock_json.return_value = {"images": [base64.b64encode(sample_png).decode("ascii")]}
+        settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "a1111",
+            "ai_image_base_url": "http://localhost:7860",
+            "ai_llm_timeout_sec": "60",
+        }
+        generate_cover_background("autumn park", settings, seed=9)
+        self.assertGreaterEqual(mock_json.call_args.kwargs["timeout"], LOCAL_IMAGE_MIN_TIMEOUT_SEC)
+
+    @mock.patch("core.ai.client.ai_http_json")
+    def test_fetch_image_models_comfyui_and_a1111(self, mock_json):
+        from core.ai import fetch_image_models
+
+        mock_json.return_value = {
+            "CheckpointLoaderSimple": {
+                "input": {"required": {"ckpt_name": [["a.safetensors", "b.safetensors"]]}}
+            }
+        }
+        models, note = fetch_image_models(
+            {"ai_image_provider": "comfyui", "ai_image_base_url": "http://localhost:8188"}
+        )
+        self.assertEqual(models, ["a.safetensors", "b.safetensors"])
+        self.assertIn("2 checkpoint(s)", note)
+
+        mock_json.return_value = [{"title": "juggernaut.safetensors [1234]", "model_name": "juggernaut"}]
+        models_a1111, _ = fetch_image_models(
+            {"ai_image_provider": "a1111", "ai_image_base_url": "http://localhost:7860"}
+        )
+        self.assertEqual(models_a1111, ["juggernaut.safetensors [1234]"])
 
 
 class TestEInkContrastGuardAndStudioIntegration(unittest.TestCase):

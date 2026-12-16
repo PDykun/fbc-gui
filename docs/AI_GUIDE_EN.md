@@ -184,7 +184,7 @@ FBC GUI supports **4 local** and **1 cloud** image provider under **IMAGE GENERA
 4. **Configure in FBC GUI → Settings → AI & Plugins → IMAGE GENERATION:**
    - **Image provider:** **`ComfyUI (Local)`** (for SDXL / SD 1.5) or **`Flux (ComfyUI, Local)`** (for Flux).
    - **Image server URL:** `http://localhost:8188`
-   - **Model / checkpoint:** checkpoint filename (e.g., `sd_xl_base_1.0.safetensors` or `flux1-schnell.safetensors`), or leave blank to use ComfyUI's default.
+   - **Model / checkpoint:** click **Models...** to fetch and pick an installed checkpoint from the server, or leave blank to let FBC GUI automatically pick the first available ComfyUI checkpoint.
    - Click **Test**.
 
 ### Local: Automatic1111 WebUI & SD WebUI Forge
@@ -198,7 +198,7 @@ If you already use **Automatic1111** or **SD WebUI Forge** (supports SDXL & Flux
 3. **Configure in FBC GUI → Settings → AI & Plugins → IMAGE GENERATION:**
    - **Image provider:** **`Automatic1111 (Local)`** or **`SD WebUI Forge (Local)`**.
    - **Image server URL:** `http://localhost:7860`
-   - **Model / checkpoint:** optional (leave blank to use the currently loaded WebUI checkpoint).
+   - **Model / checkpoint:** optional (click **Models...** to pick an installed checkpoint, or leave blank to use the currently loaded WebUI checkpoint).
    - Click **Test**.
 
 ### Cloud: OpenAI Images API
@@ -775,3 +775,5 @@ python3 fbc_cli.py tts book.fb2 \
 | **Incorrect Russian word stress** | Neural model mispronounces rare words or homographs. | Install `pip install ruaccent` and enable **RUAccent stress marks (if installed)** in TTS settings. |
 | **Long audiobook narration stopped midway** | User cancellation or TTS server restart. | Re-run narration with **Resume from last completed chapter (chapter cache)** enabled — finished chapters are reused automatically. |
 | **Cover Studio keeps showing a previous background** | Cached result in `ai_cache.sqlite` matched the same prompt & style. | Adjust the prompt/style or click **Clear Cache** in **Settings → AI & Plugins**. |
+| **ComfyUI reports a missing checkpoint (`Value not in list`)** | Configured checkpoint is not installed or `models/checkpoints/` is empty. | Place a `.safetensors` checkpoint in `models/checkpoints/`, then click **Models...** in **Settings → AI & Plugins → Image Generation** to select it (or leave blank for auto-selection). |
+| **ComfyUI timed out waiting for rendered image** | Cold-loading a large checkpoint and sampling took longer than the wait limit. | Local image rendering waits at least 5 minutes (300 s) by default. If a heavy model still takes longer, increase **LLM timeout (sec)** in AI settings or switch to a faster checkpoint. |

@@ -267,15 +267,27 @@ def _build_ai_section(win, s_layout):
         cond=img_on,
     )
 
+    img_model_widget = QWidget()
+    img_model_lay = QHBoxLayout(img_model_widget)
+    img_model_lay.setContentsMargins(0, 0, 0, 0)
+    img_model_lay.setSpacing(8)
     win.ai_image_model_edit = QLineEdit(str(win.app_settings.get("ai_image_model", "")))
     win.ai_image_model_edit.setPlaceholderText(tr("settings.ph_ai_image_model"))
-    win.ai_image_model_edit.setMinimumWidth(240)
+    win.ai_image_model_edit.setMinimumWidth(190)
     win.ai_image_model_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_image_model", v))
+    img_model_lay.addWidget(win.ai_image_model_edit, 1)
+    win.btn_ai_image_fetch_models = QPushButton(tr("settings.btn_ai_image_models"))
+    win.btn_ai_image_fetch_models.setObjectName("SecondaryButton")
+    win.btn_ai_image_fetch_models.setProperty("variant", "secondary")
+    win.btn_ai_image_fetch_models.setToolTip(tr("settings.tip_ai_image_models"))
+    win.btn_ai_image_fetch_models.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_ai_image_fetch_models.clicked.connect(win.fetch_ai_image_models_clicked)
+    img_model_lay.addWidget(win.btn_ai_image_fetch_models)
     _register_row(
         win, card_img_ai, "ai", l_img_ai,
         tr("settings.lbl_ai_image_model"),
         tr("settings.desc_ai_image_model"),
-        win.ai_image_model_edit,
+        img_model_widget,
         cond=img_on,
     )
 
