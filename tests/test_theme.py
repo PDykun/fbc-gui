@@ -449,6 +449,8 @@ class TestThemeRegistry(unittest.TestCase):
 
 
     def test_light_themes_have_uniform_borders_and_centered_header_pills(self):
+        from unittest.mock import patch
+
         from PyQt6.QtCore import QEvent
         from PyQt6.QtWidgets import QApplication, QFrame
 
@@ -460,33 +462,42 @@ class TestThemeRegistry(unittest.TestCase):
             self.assertNotIn("border-top: 1px solid rgba(255,", qss, f"{family} light still uses white border-top")
 
         app = QApplication.instance() or QApplication([])
-        win = MainWindow()
-        try:
-            win.app_settings["theme_mode"] = "light"
-            win.apply_theme("Modern", save=False)
-            win.switch_page(1)
-            win.show()
-            app.processEvents()
+        with (
+            patch.object(MainWindow, "init_tray_and_watch"),
+            patch.object(MainWindow, "init_reader_monitor"),
+            patch.object(MainWindow, "_ensure_fbc_on_startup"),
+            patch.object(MainWindow, "_schedule_startup_update_check"),
+            patch.object(MainWindow, "save_app_settings"),
+            patch.object(MainWindow, "update_fbc_config_file"),
+        ):
+            win = MainWindow()
+            try:
+                win.app_settings["theme_mode"] = "light"
+                win.apply_theme("Modern", save=False)
+                win.switch_page(1)
+                win.show()
+                app.processEvents()
 
-            # AboutIconButton не должен раздуваться от padding #NavPill
-            self.assertLessEqual(win.btn_about_icon.width(), 32)
+                # AboutIconButton не должен раздуваться от padding #NavPill
+                self.assertLessEqual(win.btn_about_icon.width(), 32)
 
-            # Симметричные отступы сверху и снизу в NavContainer, ThemeTogglePill и SegmentedSwitch
-            nf = win.nav_buttons[0].parentWidget()
-            active_nav = win.nav_buttons[1]
-            self.assertEqual(active_nav.geometry().top(), nf.height() - active_nav.geometry().bottom() - 1)
+                # Симметричные отступы сверху и снизу в NavContainer, ThemeTogglePill и SegmentedSwitch
+                nf = win.nav_buttons[0].parentWidget()
+                active_nav = win.nav_buttons[1]
+                self.assertEqual(active_nav.geometry().top(), nf.height() - active_nav.geometry().bottom() - 1)
 
-            tt = win.theme_toggle
-            self.assertEqual(tt.btn_light.geometry().top(), tt.height() - tt.btn_light.geometry().bottom() - 1)
+                tt = win.theme_toggle
+                self.assertEqual(tt.btn_light.geometry().top(), tt.height() - tt.btn_light.geometry().bottom() - 1)
 
-            seg = win.preview_mode_selector.findChild(QFrame, "SegmentedSwitch")
-            b0 = win.preview_mode_selector._buttons["book"]
-            self.assertEqual(b0.geometry().top(), seg.height() - b0.geometry().bottom() - 1)
-        finally:
-            win.close()
-            win.deleteLater()
-            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            app.processEvents()
+                seg = win.preview_mode_selector.findChild(QFrame, "SegmentedSwitch")
+                b0 = win.preview_mode_selector._buttons["book"]
+                self.assertEqual(b0.geometry().top(), seg.height() - b0.geometry().bottom() - 1)
+            finally:
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                app.processEvents()
 
     def test_base_qss_and_json_take_precedence_over_stale_builtin_qss(self):
         with tempfile.TemporaryDirectory() as td:

@@ -272,6 +272,8 @@ class TestMtpBrowser(unittest.TestCase):
 
     def test_reader_tab_visibility_and_converter_library_highlights(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from unittest.mock import patch
+
         from PyQt6.QtWidgets import QApplication
 
         import fbc_gui
@@ -279,55 +281,63 @@ class TestMtpBrowser(unittest.TestCase):
         from ui.controllers.reader_controller import PAGE_READER_INDEX
 
         app = QApplication.instance() or QApplication([])
-        win = fbc_gui.MainWindow()
-        try:
-            # По умолчанию без подключённого ридера вкладка «Ридер» скрыта
-            win._on_connected_readers_changed([])
-            btn_reader = win.nav_buttons[PAGE_READER_INDEX]
-            self.assertTrue(btn_reader.isHidden())
+        with (
+            patch.object(fbc_gui.MainWindow, "init_tray_and_watch"),
+            patch.object(fbc_gui.MainWindow, "init_reader_monitor"),
+            patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"),
+            patch.object(fbc_gui.MainWindow, "_schedule_startup_update_check"),
+            patch.object(fbc_gui.MainWindow, "save_app_settings"),
+            patch.object(fbc_gui.MainWindow, "update_fbc_config_file"),
+        ):
+            win = fbc_gui.MainWindow()
+            try:
+                # По умолчанию без подключённого ридера вкладка «Ридер» скрыта
+                win._on_connected_readers_changed([])
+                btn_reader = win.nav_buttons[PAGE_READER_INDEX]
+                self.assertTrue(btn_reader.isHidden())
 
-            # При подключении ридера вкладка появляется между Библиотекой и Конвертером
-            kindle = ReaderConnectionInfo(kind="mtp", name="Kindle Scribe", device_id="usb:1949:9981:TEST")
-            win._on_connected_readers_changed([kindle])
-            self.assertFalse(btn_reader.isHidden())
-            self.assertIn("Kindle Scribe", btn_reader.toolTip())
+                # При подключении ридера вкладка появляется между Библиотекой и Конвертером
+                kindle = ReaderConnectionInfo(kind="mtp", name="Kindle Scribe", device_id="usb:1949:9981:TEST")
+                win._on_connected_readers_changed([kindle])
+                self.assertFalse(btn_reader.isHidden())
+                self.assertIn("Kindle Scribe", btn_reader.toolTip())
 
-            # Имитируем загруженные книги с ридера и проверяем подсветку в Конвертере и Библиотеке
-            win._reader_book_match_keys = {normalize_book_match_key("Сухов - (Т-01) - Тьма.kfx")}
-            win.app_settings["reader_highlight_existing"] = "true"
-            win.app_settings["output_format"] = "kfx"
+                # Имитируем загруженные книги с ридера и проверяем подсветку в Конвертере и Библиотеке
+                win._reader_book_match_keys = {normalize_book_match_key("Сухов - (Т-01) - Тьма.kfx")}
+                win.app_settings["reader_highlight_existing"] = "true"
+                win.app_settings["output_format"] = "kfx"
 
-            conv_item = {
-                "path": "/tmp/tma.fb2",
-                "display_name": "tma.fb2",
-                "meta": {"last": "Сухов", "first": "Алексей", "mid": "", "series": "Тьма", "num": "1", "title": "Тьма"},
-            }
-            self.assertTrue(win.is_converter_book_on_reader(conv_item))
+                conv_item = {
+                    "path": "/tmp/tma.fb2",
+                    "display_name": "tma.fb2",
+                    "meta": {"last": "Сухов", "first": "Алексей", "mid": "", "series": "Тьма", "num": "1", "title": "Тьма"},
+                }
+                self.assertTrue(win.is_converter_book_on_reader(conv_item))
 
-            lib_book = {"author": "Сухов Алексей", "series": "Тьма", "serno": "1", "title": "Тьма"}
-            self.assertTrue(win.is_library_book_on_reader(lib_book))
+                lib_book = {"author": "Сухов Алексей", "series": "Тьма", "serno": "1", "title": "Тьма"}
+                self.assertTrue(win.is_library_book_on_reader(lib_book))
 
-            # Выключение опции подсветки убирает совпадение
-            win.on_reader_highlight_toggled(False)
-            self.assertFalse(win.is_converter_book_on_reader(conv_item))
-            self.assertFalse(win.is_library_book_on_reader(lib_book))
+                # Выключение опции подсветки убирает совпадение
+                win.on_reader_highlight_toggled(False)
+                self.assertFalse(win.is_converter_book_on_reader(conv_item))
+                self.assertFalse(win.is_library_book_on_reader(lib_book))
 
-            # При открытой вкладке «Ридер» отключение кабеля возвращает пользователя в Конвертер и скрывает вкладку
-            win.refresh_reader_books = lambda force=False: None
-            win.switch_page(PAGE_READER_INDEX)
-            self.assertEqual(win.pages.currentIndex(), PAGE_READER_INDEX)
-            win._on_connected_readers_changed([])
-            self.assertTrue(btn_reader.isHidden())
-            self.assertEqual(win.pages.currentIndex(), 0)
-            self.assertEqual(win._reader_book_match_keys, set())
-        finally:
-            from PyQt6.QtCore import QEvent
+                # При открытой вкладке «Ридер» отключение кабеля возвращает пользователя в Конвертер и скрывает вкладку
+                win.refresh_reader_books = lambda force=False: None
+                win.switch_page(PAGE_READER_INDEX)
+                self.assertEqual(win.pages.currentIndex(), PAGE_READER_INDEX)
+                win._on_connected_readers_changed([])
+                self.assertTrue(btn_reader.isHidden())
+                self.assertEqual(win.pages.currentIndex(), 0)
+                self.assertEqual(win._reader_book_match_keys, set())
+            finally:
+                from PyQt6.QtCore import QEvent
 
-            win._force_quit = True
-            win.close()
-            win.deleteLater()
-            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            app.processEvents()
+                win._force_quit = True
+                win.close()
+                win.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                app.processEvents()
 
     def test_libmtp_clear_force_reset_on_close_clears_only_matching_device(self):
         import ctypes

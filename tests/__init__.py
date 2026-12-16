@@ -53,6 +53,10 @@ def _install_offline_test_guards() -> None:
             if isinstance(address, tuple) and address:
                 host = str(address[0]).strip().lower()
                 if host not in _ALLOWED_LOOPBACK_HOSTS:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
                     raise AssertionError(
                         f"Blocked outbound network connection to {address!r} in unit tests. "
                         "Mock safe_urlopen/socket instead."

@@ -2003,6 +2003,10 @@ class TestUiDialogsSmoke(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as td,
+            patch.object(fbc_gui.MainWindow, "init_tray_and_watch"),
+            patch.object(fbc_gui.MainWindow, "init_reader_monitor"),
+            patch.object(fbc_gui.MainWindow, "_ensure_fbc_on_startup"),
+            patch.object(fbc_gui.MainWindow, "_schedule_startup_update_check"),
             patch.object(fbc_gui.MainWindow, "update_fbc_config_file", lambda self: None),
             patch.object(fbc_gui.MainWindow, "save_app_settings", lambda self: None),
         ):

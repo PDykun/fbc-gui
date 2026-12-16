@@ -1,4 +1,4 @@
-# FBC GUI v2.20 (build 433)
+# FBC GUI v2.20 (build 434)
 
 ## Русская версия
 
@@ -28,6 +28,7 @@
 - **Пассивное обнаружение reMarkable по USB на Windows**: добавлена фоновая проверка USB-веб-интерфейса (`10.11.99.1`) на Windows, аналогично macOS.
 
 **Исправления ошибок и безопасность**
+- **Изоляция UI-тестов от фоновых сетевых проверок при запуске**: устранено зависание автономных тестов интерфейса на чистом окружении без установленного конвертера (из-за фоновой загрузки конвертера и проверки обновлений) и закрытие заблокированных сетевых сокетов без предупреждений об утечке ресурсов.
 - **Усиление локальных и автономных проверок**: в тестовое окружение добавлена блокировка случайных внешних сетевых соединений и живых вызовов SSH/SFTP, включено отслеживание незакрытых файлов и соединений, а также добавлена автоматическая проверка синтаксиса сценариев сборки.
 - **Проверка состава Windows-сборки в CI**: исправлен синтаксис PowerShell в шаге проверки целостности исполняемого файла Windows при сборке релиза.
 - **Совместимость проверки путей и длинных путей на Windows**: исправлено сравнение путей при наличии расширенного префикса Windows при скачивании книг из онлайн-библиотек, а также повышена стабильность тестов базы данных и ограничений длины пути на Windows.
@@ -82,6 +83,7 @@
 - **Passive Windows reMarkable USB Detection**: added background USB Web (`10.11.99.1`) probing on Windows alongside macOS.
 
 **Bug Fixes & Security**
+- **Isolated UI Tests from Background Startup Network Checks**: fixed an offline UI test hang on clean environments without a preinstalled converter (caused by background converter download and update checks) and ensured blocked test sockets are closed cleanly without resource warnings.
 - **Stronger Local & Offline Test Safeguards**: added automatic blocking of accidental live SSH/SFTP calls and outbound network sockets in unit tests, enabled unclosed file/database resource warnings, and added syntax checks for release workflow scripts.
 - **Windows Bundle Verification in CI**: fixed PowerShell here-string syntax in the Windows release build integrity check step.
 - **Windows Extended-Length Path Validation & Test Stability**: fixed path containment checks on Windows when extended-length path prefixes are returned during online library downloads, and improved Windows compatibility of database and path-length tests.
