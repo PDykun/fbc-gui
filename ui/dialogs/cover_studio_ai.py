@@ -205,6 +205,8 @@ class CoverStudioAiMixin:
         if self._closing:
             return
         if self._ai_gen_worker is not None:
+            if hasattr(self, "btn_ai_generate"):
+                self.btn_ai_generate.setEnabled(False)
             try:
                 self._ai_gen_worker.cancel()
             except RuntimeError:
@@ -297,6 +299,7 @@ class CoverStudioAiMixin:
             self.ai_progress_bar.setVisible(False)
         if hasattr(self, "btn_ai_generate"):
             self.btn_ai_generate.setText(tr("cover_studio.ai_btn_generate"))
+            self.btn_ai_generate.setEnabled(self._image_ai_status().ready)
         if hasattr(self, "btn_ai_prompt"):
             self.btn_ai_prompt.setEnabled(True)
         if worker is not None:

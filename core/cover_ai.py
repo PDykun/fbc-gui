@@ -764,18 +764,54 @@ class _ComfyUiWsClient:
         return None
 
 
-def _interrupt_comfyui(root: str, *, allow_local: bool) -> None:
-    """Отправляет best-effort POST /interrupt в ComfyUI при отмене генерации."""
+def _interrupt_comfyui(root: str, *, prompt_id: str = "", allow_local: bool) -> None:
+    """Отправляет best-effort отмену задачи в ComfyUI: удаляет из /queue и прерывает /interrupt."""
+    pid = str(prompt_id or "").strip()
+    if pid:
+        try:
+            ai_http_json(
+                f"{root}/queue",
+                method="POST",
+                payload={"delete": [pid]},
+                timeout=5.0,
+                allow_local=allow_local,
+            )
+        except Exception as e:
+            logger.warning("Не удалось удалить задачу %s из очереди ComfyUI: %s", pid, e)
     try:
-        ai_http_bytes(
-            f"{root}/interrupt",
-            method="POST",
-            data=b"",
-            timeout=3.0,
-            allow_local=allow_local,
-        )
-    except Exception:
-        pass
+        if pid:
+            ai_http_json(
+                f"{root}/interrupt",
+                method="POST",
+                payload={"prompt_id": pid},
+                timeout=5.0,
+                allow_local=allow_local,
+            )
+        else:
+            ai_http_bytes(
+                f"{root}/interrupt",
+                method="POST",
+                data=b"",
+                timeout=5.0,
+                allow_local=allow_local,
+            )
+    except AiHttpError as e:
+        if pid and e.status_code == 400:
+            try:
+                ai_http_bytes(
+                    f"{root}/interrupt",
+                    method="POST",
+                    data=b"",
+                    timeout=5.0,
+                    allow_local=allow_local,
+                )
+                return
+            except Exception as fb_err:
+                logger.warning("Не удалось прервать задачу в ComfyUI (fallback /interrupt): %s", fb_err)
+                return
+        logger.warning("Не удалось прервать задачу %s в ComfyUI: %s", pid or "<current>", e)
+    except Exception as e:
+        logger.warning("Не удалось прервать задачу %s в ComfyUI: %s", pid or "<current>", e)
 
 
 def _comfyui_node_stage(node_id: str) -> str:
@@ -841,6 +877,7 @@ def _generate_comfyui(
     used_ckpt = str(workflow["4"]["inputs"]["ckpt_name"])
     client_id = uuid.uuid4().hex
     ws = _ComfyUiWsClient.connect(root, client_id, allow_local=allow_local)
+    prompt_id = ""
     try:
         submit_timeout = 30.0 if unlimited else min(30.0, max(15.0, float(timeout)))
         try:
@@ -882,12 +919,13 @@ def _generate_comfyui(
 
         while True:
             if cancel_event is not None and cancel_event.is_set():
-                _interrupt_comfyui(root, allow_local=allow_local)
                 raise AiCancelledError("Generation cancelled")
 
             ws_finished = False
             if ws is not None and not ws.closed:
-                evt = ws.recv_event(timeout=0.5)
+                evt = ws.recv_event(timeout=0.25)
+                if cancel_event is not None and cancel_event.is_set():
+                    raise AiCancelledError("Generation cancelled")
                 if isinstance(evt, dict):
                     etype = str(evt.get("type") or "").strip()
                     edata = evt.get("data") if isinstance(evt.get("data"), dict) else {}
@@ -934,7 +972,7 @@ def _generate_comfyui(
                 history = ai_http_json(
                     history_url,
                     method="GET",
-                    timeout=15.0,
+                    timeout=5.0,
                     allow_local=allow_local,
                     cancel_event=cancel_event,
                 )
@@ -955,37 +993,41 @@ def _generate_comfyui(
 
             if ws is None or ws.closed:
                 if cancel_event is not None:
-                    if cancel_event.wait(0.5):
-                        _interrupt_comfyui(root, allow_local=allow_local)
+                    if cancel_event.wait(0.25):
                         raise AiCancelledError("Generation cancelled")
                 else:
-                    time.sleep(0.5)
+                    time.sleep(0.25)
+
+        if image_meta is None:
+            _interrupt_comfyui(root, prompt_id=prompt_id, allow_local=allow_local)
+            if unlimited:
+                raise CoverAiError(
+                    f"ComfyUI stalled with no progress for {int(round(eff_idle))}s"
+                )
+            raise CoverAiError(f"ComfyUI timed out waiting for rendered image after {int(round(wait_sec))}s")
+
+        qs = urllib.parse.urlencode(
+            {
+                "filename": str(image_meta.get("filename") or ""),
+                "subfolder": str(image_meta.get("subfolder") or ""),
+                "type": str(image_meta.get("type") or "output"),
+            }
+        )
+        _status, _headers, raw = ai_http_bytes(
+            f"{root}/view?{qs}",
+            method="GET",
+            timeout=30.0,
+            allow_local=allow_local,
+            cancel_event=cancel_event,
+        )
+        return raw
+    except AiCancelledError:
+        if prompt_id:
+            _interrupt_comfyui(root, prompt_id=prompt_id, allow_local=allow_local)
+        raise
     finally:
         if ws is not None:
             ws.close()
-
-    if image_meta is None:
-        if unlimited:
-            raise CoverAiError(
-                f"ComfyUI stalled with no progress for {int(round(eff_idle))}s"
-            )
-        raise CoverAiError(f"ComfyUI timed out waiting for rendered image after {int(round(wait_sec))}s")
-
-    qs = urllib.parse.urlencode(
-        {
-            "filename": str(image_meta.get("filename") or ""),
-            "subfolder": str(image_meta.get("subfolder") or ""),
-            "type": str(image_meta.get("type") or "output"),
-        }
-    )
-    _status, _headers, raw = ai_http_bytes(
-        f"{root}/view?{qs}",
-        method="GET",
-        timeout=30.0,
-        allow_local=allow_local,
-        cancel_event=cancel_event,
-    )
-    return raw
 
 
 def _generate_openai_images(

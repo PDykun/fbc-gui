@@ -1,4 +1,4 @@
-# FBC GUI v2.20.1 (build 436)
+# FBC GUI v2.20.1 (build 437)
 
 ## Русская версия
 
@@ -11,6 +11,7 @@
 - **Автоматический выбор чекпоинта в ComfyUI**: если поле модели оставлено пустым, FBC GUI автоматически запрашивает список установленных чекпоинтов на сервере ComfyUI и выбирает доступный (с приоритетом чекпоинтов Flux при выбранном провайдере Flux), а при отсутствии установленных моделей сразу выводит понятную подсказку.
 
 **Исправления ошибок**
+- **Надёжная отмена генерации в ComfyUI**: при нажатии **«Отмена»** (или срабатывании таймаута) FBC GUI гарантированно удаляет задачу из очереди `POST /queue` и отправляет `POST /interrupt` с `prompt_id` (с фолбэком для старых версий ComfyUI), включая отмену во время опроса `/history` или загрузки результата.
 - **Изолированный таймаут генерации обложек**: локальные генераторы изображений больше не ограничены коротким таймаутом текстовых LLM-запросов (60 с) — генерация использует собственный настраиваемый лимит ожидания.
 - **Понятные сообщения об ошибках ComfyUI**: ошибки валидации чекпоинтов (`HTTP 400`) и ошибки выполнения графа на стороне ComfyUI теперь разбираются и отображаются в читаемом виде с подсказкой доступных моделей и немедленным завершением без ожидания таймаута.
 
@@ -27,5 +28,6 @@
 - **Automatic checkpoint selection in ComfyUI**: when the model field is left blank, FBC GUI now queries installed checkpoints on the ComfyUI server and picks an available one automatically (preferring Flux checkpoints when the Flux provider is selected), or displays a clear guidance message if no checkpoints are installed.
 
 **Bug Fixes**
+- **Reliable ComfyUI job cancellation**: clicking **Cancel** (or hitting a timeout) now reliably removes the prompt via `POST /queue` and interrupts execution via `POST /interrupt` with `prompt_id` (falling back to empty `POST /interrupt` on older ComfyUI builds), even when cancelled mid-poll on `/history` or `/view`.
 - **Dedicated cover rendering timeout**: local image providers are no longer cut short by the 60-second text LLM timeout and now use their own configurable timeout setting.
 - **Readable ComfyUI error messages**: checkpoint validation errors (`HTTP 400`) and ComfyUI execution errors are now parsed into clear messages with available checkpoint hints and fail fast instead of polling until timeout.

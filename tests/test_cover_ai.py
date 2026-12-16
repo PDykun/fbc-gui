@@ -583,7 +583,86 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         }
         with self.assertRaises(AiCancelledError):
             generate_cover_background("castle", settings, seed=3, cancel_event=cancel_ev)
-        mock_interrupt.assert_called_once_with("http://localhost:8188", allow_local=True)
+        mock_interrupt.assert_called_once_with(
+            "http://localhost:8188", prompt_id="cancel-1", allow_local=True
+        )
+
+    @mock.patch("core.cover_ai._interrupt_comfyui")
+    @mock.patch("core.cover_ai._ComfyUiWsClient.connect")
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_cancel_during_history_poll_still_interrupts(
+        self, mock_json, mock_ws_connect, mock_interrupt
+    ):
+        import threading
+
+        from core.ai.http import AiCancelledError
+
+        class _SilentWs:
+            closed = False
+
+            def recv_event(self, timeout=0.25):
+                return None
+
+            def close(self):
+                self.closed = True
+
+        mock_ws_connect.return_value = _SilentWs()
+        cancel_ev = threading.Event()
+
+        def _fake_http_json(url, *args, **kwargs):
+            if url.endswith("/prompt"):
+                return {"prompt_id": "cancel-hist-2"}
+            cancel_ev.set()
+            raise AiCancelledError("AI request cancelled")
+
+        mock_json.side_effect = _fake_http_json
+        settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "comfyui",
+            "ai_image_base_url": "http://localhost:8188",
+            "ai_image_model": "sd.safetensors",
+        }
+        with self.assertRaises(AiCancelledError):
+            generate_cover_background("tower", settings, seed=4, cancel_event=cancel_ev)
+        mock_interrupt.assert_called_once_with(
+            "http://localhost:8188", prompt_id="cancel-hist-2", allow_local=True
+        )
+
+    @mock.patch("core.cover_ai.ai_http_bytes")
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_interrupt_comfyui_deletes_queue_and_interrupts_with_fallback(
+        self, mock_json, mock_bytes
+    ):
+        from core.ai.http import AiHttpError
+        from core.cover_ai import _interrupt_comfyui
+
+        # Happy path: POST /queue {"delete": [pid]} + POST /interrupt {"prompt_id": pid}
+        mock_json.return_value = {}
+        _interrupt_comfyui("http://localhost:8188", prompt_id="job-42", allow_local=True)
+        self.assertEqual(mock_json.call_count, 2)
+        self.assertEqual(mock_json.call_args_list[0].args[0], "http://localhost:8188/queue")
+        self.assertEqual(mock_json.call_args_list[0].kwargs["payload"], {"delete": ["job-42"]})
+        self.assertEqual(mock_json.call_args_list[1].args[0], "http://localhost:8188/interrupt")
+        self.assertEqual(mock_json.call_args_list[1].kwargs["payload"], {"prompt_id": "job-42"})
+        mock_bytes.assert_not_called()
+
+        # Fallback path: HTTP 400 on JSON /interrupt -> falls back to empty POST /interrupt
+        mock_json.reset_mock()
+        mock_bytes.reset_mock()
+        mock_json.side_effect = [
+            {},
+            AiHttpError("HTTP 400", status_code=400, body="bad request"),
+        ]
+        mock_bytes.return_value = (200, {}, b"")
+        _interrupt_comfyui("http://localhost:8188", prompt_id="job-43", allow_local=True)
+        mock_bytes.assert_called_once_with(
+            "http://localhost:8188/interrupt",
+            method="POST",
+            data=b"",
+            timeout=5.0,
+            allow_local=True,
+        )
 
     @mock.patch("core.ai.client.ai_http_json")
     def test_fetch_image_models_comfyui_and_a1111(self, mock_json):
