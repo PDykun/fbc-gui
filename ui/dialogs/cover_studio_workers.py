@@ -117,8 +117,9 @@ class _CoverAiPromptWorker(QThread):
 
 
 class _CoverAiGenWorker(QThread):
-    """Фоновый поток генерации AI-фона обложки с поддержкой отмены и кэша."""
+    """Фоновый поток генерации AI-фона обложки с поддержкой прогресса, отмены и кэша."""
 
+    progress = pyqtSignal(str, int, int)
     generated = pyqtSignal(bytes, str, bool, str)
 
     def __init__(
@@ -143,6 +144,10 @@ class _CoverAiGenWorker(QThread):
         self._cancel_event.set()
         self.requestInterruption()
 
+    def _on_progress(self, stage: str, current: int, total: int) -> None:
+        if not self._cancel_event.is_set() and not self.isInterruptionRequested():
+            self.progress.emit(str(stage), int(current), int(total))
+
     def run(self) -> None:
         try:
             png_bytes, cache_key = generate_cover_background(
@@ -152,6 +157,7 @@ class _CoverAiGenWorker(QThread):
                 style=self._style,
                 cache_path=self._cache_path,
                 cancel_event=self._cancel_event,
+                on_progress=self._on_progress,
             )
             if not self._cancel_event.is_set() and not self.isInterruptionRequested():
                 self.generated.emit(png_bytes, cache_key, False, "")

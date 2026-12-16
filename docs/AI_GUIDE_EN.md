@@ -185,6 +185,7 @@ FBC GUI supports **4 local** and **1 cloud** image provider under **IMAGE GENERA
    - **Image provider:** **`ComfyUI (Local)`** (for SDXL / SD 1.5) or **`Flux (ComfyUI, Local)`** (for Flux).
    - **Image server URL:** `http://localhost:8188`
    - **Model / checkpoint:** click **Models...** to fetch and pick an installed checkpoint from the server, or leave blank to let FBC GUI automatically pick the first available ComfyUI checkpoint.
+   - **Render timeout (sec):** defaults to 600 s (total render cap). Set `0` to disable the total limit and use an idle timeout that automatically extends whenever ComfyUI reports new progress steps (live progress is shown on the Cover Studio progress bar).
    - Click **Test**.
 
 ### Local: Automatic1111 WebUI & SD WebUI Forge
@@ -776,4 +777,4 @@ python3 fbc_cli.py tts book.fb2 \
 | **Long audiobook narration stopped midway** | User cancellation or TTS server restart. | Re-run narration with **Resume from last completed chapter (chapter cache)** enabled — finished chapters are reused automatically. |
 | **Cover Studio keeps showing a previous background** | Cached result in `ai_cache.sqlite` matched the same prompt & style. | Adjust the prompt/style or click **Clear Cache** in **Settings → AI & Plugins**. |
 | **ComfyUI reports a missing checkpoint (`Value not in list`)** | Configured checkpoint is not installed or `models/checkpoints/` is empty. | Place a `.safetensors` checkpoint in `models/checkpoints/`, then click **Models...** in **Settings → AI & Plugins → Image Generation** to select it (or leave blank for auto-selection). |
-| **ComfyUI timed out waiting for rendered image** | Cold-loading a large checkpoint and sampling took longer than the wait limit. | Local image rendering waits at least 5 minutes (300 s) by default. If a heavy model still takes longer, increase **LLM timeout (sec)** in AI settings or switch to a faster checkpoint. |
+| **ComfyUI timed out waiting for rendered image** | Cold-loading a large checkpoint and sampling took longer than the wait limit. | Increase **Render timeout (sec)** in **Settings → AI & Plugins → Image Generation** (default 600 s), or set `0` to disable the total cap and use an idle timeout that automatically extends as ComfyUI reports progress steps. |

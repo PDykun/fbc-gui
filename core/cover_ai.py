@@ -10,12 +10,16 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
+import socket
+import struct
 import tempfile
 import threading
 import time
 import urllib.parse
-from collections.abc import Mapping
+import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -33,12 +37,16 @@ from core.ai.client import (
 from core.ai.http import AiCancelledError, AiHttpError, ai_http_bytes, ai_http_json, allow_local_endpoints
 from core.image_optimizer import open_raster_image_safely
 from core.logger import get_logger
+from core.updater import _build_ssl_context, is_allowed_network_target, is_safe_http_url
+from core.version import __version__
 
 logger = get_logger("cover_ai")
 
 __all__ = [
     "AI_STYLES",
+    "COMFYUI_IDLE_TIMEOUT_SEC",
     "CoverAiError",
+    "DEFAULT_IMAGE_TIMEOUT_SEC",
     "build_cover_prompt",
     "compose_ai_background_canvas",
     "contrast_ratio",
@@ -47,12 +55,15 @@ __all__ = [
     "load_cached_ai_background",
     "relative_luminance",
     "resolve_ai_cache_path",
+    "resolve_image_timeout_sec",
 ]
 
 MAX_AI_IMAGE_PIXELS = 40_000_000  # ~6324x6324 safeguard against decompression bombs
 DEFAULT_COVER_AI_TTL_SEC = 30 * 24 * 3600  # 30 days TTL for generated AI cover backgrounds
-LOCAL_IMAGE_MIN_TIMEOUT_SEC = 300.0  # Local ComfyUI/A1111/Forge cold-start + render floor (5 min)
-CLOUD_IMAGE_MIN_TIMEOUT_SEC = 90.0
+DEFAULT_IMAGE_TIMEOUT_SEC = 600.0  # Default total render timeout (10 min)
+COMFYUI_IDLE_TIMEOUT_SEC = 600.0  # Idle timeout when user sets ai_image_timeout_sec=0 (reset on progress)
+UNLIMITED_HTTP_IMAGE_TIMEOUT_SEC = 3600.0  # Upper socket timeout for HTTP-only providers when timeout=0
+_WS_MAX_FRAME_BYTES = 2 * 1024 * 1024  # 2 MiB safeguard for ComfyUI WebSocket frames
 
 AI_STYLES: dict[str, dict[str, str]] = {
     "auto": {
@@ -542,6 +553,257 @@ def _extract_comfyui_history_image(entry: Mapping[str, Any]) -> dict[str, Any] |
     return None
 
 
+def resolve_image_timeout_sec(app_settings: Mapping[str, Any] | None) -> tuple[float, bool]:
+    """Возвращает ``(timeout_sec, unlimited)`` для генерации AI-изображений.
+
+    - По умолчанию: ``(600.0, False)`` (фиксированный лимит 600 с на весь рендер).
+    - При ``ai_image_timeout_sec == 0`` (или <= 0): ``(0.0, True)`` — без общего лимита;
+      для ComfyUI включается таймаут простоя, продлеваемый при каждом новом шаге прогресса.
+    """
+    raw = app_settings.get("ai_image_timeout_sec") if isinstance(app_settings, Mapping) else None
+    if raw is None or str(raw).strip() == "":
+        return DEFAULT_IMAGE_TIMEOUT_SEC, False
+    try:
+        val = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_IMAGE_TIMEOUT_SEC, False
+    if val <= 0:
+        return 0.0, True
+    return max(15.0, val), False
+
+
+class _ComfyUiWsClient:
+    """Минимальный RFC 6455 WebSocket-клиент для получения событий прогресса ComfyUI без внешних зависимостей."""
+
+    def __init__(self, sock: socket.socket, initial_buf: bytes = b"") -> None:
+        self._sock: socket.socket | None = sock
+        self._buf = bytearray(initial_buf)
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        return self._closed or self._sock is None
+
+    @classmethod
+    def connect(cls, root: str, client_id: str, *, allow_local: bool, timeout: float = 5.0) -> _ComfyUiWsClient | None:
+        clean_root = str(root or "").strip().rstrip("/")
+        require_https = not bool(allow_local)
+        if not is_safe_http_url(clean_root, allow_relative=False, require_https=require_https):
+            return None
+        if not is_allowed_network_target(clean_root, allow_private=bool(allow_local)):
+            return None
+        parsed = urllib.parse.urlparse(clean_root)
+        host = parsed.hostname
+        if not host:
+            return None
+        is_tls = parsed.scheme.lower() == "https"
+        port = parsed.port or (443 if is_tls else 80)
+        base_path = parsed.path.rstrip("/")
+        ws_path = f"{base_path}/ws?clientId={urllib.parse.quote(client_id, safe='')}"
+        host_header = f"[{host}]" if ":" in host else host
+        if (is_tls and port != 443) or (not is_tls and port != 80):
+            host_header = f"{host_header}:{port}"
+
+        raw_sock: socket.socket | None = None
+        sock: socket.socket | None = None
+        try:
+            raw_sock = socket.create_connection((host, port), timeout=timeout)
+            if is_tls:
+                sock = _build_ssl_context().wrap_socket(raw_sock, server_hostname=host)
+            else:
+                sock = raw_sock
+            sock.settimeout(timeout)
+            ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+            req = (
+                f"GET {ws_path} HTTP/1.1\r\n"
+                f"Host: {host_header}\r\n"
+                f"Upgrade: websocket\r\n"
+                f"Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {ws_key}\r\n"
+                f"Sec-WebSocket-Version: 13\r\n"
+                f"User-Agent: FBC-GUI/{__version__}\r\n"
+                f"\r\n"
+            ).encode("ascii")
+            sock.sendall(req)
+            resp = bytearray()
+            while b"\r\n\r\n" not in resp:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise OSError("EOF during WebSocket handshake")
+                resp.extend(chunk)
+                if len(resp) > 16384:
+                    raise OSError("WebSocket handshake header too large")
+            head_end = resp.index(b"\r\n\r\n")
+            status_line = bytes(resp[:head_end]).split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+            if " 101 " not in status_line:
+                raise OSError(f"Unexpected WebSocket handshake status: {status_line}")
+            leftover = bytes(resp[head_end + 4 :])
+            return cls(sock, leftover)
+        except Exception as e:
+            logger.debug("ComfyUI WebSocket недоступен, используется HTTP-опрос: %s", e)
+            for s in (sock, raw_sock):
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+            return None
+
+    def close(self) -> None:
+        self._closed = True
+        sock = self._sock
+        self._sock = None
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def _read_exact(self, n: int, timeout: float) -> bytes:
+        if self.closed or self._sock is None:
+            raise OSError("WebSocket closed")
+        self._sock.settimeout(max(0.05, float(timeout)))
+        while len(self._buf) < n:
+            chunk = self._sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                self.close()
+                raise OSError("WebSocket EOF")
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+    def _send_pong(self, payload: bytes) -> None:
+        if self.closed or self._sock is None:
+            return
+        data = payload[:125]
+        mask = os.urandom(4)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        frame = bytes([0x8A, 0x80 | len(data)]) + mask + masked
+        try:
+            self._sock.sendall(frame)
+        except OSError:
+            self.close()
+
+    def recv_event(self, timeout: float = 0.5) -> dict[str, Any] | None:
+        """Читает следующее JSON-событие ComfyUI; возвращает None при таймауте чтения или нетекстовом фрейме."""
+        if self.closed:
+            return None
+        fragments: list[bytes] = []
+        frag_opcode: int | None = None
+        deadline = time.monotonic() + max(0.05, float(timeout))
+        while not self.closed:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                hdr = self._read_exact(2, remaining)
+            except TimeoutError:
+                return None
+            except OSError:
+                self.close()
+                return None
+
+            fin = bool(hdr[0] & 0x80)
+            opcode = hdr[0] & 0x0F
+            masked = bool(hdr[1] & 0x80)
+            length = hdr[1] & 0x7F
+            try:
+                if length == 126:
+                    length = struct.unpack("!H", self._read_exact(2, max(0.2, remaining)))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", self._read_exact(8, max(0.2, remaining)))[0]
+                if length > _WS_MAX_FRAME_BYTES:
+                    self.close()
+                    return None
+                mask_key = self._read_exact(4, max(0.2, remaining)) if masked else b""
+                payload = self._read_exact(length, max(0.5, remaining)) if length else b""
+            except (TimeoutError, OSError):
+                self.close()
+                return None
+
+            if masked and mask_key:
+                payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+
+            if opcode == 0x8:  # Close
+                self.close()
+                return None
+            if opcode == 0x9:  # Ping
+                self._send_pong(payload)
+                continue
+            if opcode == 0xA:  # Pong
+                continue
+            if opcode == 0x2:  # Binary preview frame
+                continue
+            if opcode == 0x1:
+                if fin:
+                    raw_text = payload
+                else:
+                    frag_opcode = 0x1
+                    fragments = [payload]
+                    continue
+            elif opcode == 0x0 and frag_opcode == 0x1:
+                fragments.append(payload)
+                if sum(len(x) for x in fragments) > _WS_MAX_FRAME_BYTES:
+                    self.close()
+                    return None
+                if not fin:
+                    continue
+                raw_text = b"".join(fragments)
+                fragments.clear()
+                frag_opcode = None
+            else:
+                continue
+
+            try:
+                evt = json.loads(raw_text.decode("utf-8", errors="replace"))
+                if isinstance(evt, dict):
+                    return evt
+            except Exception:
+                continue
+        return None
+
+
+def _interrupt_comfyui(root: str, *, allow_local: bool) -> None:
+    """Отправляет best-effort POST /interrupt в ComfyUI при отмене генерации."""
+    try:
+        ai_http_bytes(
+            f"{root}/interrupt",
+            method="POST",
+            data=b"",
+            timeout=3.0,
+            allow_local=allow_local,
+        )
+    except Exception:
+        pass
+
+
+def _comfyui_node_stage(node_id: str) -> str:
+    if node_id in ("4", "5", "6", "7"):
+        return "loading_model"
+    if node_id == "3":
+        return "sampling"
+    if node_id == "8":
+        return "decoding"
+    if node_id == "9":
+        return "saving"
+    return "sampling"
+
+
+def _emit_progress(
+    on_progress: Callable[[str, int, int], None] | None,
+    stage: str,
+    current: int = 0,
+    total: int = 0,
+) -> None:
+    if on_progress is None:
+        return
+    try:
+        on_progress(stage, int(current), int(total))
+    except Exception as e:
+        logger.debug("Ошибка в callback прогресса AI-генерации: %s", e)
+
+
 def _generate_comfyui(
     base_url: str,
     prompt: str,
@@ -552,8 +814,11 @@ def _generate_comfyui(
     width: int,
     height: int,
     timeout: float,
+    unlimited: bool = False,
+    idle_timeout: float = COMFYUI_IDLE_TIMEOUT_SEC,
     allow_local: bool,
     cancel_event: threading.Event | None,
+    on_progress: Callable[[str, int, int], None] | None = None,
 ) -> bytes:
     root = base_url.rstrip("/")
     eff_model = (model or "").strip()
@@ -574,61 +839,136 @@ def _generate_comfyui(
         prompt, model=eff_model, seed=seed, width=width, height=height, is_flux=is_flux
     )
     used_ckpt = str(workflow["4"]["inputs"]["ckpt_name"])
+    client_id = uuid.uuid4().hex
+    ws = _ComfyUiWsClient.connect(root, client_id, allow_local=allow_local)
     try:
-        submit = ai_http_json(
-            f"{root}/prompt",
-            method="POST",
-            payload={"prompt": workflow},
-            timeout=min(30.0, timeout),
-            allow_local=allow_local,
-            cancel_event=cancel_event,
-        )
-    except AiHttpError as e:
-        if e.status_code == 400:
-            if available_checkpoints is None and "value_not_in_list" in (e.body or ""):
-                available_checkpoints = _list_comfyui_checkpoints(
-                    root, allow_local=allow_local, cancel_event=cancel_event
-                )
-            raise CoverAiError(
-                _format_comfyui_prompt_error(e, used_ckpt, available_checkpoints)
-            ) from e
-        raise
+        submit_timeout = 30.0 if unlimited else min(30.0, max(15.0, float(timeout)))
+        try:
+            submit = ai_http_json(
+                f"{root}/prompt",
+                method="POST",
+                payload={"prompt": workflow, "client_id": client_id},
+                timeout=submit_timeout,
+                allow_local=allow_local,
+                cancel_event=cancel_event,
+            )
+        except AiHttpError as e:
+            if e.status_code == 400:
+                if available_checkpoints is None and "value_not_in_list" in (e.body or ""):
+                    available_checkpoints = _list_comfyui_checkpoints(
+                        root, allow_local=allow_local, cancel_event=cancel_event
+                    )
+                raise CoverAiError(
+                    _format_comfyui_prompt_error(e, used_ckpt, available_checkpoints)
+                ) from e
+            raise
 
-    prompt_id = str(submit.get("prompt_id") or "").strip() if isinstance(submit, dict) else ""
-    if not prompt_id:
-        raise CoverAiError("ComfyUI did not return prompt_id")
+        prompt_id = str(submit.get("prompt_id") or "").strip() if isinstance(submit, dict) else ""
+        if not prompt_id:
+            raise CoverAiError("ComfyUI did not return prompt_id")
 
-    wait_sec = max(15.0, float(timeout))
-    deadline = time.monotonic() + wait_sec
-    image_meta: dict[str, Any] | None = None
-    history_url = f"{root}/history/{urllib.parse.quote(prompt_id, safe='')}"
-    while True:
-        if cancel_event is not None and cancel_event.is_set():
-            raise AiCancelledError("Generation cancelled")
-        history = ai_http_json(
-            history_url,
-            method="GET",
-            timeout=15.0,
-            allow_local=allow_local,
-            cancel_event=cancel_event,
-        )
-        entry = history.get(prompt_id) if isinstance(history, dict) else None
-        if isinstance(entry, dict):
-            exec_err = _extract_comfyui_history_error(entry)
-            if exec_err:
-                raise CoverAiError(f"ComfyUI execution error: {exec_err}")
-            image_meta = _extract_comfyui_history_image(entry)
-            if image_meta is not None:
-                break
-        if time.monotonic() >= deadline:
-            break
-        if cancel_event is not None:
-            if cancel_event.wait(0.5):
+        _emit_progress(on_progress, "queued", 0, 0)
+
+        wait_sec = max(15.0, float(timeout)) if not unlimited else 0.0
+        eff_idle = max(15.0, float(idle_timeout))
+        start = time.monotonic()
+        last_activity = start
+        last_history_poll = 0.0
+        last_step: tuple[int, int] = (-1, -1)
+        last_node: str | None = None
+        last_queue_rem: int | None = None
+        image_meta: dict[str, Any] | None = None
+        history_url = f"{root}/history/{urllib.parse.quote(prompt_id, safe='')}"
+
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                _interrupt_comfyui(root, allow_local=allow_local)
                 raise AiCancelledError("Generation cancelled")
-        else:
-            time.sleep(0.5)
+
+            ws_finished = False
+            if ws is not None and not ws.closed:
+                evt = ws.recv_event(timeout=0.5)
+                if isinstance(evt, dict):
+                    etype = str(evt.get("type") or "").strip()
+                    edata = evt.get("data") if isinstance(evt.get("data"), dict) else {}
+                    evt_pid = str(edata.get("prompt_id") or "").strip()
+                    pid_matches = (not evt_pid) or (evt_pid == prompt_id)
+                    if etype == "progress" and pid_matches:
+                        try:
+                            cur_step = int(edata.get("value") or 0)
+                            max_step = int(edata.get("max") or 0)
+                        except (TypeError, ValueError):
+                            cur_step, max_step = 0, 0
+                        if max_step > 0 and (cur_step, max_step) != last_step:
+                            last_step = (cur_step, max_step)
+                            last_activity = time.monotonic()
+                            _emit_progress(on_progress, "sampling", cur_step, max_step)
+                    elif etype == "executing" and pid_matches:
+                        node = edata.get("node")
+                        last_activity = time.monotonic()
+                        if node is None and evt_pid == prompt_id:
+                            ws_finished = True
+                        elif node is not None:
+                            node_str = str(node)
+                            if node_str != last_node:
+                                last_node = node_str
+                                _emit_progress(on_progress, _comfyui_node_stage(node_str), 0, 0)
+                    elif etype == "execution_cached" and pid_matches:
+                        last_activity = time.monotonic()
+                    elif etype == "execution_error" and pid_matches:
+                        exc_msg = str(edata.get("exception_message") or "").strip()
+                        node_type = str(edata.get("node_type") or "").strip()
+                        detail = f"{node_type}: {exc_msg}" if (node_type and exc_msg) else (exc_msg or "Execution failed")
+                        raise CoverAiError(f"ComfyUI execution error: {detail}")
+                    elif etype == "status":
+                        exec_info = edata.get("status", {}).get("exec_info", {}) if isinstance(edata.get("status"), dict) else {}
+                        q_rem = exec_info.get("queue_remaining")
+                        if isinstance(q_rem, int) and q_rem != last_queue_rem:
+                            last_queue_rem = q_rem
+                            last_activity = time.monotonic()
+
+            now = time.monotonic()
+            should_poll_history = ws_finished or ws is None or ws.closed or (now - last_history_poll >= 1.5)
+            if should_poll_history:
+                last_history_poll = now
+                history = ai_http_json(
+                    history_url,
+                    method="GET",
+                    timeout=15.0,
+                    allow_local=allow_local,
+                    cancel_event=cancel_event,
+                )
+                entry = history.get(prompt_id) if isinstance(history, dict) else None
+                if isinstance(entry, dict):
+                    exec_err = _extract_comfyui_history_error(entry)
+                    if exec_err:
+                        raise CoverAiError(f"ComfyUI execution error: {exec_err}")
+                    image_meta = _extract_comfyui_history_image(entry)
+                    if image_meta is not None:
+                        break
+
+            now = time.monotonic()
+            if not unlimited and (now - start >= wait_sec):
+                break
+            if unlimited and (now - last_activity >= eff_idle):
+                break
+
+            if ws is None or ws.closed:
+                if cancel_event is not None:
+                    if cancel_event.wait(0.5):
+                        _interrupt_comfyui(root, allow_local=allow_local)
+                        raise AiCancelledError("Generation cancelled")
+                else:
+                    time.sleep(0.5)
+    finally:
+        if ws is not None:
+            ws.close()
 
     if image_meta is None:
+        if unlimited:
+            raise CoverAiError(
+                f"ComfyUI stalled with no progress for {int(round(eff_idle))}s"
+            )
         raise CoverAiError(f"ComfyUI timed out waiting for rendered image after {int(round(wait_sec))}s")
 
     qs = urllib.parse.urlencode(
@@ -717,6 +1057,7 @@ def generate_cover_background(
     cache_path: str | Path | None = None,
     use_cache: bool = True,
     cancel_event: threading.Event | None = None,
+    on_progress: Callable[[str, int, int], None] | None = None,
 ) -> tuple[bytes, str]:
     """Generate a background illustration via configured AI image provider and cache it.
 
@@ -739,12 +1080,8 @@ def generate_cover_background(
     allow_local = allow_local_endpoints(app_settings) and provider in LOCAL_IMAGE_PROVIDERS
 
     model = str(app_settings.get("ai_image_model", "") or "").strip()
-    min_timeout = LOCAL_IMAGE_MIN_TIMEOUT_SEC if provider in LOCAL_IMAGE_PROVIDERS else CLOUD_IMAGE_MIN_TIMEOUT_SEC
-    try:
-        configured_timeout = float(app_settings.get("ai_llm_timeout_sec", min_timeout) or min_timeout)
-    except (TypeError, ValueError):
-        configured_timeout = min_timeout
-    timeout = max(min_timeout, configured_timeout)
+    timeout, unlimited = resolve_image_timeout_sec(app_settings)
+    http_timeout = UNLIMITED_HTTP_IMAGE_TIMEOUT_SEC if unlimited else timeout
 
     eff_seed = int(seed) if seed is not None else derive_series_seed("", clean_prompt)
     cache_key = AiCache.make_key(
@@ -777,7 +1114,7 @@ def generate_cover_background(
                 seed=eff_seed,
                 width=width,
                 height=height,
-                timeout=timeout,
+                timeout=http_timeout,
                 allow_local=allow_local,
                 cancel_event=cancel_event,
             )
@@ -791,8 +1128,10 @@ def generate_cover_background(
                 width=width,
                 height=height,
                 timeout=timeout,
+                unlimited=unlimited,
                 allow_local=allow_local,
                 cancel_event=cancel_event,
+                on_progress=on_progress,
             )
         elif provider == "openai_images":
             api_key = resolve_ai_secret(app_settings, "ai_image_api_key", ENV_IMAGE_API_KEY)
@@ -801,7 +1140,7 @@ def generate_cover_background(
                 clean_prompt,
                 model=model,
                 api_key=api_key,
-                timeout=timeout,
+                timeout=http_timeout,
                 allow_local=False,
                 cancel_event=cancel_event,
             )

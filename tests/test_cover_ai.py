@@ -366,20 +366,224 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         self.assertEqual(mock_json.call_count, 2)
 
     @mock.patch("core.cover_ai.ai_http_json")
-    def test_local_image_provider_uses_extended_timeout_floor(self, mock_json):
-        from core.cover_ai import LOCAL_IMAGE_MIN_TIMEOUT_SEC
+    def test_image_timeout_resolution_and_provider_propagation(self, mock_json):
+        from core.cover_ai import (
+            DEFAULT_IMAGE_TIMEOUT_SEC,
+            UNLIMITED_HTTP_IMAGE_TIMEOUT_SEC,
+            resolve_image_timeout_sec,
+        )
+
+        self.assertEqual(resolve_image_timeout_sec(None), (DEFAULT_IMAGE_TIMEOUT_SEC, False))
+        self.assertEqual(resolve_image_timeout_sec({}), (600.0, False))
+        self.assertEqual(resolve_image_timeout_sec({"ai_image_timeout_sec": "900"}), (900.0, False))
+        self.assertEqual(resolve_image_timeout_sec({"ai_image_timeout_sec": "5"}), (15.0, False))
+        self.assertEqual(resolve_image_timeout_sec({"ai_image_timeout_sec": "0"}), (0.0, True))
+        self.assertEqual(resolve_image_timeout_sec({"ai_image_timeout_sec": "-10"}), (0.0, True))
+        self.assertEqual(resolve_image_timeout_sec({"ai_image_timeout_sec": "invalid"}), (600.0, False))
 
         sample_png = _make_sample_png_bytes((256, 384), (40, 50, 60))
         mock_json.return_value = {"images": [base64.b64encode(sample_png).decode("ascii")]}
-        settings = {
+        base_settings = {
             "ai_enabled": "true",
             "ai_allow_local_endpoints": "true",
             "ai_image_provider": "a1111",
             "ai_image_base_url": "http://localhost:7860",
             "ai_llm_timeout_sec": "60",
         }
-        generate_cover_background("autumn park", settings, seed=9)
-        self.assertGreaterEqual(mock_json.call_args.kwargs["timeout"], LOCAL_IMAGE_MIN_TIMEOUT_SEC)
+        # Default 600s, independent of LLM timeout
+        generate_cover_background("autumn park", base_settings, seed=9)
+        self.assertEqual(mock_json.call_args.kwargs["timeout"], 600.0)
+
+        # Custom user timeout
+        generate_cover_background("autumn park", {**base_settings, "ai_image_timeout_sec": "180"}, seed=10)
+        self.assertEqual(mock_json.call_args.kwargs["timeout"], 180.0)
+
+        # Unlimited (0) uses extended socket timeout for HTTP-only providers
+        generate_cover_background("autumn park", {**base_settings, "ai_image_timeout_sec": "0"}, seed=11)
+        self.assertEqual(mock_json.call_args.kwargs["timeout"], UNLIMITED_HTTP_IMAGE_TIMEOUT_SEC)
+
+    @mock.patch("core.cover_ai._ComfyUiWsClient.connect")
+    @mock.patch("core.cover_ai.ai_http_bytes")
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_ws_progress_events_and_idle_timeout_extension(
+        self, mock_json, mock_bytes, mock_ws_connect
+    ):
+        sample_png = _make_sample_png_bytes((256, 384), (80, 100, 140))
+
+        class _FakeWs:
+            def __init__(self, events):
+                self._events = list(events)
+                self.closed = False
+
+            def recv_event(self, timeout=0.5):
+                if self._events:
+                    return self._events.pop(0)
+                return None
+
+            def close(self):
+                self.closed = True
+
+        events = [
+            {"type": "executing", "data": {"node": "4", "prompt_id": "ws-1"}},
+            {"type": "executing", "data": {"node": "3", "prompt_id": "ws-1"}},
+            {"type": "progress", "data": {"value": 1, "max": 4, "prompt_id": "ws-1"}},
+            {"type": "progress", "data": {"value": 4, "max": 4, "prompt_id": "ws-1"}},
+            {"type": "executing", "data": {"node": "8", "prompt_id": "ws-1"}},
+            {"type": "executing", "data": {"node": "9", "prompt_id": "ws-1"}},
+            {"type": "executing", "data": {"node": None, "prompt_id": "ws-1"}},
+        ]
+        fake_ws = _FakeWs(events)
+        mock_ws_connect.return_value = fake_ws
+
+        mock_json.side_effect = [
+            {"prompt_id": "ws-1"},
+            {},  # initial history poll before finish
+            {
+                "ws-1": {
+                    "outputs": {
+                        "9": {"images": [{"filename": "ws_out.png", "subfolder": "", "type": "output"}]}
+                    }
+                }
+            },
+        ]
+        mock_bytes.return_value = (200, {"content-type": "image/png"}, sample_png)
+
+        progress_log: list[tuple[str, int, int]] = []
+        settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "comfyui",
+            "ai_image_base_url": "http://localhost:8188",
+            "ai_image_model": "sd_xl_base.safetensors",
+            "ai_image_timeout_sec": "0",
+        }
+        png_bytes, _ = generate_cover_background(
+            "moonlit harbor",
+            settings,
+            seed=21,
+            on_progress=lambda st, cur, tot: progress_log.append((st, cur, tot)),
+        )
+        self.assertTrue(png_bytes.startswith(b"\x89PNG"))
+        self.assertTrue(fake_ws.closed)
+        self.assertIn(("queued", 0, 0), progress_log)
+        self.assertIn(("loading_model", 0, 0), progress_log)
+        self.assertIn(("sampling", 1, 4), progress_log)
+        self.assertIn(("sampling", 4, 4), progress_log)
+        self.assertIn(("decoding", 0, 0), progress_log)
+        self.assertIn(("saving", 0, 0), progress_log)
+
+    @mock.patch("core.cover_ai._ComfyUiWsClient.connect")
+    @mock.patch("core.cover_ai.ai_http_bytes")
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_unlimited_idle_timeout_extends_on_progress_and_stalls_without(
+        self, mock_json, mock_bytes, mock_ws_connect
+    ):
+        from core.cover_ai import _generate_comfyui
+
+        sample_png = _make_sample_png_bytes((256, 384), (30, 90, 60))
+
+        # Case 1: total elapsed time (30s) > idle_timeout (15s), but progress keeps resetting idle timer -> succeeds
+        class _ProgressWs:
+            def __init__(self):
+                self.closed = False
+                self._step = 0
+
+            def recv_event(self, timeout=0.5):
+                self._step += 1
+                if self._step == 1:
+                    return {"type": "progress", "data": {"value": 1, "max": 2, "prompt_id": "idle-ok"}}
+                if self._step == 2:
+                    return {"type": "progress", "data": {"value": 2, "max": 2, "prompt_id": "idle-ok"}}
+                return {"type": "executing", "data": {"node": None, "prompt_id": "idle-ok"}}
+
+            def close(self):
+                self.closed = True
+
+        mock_ws_connect.return_value = _ProgressWs()
+        mock_json.side_effect = [
+            {"prompt_id": "idle-ok"},
+            {},
+            {},
+            {"idle-ok": {"outputs": {"9": {"images": [{"filename": "ok.png", "subfolder": "", "type": "output"}]}}}},
+        ]
+        mock_bytes.return_value = (200, {"content-type": "image/png"}, sample_png)
+
+        # Fake monotonic clock advancing by 10s per step (total 30s > idle 15s, but max gap < 15s)
+        clock = iter([0.0, 10.0, 10.0, 10.0, 20.0, 20.0, 20.0, 30.0, 30.0, 30.0])
+        with mock.patch("core.cover_ai.time.monotonic", side_effect=lambda: next(clock, 30.0)):
+            raw = _generate_comfyui(
+                "http://localhost:8188",
+                "forest",
+                model="sd.safetensors",
+                seed=1,
+                width=512,
+                height=768,
+                timeout=0.0,
+                unlimited=True,
+                idle_timeout=15.0,
+                allow_local=True,
+                cancel_event=None,
+            )
+        self.assertEqual(raw, sample_png)
+
+        # Case 2: no progress events for >= idle_timeout -> raises stalled error
+        class _SilentWs:
+            closed = False
+
+            def recv_event(self, timeout=0.5):
+                return None
+
+            def close(self):
+                self.closed = True
+
+        mock_ws_connect.return_value = _SilentWs()
+        mock_json.reset_mock()
+        mock_json.side_effect = [{"prompt_id": "idle-fail"}, {}]
+        stall_clock = iter([0.0, 20.0, 20.0, 20.0])
+        with (
+            mock.patch("core.cover_ai.time.monotonic", side_effect=lambda: next(stall_clock, 20.0)),
+            self.assertRaises(CoverAiError) as ctx,
+        ):
+            _generate_comfyui(
+                "http://localhost:8188",
+                "forest",
+                model="sd.safetensors",
+                seed=1,
+                width=512,
+                height=768,
+                timeout=0.0,
+                unlimited=True,
+                idle_timeout=15.0,
+                allow_local=True,
+                cancel_event=None,
+            )
+        self.assertIn("stalled with no progress", str(ctx.exception).lower())
+
+    @mock.patch("core.cover_ai._interrupt_comfyui")
+    @mock.patch("core.cover_ai._ComfyUiWsClient.connect", return_value=None)
+    @mock.patch("core.cover_ai.ai_http_json")
+    def test_comfyui_cancel_sends_interrupt(self, mock_json, _mock_ws, mock_interrupt):
+        import threading
+
+        from core.ai.http import AiCancelledError
+
+        cancel_ev = threading.Event()
+
+        def _submit_then_cancel(*args, **kwargs):
+            cancel_ev.set()
+            return {"prompt_id": "cancel-1"}
+
+        mock_json.side_effect = _submit_then_cancel
+        settings = {
+            "ai_enabled": "true",
+            "ai_allow_local_endpoints": "true",
+            "ai_image_provider": "comfyui",
+            "ai_image_base_url": "http://localhost:8188",
+            "ai_image_model": "sd.safetensors",
+        }
+        with self.assertRaises(AiCancelledError):
+            generate_cover_background("castle", settings, seed=3, cancel_event=cancel_ev)
+        mock_interrupt.assert_called_once_with("http://localhost:8188", allow_local=True)
 
     @mock.patch("core.ai.client.ai_http_json")
     def test_fetch_image_models_comfyui_and_a1111(self, mock_json):
@@ -536,6 +740,63 @@ class TestEInkContrastGuardAndStudioIntegration(unittest.TestCase):
             plain_bytes = render_cover_bytes(meta, spec_plain)
             ai_bytes = render_cover_bytes(meta, spec_ai, ai_cache_path=cache_path)
             self.assertNotEqual(plain_bytes, ai_bytes)
+
+
+class TestCoverAiUiWidgets(unittest.TestCase):
+    def test_cover_studio_progress_bar_and_timeout_field_width(self):
+        import os
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication, QLabel, QLineEdit, QProgressBar
+
+        from ui.dialogs.cover_studio_ai import CoverStudioAiMixin
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+
+        # Verify QLineEdit width 96 fits the maximum allowed timeout "86400" + horizontal padding (24px)
+        edit = QLineEdit("86400")
+        edit.setFixedWidth(96)
+        text_w = edit.fontMetrics().horizontalAdvance("86400")
+        self.assertGreaterEqual(edit.width(), text_w + 24)
+        edit.deleteLater()
+
+        class _DummyStudio(CoverStudioAiMixin):
+            def __init__(self):
+                self._closing = False
+                self._ai_gen_worker = object()
+                self._ai_bg_image = None
+                self._lang = "en"
+                self._app_settings = {
+                    "ai_enabled": "true",
+                    "ai_allow_local_endpoints": "true",
+                    "ai_image_provider": "comfyui",
+                    "ai_image_base_url": "http://localhost:8188",
+                }
+                self.ai_progress_bar = QProgressBar()
+                self.ai_progress_bar.setRange(0, 0)
+                self.ai_progress_bar.hide()
+                self.lbl_ai_status = QLabel()
+
+            def _tr(self, key: str, default: str = "", **kwargs) -> str:
+                text = default or key
+                return text.format(**kwargs) if kwargs else text
+
+        dummy = _DummyStudio()
+        dummy._on_ai_progress("loading_model", 0, 0)
+        self.assertFalse(dummy.ai_progress_bar.isHidden())
+        self.assertEqual(dummy.ai_progress_bar.maximum(), 0)
+
+        dummy._on_ai_progress("sampling", 5, 20)
+        self.assertEqual(dummy.ai_progress_bar.maximum(), 20)
+        self.assertEqual(dummy.ai_progress_bar.value(), 5)
+        self.assertIn("5/20", dummy.lbl_ai_status.text())
+        self.assertIn("25%", dummy.lbl_ai_status.text())
+
+        dummy._on_ai_progress("decoding", 0, 0)
+        self.assertEqual(dummy.ai_progress_bar.maximum(), 0)
+        dummy.ai_progress_bar.deleteLater()
+        dummy.lbl_ai_status.deleteLater()
 
 
 if __name__ == "__main__":

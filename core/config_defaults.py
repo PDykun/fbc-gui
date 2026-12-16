@@ -392,6 +392,7 @@ def get_default_app_settings():
         "ai_image_base_url": "http://localhost:8188",
         "ai_image_model": "",
         "ai_image_api_key": "",
+        "ai_image_timeout_sec": "600",
         "ai_tts_enabled": "false",
         "ai_tts_engine": "kokoro",
         "ai_tts_base_url": "http://localhost:8880",

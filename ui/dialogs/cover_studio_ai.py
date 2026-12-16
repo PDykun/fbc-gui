@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
 )
 
@@ -105,6 +106,14 @@ class CoverStudioAiMixin:
         opts_row.addWidget(self.chk_ai_tint)
         opts_row.addStretch(1)
         ai_box.addLayout(opts_row)
+
+        self.ai_progress_bar = QProgressBar()
+        self.ai_progress_bar.setObjectName("CoverAiProgressBar")
+        self.ai_progress_bar.setFixedHeight(6)
+        self.ai_progress_bar.setTextVisible(False)
+        self.ai_progress_bar.setRange(0, 0)
+        self.ai_progress_bar.setVisible(False)
+        ai_box.addWidget(self.ai_progress_bar)
 
         self.lbl_ai_status = QLabel("")
         self.lbl_ai_status.setObjectName("RowDesc")
@@ -216,6 +225,9 @@ class CoverStudioAiMixin:
         self._ai_cache_path = cache_path
         self.btn_ai_generate.setText(tr("cover_studio.ai_btn_cancel"))
         self.btn_ai_prompt.setEnabled(False)
+        if hasattr(self, "ai_progress_bar"):
+            self.ai_progress_bar.setRange(0, 0)
+            self.ai_progress_bar.setVisible(True)
         self._refresh_ai_status_label(tr("cover_studio.ai_status_generating"))
         worker = _CoverAiGenWorker(
             prompt,
@@ -226,13 +238,41 @@ class CoverStudioAiMixin:
             parent=self,
         )
         self._ai_gen_worker = worker
+        worker.progress.connect(self._on_ai_progress)
         worker.generated.connect(self._on_ai_generated)
         worker.finished.connect(self._on_ai_gen_finished)
         worker.start()
 
+    def _on_ai_progress(self, stage: str, current: int, total: int) -> None:
+        if self._closing or self._ai_gen_worker is None:
+            return
+        if stage == "sampling" and total > 0:
+            clamped = max(0, min(int(current), int(total)))
+            pct = int(round(clamped * 100 / total))
+            if hasattr(self, "ai_progress_bar"):
+                self.ai_progress_bar.setRange(0, int(total))
+                self.ai_progress_bar.setValue(clamped)
+                self.ai_progress_bar.setVisible(True)
+            self._refresh_ai_status_label(
+                tr("cover_studio.ai_progress_sampling", current=clamped, total=int(total), pct=pct)
+            )
+            return
+        if hasattr(self, "ai_progress_bar"):
+            self.ai_progress_bar.setRange(0, 0)
+            self.ai_progress_bar.setVisible(True)
+        stage_key = {
+            "queued": "cover_studio.ai_progress_queued",
+            "loading_model": "cover_studio.ai_progress_loading_model",
+            "decoding": "cover_studio.ai_progress_decoding",
+            "saving": "cover_studio.ai_progress_saving",
+        }.get(stage, "cover_studio.ai_status_generating")
+        self._refresh_ai_status_label(tr(stage_key))
+
     def _on_ai_generated(self, png_bytes: bytes, cache_key: str, cancelled: bool, error: str) -> None:
         if self._closing:
             return
+        if hasattr(self, "ai_progress_bar"):
+            self.ai_progress_bar.setVisible(False)
         if cancelled:
             self._refresh_ai_status_label(tr("cover_studio.ai_status_cancelled"))
             return
@@ -253,6 +293,8 @@ class CoverStudioAiMixin:
         worker = self.sender()
         if self._ai_gen_worker is worker:
             self._ai_gen_worker = None
+        if hasattr(self, "ai_progress_bar"):
+            self.ai_progress_bar.setVisible(False)
         if hasattr(self, "btn_ai_generate"):
             self.btn_ai_generate.setText(tr("cover_studio.ai_btn_generate"))
         if hasattr(self, "btn_ai_prompt"):

@@ -33,6 +33,7 @@ AI_SETTING_ALLOWED_KEYS: frozenset[str] = frozenset(
         "ai_image_base_url",
         "ai_image_model",
         "ai_image_api_key",
+        "ai_image_timeout_sec",
         "ai_tts_enabled",
         "ai_tts_engine",
         "ai_tts_base_url",

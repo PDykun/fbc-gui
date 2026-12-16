@@ -1,6 +1,7 @@
 """Категория «AI и плагины»: LLM, генерация обложек и озвучка TTS -> M4B."""
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QIntValidator
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QWidget
 
 from core.i18n import tr
@@ -288,6 +289,20 @@ def _build_ai_section(win, s_layout):
         tr("settings.lbl_ai_image_model"),
         tr("settings.desc_ai_image_model"),
         img_model_widget,
+        cond=img_on,
+    )
+
+    win.ai_image_timeout_edit = QLineEdit(str(win.app_settings.get("ai_image_timeout_sec", "600")))
+    win.ai_image_timeout_edit.setPlaceholderText("600")
+    win.ai_image_timeout_edit.setValidator(QIntValidator(0, 86400, win.ai_image_timeout_edit))
+    win.ai_image_timeout_edit.setFixedWidth(96)
+    win.ai_image_timeout_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    win.ai_image_timeout_edit.textChanged.connect(lambda v: win.on_ai_setting_changed("ai_image_timeout_sec", v))
+    _register_row(
+        win, card_img_ai, "ai", l_img_ai,
+        tr("settings.lbl_ai_image_timeout"),
+        tr("settings.desc_ai_image_timeout"),
+        win.ai_image_timeout_edit,
         cond=img_on,
     )
 
