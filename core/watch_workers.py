@@ -349,6 +349,8 @@ class WatchJobWorker(QThread):
                                 selected_format,
                                 merged_settings.get("filename_mode", "default"),
                                 merged_settings.get("filename_tokens"),
+                                source_name=item_data.get("display_name") or src_path,
+                                archive_entry=item_data.get("archive_entry"),
                             )
                             if predicted_name:
                                 self._on_output_path(self.rule["id"], os.path.join(dest_dir, predicted_name))

@@ -107,6 +107,7 @@ def _build_format_section(win, s_layout):
         [
             (tr("settings.opt_fn_default"), "default"),
             (tr("settings.opt_fn_custom"), "custom"),
+            (tr("settings.opt_fn_keep"), "keep"),
         ],
         default=fn_mode,
         callback=win.on_filename_mode_changed,

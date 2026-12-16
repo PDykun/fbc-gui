@@ -43,6 +43,10 @@ from core.online_libraries.models import (
     RemoteBook,
     SyncResult,
 )
+from core.online_libraries.storage import (
+    extract_filename_from_content_disposition,
+    extract_filename_from_url,
+)
 from core.updater import (
     _build_ssl_context,
     is_allowed_update_host,
@@ -1121,6 +1125,9 @@ class AuthorTodayLibraryProvider(OnlineLibraryProvider):
 
             atomic_replace(tmp_path, dest_path)
             tmp_path = ""
+            orig_name = extract_filename_from_content_disposition(cdisp) or extract_filename_from_url(download_url)
+            if orig_name:
+                self._record_download_filename(dest_path, orig_name)
         except urllib.error.HTTPError as exc:
             err_code = ""
             err_msg = ""

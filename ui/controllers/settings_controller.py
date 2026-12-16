@@ -367,7 +367,7 @@ class SettingsController(DeliverySettingsControllerMixin, AiSettingsControllerMi
         self._schedule_settings_save(update_fbc_config=True)
 
     def on_filename_mode_changed(self, mode_val):
-        mode = "custom" if mode_val == "custom" else "default"
+        mode = mode_val if mode_val in ("default", "custom", "keep") else "default"
         self.app_settings["filename_mode"] = mode
         self.save_app_settings()
         self.update_fbc_config_file()

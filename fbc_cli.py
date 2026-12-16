@@ -273,6 +273,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
                         selected_format,
                         merged.get("filename_mode", "default"),
                         merged.get("filename_tokens"),
+                        source_name=display_name,
+                        archive_entry=item_data.get("archive_entry"),
                     )
                     if args.skip_existing and should_skip_existing_conversion(
                         item_data, dest_dir, target_name, transliterate=fn_translit
@@ -322,6 +324,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
                         selected_format,
                         merged.get("filename_mode", "default"),
                         merged.get("filename_tokens"),
+                        source_name=display_name,
+                        archive_entry=item_data.get("archive_entry"),
                     )
                     if args.skip_existing and should_skip_existing_conversion(
                         item_data, dest_dir, target_name, transliterate=fn_translit

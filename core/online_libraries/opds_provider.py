@@ -41,6 +41,10 @@ from core.online_libraries.models import (
     RemoteBook,
     SyncResult,
 )
+from core.online_libraries.storage import (
+    extract_filename_from_content_disposition,
+    extract_filename_from_url,
+)
 from core.updater import _build_ssl_context, is_safe_http_url, safe_urlopen
 from core.version import __version__ as _APP_VERSION
 
@@ -833,6 +837,12 @@ class OpdsLibraryProvider(OnlineLibraryProvider):
                 require_https=False,
                 allow_private_ips=self._allow_private_for(download_url),
             ) as resp, open(dest_path, "wb") as out_fh:
+                cdisp = str(resp.headers.get("Content-Disposition") or "")
+                orig_name = extract_filename_from_content_disposition(cdisp) or extract_filename_from_url(
+                    download_url
+                )
+                if orig_name:
+                    self._record_download_filename(dest_path, orig_name)
                 try:
                     total = max(0, int(resp.headers.get("Content-Length") or 0))
                 except (TypeError, ValueError):

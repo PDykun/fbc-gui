@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import time
+import urllib.parse
 from collections.abc import Sequence
 from contextlib import contextmanager
 
@@ -23,6 +24,7 @@ from core.online_libraries.models import (
     DEFAULT_FORMAT_PRIORITY,
     DEFAULT_PATH_TEMPLATE,
     DEFAULT_STORAGE_SUBDIR,
+    FILENAME_MODE_ORIGINAL,
     FILENAME_MODE_SETTINGS,
     MEDIA_TYPE_COMIC,
     MEDIA_TYPE_TEXT,
@@ -153,6 +155,99 @@ def resolve_source_storage_dir(source: LibrarySourceConfig, app_data_dir: str) -
     return os.path.join(base_dir, DEFAULT_STORAGE_SUBDIR, sanitize_source_id(source.source_id))
 
 
+_CD_FILENAME_STAR_RE = re.compile(r"filename\*\s*=\s*(?:UTF-8''|utf-8''|[^']*')([^;\r\n]+)", re.IGNORECASE)
+_CD_FILENAME_RE = re.compile(r'filename\s*=\s*"?([^";\r\n]+)"?', re.IGNORECASE)
+_URL_EXT_RE = re.compile(r"\.[A-Za-z0-9]{2,6}$")
+
+
+def extract_filename_from_content_disposition(content_disposition: str) -> str:
+    """Безопасно извлекает исходное имя файла из заголовка Content-Disposition."""
+    text = str(content_disposition or "").strip()
+    if not text:
+        return ""
+    raw_name = ""
+    m_star = _CD_FILENAME_STAR_RE.search(text)
+    if m_star:
+        raw_name = urllib.parse.unquote(m_star.group(1).strip().strip('"\'')).strip()
+    else:
+        m_plain = _CD_FILENAME_RE.search(text)
+        if m_plain:
+            raw_name = m_plain.group(1).strip().strip('"\'').strip()
+    if not raw_name:
+        return ""
+    clean = raw_name.replace("\\", "/").split("/")[-1].strip()
+    if clean in ("", ".", ".."):
+        return ""
+    return clean
+
+
+def extract_filename_from_url(url: str) -> str:
+    """Извлекает имя файла с расширением из пути URL (игнорируя конечные сегменты API вроде /download)."""
+    raw_url = str(url or "").strip()
+    if not raw_url:
+        return ""
+    path = urllib.parse.urlsplit(raw_url).path or ""
+    last_seg = urllib.parse.unquote(path.rstrip("/").split("/")[-1]).strip()
+    if not last_seg or last_seg in (".", ".."):
+        return ""
+    last_seg = last_seg.replace("\\", "/").split("/")[-1].strip()
+    if not last_seg or last_seg in (".", ".."):
+        return ""
+    stem, ext = split_ebook_ext(last_seg)
+    if ext and stem:
+        return last_seg
+    if _URL_EXT_RE.search(last_seg) and not last_seg.startswith("."):
+        return last_seg
+    return ""
+
+
+def get_book_original_filename(book: RemoteBook, fmt: str = "") -> str:
+    """Возвращает известное исходное имя файла книги (из метаданных провайдера, локального пути или URL)."""
+    norm_fmt = str(fmt or "").strip().lower().lstrip(".")
+    extra = _parse_extra_dict(book.extra_json)
+    orig_map = extra.get("original_filenames")
+    if isinstance(orig_map, dict) and orig_map:
+        if norm_fmt:
+            for cand_fmt in expand_equivalent_formats(norm_fmt):
+                val = str(orig_map.get(cand_fmt) or "").strip()
+                if val:
+                    return val
+        else:
+            for val in orig_map.values():
+                sval = str(val or "").strip()
+                if sval:
+                    return sval
+    if book.local_path:
+        base = os.path.basename(str(book.local_path).strip())
+        if base:
+            return base
+    if book.download_urls:
+        if norm_fmt:
+            for cand_fmt in expand_equivalent_formats(norm_fmt):
+                url = book.download_urls.get(cand_fmt)
+                if url:
+                    from_url = extract_filename_from_url(url)
+                    if from_url:
+                        return from_url
+        else:
+            for url in book.download_urls.values():
+                from_url = extract_filename_from_url(url)
+                if from_url:
+                    return from_url
+    return ""
+
+
+def _extract_original_stem(original_filename: str | None) -> str:
+    raw = str(original_filename or "").strip()
+    if not raw:
+        return ""
+    base = raw.replace("\\", "/").split("/")[-1].strip()
+    if not base or base in (".", ".."):
+        return ""
+    stem, _ext = split_ebook_ext(base)
+    return stem.strip()
+
+
 def normalize_ebook_ext(ext_or_format: str) -> str:
     """Нормализует расширение книги к виду '.fb2', '.fb2.zip', '.epub'."""
     clean = str(ext_or_format or "").strip().lower().lstrip(".")
@@ -168,12 +263,20 @@ def render_book_relative_path(
     path_template: str = DEFAULT_PATH_TEMPLATE,
     filename_mode: str = "template",
     filename_tokens: Sequence[dict] | None = None,
+    original_filename: str | None = None,
+    app_filename_mode: str = "",
 ) -> tuple[list[str], str, str]:
     """Вычисляет (подпапки, имя_файла_без_расширения, расширение) для книги."""
-    ok, _ = validate_path_template(path_template)
-    tpl = path_template if ok else DEFAULT_PATH_TEMPLATE
     ext = normalize_ebook_ext(ext_or_format)
     fmt_clean = ext.lstrip(".")
+
+    if filename_mode == FILENAME_MODE_ORIGINAL:
+        stem_raw = _extract_original_stem(original_filename) or book.title or book.remote_id or "book"
+        stem = _sanitize_fs_component(stem_raw, fallback="book", max_len=120)
+        return [], stem, ext
+
+    ok, _ = validate_path_template(path_template)
+    tpl = path_template if ok else DEFAULT_PATH_TEMPLATE
     values = _build_template_values(book, ext_format=fmt_clean)
 
     raw_segments = [seg.strip() for seg in tpl.replace("\\", "/").split("/") if seg.strip()]
@@ -191,7 +294,9 @@ def render_book_relative_path(
                 continue
         sub_parts.append(_sanitize_fs_component(rendered, fallback="Unknown", max_len=96))
 
-    if filename_mode == FILENAME_MODE_SETTINGS and filename_tokens:
+    if filename_mode == FILENAME_MODE_SETTINGS and str(app_filename_mode or "").strip().lower() == "keep":
+        stem_raw = _extract_original_stem(original_filename) or book.title or book.remote_id or "book"
+    elif filename_mode == FILENAME_MODE_SETTINGS and filename_tokens:
         stem_raw = render_filename_from_tokens(filename_tokens, book.to_organizer_meta(), fmt_clean)
     else:
         stem_raw = _render_segment(file_tpl, values)
@@ -209,6 +314,8 @@ def build_book_target_path(
     path_template: str = DEFAULT_PATH_TEMPLATE,
     filename_mode: str = "template",
     filename_tokens: Sequence[dict] | None = None,
+    original_filename: str | None = None,
+    app_filename_mode: str = "",
     platform_name: str | None = None,
     max_path: int = WIN_SAFE_PATH_LIMIT,
 ) -> str:
@@ -220,6 +327,8 @@ def build_book_target_path(
         path_template=path_template,
         filename_mode=filename_mode,
         filename_tokens=filename_tokens,
+        original_filename=original_filename,
+        app_filename_mode=app_filename_mode,
     )
     fitted_parts, fitted_stem, _ = fit_windows_path(
         abs_root,
@@ -805,12 +914,41 @@ class OnlineLibraryCatalogIndex:
                 conn.commit()
         return {"present": present, "cleared": cleared}
 
+    def find_owner_remote_id_by_path(self, source_id: str, abs_path: str) -> str:
+        """Возвращает remote_id книги, которой уже принадлежит указанный локальный файл, или ''."""
+        raw_path = str(abs_path or "").strip()
+        if not raw_path:
+            return ""
+        target_norm = os.path.normcase(os.path.abspath(raw_path))
+        sid = sanitize_source_id(source_id)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT remote_id, local_path, extra_json FROM remote_books "
+                'WHERE source_id = ? AND (local_path != \'\' OR extra_json LIKE \'%"local_files"%\')',
+                (sid,),
+            ).fetchall()
+            for r in rows:
+                lp = str(r["local_path"] or "").strip()
+                if lp and os.path.normcase(os.path.abspath(lp)) == target_norm:
+                    return str(r["remote_id"] or "")
+                extra = _parse_extra_dict(r["extra_json"])
+                raw_lf = extra.get("local_files")
+                if isinstance(raw_lf, dict):
+                    for entry in raw_lf.values():
+                        p = str(
+                            entry.get("path") if isinstance(entry, dict) else (entry if isinstance(entry, str) else "")
+                        ).strip()
+                        if p and os.path.normcase(os.path.abspath(p)) == target_norm:
+                            return str(r["remote_id"] or "")
+        return ""
+
     def reconcile_existing_files(
         self,
         source: LibrarySourceConfig,
         storage_root: str,
         *,
         filename_tokens: Sequence[dict] | None = None,
+        app_filename_mode: str = "",
     ) -> int:
         """Привязывает к каталогу уже существующие в целевой папке непустые файлы книг (все форматы)."""
         root = os.path.abspath(str(storage_root or "").strip())
@@ -819,6 +957,10 @@ class OnlineLibraryCatalogIndex:
         sid = sanitize_source_id(source.source_id)
         path_template = source.path_template or DEFAULT_PATH_TEMPLATE
         filename_mode = source.filename_mode
+        app_fn_mode = str(app_filename_mode or "").strip().lower()
+        uses_original = filename_mode == FILENAME_MODE_ORIGINAL or (
+            filename_mode == FILENAME_MODE_SETTINGS and app_fn_mode == "keep"
+        )
         pref_formats = tuple(source.format_priority or DEFAULT_FORMAT_PRIORITY)
         now_ts = time.time()
         updates: list[tuple[str, str, int, int, float, str, int]] = []
@@ -860,6 +1002,9 @@ class OnlineLibraryCatalogIndex:
                 for cand_fmt in candidates:
                     if cand_fmt in local_files and os.path.isfile(str(local_files[cand_fmt].get("path") or "")):
                         continue
+                    orig_fname = get_book_original_filename(book, cand_fmt) if uses_original else ""
+                    if uses_original and not orig_fname:
+                        continue
                     cand_path = build_book_target_path(
                         book,
                         root,
@@ -867,6 +1012,8 @@ class OnlineLibraryCatalogIndex:
                         path_template=path_template,
                         filename_mode=filename_mode,
                         filename_tokens=filename_tokens,
+                        original_filename=orig_fname,
+                        app_filename_mode=app_fn_mode,
                     )
                     try:
                         if os.path.isfile(cand_path):

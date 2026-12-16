@@ -628,7 +628,13 @@ def _resolve_comic_target_filename(
     meta = data.get("meta") if isinstance(data.get("meta"), Mapping) else {}
     fn_mode = app_settings.get("filename_mode", "default")
     fn_tokens = app_settings.get("filename_tokens")
-    target_name = simulate_fbc_target(meta, selected_format, fn_mode, fn_tokens)
+    target_name = simulate_fbc_target(
+        meta,
+        selected_format,
+        fn_mode,
+        fn_tokens,
+        source_name=data.get("display_name") or data.get("path"),
+    )
     ext = FORMAT_EXT_MAP.get(selected_format, ".epub")
     stem, _ = _split_output_name(target_name)
     if not stem or stem == "book":

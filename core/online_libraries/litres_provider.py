@@ -82,6 +82,7 @@ from core.online_libraries.models import (
     RemoteBook,
     SyncResult,
 )
+from core.online_libraries.storage import extract_filename_from_url
 from core.updater import (
     _build_ssl_context,
     is_allowed_update_host,
@@ -619,6 +620,9 @@ class LitresLibraryProvider(_LitresParserMixin, OnlineLibraryProvider):
                     "Литрес вернул HTML-страницу вместо файла книги — вероятно, сессия истекла"
                 )
             actual_fmt = _detect_download_format_from_headers(fmt, ctype, cdisp)
+            orig_name = _extract_filename_from_disposition(cdisp) or extract_filename_from_url(download_url)
+            if orig_name:
+                self._record_download_filename(dest_path, orig_name)
 
             try:
                 total = max(0, int(resp.headers.get("Content-Length") or 0))

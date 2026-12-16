@@ -88,12 +88,19 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
         else:
             self.convert_all()
 
-    def simulate_fbc_target(self, meta):
+    def simulate_fbc_target(self, meta, data=None):
+        source_name = None
+        archive_entry = None
+        if isinstance(data, dict):
+            source_name = data.get("display_name") or data.get("path")
+            archive_entry = data.get("archive_entry")
         return simulate_fbc_target(
             meta,
             self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT),
             self.app_settings.get("filename_mode", "default"),
             self.app_settings.get("filename_tokens"),
+            source_name=source_name,
+            archive_entry=archive_entry,
         )
 
     @staticmethod

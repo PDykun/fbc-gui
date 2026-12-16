@@ -323,6 +323,36 @@ class _LitresParserMixin:
             raw_files,
             art,
         )
+        original_filenames: dict[str, str] = {}
+        if isinstance(raw_files, list):
+            for fobj in raw_files:
+                if not isinstance(fobj, dict) or _is_file_drm(fobj):
+                    continue
+                fname = _extract_scalar_str(fobj.get("filename") or fobj.get("file_name") or fobj.get("name"))
+                if not fname:
+                    continue
+                mime = _extract_scalar_str(fobj.get("mime_type") or fobj.get("mime"))
+                ffmt = ""
+                for fmt_key in (
+                    "encoding_type",
+                    "file_type",
+                    "extension",
+                    "ext",
+                    "type",
+                    "format",
+                    "title",
+                    "label",
+                    "_format_hint",
+                ):
+                    cand = _extract_scalar_str(fobj.get(fmt_key))
+                    if cand:
+                        ffmt = _normalize_litres_format(cand)
+                        if ffmt:
+                            break
+                if not ffmt:
+                    ffmt = _normalize_litres_format("", mime=mime, filename=fname)
+                if ffmt and ffmt not in original_filenames:
+                    original_filenames[ffmt] = fname
         has_explicit_empty_files = isinstance(raw_files, list) and not raw_files
         has_drm_file = any(
             isinstance(fobj, dict) and _is_file_drm(fobj)
@@ -345,6 +375,8 @@ class _LitresParserMixin:
             "art_type": art.get("art_type"),
             "file_ids": file_ids,
         }
+        if original_filenames:
+            extra["original_filenames"] = original_filenames
         if book_url:
             extra["book_url"] = book_url
         if download_allowed is not None:

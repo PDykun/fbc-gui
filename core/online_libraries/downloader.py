@@ -22,6 +22,8 @@ from core.online_libraries.base import (
 from core.online_libraries.models import (
     DEFAULT_FORMAT_PRIORITY,
     DEFAULT_PATH_TEMPLATE,
+    FILENAME_MODE_ORIGINAL,
+    FILENAME_MODE_SETTINGS,
     DownloadTask,
     RemoteBook,
     has_local_format,
@@ -30,6 +32,7 @@ from core.online_libraries.models import (
 from core.online_libraries.storage import (
     OnlineLibraryCatalogIndex,
     build_book_target_path,
+    get_book_original_filename,
     resolve_non_colliding_path,
 )
 from core.zip_security import (
@@ -241,6 +244,7 @@ class OnlineLibraryDownloadManager:
         path_template: str | None = None,
         filename_mode: str | None = None,
         filename_tokens: Sequence[dict] | None = None,
+        app_filename_mode: str = "",
         preferred_formats: Sequence[str] | None = None,
         skip_existing: bool = True,
     ) -> None:
@@ -252,6 +256,7 @@ class OnlineLibraryDownloadManager:
         self.path_template = path_template or provider.source.path_template or DEFAULT_PATH_TEMPLATE
         self.filename_mode = filename_mode or provider.source.filename_mode
         self.filename_tokens = list(filename_tokens) if filename_tokens else None
+        self.app_filename_mode = str(app_filename_mode or "").strip().lower()
         self.preferred_formats = tuple(preferred_formats) if preferred_formats else None
         self.skip_existing = bool(skip_existing)
 
@@ -297,11 +302,20 @@ class OnlineLibraryDownloadManager:
                     return os.path.abspath(path), fmt
         return "", ""
 
+    def _uses_original_filename(self) -> bool:
+        return self.filename_mode == FILENAME_MODE_ORIGINAL or (
+            self.filename_mode == FILENAME_MODE_SETTINGS and self.app_filename_mode == "keep"
+        )
+
     def _find_existing_in_storage_dir(self, book: RemoteBook, primary_fmt: str) -> tuple[str, str]:
         """Ищет уже существующий непустой файл книги в целевой папке хранилища без сетевого запроса."""
         if not os.path.isdir(self.storage_root):
             return "", ""
+        uses_orig = self._uses_original_filename()
         for cand_fmt in _build_candidate_formats(book, primary_fmt, self.preferred_formats):
+            orig_fname = get_book_original_filename(book, cand_fmt) if uses_orig else ""
+            if uses_orig and not orig_fname:
+                continue
             candidate = build_book_target_path(
                 book,
                 self.storage_root,
@@ -309,6 +323,8 @@ class OnlineLibraryDownloadManager:
                 path_template=self.path_template,
                 filename_mode=self.filename_mode,
                 filename_tokens=self.filename_tokens,
+                original_filename=orig_fname,
+                app_filename_mode=self.app_filename_mode,
             )
             if _is_non_empty_file(candidate):
                 return os.path.abspath(candidate), cand_fmt
@@ -402,6 +418,8 @@ class OnlineLibraryDownloadManager:
                     task.target_format = found_fmt
                     return task
 
+            uses_orig = self._uses_original_filename()
+            known_orig = get_book_original_filename(book, fmt) if uses_orig else ""
             candidate_path = build_book_target_path(
                 book,
                 self.storage_root,
@@ -409,10 +427,12 @@ class OnlineLibraryDownloadManager:
                 path_template=self.path_template,
                 filename_mode=self.filename_mode,
                 filename_tokens=self.filename_tokens,
+                original_filename=known_orig,
+                app_filename_mode=self.app_filename_mode,
             )
 
             reserved_key = ""
-            if self.skip_existing and fmt:
+            if self.skip_existing and fmt and (not uses_orig or bool(known_orig)):
                 cand_key = _norm_path_key(candidate_path)
                 with self._path_lock:
                     if _is_non_empty_file(candidate_path):
@@ -444,7 +464,10 @@ class OnlineLibraryDownloadManager:
                     return task
 
                 task.status = "running"
-                target_dir = os.path.dirname(candidate_path)
+                if self.filename_mode == FILENAME_MODE_ORIGINAL or (uses_orig and not known_orig):
+                    target_dir = self.storage_root
+                else:
+                    target_dir = os.path.dirname(candidate_path)
                 os.makedirs(target_dir, exist_ok=True)
 
                 fd, tmp_path = tempfile.mkstemp(prefix=".fbc_dl_", suffix=".tmp", dir=target_dir)
@@ -468,7 +491,10 @@ class OnlineLibraryDownloadManager:
                     cancel_event=cancel_event,
                 )
 
+                pop_dl_fname = getattr(self.provider, "pop_download_filename", None)
                 if cancel_event is not None and cancel_event.is_set():
+                    if callable(pop_dl_fname):
+                        pop_dl_fname(tmp_path)
                     self._cleanup_temp_file(tmp_path)
                     tmp_path = ""
                     task.status = "cancelled"
@@ -476,44 +502,57 @@ class OnlineLibraryDownloadManager:
 
                 validate_downloaded_archive(tmp_path, actual_fmt)
                 actual_fmt = _unwrap_zipped_book_if_needed(tmp_path, actual_fmt)
+                raw_dl_fname = pop_dl_fname(tmp_path) if callable(pop_dl_fname) else ""
+                server_fname = raw_dl_fname or get_book_original_filename(
+                    book, actual_fmt or fmt
+                )
 
-                # Пересчитываем целевой путь, если формат определён лениво или сервер вернул иной формат (fb2.zip вместо fb2)
-                if actual_fmt and actual_fmt != fmt:
+                # Пересчитываем целевой путь, если формат определён лениво, сервер вернул иной формат или используется исходное имя
+                if (actual_fmt and actual_fmt != fmt) or uses_orig:
                     candidate_path = build_book_target_path(
                         book,
                         self.storage_root,
-                        ext_or_format=actual_fmt,
+                        ext_or_format=actual_fmt or fmt or "bin",
                         path_template=self.path_template,
                         filename_mode=self.filename_mode,
                         filename_tokens=self.filename_tokens,
+                        original_filename=server_fname,
+                        app_filename_mode=self.app_filename_mode,
                     )
                     os.makedirs(os.path.dirname(candidate_path), exist_ok=True)
 
                 # Рубеж 2 (TOCTOU / ленивый формат): если итоговый файл уже существует, не создаём дубликат
                 with self._path_lock:
                     if self.skip_existing and _is_non_empty_file(candidate_path):
-                        self._cleanup_temp_file(tmp_path)
-                        tmp_path = ""
-                        abs_cand = os.path.abspath(candidate_path)
-                        resolved_fmt = actual_fmt or fmt
-                        if self.catalog_index is not None:
-                            self.catalog_index.mark_downloaded(
-                                book.source_id,
-                                book.remote_id,
-                                abs_cand,
-                                resolved_fmt,
-                                available_formats=book.available_formats,
-                            )
-                        task.status = "skipped"
-                        task.local_path = abs_cand
-                        task.target_format = resolved_fmt
-                        return task
-
-                    final_path = (
-                        candidate_path
-                        if self.skip_existing
-                        else resolve_non_colliding_path(candidate_path, self.storage_root)
-                    )
+                        owner_rid = (
+                            self.catalog_index.find_owner_remote_id_by_path(book.source_id, candidate_path)
+                            if self.catalog_index is not None
+                            else ""
+                        )
+                        if not owner_rid or owner_rid == book.remote_id:
+                            self._cleanup_temp_file(tmp_path)
+                            tmp_path = ""
+                            abs_cand = os.path.abspath(candidate_path)
+                            resolved_fmt = actual_fmt or fmt
+                            if self.catalog_index is not None:
+                                self.catalog_index.mark_downloaded(
+                                    book.source_id,
+                                    book.remote_id,
+                                    abs_cand,
+                                    resolved_fmt,
+                                    available_formats=book.available_formats,
+                                )
+                            task.status = "skipped"
+                            task.local_path = abs_cand
+                            task.target_format = resolved_fmt
+                            return task
+                        final_path = resolve_non_colliding_path(candidate_path, self.storage_root)
+                    else:
+                        final_path = (
+                            candidate_path
+                            if self.skip_existing
+                            else resolve_non_colliding_path(candidate_path, self.storage_root)
+                        )
                     atomic_replace(
                         prepare_windows_io_path(tmp_path),
                         prepare_windows_io_path(final_path),

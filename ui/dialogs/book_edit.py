@@ -91,6 +91,8 @@ class BookEditDialog(QDialog):
         self._output_format = output_format
         self._filename_mode = filename_mode
         self._filename_tokens = filename_tokens
+        self._source_name = data.get("display_name") or data.get("path")
+        self._archive_entry = data.get("archive_entry")
         self._app_settings = dict(app_settings or {})
         self._is_comic = is_comic_book_data(data)
         self._orig_cover_bytes = data.get("orig_cover_bytes")
@@ -489,7 +491,12 @@ class BookEditDialog(QDialog):
 
     def _update_target_preview(self):
         target_text = simulate_fbc_target(
-            self.get_meta(), self._output_format, self._filename_mode, self._filename_tokens
+            self.get_meta(),
+            self._output_format,
+            self._filename_mode,
+            self._filename_tokens,
+            source_name=self._source_name,
+            archive_entry=self._archive_entry,
         )
         self.lbl_target_val.setText(target_text)
         self.lbl_target_val.setToolTip(target_text)

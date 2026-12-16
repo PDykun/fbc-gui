@@ -447,7 +447,13 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
                 storage_root = resolve_source_storage_dir(synced_src, getattr(self, "base_dir", "."))
                 raw_tokens = self.app_settings.get("filename_tokens")
                 fn_tokens = raw_tokens if isinstance(raw_tokens, list) else None
-                index.reconcile_existing_files(synced_src, storage_root, filename_tokens=fn_tokens)
+                fn_mode = str(self.app_settings.get("filename_mode", "default") or "default")
+                index.reconcile_existing_files(
+                    synced_src,
+                    storage_root,
+                    filename_tokens=fn_tokens,
+                    app_filename_mode=fn_mode,
+                )
             except Exception as exc:
                 logger.debug("Не удалось сопоставить локальные файлы источника %s: %s", source_id, exc)
 
@@ -532,6 +538,7 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         storage_root = resolve_source_storage_dir(source, getattr(self, "base_dir", "."))
         raw_tokens = self.app_settings.get("filename_tokens")
         filename_tokens = raw_tokens if isinstance(raw_tokens, list) else None
+        fn_mode = str(self.app_settings.get("filename_mode", "default") or "default")
 
         self._set_online_busy_ui(True, tr("online_lib.status_downloading", cur=0, total=len(books), title=""))
         prog = getattr(self, "online_lib_progress_bar", None)
@@ -546,6 +553,7 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             storage_root=storage_root,
             books=books,
             filename_tokens=filename_tokens,
+            app_filename_mode=fn_mode,
             on_progress=self._on_online_dl_progress,
             on_done=self._on_online_dl_done,
             on_error=self._on_online_dl_error,
@@ -794,6 +802,7 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
         db_path = self._online_catalog_db_path()
         raw_tokens = self.app_settings.get("filename_tokens")
         filename_tokens = raw_tokens if isinstance(raw_tokens, list) else None
+        app_fn_mode = str(self.app_settings.get("filename_mode", "default") or "default")
         target_books = list(books)
 
         def _run() -> LocalOrganizeSummary:
@@ -804,6 +813,7 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
                 catalog_index=idx,
                 user_state=None,
                 filename_tokens=filename_tokens,
+                app_filename_mode=app_fn_mode,
             )
 
         def _on_done(summary: LocalOrganizeSummary) -> None:

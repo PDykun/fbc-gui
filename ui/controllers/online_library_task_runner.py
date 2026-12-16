@@ -83,6 +83,7 @@ class OnlineLibraryDownloadWorker(QThread):
         books: list[RemoteBook],
         *,
         filename_tokens: list[dict] | None = None,
+        app_filename_mode: str = "",
         parent=None,
     ):
         super().__init__(parent)
@@ -92,6 +93,7 @@ class OnlineLibraryDownloadWorker(QThread):
         self.storage_root = storage_root
         self.books = list(books)
         self.filename_tokens = list(filename_tokens) if filename_tokens else None
+        self.app_filename_mode = str(app_filename_mode or "")
         self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -111,6 +113,7 @@ class OnlineLibraryDownloadWorker(QThread):
                 path_template=self.source.path_template,
                 filename_mode=self.source.filename_mode,
                 filename_tokens=self.filename_tokens,
+                app_filename_mode=self.app_filename_mode,
                 preferred_formats=self.source.format_priority,
             )
             summary = manager.download_books(
@@ -252,6 +255,7 @@ class OnlineLibraryTaskRunner:
         storage_root: str,
         books: list[RemoteBook],
         filename_tokens: list[dict] | None,
+        app_filename_mode: str = "",
         on_progress: Callable[[int, int, int, int, str], None],
         on_done: Callable[[Any], None],
         on_error: Callable[[str], None],
@@ -260,15 +264,18 @@ class OnlineLibraryTaskRunner:
         if self.is_closing() or self.is_busy() or not books:
             return False
 
-        worker = self._download_worker_factory(
-            source=source,
-            credentials=credentials,
-            db_path=db_path,
-            storage_root=storage_root,
-            books=books,
-            filename_tokens=filename_tokens,
-            parent=self._parent_qobject(),
-        )
+        dl_kwargs: dict[str, Any] = {
+            "source": source,
+            "credentials": credentials,
+            "db_path": db_path,
+            "storage_root": storage_root,
+            "books": books,
+            "filename_tokens": filename_tokens,
+            "parent": self._parent_qobject(),
+        }
+        if self._download_worker_factory is OnlineLibraryDownloadWorker:
+            dl_kwargs["app_filename_mode"] = app_filename_mode
+        worker = self._download_worker_factory(**dl_kwargs)
         self._host._online_lib_dl_worker = worker
 
         def _handle_ok(summary: Any, w: Any = worker) -> None:

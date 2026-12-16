@@ -58,10 +58,16 @@ class QueueTableViewMixin(QueueTableMenusMixin):
         if is_comic_book_data(data):
             out_fmt = self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT)
             if is_comic_convertible_format(out_fmt):
-                return self.simulate_fbc_target(data["meta"])
+                return self._call_simulate_fbc_target(data["meta"], data)
             path = str(data.get("path") or "")
             return os.path.basename(path) if path else str(data.get("display_name") or "")
-        return self.simulate_fbc_target(data["meta"])
+        return self._call_simulate_fbc_target(data["meta"], data)
+
+    def _call_simulate_fbc_target(self, meta, data):
+        try:
+            return self.simulate_fbc_target(meta, data)
+        except TypeError:
+            return self.simulate_fbc_target(meta)
 
     def _populate_table_row(self, row, item_id, data, *, checked=False):
         meta = data["meta"]

@@ -81,11 +81,13 @@ class LanServerController:
             meta = copy_meta_dict(data.get("meta") or {})
             author_parts = [str(meta.get(k) or "").strip() for k in ("first", "mid", "last")]
             author_str = " ".join(p for p in author_parts if p)
-            target_filename = (
-                self.simulate_fbc_target(meta)
-                if hasattr(self, "simulate_fbc_target")
-                else f"{meta.get('title') or item_id}.{selected_format}"
-            )
+            if hasattr(self, "simulate_fbc_target"):
+                try:
+                    target_filename = self.simulate_fbc_target(meta, data)
+                except TypeError:
+                    target_filename = self.simulate_fbc_target(meta)
+            else:
+                target_filename = f"{meta.get('title') or item_id}.{selected_format}"
 
             cleaned_xml_path = str(data.get("cleaned_xml_path") or "")
             content_modified = bool(data.get("content_modified", False))

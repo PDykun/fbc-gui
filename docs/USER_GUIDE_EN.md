@@ -177,7 +177,7 @@ Irrelevant controls are **hidden automatically** (`AZW3`/`KFX`/`MD` options appe
 - **User Presets (Settings + CSS):** save complete conversion + CSS bundles as `.fbcpreset.json`, switch with **Apply**, or update with **Save...**. Secondary actions (**Delete**, **Restore Default**, **Export...**, **Import...**) are grouped in a compact **`⋯`** menu button (SMTP credentials and local paths are automatically stripped).
 - **Device Profiles:** 8 built-in e-reader profiles (**Kindle Paperwhite 2024**, **Kindle Scribe 2022/2024/2025/Colorsoft**, **Kobo Libra Colour**, **PocketBook InkPad 4**, **ONYX BOOX Go 10.3**, **reMarkable Paper Pro**) + **PDF A5**.
 - **Visual Template Builders:** drag and drop metadata pills (`Last Name`, `First Name`, `Series`, `Series Abbr`, `Series #`, `Title`, `Format`) and separators for both:
-  - **Output filename template** (`output_name_template` — under *Profile & Format*);
+  - **Output filename template** (`output_name_template` — under *Profile & Format*; supports *Default*, *Custom*, and *Keep original* to preserve the source filename);
   - **E-reader library title template** (`metainformation.title_template` — under *Text & Structure*).
 - **Typography & Navigation (`fb2cng`):** footnotes mode (linked / popup / renumbered), soft hyphenation, drop caps, direct speech/dash/dialogue typography, separate annotation page & annotation-in-TOC, visible TOC placement (`None / Before / After`), TOC hierarchy (`Normal / Old Kindle / Flat`), untitled chapters in TOC, **EPUB Page Map** with Adobe DE compatibility, legacy ZIP compatibility, and illustration scale factor (`0.5–2.0`).
 - **Conversion Threads:** `Auto`, `1`, `2`, or `4` parallel `fb2cng` workers.

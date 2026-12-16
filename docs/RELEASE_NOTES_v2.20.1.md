@@ -1,10 +1,12 @@
-# FBC GUI v2.20.1 (build 437)
+# FBC GUI v2.20.1 (build 438)
 
 ## Русская версия
 
-**Улучшена работа локальной генерации AI-обложек в Cover Studio (ComfyUI, Flux, Automatic1111 и SD WebUI Forge): добавлены живой прогресс-бар выполнения по WebSocket для ComfyUI, настраиваемый таймаут генерации (с режимом «без общего лимита» и продлеваемым таймаутом простоя), выбор установленных чекпоинтов из настроек, автоподбор модели и понятная диагностика ошибок ComfyUI.**
+**Добавлен режим сохранения исходного имени файла в настройках конвертера и сетевых библиотеках (без переименования и подпапок), а также улучшена работа локальной генерации AI-обложек в Cover Studio.**
 
 **Новые возможности и улучшения**
+- **Режим «Не менять» для имени выходного файла**: в разделе **Настройки → Профиль и формат → Шаблон имени выходного файла** появилась опция **«Не менять»**. Конвертер, органайзер и конвертация комиксов сохраняют исходное имя файла без переименования по шаблону.
+- **Сохранение исходных имён в корневую папку в Библиотеке**: в настройках источников **Литрес**, **Author.Today**, **OPDS** и **Локальная папка** добавлен режим **«Не менять исходное имя (в корневую папку)»** — книги скачиваются и раскладываются с оригинальным именем файла напрямую в корневую папку источника без создания подпапок и с автоматической защитой от перезаписи одноимённых файлов.
 - **Живой прогресс-бар генерации ComfyUI в Cover Studio**: во время рендера обложки Cover Studio подключается к WebSocket-потоку ComfyUI и в реальном времени отображает текущий этап (в очереди, загрузка модели, шаг генерации `X/Y (Z%)`, декодирование, сохранение) вместе с индикатором прогресса; при нажатии **«Отмена»** в ComfyUI также отправляется запрос на прерывание текущего задания.
 - **Настраиваемый таймаут генерации изображений**: в разделе **Настройки → AI и плагины → Генерация изображений** появилось поле **«Таймаут генерации (сек)»** (по умолчанию 600 с — общий лимит на весь рендер). При значении `0` общий лимит отключается и включается таймаут простоя (600 с), который автоматически продлевается каждый раз, когда ComfyUI присылает новый шаг прогресса.
 - **Кнопка «Модели...» для локальных генераторов изображений**: в разделе **Настройки → AI и плагины → Генерация изображений** рядом с полем модели появилась кнопка **«Модели...»**, которая запрашивает список доступных чекпоинтов у локального сервера ComfyUI, Flux, Automatic1111 или SD WebUI Forge и позволяет выбрать нужный из списка.
@@ -19,9 +21,11 @@
 
 ## English Version
 
-**Improved local AI cover generation in Cover Studio (ComfyUI, Flux, Automatic1111, and SD WebUI Forge): added a live ComfyUI WebSocket progress bar, a user-configurable render timeout (with `0` enabling an activity-extended idle timeout), a checkpoint picker in Settings, automatic checkpoint selection, and readable ComfyUI error reporting.**
+**Added keep-original filename modes for the converter and online/local libraries (preserving original filenames directly in the root folder without subfolders), alongside local AI cover generation improvements in Cover Studio.**
 
 **New Features & Improvements**
+- **Keep original filename mode in Settings**: added a **Keep original** option under **Settings → Profile & Format → Output filename template**. The converter, file organizer, and comic conversion preserve the source filename stem instead of renaming from metadata.
+- **Keep original filename in root folder for Libraries**: added **Keep original filename (root folder)** in source settings for **Litres**, **Author.Today**, **OPDS**, and **Local Folder** — books are saved with their original filename directly into the library root directory without subfolders, with automatic collision protection.
 - **Live ComfyUI progress bar in Cover Studio**: during cover rendering, Cover Studio connects to the ComfyUI WebSocket stream to display real-time stages (queued, loading model, sampling step `X/Y (Z%)`, decoding, saving) alongside a progress bar; clicking **Cancel** also requests ComfyUI to interrupt the active job.
 - **Configurable image render timeout**: added **Render timeout (sec)** under **Settings → AI & Plugins → Image Generation** (default 600 s fixed total render limit). Setting `0` removes the total cap and enables an idle timeout (600 s) that automatically extends whenever ComfyUI reports new progress steps.
 - **Models... picker for local image generators**: added a **Models...** button next to the model field in **Settings → AI & Plugins → Image Generation** to query available checkpoints from local ComfyUI, Flux, Automatic1111, or SD WebUI Forge servers and pick one from a list.

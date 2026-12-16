@@ -18,6 +18,7 @@ from core.fb2.common import (
 )
 from core.fb2.metadata import apply_updates_to_fb2_root, update_fb2_xml
 from core.fb2.organizer import _sanitize_fs_component
+from core.fb2.templates import extract_source_filename_stem
 from core.fb2.xml_io import (
     MAX_FB2_ARCHIVE_TOTAL_BYTES,
     _parse_fb2_root,
@@ -443,7 +444,7 @@ def convert_book_file(
         and os.path.isfile(src_path)
     )
 
-    created_tmp_fb2 = False
+    created_tmp_fb2_dir = None
     if can_use_source_directly:
         tmp_path = src_path
     else:
@@ -502,10 +503,15 @@ def convert_book_file(
                     cover_modified=data.get('cover_modified', False),
                     orig_meta=orig_meta,
                 )
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".fb2") as tmp:
+        orig_stem = extract_source_filename_stem(
+            source_name=data.get("display_name") or src_path,
+            archive_entry=data.get("archive_entry"),
+        )
+        safe_stem = _sanitize_fs_component(orig_stem, fallback="book", max_len=120)
+        created_tmp_fb2_dir = tempfile.mkdtemp(prefix="fbc_src_")
+        tmp_path = os.path.join(created_tmp_fb2_dir, f"{safe_stem}.fb2")
+        with open(tmp_path, "wb") as tmp:
             tmp.write(new_xml_bytes)
-            tmp_path = tmp.name
-        created_tmp_fb2 = True
 
     try:
         with tempfile.TemporaryDirectory() as tmp_root:
@@ -621,8 +627,8 @@ def convert_book_file(
                         except OSError:
                             pass
     finally:
-        if created_tmp_fb2 and os.path.exists(tmp_path):
-            os.remove(tmp_path)
+        if created_tmp_fb2_dir and os.path.isdir(created_tmp_fb2_dir):
+            shutil.rmtree(created_tmp_fb2_dir, ignore_errors=True)
 
 
 def compute_book_dedup_key(meta):

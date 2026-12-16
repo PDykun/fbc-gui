@@ -121,6 +121,8 @@ class ConversionWorker(QThread):
             self.selected_format,
             self.app_settings.get("filename_mode", "default"),
             self.app_settings.get("filename_tokens"),
+            source_name=source_label,
+            archive_entry=data.get("archive_entry"),
         )
         from core.config import is_library_book_item, resolve_book_output_dir
 
@@ -238,11 +240,14 @@ class ConversionWorker(QThread):
         cancelled = False
         email_error = ""
 
+        first_item = self.items[0]
         first_display = simulate_fbc_target(
-            self.items[0]["meta"],
+            first_item["meta"],
             self.selected_format,
             self.app_settings.get("filename_mode", "default"),
             self.app_settings.get("filename_tokens"),
+            source_name=first_item.get("display_name") or first_item.get("path"),
+            archive_entry=first_item.get("archive_entry"),
         )
         self.convert_progress.emit(
             0,

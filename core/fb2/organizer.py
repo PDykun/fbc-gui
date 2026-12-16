@@ -46,10 +46,12 @@ def plan_organize_fb2_files(items, dest_root, pattern_mode="author_series", file
         author_dir = _sanitize_fs_component(" ".join(author_parts), fallback="Unknown Author")
         series_dir = _sanitize_fs_component(meta.get("series"), fallback="") if (meta.get("series") or "").strip() else ""
 
-        _, ext = split_ebook_ext(os.path.basename(src_path))
+        orig_stem, ext = split_ebook_ext(os.path.basename(src_path))
         ext = ext or ".fb2"
 
-        if filename_mode == "custom" and filename_tokens:
+        if filename_mode == "keep" and orig_stem:
+            stem = orig_stem
+        elif filename_mode == "custom" and filename_tokens:
             stem = render_filename_from_tokens(filename_tokens, meta, "fb2")
         else:
             title = (meta.get("title") or os.path.splitext(os.path.basename(src_path))[0]).strip()

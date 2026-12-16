@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 
@@ -43,6 +45,25 @@ class OnlineLibraryProvider(ABC):
     ) -> None:
         self.source = source
         self.credentials = credentials or OnlineLibraryCredentials()
+        self._dl_filenames_lock = threading.Lock()
+        self._dl_filenames: dict[str, str] = {}
+
+    def _record_download_filename(self, dest_path: str, filename: str) -> None:
+        """Запоминает исходное имя файла от сервера для конкретной временной загрузки."""
+        clean = str(filename or "").strip()
+        if not dest_path or not clean:
+            return
+        key = os.path.abspath(dest_path)
+        with self._dl_filenames_lock:
+            self._dl_filenames[key] = clean
+
+    def pop_download_filename(self, dest_path: str) -> str:
+        """Извлекает и удаляет запомненное сервером исходное имя файла для dest_path."""
+        if not dest_path:
+            return ""
+        key = os.path.abspath(dest_path)
+        with self._dl_filenames_lock:
+            return self._dl_filenames.pop(key, "")
 
     @abstractmethod
     def check_session(self) -> tuple[bool, str]:

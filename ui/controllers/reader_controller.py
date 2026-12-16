@@ -176,7 +176,7 @@ class ReaderController(
         translit = self._is_transliterate_enabled()
         meta = data.get("meta")
         if isinstance(meta, dict):
-            target_name = self.simulate_fbc_target(meta)
+            target_name = self.simulate_fbc_target(meta, data)
             if _matches_reader_keys(target_name, keys, transliterate=translit):
                 return True
         disp = data.get("display_name") or os.path.basename(str(data.get("path") or ""))
@@ -205,6 +205,7 @@ class ReaderController(
             self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT),
             self.app_settings.get("filename_mode", "default"),
             self.app_settings.get("filename_tokens"),
+            source_name=book_row.get("filename") or book_row.get("file"),
         )
         if _matches_reader_keys(target_name, keys, transliterate=translit):
             return True
@@ -230,15 +231,16 @@ class ReaderController(
             "num": str(getattr(book, "series_index", "") or "").strip(),
             "title": str(getattr(book, "title", "") or "").strip(),
         }
+        local_path = str(getattr(book, "local_path", "") or "").strip()
         target_name = simulate_fbc_target(
             meta,
             self.app_settings.get("output_format", DEFAULT_OUTPUT_FORMAT),
             self.app_settings.get("filename_mode", "default"),
             self.app_settings.get("filename_tokens"),
+            source_name=os.path.basename(local_path) if local_path else None,
         )
         if _matches_reader_keys(target_name, keys, transliterate=translit):
             return True
-        local_path = str(getattr(book, "local_path", "") or "").strip()
         if local_path and _matches_reader_keys(os.path.basename(local_path), keys, transliterate=translit):
             return True
         title = meta["title"]

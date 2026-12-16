@@ -733,6 +733,7 @@ def organize_local_folder_books(
     catalog_index: Any = None,
     user_state: Any = None,
     filename_tokens: Sequence[dict] | None = None,
+    app_filename_mode: str = "",
     progress_callback: Callable[[int, int, str], None] | None = None,
     cancel_event=None,
 ) -> LocalOrganizeSummary:
@@ -813,6 +814,8 @@ def organize_local_folder_books(
                 path_template=source.path_template,
                 filename_mode=source.filename_mode,
                 filename_tokens=filename_tokens,
+                original_filename=os.path.basename(src_abs),
+                app_filename_mode=app_filename_mode,
             )
 
             if os.path.abspath(src_abs) == os.path.abspath(target_path):

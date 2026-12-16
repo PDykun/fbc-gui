@@ -451,12 +451,15 @@ def update_fbc_config_file(fbc_config_path, css_path, app_settings) -> bool:
         _insert_key_after(doc, "file_name_transliterate", _to_bool(app_settings.get("file_name_transliterate", "false"), False), "output_name_template")
         _insert_key_after(doc, "insert_soft_hyphen", _to_bool(app_settings.get("insert_soft_hyphen", "false"), False), "file_name_transliterate")
 
-        if app_settings.get("filename_mode") == "custom" and app_settings.get("filename_tokens"):
-            tpl_body = build_fbc_output_name_template(app_settings.get("filename_tokens"))
+        if app_settings.get("filename_mode") == "keep":
+            _insert_key_after(doc, "output_name_template", DoubleQuotedScalarString(""), "stylesheet_path")
         else:
-            tpl_body = textwrap.dedent(DEFAULT_OUTPUT_NAME_TEMPLATE)
-        tpl_str = LiteralScalarString(tpl_body.rstrip("\n") + "\n")
-        _insert_key_after(doc, "output_name_template", tpl_str, "stylesheet_path")
+            if app_settings.get("filename_mode") == "custom" and app_settings.get("filename_tokens"):
+                tpl_body = build_fbc_output_name_template(app_settings.get("filename_tokens"))
+            else:
+                tpl_body = textwrap.dedent(DEFAULT_OUTPUT_NAME_TEMPLATE)
+            tpl_str = LiteralScalarString(tpl_body.rstrip("\n") + "\n")
+            _insert_key_after(doc, "output_name_template", tpl_str, "stylesheet_path")
 
         css_norm = _normalize_stylesheet_path(fbc_config_path, css_path)
         _insert_key_after(doc, "stylesheet_path", DoubleQuotedScalarString(css_norm), "toc_type")

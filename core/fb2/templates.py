@@ -6,6 +6,7 @@ from core.fb2.common import (
     FILENAME_TAG_IDS,
     FORMAT_EXT_MAP,
 )
+from core.fs_utils import split_ebook_ext
 
 _MULTI_SPACE_RE = re.compile(r' {2,}')
 
@@ -250,8 +251,37 @@ def build_fbc_output_name_template(tokens, for_metadata_title=False):
     return "\n".join(lines)
 
 
-def simulate_fbc_target(meta, output_format=DEFAULT_OUTPUT_FORMAT, filename_mode="default", filename_tokens=None):
+def extract_source_filename_stem(source_name=None, archive_entry=None):
+    """Извлекает базовое имя исходного файла (без пути и составного расширения книги)."""
+    raw = str(archive_entry or "").strip()
+    if raw:
+        raw = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    else:
+        raw = str(source_name or "").strip()
+        if raw:
+            raw = raw.replace("\\", "/").rsplit("/", 1)[-1]
+            if " :: " in raw:
+                raw = raw.rsplit(" :: ", 1)[-1].strip()
+    if not raw:
+        return ""
+    stem, _ext = split_ebook_ext(raw)
+    return stem.strip()
+
+
+def simulate_fbc_target(
+    meta,
+    output_format=DEFAULT_OUTPUT_FORMAT,
+    filename_mode="default",
+    filename_tokens=None,
+    source_name=None,
+    archive_entry=None,
+):
+    ext = FORMAT_EXT_MAP.get(output_format, ".epub")
+    if filename_mode == "keep":
+        src_stem = extract_source_filename_stem(source_name=source_name, archive_entry=archive_entry)
+        if src_stem:
+            return src_stem.replace("/", "\u2215").replace("\\", "\u2215") + ext
     tokens = filename_tokens if (filename_mode == "custom" and filename_tokens) else DEFAULT_FILENAME_TOKENS
     target_name = render_filename_from_tokens(tokens, meta, output_format)
-    return target_name + FORMAT_EXT_MAP.get(output_format, ".epub")
+    return target_name + ext
 

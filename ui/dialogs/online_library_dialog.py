@@ -38,6 +38,7 @@ from core.online_libraries import (
     DEFAULT_LITRES_URL,
     DEFAULT_MAX_LITRES_PAGES,
     DEFAULT_PATH_TEMPLATE,
+    FILENAME_MODE_ORIGINAL,
     FILENAME_MODE_SETTINGS,
     FILENAME_MODE_TEMPLATE,
     FLIBRARY_EXTRA_ANNOTATIONS,
@@ -499,6 +500,7 @@ class OnlineLibrarySourceDialog(QDialog):
         self.filename_mode_combo = QComboBox()
         self.filename_mode_combo.addItem(tr("online_lib.fn_mode_template"), FILENAME_MODE_TEMPLATE)
         self.filename_mode_combo.addItem(tr("online_lib.fn_mode_settings"), FILENAME_MODE_SETTINGS)
+        self.filename_mode_combo.addItem(tr("online_lib.fn_mode_original"), FILENAME_MODE_ORIGINAL)
         self.filename_mode_combo.currentIndexChanged.connect(self._on_filename_mode_changed)
         storage_form.addRow(self.filename_mode_lbl, self.filename_mode_combo)
 
@@ -822,14 +824,21 @@ class OnlineLibrarySourceDialog(QDialog):
             self.template_edit.setVisible(False)
             self.template_preview_lbl.setVisible(False)
             return
-        is_template = (
-            str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE) == FILENAME_MODE_TEMPLATE
-        )
+        mode = str(self.filename_mode_combo.currentData() or FILENAME_MODE_TEMPLATE)
+        is_template = mode == FILENAME_MODE_TEMPLATE
+        is_original = mode == FILENAME_MODE_ORIGINAL
         self.template_lbl.setVisible(is_template)
         self.template_edit.setVisible(is_template)
-        self.template_preview_lbl.setVisible(is_template)
+        self.template_preview_lbl.setVisible(is_template or is_original)
         if is_template:
             self._update_template_preview()
+        elif is_original:
+            self.template_preview_lbl.setProperty("status", "")
+            self.template_preview_lbl.setText(tr("online_lib.preview_original_path"))
+            st = self.template_preview_lbl.style()
+            if st is not None:
+                st.unpolish(self.template_preview_lbl)
+                st.polish(self.template_preview_lbl)
 
     def _on_secret_manually_edited(self, _text: str) -> None:
         self._captured_web_session = None
