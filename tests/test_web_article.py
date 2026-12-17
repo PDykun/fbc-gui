@@ -21,8 +21,11 @@ from core.web_article import (
     WebArticleBlock,
     WebArticleError,
     WebArticleImage,
+    _decompress_bounded,
+    _postprocess_blocks,
     build_web_article_fb2,
     decode_html_bytes,
+    download_article_images,
     ensure_web_articles_library_source,
     extract_url_from_drop_file,
     extract_web_article,
@@ -154,7 +157,7 @@ class TestWebArticleCore(unittest.TestCase):
 
         img_blocks = [b for b in art.blocks if b.kind == "image"]
         self.assertEqual(img_blocks[0].image_url, _u("https", ("example", "com"), ("images", "eink-diagram.png")))
-        self.assertIn("микрокапсулы", img_blocks[0].image_caption)
+        self.assertIn("Схема капсул", img_blocks[0].image_alt)
 
     def test_extract_low_content_spa_warning(self):
         spa_html = "<html><head><title>App</title></head><body><div id='root'>Loading...</div></body></html>"
@@ -295,6 +298,78 @@ class TestWebArticleCore(unittest.TestCase):
             with open(bad_url, "w", encoding="utf-8") as f:
                 f.write(f"[InternetShortcut]\nURL={_FTP_URL}\n")
             self.assertEqual(extract_url_from_drop_file(bad_url), "")
+
+    def test_build_fb2_single_section_with_subtitles(self):
+        art = WebArticle(
+            url=_SAMPLE_URL,
+            title="Большая статья",
+            author="Иван Петров",
+            site_name="TechBlog",
+            domain=".".join(("example", "com")),
+            blocks=[
+                WebArticleBlock(kind="paragraph", text="Вводный абзац статьи."),
+                WebArticleBlock(kind="heading", text="Раздел 1", level=2),
+                WebArticleBlock(kind="paragraph", text="Текст первого раздела."),
+                WebArticleBlock(kind="heading", text="Подраздел 1.1", level=3),
+                WebArticleBlock(kind="paragraph", text="Текст подраздела."),
+            ],
+            word_count=10,
+            reading_minutes=1,
+        )
+        fb2_bytes = build_web_article_fb2(art)
+        root = ET.fromstring(fb2_bytes)
+        ns = {"f": "http://www.gribuser.ru/xml/fictionbook/2.0"}
+        main_body = root.find("f:body", ns)
+        self.assertIsNotNone(main_body)
+        sections = main_body.findall("f:section", ns)
+        self.assertEqual(len(sections), 1)
+        subtitles = [el.text for el in main_body.findall(".//f:subtitle", ns)]
+        self.assertEqual(subtitles, ["Раздел 1", "Подраздел 1.1"])
+
+    def test_decompress_bounded_gzip_and_bomb_guard(self):
+        import gzip
+
+        payload = "Привет, мир! " * 200
+        compressed = gzip.compress(payload.encode("utf-8"))
+        self.assertEqual(_decompress_bounded(compressed, "gzip", 100_000).decode("utf-8"), payload)
+        with self.assertRaises(WebArticleError):
+            _decompress_bounded(compressed, "gzip", 100)
+
+    def test_postprocess_strips_ad_noise_and_duplicate_title(self):
+        blocks = [
+            WebArticleBlock(kind="heading", text="Заголовок статьи", level=1),
+            WebArticleBlock(kind="paragraph", text="Реклама. Erid=2VfnxvSSANh"),
+            WebArticleBlock(kind="paragraph", text="ИНН: 7701349057"),
+            WebArticleBlock(kind="paragraph", text="Copy ID"),
+            WebArticleBlock(kind="paragraph", text="Полезный абзац статьи."),
+            WebArticleBlock(kind="paragraph", text="Полезный абзац статьи."),
+        ]
+        cleaned = _postprocess_blocks(blocks, title="Заголовок статьи")
+        self.assertEqual(len(cleaned), 1)
+        self.assertEqual(cleaned[0].text, "Полезный абзац статьи.")
+
+    def test_parallel_image_download_with_progress_cb(self):
+        img1 = _u("https", ("example", "com"), ("i1.jpg",))
+        img2 = _u("https", ("example", "com"), ("i2.jpg",))
+        art = WebArticle(
+            url=_SAMPLE_URL,
+            title="Статья с фото",
+            blocks=[
+                WebArticleBlock(kind="image", image_url=img1),
+                WebArticleBlock(kind="image", image_url=img2),
+            ],
+        )
+        sample_jpg = _make_sample_jpeg((60, 120, 200), (300, 200))
+        events: list[tuple[str, int, int]] = []
+
+        with patch(
+            "core.web_article.fetch_url_bytes",
+            side_effect=lambda u, **kw: (sample_jpg, u, "image/jpeg"),
+        ):
+            download_article_images(art, include_body_images=True, progress_cb=lambda s, d, t: events.append((s, d, t)))
+
+        self.assertEqual(len(art.images), 2)
+        self.assertTrue(any(s == "images" and d == 2 and t == 2 for s, d, t in events))
 
 
 class TestWebArticleGui(unittest.TestCase):

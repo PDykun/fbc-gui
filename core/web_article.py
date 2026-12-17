@@ -14,7 +14,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import warnings
 import xml.etree.ElementTree as ET
+import zlib
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html.parser import HTMLParser
@@ -57,12 +61,19 @@ MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB total per article
 MAX_ARTICLE_IMAGES = 40
 MAX_REDIRECTS = 5
 DEFAULT_HTTP_TIMEOUT_SEC = 15.0
+IMAGE_HTTP_TIMEOUT_SEC = 6.0
+MAX_IMAGE_WORKERS = 6
+MAX_TOTAL_IMAGES_TIME_SEC = 22.0
 MAX_EMBEDDED_IMAGE_SIDE = 1600
 LOW_CONTENT_WARNING_CHARS = 250
 
 _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_AD_NOISE_LINE_RE = re.compile(
+    r"^(?:реклама\.?\s*(?:erid\s*=|ооо\b|ао\b|ип\b)?|erid\s*=|инн\s*:|рекламодатель\s*:|copy\s+id$)",
+    re.IGNORECASE,
 )
 
 _VOID_TAGS = frozenset({
@@ -208,15 +219,56 @@ def _validate_public_http_url(url: str) -> None:
         raise WebArticleError("Доступ к локальным и приватным сетевым адресам запрещён")
 
 
+def _decompress_bounded(raw: bytes, encoding: str, max_bytes: int) -> bytes:
+    """Распаковывает gzip/deflate с жёстким контролем лимита байт (защита от gzip-бомбы)."""
+    enc = (encoding or "").strip().lower()
+    if not enc or enc == "identity":
+        return raw
+    if enc in ("gzip", "x-gzip"):
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    elif enc == "deflate":
+        dec = zlib.decompressobj(zlib.MAX_WBITS)
+    else:
+        return raw
+
+    out_chunks: list[bytes] = []
+    total = 0
+    try:
+        mv = memoryview(raw)
+        step = 65536
+        for pos in range(0, len(mv), step):
+            part = dec.decompress(mv[pos : pos + step], max_bytes - total + 1)
+            total += len(part)
+            if total > max_bytes or dec.unconsumed_tail:
+                raise WebArticleError(f"Размер ответа превышает лимит ({max_bytes // (1024 * 1024)} МБ)")
+            out_chunks.append(part)
+        tail = dec.flush(max_bytes - total + 1)
+        total += len(tail)
+        if total > max_bytes:
+            raise WebArticleError(f"Размер ответа превышает лимит ({max_bytes // (1024 * 1024)} МБ)")
+        out_chunks.append(tail)
+        return b"".join(out_chunks)
+    except zlib.error:
+        if enc == "deflate":
+            dec2 = zlib.decompressobj(-zlib.MAX_WBITS)
+            data2 = dec2.decompress(raw, max_bytes + 1)
+            if len(data2) > max_bytes or dec2.unconsumed_tail:
+                raise WebArticleError(f"Размер ответа превышает лимит ({max_bytes // (1024 * 1024)} МБ)") from None
+            return data2
+        return raw
+
+
 def fetch_url_bytes(
     url: str,
     *,
     max_bytes: int = MAX_HTML_BYTES,
     timeout_sec: float = DEFAULT_HTTP_TIMEOUT_SEC,
-    accept: str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    accept: str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    referer: str = "",
+    is_document: bool = True,
     cancel_event=None,
 ) -> tuple[bytes, str, str]:
-    """Безопасно скачивает URL с проверкой SSRF на каждом редиректе и лимитом байт.
+    """Безопасно скачивает URL с проверкой SSRF на каждом редиректе, поддержкой gzip и лимитом байт.
 
     Возвращает ``(raw_bytes, final_url, content_type)``.
     """
@@ -232,15 +284,25 @@ def fetch_url_bytes(
     for _hop in range(MAX_REDIRECTS + 1):
         if cancel_event is not None and cancel_event.is_set():
             raise WebArticleError("Загрузка отменена")
-        req = urllib.request.Request(
-            current_url,
-            headers={
-                "User-Agent": _DEFAULT_USER_AGENT,
-                "Accept": accept,
-                "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-                "Accept-Encoding": "identity",
-            },
-        )
+        headers = {
+            "User-Agent": _DEFAULT_USER_AGENT,
+            "Accept": accept,
+            "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Accept-Encoding": "gzip, deflate",
+        }
+        if is_document:
+            headers.update({
+                "Sec-Fetch-Dest": "document",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "none",
+                "Upgrade-Insecure-Requests": "1",
+            })
+        elif referer:
+            headers["Referer"] = referer
+            headers["Sec-Fetch-Dest"] = "image"
+            headers["Sec-Fetch-Mode"] = "no-cors"
+
+        req = urllib.request.Request(current_url, headers=headers)
         try:
             resp = opener.open(req, timeout=timeout_sec)
         except urllib.error.HTTPError as e:
@@ -264,6 +326,7 @@ def fetch_url_bytes(
 
         with resp:
             ctype = str(resp.headers.get("Content-Type") or "").strip()
+            cenc = str(resp.headers.get("Content-Encoding") or "").strip().lower()
             cl_raw = resp.headers.get("Content-Length")
             if cl_raw and cl_raw.isdigit() and int(cl_raw) > max_bytes:
                 raise WebArticleError(f"Размер ответа превышает лимит ({max_bytes // (1024 * 1024)} МБ)")
@@ -279,7 +342,10 @@ def fetch_url_bytes(
                 if total > max_bytes:
                     raise WebArticleError(f"Размер ответа превышает лимит ({max_bytes // (1024 * 1024)} МБ)")
                 chunks.append(chunk)
-            return b"".join(chunks), current_url, ctype
+            raw_data = b"".join(chunks)
+            if cenc and cenc != "identity":
+                raw_data = _decompress_bounded(raw_data, cenc, max_bytes)
+            return raw_data, current_url, ctype
 
     raise WebArticleError("Слишком много перенаправлений")
 
@@ -756,8 +822,225 @@ def _extract_blocks_from_node(content_node: _DomNode, base_url: str, title_to_sk
     return blocks
 
 
+def _parse_trafilatura_inline_runs(el: ET.Element, base_url: str) -> list[tuple[str, str, str]]:
+    """Извлекает inline-фрагменты (text, em, strong, code, link) из XML-элемента trafilatura."""
+    runs: list[tuple[str, str, str]] = []
+
+    def _emit(style: str, text: str | None, href: str = "") -> None:
+        if not text:
+            return
+        norm = re.sub(r"[ \t\r\f\v]+", " ", text)
+        if not norm:
+            return
+        if runs and runs[-1][0] == style and runs[-1][2] == href:
+            runs[-1] = (style, runs[-1][1] + norm, href)
+        else:
+            runs.append((style, norm, href))
+
+    def _walk(node: ET.Element, style: str = "text", href: str = "") -> None:
+        _emit(style, node.text, href)
+        for ch in node:
+            ctag = (ch.tag or "").lower()
+            if ctag == "graphic":
+                _emit(style, ch.tail, href)
+                continue
+            if ctag == "lb":
+                _emit("text", "\n", "")
+            elif ctag == "hi":
+                rend = (ch.attrib.get("rend") or "").lower()
+                if "#b" in rend:
+                    _walk(ch, "strong", href)
+                elif "#i" in rend:
+                    _walk(ch, "em", href)
+                elif "#t" in rend:
+                    _walk(ch, "code", href)
+                else:
+                    _walk(ch, style, href)
+            elif ctag == "code":
+                _walk(ch, "code", href)
+            elif ctag == "ref":
+                raw_href = (ch.attrib.get("target") or "").strip()
+                resolved = ""
+                if raw_href and not raw_href.startswith(("#", "javascript:", "mailto:")):
+                    resolved = urllib.parse.urljoin(base_url, raw_href)
+                    if not is_safe_http_url(resolved, allow_relative=False, require_https=False):
+                        resolved = ""
+                _walk(ch, "link" if resolved else style, resolved)
+            else:
+                _walk(ch, style, href)
+            _emit(style, ch.tail, href)
+
+    _walk(el)
+    if runs:
+        k0, t0, h0 = runs[0]
+        runs[0] = (k0, t0.lstrip(), h0)
+        kl, tl, hl = runs[-1]
+        runs[-1] = (kl, tl.rstrip(), hl)
+    return [(k, t, h) for k, t, h in runs if t]
+
+
+def _extract_with_trafilatura(
+    html_text: str,
+    base_url: str,
+    title_to_skip: str = "",
+) -> tuple[list[WebArticleBlock], dict[str, str]]:
+    """Извлекает очищенные блоки и метаданные статьи через trafilatura (ленивый импорт)."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            import trafilatura
+    except Exception:
+        return [], {}
+
+    meta_out: dict[str, str] = {}
+    try:
+        meta = trafilatura.extract_metadata(html_text, default_url=base_url)
+        if meta is not None:
+            for attr_name in ("title", "author", "sitename", "date", "description", "image", "language"):
+                val = getattr(meta, attr_name, None)
+                if isinstance(val, str) and val.strip():
+                    meta_out[attr_name] = val.strip()
+    except Exception as e:
+        logger.debug("trafilatura.extract_metadata failed: %s", e)
+
+    try:
+        xml_str = trafilatura.extract(
+            html_text,
+            url=base_url,
+            output_format="xml",
+            include_formatting=True,
+            include_images=True,
+            include_links=True,
+            include_tables=True,
+            include_comments=False,
+            deduplicate=True,
+        )
+    except Exception as e:
+        logger.debug("trafilatura.extract failed: %s", e)
+        return [], meta_out
+
+    if not xml_str:
+        return [], meta_out
+
+    try:
+        doc_root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return [], meta_out
+
+    main_el = doc_root.find("main")
+    if main_el is None:
+        main_el = doc_root
+
+    blocks: list[WebArticleBlock] = []
+    seen_img_urls: set[str] = set()
+    norm_skip_title = _WHITESPACE_RE.sub(" ", title_to_skip or meta_out.get("title") or "").strip().lower()
+
+    def _add_graphic(g_el: ET.Element) -> None:
+        raw_src = (g_el.attrib.get("src") or g_el.attrib.get("url") or "").strip()
+        if not raw_src or raw_src.lower().startswith("data:"):
+            return
+        img_url = urllib.parse.urljoin(base_url, raw_src)
+        if img_url in seen_img_urls:
+            return
+        if not is_safe_http_url(img_url, allow_relative=False, require_https=False):
+            return
+        seen_img_urls.add(img_url)
+        alt = (g_el.attrib.get("alt") or "").strip()
+        cap = (g_el.attrib.get("title") or "").strip()
+        blocks.append(WebArticleBlock(kind="image", image_url=img_url, image_alt=alt, image_caption=cap))
+
+    for ch in main_el:
+        tag = (ch.tag or "").lower()
+        if tag == "head":
+            txt = _WHITESPACE_RE.sub(" ", "".join(ch.itertext())).strip()
+            if not txt:
+                continue
+            rend = (ch.attrib.get("rend") or "h2").lower()
+            lvl = int(rend[1]) if len(rend) == 2 and rend[0] == "h" and rend[1].isdigit() else 2
+            if lvl == 1 and norm_skip_title and txt.lower() == norm_skip_title:
+                continue
+            blocks.append(WebArticleBlock(kind="heading", text=txt, level=lvl))
+        elif tag == "p":
+            for g in ch.findall(".//graphic"):
+                _add_graphic(g)
+            runs = _parse_trafilatura_inline_runs(ch, base_url)
+            plain = _WHITESPACE_RE.sub(" ", "".join(r[1] for r in runs)).strip()
+            if plain:
+                blocks.append(WebArticleBlock(kind="paragraph", text=plain, runs=runs))
+        elif tag == "quote":
+            runs = _parse_trafilatura_inline_runs(ch, base_url)
+            plain = _WHITESPACE_RE.sub(" ", "".join(r[1] for r in runs)).strip()
+            if plain:
+                blocks.append(WebArticleBlock(kind="quote", text=plain, runs=runs))
+        elif tag == "code":
+            code_text = "".join(ch.itertext()).replace("\r\n", "\n").strip("\n")
+            if code_text:
+                blocks.append(WebArticleBlock(kind="code", text=code_text))
+        elif tag == "list":
+            items = []
+            for item_el in ch.findall("item"):
+                item_txt = _WHITESPACE_RE.sub(" ", "".join(item_el.itertext())).strip()
+                if item_txt:
+                    items.append(item_txt)
+            if items:
+                rend = (ch.attrib.get("rend") or "").lower()
+                blocks.append(WebArticleBlock(kind="list", items=items, ordered=(rend == "ol")))
+        elif tag == "graphic":
+            _add_graphic(ch)
+        elif tag == "table":
+            rows_txt = []
+            for row_el in ch.findall("row"):
+                cells = [
+                    _WHITESPACE_RE.sub(" ", "".join(c.itertext())).strip()
+                    for c in row_el.findall("cell")
+                ]
+                cells = [c for c in cells if c]
+                if cells:
+                    rows_txt.append(" | ".join(cells))
+            if rows_txt:
+                blocks.append(WebArticleBlock(kind="table", items=rows_txt))
+
+    return blocks, meta_out
+
+
+def _postprocess_blocks(blocks: list[WebArticleBlock], title: str = "") -> list[WebArticleBlock]:
+    """Удаляет дубликат заголовка, рекламные маркировки (Erid/ИНН) и повторы подряд."""
+    norm_title = _WHITESPACE_RE.sub(" ", title or "").strip().lower()
+    cleaned: list[WebArticleBlock] = []
+    prev_text_norm = ""
+
+    for blk in blocks:
+        if blk.kind in ("paragraph", "heading", "quote"):
+            txt = _WHITESPACE_RE.sub(" ", blk.text or "").strip()
+            if not txt:
+                continue
+            if _AD_NOISE_LINE_RE.match(txt):
+                continue
+            low = txt.lower()
+            if not cleaned and norm_title and low == norm_title:
+                continue
+            if low == prev_text_norm:
+                continue
+            prev_text_norm = low
+            cleaned.append(blk)
+        else:
+            prev_text_norm = ""
+            cleaned.append(blk)
+    return cleaned
+
+
+def _blocks_text_length(blocks: list[WebArticleBlock]) -> int:
+    total = 0
+    for blk in blocks:
+        if blk.text:
+            total += len(blk.text)
+        elif blk.items:
+            total += sum(len(x) for x in blk.items)
+    return total
+
+
 def extract_web_article(html_text: str, url: str) -> WebArticle:
-    """Извлекает метаданные и очищенную структуру статьи из HTML-строки."""
+    """Извлекает метаданные и очищенную структуру статьи из HTML-строки (trafilatura + DOM-фолбэк)."""
     root = _parse_html_dom(html_text)
     parsed_url = urllib.parse.urlsplit(url)
     domain = (parsed_url.hostname or "").lower()
@@ -797,10 +1080,15 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
                 meta_by_prop[p] = content
 
     ld = _extract_json_ld_article(root)
+    base_url = canonical_url or url
+
+    # Основной экстрактор: trafilatura (XML + метаданные) с фолбэком на встроенный DOM-парсер
+    traf_blocks, traf_meta = _extract_with_trafilatura(html_text, base_url)
 
     site_name = (
         meta_by_prop.get("og:site_name")
         or (ld.get("publisher", {}).get("name") if isinstance(ld.get("publisher"), dict) else "")
+        or traf_meta.get("sitename")
         or domain
     ).strip()
 
@@ -808,6 +1096,7 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
         str(ld.get("headline") or "").strip()
         or meta_by_prop.get("og:title")
         or meta_by_name.get("twitter:title")
+        or traf_meta.get("title")
         or first_h1
         or doc_title
         or domain
@@ -820,6 +1109,7 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
         or meta_by_name.get("author")
         or meta_by_prop.get("article:author")
         or meta_by_name.get("byl")
+        or traf_meta.get("author")
         or ""
     ).strip()
     if author.lower().startswith(("http://", "https://")):
@@ -832,6 +1122,7 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
         or meta_by_prop.get("article:published_time")
         or meta_by_name.get("pubdate")
         or meta_by_name.get("date")
+        or traf_meta.get("date")
         or ""
     )[:10]
 
@@ -840,6 +1131,7 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
         or meta_by_prop.get("og:description")
         or meta_by_name.get("description")
         or meta_by_name.get("twitter:description")
+        or traf_meta.get("description")
         or ""
     ).strip()
 
@@ -847,19 +1139,33 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
         _extract_json_ld_image(ld)
         or meta_by_prop.get("og:image")
         or meta_by_name.get("twitter:image")
+        or traf_meta.get("image")
         or ""
     )
     lead_image_url = ""
     if lead_img_raw:
-        resolved_lead = urllib.parse.urljoin(canonical_url or url, lead_img_raw)
+        resolved_lead = urllib.parse.urljoin(base_url, lead_img_raw)
         if is_safe_http_url(resolved_lead, allow_relative=False, require_https=False):
             lead_image_url = resolved_lead
 
-    lang_raw = html_lang or meta_by_prop.get("og:locale") or str(ld.get("inLanguage") or "")
+    lang_raw = (
+        html_lang
+        or meta_by_prop.get("og:locale")
+        or str(ld.get("inLanguage") or "")
+        or traf_meta.get("language")
+        or ""
+    )
     lang = normalize_lang_code(lang_raw)
 
-    content_node = _select_main_content_node(root)
-    blocks = _extract_blocks_from_node(content_node, canonical_url or url, title_to_skip=title)
+    # Выбираем trafilatura, если она дала полноценный текст; иначе сравниваем с DOM-фолбэком
+    if _blocks_text_length(traf_blocks) >= 120:
+        blocks = traf_blocks
+    else:
+        content_node = _select_main_content_node(root)
+        dom_blocks = _extract_blocks_from_node(content_node, base_url, title_to_skip=title)
+        blocks = dom_blocks if _blocks_text_length(dom_blocks) > _blocks_text_length(traf_blocks) else traf_blocks
+
+    blocks = _postprocess_blocks(blocks, title=title)
 
     # Считаем объём текста и время чтения (200 слов/мин)
     all_text_parts = []
@@ -935,70 +1241,117 @@ def download_article_images(
     *,
     include_body_images: bool = True,
     cancel_event=None,
+    progress_cb: Callable[[str, int, int], None] | None = None,
+    max_total_time_sec: float = MAX_TOTAL_IMAGES_TIME_SEC,
 ) -> None:
-    """Скачивает обложку (lead_image_url) и изображения статьи с соблюдением лимитов и SSRF-защиты."""
-    total_bytes = 0
+    """Параллельно скачивает обложку и изображения статьи с соблюдением лимитов времени, байт и SSRF."""
+    referer = article.canonical_url or article.url
+    deadline = time.monotonic() + max_total_time_sec
 
+    # Собираем уникальный упорядоченный список URL изображений для скачивания
+    body_blocks: list[WebArticleBlock] = []
+    seen_urls: set[str] = set()
+    if include_body_images:
+        for blk in article.blocks:
+            if blk.kind != "image" or not blk.image_url:
+                continue
+            if blk.image_url in article.images or blk.image_url in seen_urls:
+                continue
+            seen_urls.add(blk.image_url)
+            body_blocks.append(blk)
+            if len(body_blocks) >= MAX_ARTICLE_IMAGES:
+                break
+
+    urls_to_fetch: list[str] = []
     if article.lead_image_url and not article.lead_image_bytes:
-        try:
-            raw, _final, _ct = fetch_url_bytes(
-                article.lead_image_url,
-                max_bytes=MAX_IMAGE_BYTES,
-                timeout_sec=10.0,
-                accept="image/*,*/*;q=0.5",
-                cancel_event=cancel_event,
-            )
-            norm, mime = _normalize_image_for_fb2(raw)
-            if norm and mime:
-                article.lead_image_bytes = norm
-                article.lead_image_mime = mime
-                total_bytes += len(norm)
-        except Exception as e:
-            logger.debug("Не удалось скачать lead-изображение %s: %s", article.lead_image_url, e)
+        urls_to_fetch.append(article.lead_image_url)
+    for blk in body_blocks:
+        if blk.image_url not in urls_to_fetch:
+            urls_to_fetch.append(blk.image_url)
 
-    if not include_body_images:
+    total_imgs = len(urls_to_fetch)
+    if total_imgs == 0:
         return
 
-    img_counter = 0
-    for blk in article.blocks:
+    if progress_cb is not None:
+        progress_cb("images", 0, total_imgs)
+
+    def _fetch_one(img_url: str) -> tuple[str, bytes, str]:
         if cancel_event is not None and cancel_event.is_set():
-            break
-        if blk.kind != "image" or not blk.image_url:
-            continue
-        if blk.image_url in article.images:
-            continue
-        if img_counter >= MAX_ARTICLE_IMAGES or total_bytes >= MAX_TOTAL_IMAGE_BYTES:
-            break
+            return img_url, b"", ""
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.5:
+            return img_url, b"", ""
         try:
             raw, _final, _ct = fetch_url_bytes(
-                blk.image_url,
+                img_url,
                 max_bytes=MAX_IMAGE_BYTES,
-                timeout_sec=10.0,
-                accept="image/*,*/*;q=0.5",
+                timeout_sec=min(IMAGE_HTTP_TIMEOUT_SEC, remaining),
+                accept="image/avif,image/webp,image/png,image/jpeg,*/*;q=0.5",
+                referer=referer,
+                is_document=False,
                 cancel_event=cancel_event,
             )
             norm, mime = _normalize_image_for_fb2(raw)
-            if not norm or not mime:
-                continue
-            if total_bytes + len(norm) > MAX_TOTAL_IMAGE_BYTES:
-                break
-            img_counter += 1
-            ext = "png" if mime == "image/png" else "jpg"
-            bin_id = f"img_{img_counter:03d}.{ext}"
-            article.images[blk.image_url] = WebArticleImage(
-                url=blk.image_url,
-                alt=blk.image_alt,
-                caption=blk.image_caption,
-                raw_bytes=norm,
-                mime_type=mime,
-                bin_id=bin_id,
-            )
-            total_bytes += len(norm)
-            if not article.lead_image_bytes:
-                article.lead_image_bytes = norm
-                article.lead_image_mime = mime
+            return img_url, norm, mime
         except Exception as e:
-            logger.debug("Пропущено изображение %s: %s", blk.image_url, e)
+            logger.debug("Пропущено изображение %s: %s", img_url, e)
+            return img_url, b"", ""
+
+    fetched_map: dict[str, tuple[bytes, str]] = {}
+    done_count = 0
+    workers = min(MAX_IMAGE_WORKERS, total_imgs)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_to_url = {pool.submit(_fetch_one, u): u for u in urls_to_fetch}
+        for fut in as_completed(future_to_url):
+            if cancel_event is not None and cancel_event.is_set():
+                for pending in future_to_url:
+                    pending.cancel()
+                break
+            done_count += 1
+            try:
+                u, norm, mime = fut.result()
+                if norm and mime:
+                    fetched_map[u] = (norm, mime)
+            except Exception:
+                pass
+            if progress_cb is not None:
+                progress_cb("images", done_count, total_imgs)
+            if time.monotonic() >= deadline:
+                for pending in future_to_url:
+                    pending.cancel()
+                break
+
+    total_bytes = 0
+    if article.lead_image_url and not article.lead_image_bytes:
+        lead_res = fetched_map.get(article.lead_image_url)
+        if lead_res:
+            article.lead_image_bytes, article.lead_image_mime = lead_res
+            total_bytes += len(lead_res[0])
+
+    img_counter = 0
+    for blk in body_blocks:
+        res = fetched_map.get(blk.image_url)
+        if not res:
+            continue
+        norm, mime = res
+        if total_bytes + len(norm) > MAX_TOTAL_IMAGE_BYTES:
+            break
+        img_counter += 1
+        ext = "png" if mime == "image/png" else "jpg"
+        bin_id = f"img_{img_counter:03d}.{ext}"
+        article.images[blk.image_url] = WebArticleImage(
+            url=blk.image_url,
+            alt=blk.image_alt,
+            caption=blk.image_caption,
+            raw_bytes=norm,
+            mime_type=mime,
+            bin_id=bin_id,
+        )
+        total_bytes += len(norm)
+        if not article.lead_image_bytes:
+            article.lead_image_bytes = norm
+            article.lead_image_mime = mime
 
 
 def fetch_and_extract_web_article(
@@ -1006,12 +1359,22 @@ def fetch_and_extract_web_article(
     *,
     include_images: bool = True,
     cancel_event=None,
+    progress_cb: Callable[[str, int, int], None] | None = None,
 ) -> WebArticle:
-    """Полный цикл: загрузка HTML → Readability-очистка → скачивание изображений."""
+    """Полный цикл: загрузка HTML → очистка trafilatura → параллельное скачивание изображений."""
+    if progress_cb is not None:
+        progress_cb("page", 0, 0)
     raw_html, final_url, content_type = fetch_url_bytes(url, cancel_event=cancel_event)
+    if progress_cb is not None:
+        progress_cb("extract", 0, 0)
     html_text = decode_html_bytes(raw_html, content_type)
     article = extract_web_article(html_text, final_url)
-    download_article_images(article, include_body_images=include_images, cancel_event=cancel_event)
+    download_article_images(
+        article,
+        include_body_images=include_images,
+        cancel_event=cancel_event,
+        progress_cb=progress_cb,
+    )
     return article
 
 
@@ -1305,20 +1668,20 @@ def build_web_article_fb2(
     footnotes: dict[str, tuple[str, list[str]]] = {}
     note_counter = [0]
 
+    # Вся одиночная статья — одна <section> без принудительных разрывов страниц на подзаголовках.
+    # Внутренние подзаголовки статьи оформляются как <subtitle> (а не новые главы <section>).
     current_sec = ET.SubElement(body, _fb2_tag("section"))
     sec_has_content = False
 
     for blk in article.blocks:
         if blk.kind == "heading":
+            clean_h = _XML_INVALID_CHARS_RE.sub("", blk.text).strip()
+            if not clean_h:
+                continue
             if sec_has_content:
-                current_sec = ET.SubElement(body, _fb2_tag("section"))
-                sec_has_content = False
-            if blk.level <= 2:
-                st = ET.SubElement(current_sec, _fb2_tag("title"))
-                ET.SubElement(st, _fb2_tag("p")).text = _XML_INVALID_CHARS_RE.sub("", blk.text)
-            else:
-                sub = ET.SubElement(current_sec, _fb2_tag("subtitle"))
-                sub.text = _XML_INVALID_CHARS_RE.sub("", blk.text)
+                ET.SubElement(current_sec, _fb2_tag("empty-line"))
+            sub = ET.SubElement(current_sec, _fb2_tag("subtitle"))
+            sub.text = clean_h
             sec_has_content = True
         elif blk.kind == "paragraph":
             p_el = ET.SubElement(current_sec, _fb2_tag("p"))

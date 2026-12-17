@@ -38,6 +38,7 @@ from ui.theme import create_section_card
 class WebArticleFetchWorker(QThread):
     """Фоновый отменяемый воркер загрузки статьи, очистки и рендера обложки-превью."""
 
+    progress_changed = pyqtSignal(str, int, int)  # stage: page|extract|images|cover, done, total
     finished_fetch = pyqtSignal(object, bytes, str, str)  # article, cover_bytes, cover_mime, error
 
     def __init__(
@@ -60,6 +61,10 @@ class WebArticleFetchWorker(QThread):
         self._cancel_event.set()
         self.requestInterruption()
 
+    def _emit_progress(self, stage: str, done: int, total: int) -> None:
+        if not self._cancel_event.is_set():
+            self.progress_changed.emit(stage, int(done), int(total))
+
     def run(self) -> None:
         try:
             if callable(self._fetcher):
@@ -69,10 +74,12 @@ class WebArticleFetchWorker(QThread):
                     self._url,
                     include_images=self._include_images,
                     cancel_event=self._cancel_event,
+                    progress_cb=self._emit_progress,
                 )
             if self._cancel_event.is_set():
                 self.finished_fetch.emit(None, b"", "", "")
                 return
+            self._emit_progress("cover", 0, 0)
             cov_bytes, cov_mime = render_web_article_preview_cover(article, fonts_dir=self._fonts_dir)
             if self._cancel_event.is_set():
                 self.finished_fetch.emit(None, b"", "", "")
@@ -306,11 +313,30 @@ class WebArticleDialog(QDialog):
                 parent=self,
             )
         self._worker = worker
+        if hasattr(worker, "progress_changed"):
+            worker.progress_changed.connect(self._on_fetch_progress)
         worker.finished_fetch.connect(self._on_fetch_finished)
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
+    def _on_fetch_progress(self, stage: str, done: int, total: int) -> None:
+        if stage == "page":
+            self.pb_fetch.setRange(0, 0)
+            self._show_status(tr("web_article.status_loading"))
+        elif stage == "extract":
+            self.pb_fetch.setRange(0, 0)
+            self._show_status(tr("web_article.status_extracting"))
+        elif stage == "images" and total > 0:
+            self.pb_fetch.setRange(0, total)
+            self.pb_fetch.setValue(min(done, total))
+            self._show_status(tr("web_article.status_images", done=done, total=total))
+        elif stage == "cover":
+            self.pb_fetch.setRange(0, 0)
+            self._show_status(tr("web_article.status_cover"))
+
     def _set_loading_state(self, loading: bool) -> None:
+        if loading:
+            self.pb_fetch.setRange(0, 0)
         self.pb_fetch.setVisible(loading)
         self.url_edit.setEnabled(not loading)
         self.chk_include_images.setEnabled(not loading)
