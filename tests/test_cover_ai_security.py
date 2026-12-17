@@ -30,7 +30,7 @@ class TestCoverAiSecurity(unittest.TestCase):
         prev = Image.MAX_IMAGE_PIXELS
         Image.MAX_IMAGE_PIXELS = sentinel
         try:
-            with mock.patch("core.cover_ai.MAX_AI_IMAGE_PIXELS", 5000):
+            with mock.patch("core.cover_ai.backends.MAX_AI_IMAGE_PIXELS", 5000):
                 with self.assertRaises(CoverAiError):
                     _validate_and_normalize_png(raw_png)
             self.assertEqual(Image.MAX_IMAGE_PIXELS, sentinel)

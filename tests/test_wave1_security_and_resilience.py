@@ -200,8 +200,8 @@ class TestCoverAiSecurityAndUnpacking(unittest.TestCase):
             "ai_image_model": "gpt-image-1",
         }
         with (
-            patch("core.cover_ai.ai_http_json", side_effect=_fake_http_json),
-            patch("core.cover_ai.ai_http_bytes", side_effect=_fake_http_bytes),
+            patch("core.cover_ai.backends.ai_http_json", side_effect=_fake_http_json),
+            patch("core.cover_ai.backends.ai_http_bytes", side_effect=_fake_http_bytes),
         ):
             png_bytes, cache_key = generate_cover_background(
                 prompt="Minimalist cover",

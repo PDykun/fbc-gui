@@ -70,7 +70,7 @@ class TestCoverAiPromptAndSeed(unittest.TestCase):
         prompt = build_cover_prompt(meta, app_settings=None, style="engraving", use_llm=False)
         self.assertIn("woodcut engraving", prompt.lower())
 
-    @mock.patch("core.cover_ai.chat_completion", return_value="Misty twilight mountain citadel under silver moon")
+    @mock.patch("core.cover_ai.prompt.chat_completion", return_value="Misty twilight mountain citadel under silver moon")
     def test_build_cover_prompt_uses_llm_when_enabled(self, mock_chat):
         meta = CoverMetadata(
             title="Трон из стекла",
@@ -88,7 +88,7 @@ class TestCoverAiPromptAndSeed(unittest.TestCase):
         self.assertIn("Misty twilight mountain citadel", prompt)
         self.assertIn("no text", prompt.lower())
 
-    @mock.patch("core.cover_ai.chat_completion", side_effect=RuntimeError("LLM offline"))
+    @mock.patch("core.cover_ai.prompt.chat_completion", side_effect=RuntimeError("LLM offline"))
     def test_build_cover_prompt_falls_back_on_llm_error(self, _mock_chat):
         meta = CoverMetadata(title="Дюна", genre="Фантастика")
         settings = {
@@ -129,7 +129,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
                 },
             )
 
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.backends.ai_http_json")
     def test_a1111_generation_and_cache_hit(self, mock_json):
         sample_png = _make_sample_png_bytes((256, 384), (40, 80, 120))
         mock_json.return_value = {"images": [base64.b64encode(sample_png).decode("ascii")]}
@@ -168,8 +168,8 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
             self.assertEqual(loaded.size, (256, 384))
             self.assertEqual(loaded.mode, "RGB")
 
-    @mock.patch("core.cover_ai.ai_http_bytes")
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui.ai_http_bytes")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_workflow_poll_and_view(self, mock_json, mock_bytes):
         sample_png = _make_sample_png_bytes((256, 384), (90, 50, 110))
         mock_json.side_effect = [
@@ -202,7 +202,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         mock_bytes.assert_called_once()
         self.assertIn("fbc_cover_bg_0001.png", mock_bytes.call_args.args[0])
 
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.backends.ai_http_json")
     def test_openai_images_b64_json(self, mock_json):
         sample_png = _make_sample_png_bytes((256, 384), (30, 60, 45))
         mock_json.return_value = {
@@ -221,11 +221,12 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         headers = mock_json.call_args.kwargs.get("headers") or {}
         self.assertEqual(headers.get("Authorization"), "Bearer demo-img-token")
 
-    @mock.patch("core.cover_ai.ai_http_bytes")
-    @mock.patch("core.cover_ai.ai_http_json")
-    def test_comfyui_flux_and_forge_providers(self, mock_json, mock_bytes):
+    @mock.patch("core.cover_ai.comfyui.ai_http_bytes")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
+    @mock.patch("core.cover_ai.backends.ai_http_json")
+    def test_comfyui_flux_and_forge_providers(self, mock_backend_json, mock_comfy_json, mock_bytes):
         sample_png = _make_sample_png_bytes((256, 384), (60, 90, 120))
-        mock_json.side_effect = [
+        mock_comfy_json.side_effect = [
             {
                 "CheckpointLoaderSimple": {
                     "input": {"required": {"ckpt_name": [["sd_xl_base.safetensors", "flux1-schnell-fp8.safetensors"]]}}
@@ -233,8 +234,8 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
             },
             {"prompt_id": "flux-1"},
             {"flux-1": {"outputs": {"9": {"images": [{"filename": "flux.png", "subfolder": "", "type": "output"}]}}}},
-            {"images": [base64.b64encode(sample_png).decode("ascii")]},
         ]
+        mock_backend_json.return_value = {"images": [base64.b64encode(sample_png).decode("ascii")]}
         mock_bytes.return_value = (200, {"content-type": "image/png"}, sample_png)
 
         flux_settings = {
@@ -245,7 +246,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         }
         png_flux, _ = generate_cover_background("epic castle", flux_settings, seed=11)
         self.assertTrue(png_flux.startswith(b"\x89PNG"))
-        submitted_wf = mock_json.call_args_list[1].kwargs["payload"]["prompt"]
+        submitted_wf = mock_comfy_json.call_args_list[1].kwargs["payload"]["prompt"]
         self.assertEqual(submitted_wf["4"]["inputs"]["ckpt_name"], "flux1-schnell-fp8.safetensors")
         self.assertEqual(submitted_wf["3"]["inputs"]["cfg"], 1.0)
         self.assertEqual(submitted_wf["3"]["inputs"]["scheduler"], "simple")
@@ -259,13 +260,13 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         }
         png_forge, _ = generate_cover_background("epic castle", forge_settings, seed=12)
         self.assertTrue(png_forge.startswith(b"\x89PNG"))
-        forge_payload = mock_json.call_args_list[3].kwargs["payload"]
+        forge_payload = mock_backend_json.call_args.kwargs["payload"]
         self.assertEqual(forge_payload["cfg_scale"], 1.0)
         self.assertEqual(forge_payload["distilled_cfg_scale"], 3.5)
         self.assertEqual(forge_payload["steps"], 4)
 
-    @mock.patch("core.cover_ai.ai_http_bytes")
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui.ai_http_bytes")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_auto_selects_checkpoint_and_handles_empty(self, mock_json, mock_bytes):
         sample_png = _make_sample_png_bytes((256, 384), (70, 80, 90))
         mock_json.side_effect = [
@@ -301,7 +302,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
             generate_cover_background("serene library", settings, seed=6)
         self.assertIn("no checkpoints installed", str(ctx.exception).lower())
 
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_http_400_node_errors_parsed_cleanly(self, mock_json):
         from core.ai.http import AiHttpError
 
@@ -334,7 +335,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         self.assertIn("sd_xl_base_1.0.safetensors", msg)
         self.assertNotIn("prompt_outputs_failed_validation", msg)
 
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_history_execution_error_fails_fast(self, mock_json):
         mock_json.side_effect = [
             {"prompt_id": "err-1"},
@@ -365,7 +366,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         self.assertIn("VAEDecode: Out of memory", str(ctx.exception))
         self.assertEqual(mock_json.call_count, 2)
 
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.backends.ai_http_json")
     def test_image_timeout_resolution_and_provider_propagation(self, mock_json):
         from core.cover_ai import (
             DEFAULT_IMAGE_TIMEOUT_SEC,
@@ -402,9 +403,9 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         generate_cover_background("autumn park", {**base_settings, "ai_image_timeout_sec": "0"}, seed=11)
         self.assertEqual(mock_json.call_args.kwargs["timeout"], UNLIMITED_HTTP_IMAGE_TIMEOUT_SEC)
 
-    @mock.patch("core.cover_ai._ComfyUiWsClient.connect")
-    @mock.patch("core.cover_ai.ai_http_bytes")
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui._ComfyUiWsClient.connect")
+    @mock.patch("core.cover_ai.comfyui.ai_http_bytes")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_ws_progress_events_and_idle_timeout_extension(
         self, mock_json, mock_bytes, mock_ws_connect
     ):
@@ -472,9 +473,9 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         self.assertIn(("decoding", 0, 0), progress_log)
         self.assertIn(("saving", 0, 0), progress_log)
 
-    @mock.patch("core.cover_ai._ComfyUiWsClient.connect")
-    @mock.patch("core.cover_ai.ai_http_bytes")
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui._ComfyUiWsClient.connect")
+    @mock.patch("core.cover_ai.comfyui.ai_http_bytes")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_unlimited_idle_timeout_extends_on_progress_and_stalls_without(
         self, mock_json, mock_bytes, mock_ws_connect
     ):
@@ -510,7 +511,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
 
         # Fake monotonic clock advancing by 10s per step (total 30s > idle 15s, but max gap < 15s)
         clock = iter([0.0, 10.0, 10.0, 10.0, 20.0, 20.0, 20.0, 30.0, 30.0, 30.0])
-        with mock.patch("core.cover_ai.time.monotonic", side_effect=lambda: next(clock, 30.0)):
+        with mock.patch("core.cover_ai.comfyui.time.monotonic", side_effect=lambda: next(clock, 30.0)):
             raw = _generate_comfyui(
                 "http://localhost:8188",
                 "forest",
@@ -541,7 +542,7 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
         mock_json.side_effect = [{"prompt_id": "idle-fail"}, {}]
         stall_clock = iter([0.0, 20.0, 20.0, 20.0])
         with (
-            mock.patch("core.cover_ai.time.monotonic", side_effect=lambda: next(stall_clock, 20.0)),
+            mock.patch("core.cover_ai.comfyui.time.monotonic", side_effect=lambda: next(stall_clock, 20.0)),
             self.assertRaises(CoverAiError) as ctx,
         ):
             _generate_comfyui(
@@ -559,9 +560,9 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
             )
         self.assertIn("stalled with no progress", str(ctx.exception).lower())
 
-    @mock.patch("core.cover_ai._interrupt_comfyui")
-    @mock.patch("core.cover_ai._ComfyUiWsClient.connect", return_value=None)
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui._interrupt_comfyui")
+    @mock.patch("core.cover_ai.comfyui._ComfyUiWsClient.connect", return_value=None)
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_cancel_sends_interrupt(self, mock_json, _mock_ws, mock_interrupt):
         import threading
 
@@ -587,9 +588,9 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
             "http://localhost:8188", prompt_id="cancel-1", allow_local=True
         )
 
-    @mock.patch("core.cover_ai._interrupt_comfyui")
-    @mock.patch("core.cover_ai._ComfyUiWsClient.connect")
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui._interrupt_comfyui")
+    @mock.patch("core.cover_ai.comfyui._ComfyUiWsClient.connect")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_comfyui_cancel_during_history_poll_still_interrupts(
         self, mock_json, mock_ws_connect, mock_interrupt
     ):
@@ -629,8 +630,8 @@ class TestCoverAiProvidersAndCache(unittest.TestCase):
             "http://localhost:8188", prompt_id="cancel-hist-2", allow_local=True
         )
 
-    @mock.patch("core.cover_ai.ai_http_bytes")
-    @mock.patch("core.cover_ai.ai_http_json")
+    @mock.patch("core.cover_ai.comfyui.ai_http_bytes")
+    @mock.patch("core.cover_ai.comfyui.ai_http_json")
     def test_interrupt_comfyui_deletes_queue_and_interrupts_with_fallback(
         self, mock_json, mock_bytes
     ):
