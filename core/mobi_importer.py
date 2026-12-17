@@ -78,6 +78,7 @@ from core.mobi_html_parser import (
 from core.mobi_html_parser import (
     _MobiHtmlToFb2Parser as _MobiHtmlToFb2Parser,
 )
+from core.mobi_html_parser import parse_mobi_html_to_fb2
 
 _MAX_IMAGES_TOTAL_BYTES = 80 * 1024 * 1024
 _MAX_HUFF_DEPTH = 32
@@ -369,14 +370,11 @@ def mobi_to_fb2_bytes(filepath: str) -> bytes:
 
     # Преобразуем содержимое (HTML или чистый текст PalmDOC)
     if _HTML_TAG_HINT_RE.search(text_str):
-        parser = _MobiHtmlToFb2Parser(body, _register_image)
-        parser.feed(text_str)
-        parser.close()
-        parser.finalize()
-        if not (exth.get("title") or hdr.get("full_name")) and _clean_text(parser.html_title):
+        html_title = parse_mobi_html_to_fb2(text_str, body, _register_image)
+        if not (exth.get("title") or hdr.get("full_name")) and _clean_text(html_title):
             bt_el = fb2.find(f"{_fb2_tag('description')}/{_fb2_tag('title-info')}/{_fb2_tag('book-title')}")
             if bt_el is not None:
-                bt_el.text = _clean_text(parser.html_title)
+                bt_el.text = _clean_text(html_title)
     else:
         cur_sec = ET.SubElement(body, _fb2_tag("section"))
         blocks = [b.strip() for b in re.split(r"\n\s*\n+", text_str.replace("\r\n", "\n").replace("\r", "\n")) if b.strip()]

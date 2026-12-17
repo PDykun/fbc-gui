@@ -483,5 +483,43 @@ class MobiImporterTests(unittest.TestCase):
             self.assertIn(b"Primary HTML flow.", fb2_oob)
 
 
+    def test_mobi_malformed_html_recovery_and_stdlib_fallback(self):
+        from unittest.mock import patch
+
+        malformed_html = (
+            "<html><head><title>Broken MOBI</title><style>p { color: red; }</style></head><body>"
+            "<h1>Глава 1</h1>"
+            "<p>Первый абзац с <b>незакрытым жирным и <i>курсивом"
+            "<p>Второй абзац уже обычным текстом.</p>"
+            "<mbp:pagebreak/>"
+            "<h2>Глава 2</h2>"
+            "<table><tr><td>Ячейка 1<td>Ячейка 2</table>"
+            "</body></html>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            mobi_path = os.path.join(tmp, "malformed.mobi")
+            _build_synthetic_mobi(
+                mobi_path,
+                html_text=malformed_html,
+                title="",
+                author="Тест Автор",
+                lang="ru",
+            )
+            fb2_lxml = mobi_to_fb2_bytes(mobi_path)
+            rep_lxml = inspect_fb2(fb2_lxml)
+            self.assertTrue(rep_lxml["xml_valid_strict"])
+            self.assertEqual(rep_lxml["chapter_count"], 2)
+            self.assertIn("Второй абзац уже обычным текстом.".encode(), fb2_lxml)
+            self.assertIn("Ячейка 2".encode(), fb2_lxml)
+
+            # Проверяем graceful degradation при HAS_LXML=False (stdlib HTMLParser)
+            with patch("core.mobi_html_parser.HAS_LXML", False):
+                fb2_stdlib = mobi_to_fb2_bytes(mobi_path)
+            rep_stdlib = inspect_fb2(fb2_stdlib)
+            self.assertTrue(rep_stdlib["xml_valid_strict"])
+            self.assertEqual(rep_stdlib["chapter_count"], 2)
+            self.assertIn("Второй абзац уже обычным текстом.".encode(), fb2_stdlib)
+
+
 if __name__ == "__main__":
     unittest.main()

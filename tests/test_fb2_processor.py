@@ -426,6 +426,7 @@ class TestFb2Processor(unittest.TestCase):
             recover=True,
             resolve_entities=False,
             no_network=True,
+            load_dtd=False,
             huge_tree=False,
         )
 
@@ -1524,6 +1525,11 @@ class TestFb2Processor(unittest.TestCase):
         self.assertEqual(inspect_fb2(xxe_fb2, cover_bytes=None)["xml_errors"], [])
 
         # 4) BookInspectorDialog отображает номера строк под предупреждением broken_xml
+        from core.i18n import LOCALE, init_locale
+
+        locales_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "locales")
+        init_locale(locales_dir, locales_dir)
+        LOCALE.set_language("ru")
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         _app = QApplication.instance() or QApplication([])
         dlg = BookInspectorDialog(None, "broken.fb2", rep_bad, source_format="FB2")
@@ -1534,6 +1540,36 @@ class TestFb2Processor(unittest.TestCase):
         finally:
             dlg.close()
             dlg.deleteLater()
+
+
+    def test_parse_metadata_fallback_recovers_malformed_title_info_with_lxml(self):
+        from core.fb2.metadata import _parse_metadata_fallback
+
+        malformed_fb2 = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b'<FictionBook><description><title-info>'
+            b'<genre>sf_space</genre>'
+            b'<author><first-name>Ivan</first-name><last-name>Petrov</last-name></author>'
+            b'<book-title>Star &amp; Dust</book-title>'
+            b'<translator><first-name>Anna</first-name><last-name>Sidorova</last-name></translator>'
+            b'<sequence name="Galaxy" number="4"/>'
+            b'<annotation><p>Unclosed paragraph in annotation<p>Second line</p></annotation>'
+            b'</title-info></description><body><section><p>Broken</body>'
+        )
+        meta = _parse_metadata_fallback(malformed_fb2)
+        self.assertEqual(meta["title"], "Star & Dust")
+        self.assertEqual(meta["last"], "Petrov")
+        self.assertEqual(meta["series"], "Galaxy")
+        self.assertEqual(meta["num"], "4")
+        self.assertEqual(meta["translator_last"], "Sidorova")
+        self.assertIn("Unclosed paragraph in annotation", meta["annotation"])
+        self.assertIn("Second line", meta["annotation"])
+
+        # Graceful degradation при HAS_LXML=False: всё равно работает regex-фоллбэк без падения
+        with patch("core.fb2_processor.HAS_LXML", False):
+            meta_no_lxml = _parse_metadata_fallback(malformed_fb2)
+        self.assertEqual(meta_no_lxml["title"], "Star & Dust")
+        self.assertEqual(meta_no_lxml["series"], "Galaxy")
 
 
 if __name__ == "__main__":

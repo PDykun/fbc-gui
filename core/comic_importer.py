@@ -12,8 +12,14 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from core.fb2.common import HAS_LXML, LXML_ET
 from core.fb2.metadata import _empty_meta, parse_library_author_name
-from core.fb2.xml_io import _has_disallowed_xml_declarations, serialize_xml_with_namespaces
+from core.fb2.xml_io import (
+    _BARE_AMP_RE,
+    _decode_fb2_text,
+    _has_disallowed_xml_declarations,
+    serialize_xml_with_namespaces,
+)
 from core.fb2_genres import normalize_genre_list
 from core.fs_utils import atomic_replace
 from core.image_optimizer import MAX_OPTIMIZE_IMAGE_PIXELS, open_raster_image_safely
@@ -120,6 +126,50 @@ def _child_text_ci(root: ET.Element, name: str) -> str:
     return el.text.strip()
 
 
+_COMIC_XML_DECL_ENC_RE = re.compile(r'(<\?xml\b[^>]*?encoding\s*=\s*)(["\'])[^"\']+\2', re.IGNORECASE)
+
+
+def _parse_comic_xml_root(xml_bytes: bytes | None) -> ET.Element | None:
+    """Безопасно парсит ComicInfo.xml с фоллбэком на санитизацию и lxml-восстановление."""
+    if not xml_bytes or _has_disallowed_xml_declarations(xml_bytes):
+        return None
+
+    root: ET.Element | None = None
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as e:
+        logger.debug("Прямой разбор ComicInfo.xml не удался, пробуем восстановление: %s", e)
+        try:
+            text = _decode_fb2_text(xml_bytes)
+            low_text = text.lower()
+            if "<!doctype" in low_text or "<!entity" in low_text:
+                return None
+            cleaned = _BARE_AMP_RE.sub("&amp;", text)
+            cleaned = _COMIC_XML_DECL_ENC_RE.sub(r"\1\2utf-8\2", cleaned, count=1)
+            cleaned_bytes = cleaned.encode("utf-8")
+            try:
+                root = ET.fromstring(cleaned_bytes)
+            except ET.ParseError:
+                if HAS_LXML and LXML_ET is not None:
+                    parser = LXML_ET.XMLParser(
+                        recover=True,
+                        resolve_entities=False,
+                        no_network=True,
+                        load_dtd=False,
+                        huge_tree=False,
+                    )
+                    l_root = LXML_ET.fromstring(cleaned_bytes, parser=parser)
+                    if l_root is not None:
+                        root = ET.fromstring(LXML_ET.tostring(l_root, encoding="utf-8"))
+        except Exception as rec_err:
+            logger.debug("Восстановление ComicInfo.xml не удалось: %s", rec_err)
+            return None
+
+    if root is None or _local_tag(root).lower() != "comicinfo":
+        return None
+    return root
+
+
 def parse_comic_info_xml(xml_bytes: bytes | None) -> dict[str, Any]:
     """Безопасно разбирает ComicInfo.xml в словарь метаданных FBC GUI и комикс-атрибуты."""
     meta = _empty_meta()
@@ -130,16 +180,8 @@ def parse_comic_info_xml(xml_bytes: bytes | None) -> dict[str, Any]:
         "bookmarks": [],
         "valid_xml": False,
     }
-    if not xml_bytes or _has_disallowed_xml_declarations(xml_bytes):
-        return {"meta": meta, **extra}
-
-    try:
-        root = ET.fromstring(xml_bytes)
-    except ET.ParseError as e:
-        logger.debug("Не удалось разобрать ComicInfo.xml: %s", e)
-        return {"meta": meta, **extra}
-
-    if _local_tag(root).lower() != "comicinfo":
+    root = _parse_comic_xml_root(xml_bytes)
+    if root is None:
         return {"meta": meta, **extra}
 
     extra["valid_xml"] = True
@@ -450,15 +492,7 @@ def build_comic_info_xml(
     page_bookmarks: Sequence[tuple[int, str]] | None = None,
 ) -> bytes:
     """Формирует ComicInfo.xml из метаданных FBC GUI, сохраняя дополнительные теги исходного файла."""
-    root: ET.Element | None = None
-    if existing_xml_bytes and not _has_disallowed_xml_declarations(existing_xml_bytes):
-        try:
-            cand = ET.fromstring(existing_xml_bytes)
-            if _local_tag(cand).lower() == "comicinfo":
-                root = cand
-        except ET.ParseError:
-            root = None
-
+    root = _parse_comic_xml_root(existing_xml_bytes)
     if root is None:
         root = ET.Element("ComicInfo")
 

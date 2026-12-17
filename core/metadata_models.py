@@ -9,8 +9,10 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from xml.parsers import expat as _xml_expat
 
+from core.fb2.common import HAS_LXML, LXML_ET
 from core.fb2_genres import KNOWN_GENRE_CODES, normalize_genre_list
 from core.fb2_processor import normalize_isbn
+from core.fs_utils import decode_bytes_with_fallback
 from core.updater import is_allowed_network_target, is_safe_http_url
 
 MAX_JSON_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -441,6 +443,48 @@ def _is_private_opds_url(url):
     )
 
 
+_OPDS_XML_ILLEGAL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+_OPDS_BARE_AMP_RE = re.compile(r"&(?!#(?:\d+|x[0-9a-fA-F]+);|[A-Za-z][A-Za-z0-9._-]*;)")
+_OPDS_XML_DECL_ENC_RE = re.compile(r'(<\?xml\b[^>]*?encoding\s*=\s*)(["\'])[^"\']+\2', re.IGNORECASE)
+_OPDS_XML_ENCODING_RE = re.compile(rb'encoding\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
+
+
+def _recover_opds_xml(raw_bytes):
+    """Пытается восстановить битый OPDS/OpenSearch XML (голые &, управляющие символы, незакрытые теги)."""
+    m_enc = _OPDS_XML_ENCODING_RE.search(raw_bytes[:256])
+    declared = m_enc.group(1).decode("ascii", errors="ignore").strip() if m_enc else None
+    text = decode_bytes_with_fallback(raw_bytes, declared_encoding=declared, detect_bomless_utf16=False)
+    low_text = text.lower()
+    if "<!doctype" in low_text or "<!entity" in low_text:
+        raise ValueError("XML DOCTYPE/ENTITY declarations are not allowed")
+
+    cleaned = _OPDS_XML_ILLEGAL_CHARS_RE.sub("", text)
+    cleaned = _OPDS_BARE_AMP_RE.sub("&amp;", cleaned)
+    cleaned = _OPDS_XML_DECL_ENC_RE.sub(r"\1\2utf-8\2", cleaned, count=1)
+    cleaned_bytes = cleaned.encode("utf-8")
+
+    try:
+        return ET.fromstring(cleaned_bytes)
+    except ET.ParseError:
+        pass
+
+    if HAS_LXML and LXML_ET is not None:
+        try:
+            parser = LXML_ET.XMLParser(
+                recover=True,
+                resolve_entities=False,
+                no_network=True,
+                load_dtd=False,
+                huge_tree=False,
+            )
+            l_root = LXML_ET.fromstring(cleaned_bytes, parser=parser)
+            if l_root is not None:
+                return ET.fromstring(LXML_ET.tostring(l_root, encoding="utf-8"))
+        except Exception:
+            pass
+    return None
+
+
 def _safe_parse_xml(raw_bytes, *, max_bytes=MAX_JSON_RESPONSE_BYTES):
     """Безопасно парсит XML (OPDS/OpenSearch) с защитой от XXE и Billion Laughs (включая UTF-16/UTF-32)."""
     if not raw_bytes:
@@ -461,7 +505,13 @@ def _safe_parse_xml(raw_bytes, *, max_bytes=MAX_JSON_RESPONSE_BYTES):
         expat_parser.Parse(raw_bytes, True)
     except _xml_expat.ExpatError:
         pass
-    return ET.fromstring(raw_bytes)
+    try:
+        return ET.fromstring(raw_bytes)
+    except ET.ParseError:
+        recovered = _recover_opds_xml(raw_bytes)
+        if recovered is not None:
+            return recovered
+        raise
 
 
 def _xml_local_name(tag):

@@ -565,6 +565,7 @@ def _parse_fb2_root_with_validity(xml_bytes):
                 recover=True,
                 resolve_entities=False,
                 no_network=True,
+                load_dtd=False,
                 huge_tree=False,
             )
             l_root = lxml_et.fromstring(clean_bytes or xml_bytes, parser=parser)

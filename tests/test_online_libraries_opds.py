@@ -630,5 +630,52 @@ class TestOnlineLibraryDownloadManager(unittest.TestCase):
         self.assertEqual(got_empty.local_path, "")
 
 
+    def test_opds_safe_parse_xml_recovers_malformed_feed_and_blocks_xxe(self):
+        import xml.etree.ElementTree as ET
+
+        from core.metadata_models import _safe_parse_xml
+
+        # 1. Битый OPDS-фид: голый &, управляющий символ \x07 и незакрытый тег <summary>
+        malformed_feed = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b"<feed><title>Books & More\x07</title>"
+            b"<entry><id>b1</id><title>Rock & Roll</title>"
+            b"<author><name>Jane & John</name></author>"
+            b'<link rel="acquisition" href="/dl/1.epub" type="application/epub+zip"/>'
+            b"<summary>Unclosed summary text"
+            b"</entry></feed>"
+        )
+        src = LibrarySourceConfig(
+            source_id="opds_broken",
+            provider_type=PROVIDER_OPDS,
+            name="Broken OPDS",
+            url="https://a.test/opds",
+        )
+        prov = OpdsLibraryProvider(src)
+        parsed = prov._parse_opds1_xml(malformed_feed, src.url)
+        self.assertEqual(len(parsed["books"]), 1)
+        self.assertEqual(parsed["books"][0].title, "Rock & Roll")
+        self.assertEqual(parsed["books"][0].authors, ("Jane & John",))
+
+        # 2. Защита от XXE/DOCTYPE (UTF-8 и UTF-16) сохраняется даже на битом XML
+        xxe_utf8 = b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "1">]><feed><title>&a;</feed>'
+        with self.assertRaises(ValueError):
+            _safe_parse_xml(xxe_utf8)
+        xxe_utf16 = (
+            '<?xml version="1.0" encoding="utf-16"?>'
+            '<!DOCTYPE x [<!ENTITY a "1">]><feed><title>&a;</feed>'
+        ).encode("utf-16")
+        with self.assertRaises(ValueError):
+            _safe_parse_xml(xxe_utf16)
+
+        # 3. Graceful degradation при HAS_LXML=False: простой голый & чинится санитизацией, а незакрытый тег кидает ParseError
+        bare_amp_only = b"<feed><title>A & B</title></feed>"
+        with patch("core.metadata_models.HAS_LXML", False):
+            root = _safe_parse_xml(bare_amp_only)
+            self.assertEqual(root.findtext("title"), "A & B")
+            with self.assertRaises(ET.ParseError):
+                _safe_parse_xml(malformed_feed)
+
+
 if __name__ == "__main__":
     unittest.main()

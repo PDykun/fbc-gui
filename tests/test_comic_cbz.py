@@ -1257,5 +1257,41 @@ class ComicOmnibusAndLibraryStage4Test(unittest.TestCase):
         self.assertNotIn(tr("converter.ctx_merge_omnibus", count=2), labels_mixed)
 
 
+    def test_comic_info_recovers_malformed_xml_and_respects_xxe_and_no_lxml(self):
+        # 1. Битый ComicInfo.xml: голый &, управляющий символ и незакрытый тег Summary
+        malformed = (
+            b'<?xml version="1.0" encoding="utf-8"?>'
+            b"<ComicInfo>"
+            b"<Title>Tom & Jerry\x07</Title>"
+            b"<Series>Classic & Fun</Series>"
+            b"<Number>2</Number>"
+            b"<Manga>YesAndRightToLeft</Manga>"
+            b"<Summary>Unclosed summary"
+            b"</ComicInfo>"
+        )
+        parsed = parse_comic_info_xml(malformed)
+        self.assertTrue(parsed["valid_xml"])
+        self.assertEqual(parsed["meta"]["title"], "Tom & Jerry")
+        self.assertEqual(parsed["meta"]["series"], "Classic & Fun")
+        self.assertEqual(parsed["meta"]["num"], "2")
+        self.assertEqual(parsed["manga"], "YesAndRightToLeft")
+
+        # 2. build_comic_info_xml сохраняет дополнительные теги (<Manga>) при восстановлении битого исходника
+        rebuilt = build_comic_info_xml({"title": "Updated Title", "series": "Classic & Fun", "num": "2"}, existing_xml_bytes=malformed)
+        root = ET.fromstring(rebuilt)
+        self.assertEqual(root.findtext("Title"), "Updated Title")
+        self.assertEqual(root.findtext("Manga"), "YesAndRightToLeft")
+
+        # 3. Защита от XXE/DOCTYPE сохраняется даже при битом XML
+        xxe_malformed = b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "1">]><ComicInfo><Title>&a;</ComicInfo>'
+        self.assertFalse(parse_comic_info_xml(xxe_malformed)["valid_xml"])
+
+        # 4. Graceful degradation при HAS_LXML=False: простой голый & чинится, а незакрытый тег безопасно возвращает valid_xml=False
+        bare_amp = b"<ComicInfo><Title>A & B</Title></ComicInfo>"
+        with patch("core.comic_importer.HAS_LXML", False):
+            self.assertEqual(parse_comic_info_xml(bare_amp)["meta"]["title"], "A & B")
+            self.assertFalse(parse_comic_info_xml(malformed)["valid_xml"])
+
+
 if __name__ == "__main__":
     unittest.main()

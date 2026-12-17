@@ -13,9 +13,12 @@ from core.fb2.common import (
     _HTML_TAG_RE,
     _PUBLISH_INFO_XSD_ORDER,
     _TITLE_INFO_XSD_ORDER,
+    HAS_LXML,
+    LXML_ET,
     MAX_FB2_XML_BYTES,
     XLINK_NS,
     copy_meta_dict,
+    get_facade_attr,
     logger,
 )
 from core.fb2.xml_io import (
@@ -314,7 +317,24 @@ def _parse_metadata_fallback(xml_bytes):
         frag_bytes = fragment.encode('utf-8')
         if _has_disallowed_xml_declarations(frag_bytes):
             raise ValueError("Disallowed XML declaration in title-info fragment")
-        ti_el = ET.fromstring(frag_bytes)
+        try:
+            ti_el = ET.fromstring(frag_bytes)
+        except ET.ParseError:
+            has_lxml = get_facade_attr("HAS_LXML", HAS_LXML)
+            lxml_et = get_facade_attr("LXML_ET", LXML_ET)
+            if not (has_lxml and lxml_et is not None):
+                raise
+            l_parser = lxml_et.XMLParser(
+                recover=True,
+                resolve_entities=False,
+                no_network=True,
+                load_dtd=False,
+                huge_tree=False,
+            )
+            l_root = lxml_et.fromstring(frag_bytes, parser=l_parser)
+            if l_root is None:
+                raise
+            ti_el = ET.fromstring(lxml_et.tostring(l_root, encoding='utf-8'))
         meta['genres'] = normalize_genre_list([el.text for el in ti_el.findall('genre') if el.text])
         t_el = ti_el.find('book-title')
         if t_el is not None and t_el.text:

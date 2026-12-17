@@ -8,9 +8,11 @@ from html.parser import HTMLParser
 
 from core.doc_common import _append_text_to_fb2_el
 from core.epub_importer import _clean_text, _fb2_tag
-from core.fb2.common import XLINK_NS
+from core.fb2.common import HAS_LXML, XLINK_NS
 
 _KINDLE_EMBED_RE = re.compile(r"kindle:embed:([0-9a-vA-V]+)", re.IGNORECASE)
+_XML_DECL_PREFIX_RE = re.compile(r"^\s*<\?xml\b[^>]*\?>\s*", re.IGNORECASE)
+_BODY_TAG_RE = re.compile(r"<body\b", re.IGNORECASE)
 
 
 class _MobiHtmlToFb2Parser(HTMLParser):
@@ -292,3 +294,50 @@ class _MobiHtmlToFb2Parser(HTMLParser):
         self._close_block()
         if len(self.cur_sec) == 0 and len(self.body_el) > 1:
             self.body_el.remove(self.cur_sec)
+
+
+def _walk_lxml_html_node(node, parser: _MobiHtmlToFb2Parser) -> None:
+    tag = node.tag
+    if not isinstance(tag, str):
+        return
+    attrs = [(str(k), str(v) if v is not None else "") for k, v in node.attrib.items()]
+    parser.handle_starttag(tag, attrs)
+    if node.text:
+        parser.handle_data(node.text)
+    for child in node:
+        _walk_lxml_html_node(child, parser)
+        if child.tail:
+            parser.handle_data(child.tail)
+    parser.handle_endtag(tag)
+
+
+def parse_mobi_html_to_fb2(html_text: str, body_el: ET.Element, register_image_cb) -> str:
+    """Преобразует HTML Mobipocket/KF8 в секции FB2 через lxml.html с фоллбэком на stdlib HTMLParser."""
+    if HAS_LXML:
+        try:
+            from lxml import html as lxml_html
+
+            cleaned = _XML_DECL_PREFIX_RE.sub("", html_text, count=1)
+            html_parser = lxml_html.HTMLParser(
+                recover=True,
+                no_network=True,
+                huge_tree=False,
+                encoding="utf-8",
+            )
+            doc = lxml_html.fromstring(cleaned.encode("utf-8", errors="replace"), parser=html_parser)
+            if doc is not None:
+                # Защита от редкого случая незакрытого <style>/<script> в <head>, поглотившего <body>
+                has_body_node = doc.find(".//body") is not None
+                if has_body_node or not _BODY_TAG_RE.search(cleaned):
+                    emitter = _MobiHtmlToFb2Parser(body_el, register_image_cb)
+                    _walk_lxml_html_node(doc, emitter)
+                    emitter.finalize()
+                    return emitter.html_title
+        except Exception:
+            pass
+
+    parser = _MobiHtmlToFb2Parser(body_el, register_image_cb)
+    parser.feed(html_text)
+    parser.close()
+    parser.finalize()
+    return parser.html_title
