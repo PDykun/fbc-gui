@@ -197,7 +197,7 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
 
     def test_extract_entry_from_7z_success_and_size_limit(self) -> None:
         with (
-            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary.sevenzip.find_7z_executable", return_value="/usr/bin/7zz"),
             mock.patch("subprocess.Popen", return_value=_FakePopen(_SAMPLE_CUT_FB2)) as mock_popen,
         ):
             out = extract_entry_from_7z(self.archive_7z, "807908.fb2")
@@ -213,7 +213,7 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
         # Enforces max_bytes limit and kills subprocess
         big_proc = _FakePopen(b"A" * 4096)
         with (
-            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary.sevenzip.find_7z_executable", return_value="/usr/bin/7zz"),
             mock.patch("subprocess.Popen", return_value=big_proc),
         ):
             with self.assertRaises(Flibrary7zError):
@@ -253,7 +253,7 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
 
     def test_load_preview_materialize_cache_prune_and_resolve_sources(self) -> None:
         with (
-            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary.sevenzip.find_7z_executable", return_value="/usr/bin/7zz"),
             mock.patch("subprocess.Popen", side_effect=lambda *_a, **_kw: _FakePopen(_SAMPLE_CUT_FB2)),
         ):
             details = load_flibrary_preview_details(self.inpx_path, self.book_row)
@@ -300,8 +300,8 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
 
     def test_check_flibrary_collection(self) -> None:
         with (
-            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
-            mock.patch("core.flibrary_7z.is_jxl_decoder_available", return_value=True),
+            mock.patch("core.flibrary.sevenzip.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary.sevenzip.is_jxl_decoder_available", return_value=True),
         ):
             res = check_flibrary_collection(self.inpx_path)
             self.assertTrue(res.ok)
@@ -311,7 +311,7 @@ class TestFlibrary7zExtractionAndReconstruction(unittest.TestCase):
             self.assertEqual(res.images_zip_count, 1)
             self.assertTrue(res.jxl_available)
 
-        with mock.patch("core.flibrary_7z.find_7z_executable", return_value=None):
+        with mock.patch("core.flibrary.sevenzip.find_7z_executable", return_value=None):
             res_missing = check_flibrary_collection(self.inpx_path)
             self.assertFalse(res_missing.ok)
             self.assertIsNone(res_missing.seven_zip_path)
@@ -557,7 +557,7 @@ class TestFlibraryExtraSourcesStage1(unittest.TestCase):
         from core import flibrary_7z
 
         with mock.patch(
-            "core.flibrary_7z._extract_annotations_folder_xml",
+            "core.flibrary.extras._extract_annotations_folder_xml",
             wraps=flibrary_7z._extract_annotations_folder_xml,
         ) as spy_extract:
             a1 = read_flibrary_annotation(self.inpx_path, "fb2-0001-0002", "807908", ext="fb2")
@@ -589,7 +589,7 @@ class TestFlibraryExtraSourcesStage1(unittest.TestCase):
         ann_7z = os.path.join(self.root, "annotations.7z")
         with open(ann_7z, "wb") as fh:
             fh.write(b"7z\xbc\xaf\x27\x1c")
-        with mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=xml_payload):
+        with mock.patch("core.flibrary.sevenzip.extract_entry_from_7z", return_value=xml_payload):
             a_7z = read_flibrary_annotation(
                 self.inpx_path,
                 "fb2-0001-0002",
@@ -612,7 +612,7 @@ class TestFlibraryExtraSourcesStage1(unittest.TestCase):
             )
 
         # Both cover (custom_covers) and annotation (annotations.zip) exist -> 7z must NOT be spawned
-        with mock.patch("core.flibrary_7z.extract_entry_from_7z", side_effect=AssertionError("7z should not run")):
+        with mock.patch("core.flibrary.sevenzip.extract_entry_from_7z", side_effect=AssertionError("7z should not run")):
             details = load_flibrary_preview_details(
                 self.inpx_path,
                 self.book_row,
@@ -623,7 +623,7 @@ class TestFlibraryExtraSourcesStage1(unittest.TestCase):
             self.assertEqual(details["annotation"], "Быстрая аннотация.")
 
         # Disabling covers_dir suppresses external cover
-        with mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=_SAMPLE_CUT_FB2):
+        with mock.patch("core.flibrary.sevenzip.extract_entry_from_7z", return_value=_SAMPLE_CUT_FB2):
             details_no_cov = load_flibrary_preview_details(
                 self.inpx_path,
                 self.book_row,
@@ -646,8 +646,8 @@ class TestFlibraryExtraSourcesStage1(unittest.TestCase):
 
         # check_flibrary_collection reflects custom covers_dir and annotations status
         with (
-            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
-            mock.patch("core.flibrary_7z.is_jxl_decoder_available", return_value=True),
+            mock.patch("core.flibrary.sevenzip.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary.sevenzip.is_jxl_decoder_available", return_value=True),
         ):
             chk = check_flibrary_collection(
                 self.inpx_path,
@@ -838,8 +838,8 @@ class TestFlibraryStage2ReviewsAndCompilations(unittest.TestCase):
         with open(comp_7z, "wb") as fh:
             fh.write(b"7z\xbc\xaf\x27\x1c")
         with (
-            mock.patch("core.flibrary_7z.list_7z_entries", return_value=["compilations.json"]),
-            mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=comp_payload),
+            mock.patch("core.flibrary.sevenzip.list_7z_entries", return_value=["compilations.json"]),
+            mock.patch("core.flibrary.sevenzip.extract_entry_from_7z", return_value=comp_payload),
         ):
             parsed_7z = read_flibrary_compilations(comp_7z, seven_zip_path="/usr/bin/7zz")
             self.assertEqual(len(parsed_7z), 1)
@@ -1082,8 +1082,8 @@ class TestFlibraryStage3ReaderReviews(unittest.TestCase):
             return ["fb2-0001-0002.7z#999999.fb2"]
 
         with (
-            mock.patch("core.flibrary_7z.list_7z_entries", side_effect=_fake_list) as spy_list,
-            mock.patch("core.flibrary_7z.extract_entry_from_7z", return_value=review_bytes) as spy_extract,
+            mock.patch("core.flibrary.sevenzip.list_7z_entries", side_effect=_fake_list) as spy_list,
+            mock.patch("core.flibrary.sevenzip.extract_entry_from_7z", return_value=review_bytes) as spy_extract,
         ):
             r1 = read_flibrary_book_reviews(
                 self.inpx_path, "fb2-0001-0002", "807908", seven_zip_path="/usr/bin/7zz"
@@ -1112,8 +1112,8 @@ class TestFlibraryStage3ReaderReviews(unittest.TestCase):
 
         # check_flibrary_collection показывает количество помесячных архивов reviews
         with (
-            mock.patch("core.flibrary_7z.find_7z_executable", return_value="/usr/bin/7zz"),
-            mock.patch("core.flibrary_7z.is_jxl_decoder_available", return_value=True),
+            mock.patch("core.flibrary.sevenzip.find_7z_executable", return_value="/usr/bin/7zz"),
+            mock.patch("core.flibrary.sevenzip.is_jxl_decoder_available", return_value=True),
         ):
             chk = check_flibrary_collection(self.inpx_path)
             self.assertTrue(chk.ok)
