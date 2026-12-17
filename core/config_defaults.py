@@ -373,6 +373,7 @@ def get_default_app_settings():
         "library_output_dir": get_default_library_output_dir(),
         "library_metadata_policy": DEFAULT_LIBRARY_METADATA_POLICY,
         "user_state_db_path": "",
+        "highlights_export_dir": "",
         "online_libraries": [],
         "online_libraries_dir": "",
         "online_libraries_path_template": DEFAULT_ONLINE_PATH_TEMPLATE,

@@ -1174,5 +1174,274 @@ class TestKosyncAndRemarkableSync(unittest.TestCase):
         self.assertEqual(snap.highlights[0].color, "green")
 
 
+class TestMarkdownObsidianExport(unittest.TestCase):
+    """Тесты Фазы 4: экспорт цитат и заметок в Obsidian / Markdown."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.user_db = os.path.join(self._tmp.name, "user_state.db")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_build_safe_markdown_filename_sanitization(self):
+        from core.reader_sync import build_safe_markdown_filename
+
+        name = build_safe_markdown_filename('Книга: "Тест" / ч.1?', "Иван Иванов")
+        self.assertTrue(name.endswith(".md"))
+        self.assertNotIn(":", name)
+        self.assertNotIn("/", name)
+        self.assertNotIn('"', name)
+        self.assertNotIn("?", name)
+
+        # Windows reserved names
+        win_res = build_safe_markdown_filename("CON")
+        self.assertEqual(win_res, "CON_.md")
+
+        # Fallback to book_key hash when title & author are empty
+        fb = build_safe_markdown_filename("", "", book_key="inpx:12345")
+        self.assertTrue(fb.startswith("book_"))
+        self.assertTrue(fb.endswith(".md"))
+
+    def test_render_obsidian_and_plain_markdown(self):
+        from core.reader_sync import (
+            MARKER_END,
+            MARKER_START,
+            MarkdownExportOptions,
+            render_book_highlights_markdown,
+        )
+
+        hls = [
+            BookHighlight(
+                id=1,
+                book_key="inpx:10",
+                source_device="kobo:clara",
+                external_uid="h1",
+                kind="highlight",
+                quote_text='Строка 1: "Цитата"\nСтрока 2',
+                note_text="Мой комментарий",
+                chapter="Глава 1",
+                progress_pct=15,
+                created_at="2026-06-10T10:00:00Z",
+            ),
+            BookHighlight(
+                id=2,
+                book_key="inpx:10",
+                source_device="kobo:clara",
+                external_uid="h2",
+                kind="bookmark",
+                quote_text="",
+                note_text="",
+                chapter="Глава 1",
+                progress_pct=20,
+                created_at="2026-06-10T10:05:00Z",
+            ),
+            BookHighlight(
+                id=3,
+                book_key="inpx:10",
+                source_device="kobo:clara",
+                external_uid="h3",
+                kind="note",
+                quote_text="",
+                note_text="Отдельная заметка без цитаты",
+                chapter="Глава 2",
+                progress_pct=50,
+                created_at="2026-06-10T11:00:00Z",
+            ),
+        ]
+
+        md = render_book_highlights_markdown(
+            hls,
+            title='Книга: "Проверка"',
+            author="Автор Тест",
+            series="Цикл",
+            status="reading",
+            rating=5,
+            progress_pct=55,
+            user_note="Общая заметка к книге",
+            book_key="inpx:10",
+            options=MarkdownExportOptions(style="obsidian"),
+            synced_at="2026-06-11T00:00:00Z",
+        )
+        self.assertTrue(md.startswith("---\n"))
+        self.assertIn('title: "Книга: \\"Проверка\\""', md)
+        self.assertIn('author: "Автор Тест"', md)
+        self.assertIn('series: "Цикл"', md)
+        self.assertIn("rating: 5", md)
+        self.assertIn("progress: 55", md)
+        self.assertIn("highlights_count: 3", md)
+        self.assertIn(MARKER_START, md)
+        self.assertIn(MARKER_END, md)
+        self.assertIn("## Глава 1", md)
+        self.assertIn("## Глава 2", md)
+        self.assertIn("> [!quote] 15% · 2026-06-10", md)
+        self.assertIn("> **Note:**", md)
+        self.assertIn("> [!bookmark] 20% · 2026-06-10", md)
+        self.assertIn("> [!note] 50% · 2026-06-10", md)
+
+        plain = render_book_highlights_markdown(
+            hls,
+            title="Plain Book",
+            author="Author",
+            options=MarkdownExportOptions(style="plain", include_frontmatter=False, include_bookmarks=False),
+        )
+        self.assertFalse(plain.startswith("---\n"))
+        self.assertNotIn("[!quote]", plain)
+        self.assertNotIn("[!bookmark]", plain)
+        self.assertIn("> Строка 1", plain)
+
+    def test_merge_markdown_preserves_user_notes_and_updates_frontmatter(self):
+        from core.reader_sync import (
+            MARKER_START,
+            merge_markdown_with_existing,
+            render_book_highlights_markdown,
+        )
+
+        hl1 = [
+            BookHighlight(
+                id=1,
+                book_key="inpx:1",
+                source_device="kobo",
+                external_uid="u1",
+                kind="highlight",
+                quote_text="Первая цитата",
+            )
+        ]
+        initial = render_book_highlights_markdown(
+            hl1,
+            title="Dune",
+            author="Frank Herbert",
+            status="reading",
+            progress_pct=30,
+            book_key="inpx:1",
+            synced_at="2026-06-10T00:00:00Z",
+        )
+        # Пользователь добавил свои теги/поля в frontmatter и заметки до и после маркеров
+        with_user_edits = initial.replace(
+            "---\n\n# Dune",
+            "custom_field: my_value\n---\n\n# Dune",
+        ).replace(
+            MARKER_START,
+            "## Мои мысли до цитат\n\nОчень нравится начало.\n\n" + MARKER_START,
+        ) + "\n## Итоги после цитат\n\nПеречитать в следующем году.\n"
+
+        hl2 = hl1 + [
+            BookHighlight(
+                id=2,
+                book_key="inpx:1",
+                source_device="kobo",
+                external_uid="u2",
+                kind="highlight",
+                quote_text="Вторая цитата",
+            )
+        ]
+        updated = render_book_highlights_markdown(
+            hl2,
+            title="Dune",
+            author="Frank Herbert",
+            status="read",
+            progress_pct=100,
+            book_key="inpx:1",
+            synced_at="2026-06-12T00:00:00Z",
+        )
+
+        merged = merge_markdown_with_existing(with_user_edits, updated)
+        self.assertIn("custom_field: my_value", merged)
+        self.assertIn('status: "read"', merged)
+        self.assertIn("progress: 100", merged)
+        self.assertIn("highlights_count: 2", merged)
+        self.assertIn("Очень нравится начало.", merged)
+        self.assertIn("Перечитать в следующем году.", merged)
+        self.assertIn("Вторая цитата", merged)
+
+        # Если в существующем файле нет маркеров — блок аккуратно дописывается в конец
+        manual_note = "# Моя ручная заметка\n\nКакой-то текст.\n"
+        appended = merge_markdown_with_existing(manual_note, updated)
+        self.assertIn("# Моя ручная заметка", appended)
+        self.assertIn(MARKER_START, appended)
+        self.assertIn("Вторая цитата", appended)
+
+    def test_batch_export_and_library_backup_service_idempotency(self):
+        from core.library_services import LibraryBackupService
+
+        vault_dir = os.path.join(self._tmp.name, "ObsidianVault")
+        with UserStateStore(self.user_db) as store:
+            store.set_status("inpx:100", "reading", progress_pct=45)
+            store.set_rating("inpx:100", 5)
+            store.upsert_highlights(
+                [
+                    BookHighlight(
+                        id=None,
+                        book_key="inpx:100",
+                        source_device="kobo:clara",
+                        external_uid="e1",
+                        kind="highlight",
+                        quote_text="Цитата из первой книги",
+                        chapter="Глава 1",
+                        progress_pct=10,
+                    ),
+                    BookHighlight(
+                        id=None,
+                        book_key="inpx:200",
+                        source_device="kindle:pw",
+                        external_uid="e2",
+                        kind="highlight",
+                        quote_text="Цитата из второй книги",
+                    ),
+                ]
+            )
+
+            fake_inpx = SimpleNamespace(
+                get_books_by_libids=lambda ids: {
+                    "100": {"title": "Солярис", "author": "Станислав Лем", "series": "Классика"},
+                    "200": {"title": "Пикник на обочине", "author": "Аркадий Стругацкий", "series": ""},
+                }
+            )
+            svc = LibraryBackupService(lambda: store, lambda: fake_inpx)
+            res1 = svc.export_highlights_markdown(vault_dir)
+            self.assertEqual(res1.books_exported, 2)
+            self.assertEqual(res1.highlights_exported, 2)
+            self.assertEqual(len(res1.files_written), 2)
+            self.assertEqual(res1.files_skipped, 0)
+
+            # Проверяем содержимое одного из файлов
+            solaris_fp = [p for p in res1.files_written if "Солярис" in os.path.basename(p)][0]
+            with open(solaris_fp, encoding="utf-8") as fh:
+                content = fh.read()
+            self.assertIn('series: "Классика"', content)
+            self.assertIn("Цитата из первой книги", content)
+
+            # Пользователь дописал заметку вручную; повторный экспорт без новых цитат пропускает файлы
+            with open(solaris_fp, "a", encoding="utf-8") as fh:
+                fh.write("\nСвоя приписка пользователя.\n")
+
+            res2 = svc.export_highlights_markdown(vault_dir)
+            self.assertEqual(res2.books_exported, 2)
+            self.assertEqual(len(res2.files_written), 0)
+            self.assertEqual(res2.files_skipped, 2)
+
+            # После добавления новой цитаты обновляется только изменённый файл и пользовательская приписка сохраняется
+            store.upsert_highlights(
+                [
+                    BookHighlight(
+                        id=None,
+                        book_key="inpx:100",
+                        source_device="kobo:clara",
+                        external_uid="e3",
+                        kind="highlight",
+                        quote_text="Ещё одна важная цитата",
+                    )
+                ]
+            )
+            res3 = svc.export_highlights_markdown(vault_dir)
+            self.assertEqual(len(res3.files_written), 1)
+            self.assertEqual(res3.files_updated, 1)
+            self.assertEqual(res3.files_skipped, 1)
+            with open(solaris_fp, encoding="utf-8") as fh:
+                updated_content = fh.read()
+            self.assertIn("Своя приписка пользователя.", updated_content)
+            self.assertIn("Ещё одна важная цитата", updated_content)
+
+
 if __name__ == "__main__":
     unittest.main()

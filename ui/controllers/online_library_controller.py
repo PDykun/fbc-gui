@@ -1017,6 +1017,10 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             act_exp.triggered.connect(self._export_libraries_config_clicked)
             act_imp = menu.addAction(tr("online_lib.menu_import_libs"))
             act_imp.triggered.connect(self._import_libraries_config_clicked)
+            if hasattr(self, "export_highlights_markdown_clicked"):
+                menu.addSeparator()
+                act_hl_md = menu.addAction(tr("library.menu_export_highlights_md"))
+                act_hl_md.triggered.connect(self.export_highlights_markdown_clicked)
             if btn is not None:
                 menu.exec(btn.mapToGlobal(btn.rect().topRight()))
             else:

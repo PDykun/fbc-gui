@@ -121,6 +121,11 @@ def _build_library_toggle_section(win, s_layout):
     win.btn_user_state_export_csv.clicked.connect(win.export_user_state_csv_clicked)
     backup_layout.addWidget(win.btn_user_state_export_csv)
 
+    win.btn_user_state_export_md = QPushButton(tr("library.btn_export_highlights_md"))
+    win.btn_user_state_export_md.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_user_state_export_md.clicked.connect(win.export_highlights_markdown_clicked)
+    backup_layout.addWidget(win.btn_user_state_export_md)
+
     _register_row(
         win, card_lib, "library", l_lib,
         tr("library.lbl_user_state_backup"),

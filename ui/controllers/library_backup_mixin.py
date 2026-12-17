@@ -188,6 +188,48 @@ class LibraryBackupMixin:
             allow_during_indexing=False,
         )
 
+    def export_highlights_markdown_clicked(self):
+        saved_dir = str((getattr(self, "app_settings", None) or {}).get("highlights_export_dir") or "").strip()
+        start_dir = saved_dir if (saved_dir and os.path.isdir(saved_dir)) else os.path.expanduser("~")
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            tr("library.dlg_export_highlights_dir"),
+            start_dir,
+        )
+        if not folder:
+            return
+        if isinstance(getattr(self, "app_settings", None), dict):
+            self.app_settings["highlights_export_dir"] = folder
+            if hasattr(self, "save_app_settings"):
+                self.save_app_settings()
+        self._get_user_state_store()
+        svc = self._get_library_backup_service()
+
+        def _on_done(res, err):
+            if err is not None:
+                logger.error("Ошибка экспорта цитат в Markdown/Obsidian: %s", err)
+                show_themed_message(self, tr("common.error"), tr("library.err_export_highlights_md", e=err), "error")
+                return
+            if not res or res.books_exported == 0:
+                self._notify_library_info(tr("common.info"), tr("library.msg_export_highlights_empty"))
+                return
+            self._notify_library_info(
+                tr("common.success"),
+                tr(
+                    "library.msg_export_highlights_md_ok",
+                    books=res.books_exported,
+                    highlights=res.highlights_exported,
+                    written=len(res.files_written),
+                ),
+            )
+
+        self._get_library_task_runner().run_latest_query(
+            "backup",
+            lambda d=folder: svc.export_highlights_markdown(d),
+            _on_done,
+            allow_during_indexing=True,
+        )
+
     def manage_shelves_clicked(self):
         ManageShelvesDialog.open_modal(
             self._get_user_state_store(),

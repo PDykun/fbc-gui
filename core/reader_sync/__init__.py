@@ -17,6 +17,17 @@ from core.reader_sync.koreader_sdr import (
     parse_lua_table,
     read_koreader_sdr_state,
 )
+from core.reader_sync.markdown_export import (
+    MARKER_END,
+    MARKER_START,
+    MarkdownExportOptions,
+    MarkdownExportResult,
+    build_safe_markdown_filename,
+    export_all_highlights_to_folder,
+    export_book_highlights_to_file,
+    merge_markdown_with_existing,
+    render_book_highlights_markdown,
+)
 from core.reader_sync.matcher import (
     apply_reverse_sync_plan,
     build_reverse_sync_plan,
@@ -36,18 +47,26 @@ from core.reader_sync.remarkable_reader import (
 )
 
 __all__ = [
+    "MARKER_END",
+    "MARKER_START",
     "DeviceHighlightRecord",
     "DeviceReadingRecord",
     "DeviceSyncSnapshot",
+    "MarkdownExportOptions",
+    "MarkdownExportResult",
     "PlannedBookUpdate",
     "ReverseSyncPlan",
     "ReverseSyncResult",
     "apply_reverse_sync_plan",
     "build_combined_reverse_sync_plan",
     "build_reverse_sync_plan",
+    "build_safe_markdown_filename",
+    "export_all_highlights_to_folder",
+    "export_book_highlights_to_file",
     "find_kindle_clippings_path",
     "find_koreader_sdr_files",
     "match_device_record",
+    "merge_markdown_with_existing",
     "parse_kindle_clippings_text",
     "parse_koreader_metadata_lua",
     "parse_lua_table",
@@ -58,4 +77,5 @@ __all__ = [
     "read_kobo_reading_state",
     "read_koreader_sdr_state",
     "read_remarkable_ssh_reading_state",
+    "render_book_highlights_markdown",
 ]

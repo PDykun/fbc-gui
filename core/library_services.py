@@ -410,27 +410,43 @@ class LibraryBackupService:
         stats = self._get_user_state().import_json(path, mode=mode)
         return BackupStats(items=int(stats["items"]), shelves=int(stats["shelves"]))
 
-    def export_csv(self, path: str) -> int:
-        def _resolve_meta(book_keys: Sequence[str]) -> dict[str, Any]:
-            result: dict[str, Any] = {}
-            libids = [k[5:] for k in book_keys if k.startswith("inpx:")]
-            if libids:
-                by_lid = self._get_library_index().get_books_by_libids(libids)
-                for lid, row in by_lid.items():
-                    result[f"inpx:{lid}"] = row
-            lib_keys = [k for k in book_keys if k.startswith("lib:")]
-            if lib_keys and self._get_online_catalog_index is not None:
-                try:
-                    online_idx = self._get_online_catalog_index()
-                    for _rowid, book in online_idx.get_books_by_tracker_keys(lib_keys):
-                        result[f"lib:{book.source_id}:{book.remote_id}"] = {
-                            "title": book.title,
-                            "author": book.author_display,
-                            "series": book.series,
-                            "serno": book.series_index,
-                        }
-                except Exception:
-                    pass
-            return result
+    def _resolve_book_metadata(self, book_keys: Sequence[str]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        libids = [k[5:] for k in book_keys if k.startswith("inpx:")]
+        if libids:
+            try:
+                lib_idx = self._get_library_index()
+                if lib_idx is not None:
+                    by_lid = lib_idx.get_books_by_libids(libids)
+                    for lid, row in by_lid.items():
+                        result[f"inpx:{lid}"] = row
+            except Exception:
+                pass
+        lib_keys = [k for k in book_keys if k.startswith("lib:")]
+        if lib_keys and self._get_online_catalog_index is not None:
+            try:
+                online_idx = self._get_online_catalog_index()
+                for _rowid, book in online_idx.get_books_by_tracker_keys(lib_keys):
+                    result[f"lib:{book.source_id}:{book.remote_id}"] = {
+                        "title": book.title,
+                        "author": book.author_display,
+                        "series": book.series,
+                        "serno": book.series_index,
+                    }
+            except Exception:
+                pass
+        return result
 
-        return self._get_user_state().export_csv(path, metadata_resolver=_resolve_meta)
+    def export_csv(self, path: str) -> int:
+        return self._get_user_state().export_csv(path, metadata_resolver=self._resolve_book_metadata)
+
+    def export_highlights_markdown(self, target_dir: str, *, options: Any = None) -> Any:
+        """Пакетно экспортирует цитаты и заметки всех книг в папку Markdown / Obsidian Vault."""
+        from core.reader_sync.markdown_export import export_all_highlights_to_folder
+
+        return export_all_highlights_to_folder(
+            self._get_user_state(),
+            target_dir,
+            metadata_resolver=self._resolve_book_metadata,
+            options=options,
+        )

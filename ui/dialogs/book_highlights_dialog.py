@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -19,7 +22,12 @@ from PyQt6.QtWidgets import (
 
 from core.i18n import tr
 from core.library_ports import UserStatePort
-from ui.dialogs.common import apply_themed_dialog_style, show_themed_confirm
+from core.reader_sync.markdown_export import (
+    MarkdownExportOptions,
+    build_safe_markdown_filename,
+    export_book_highlights_to_file,
+)
+from ui.dialogs.common import apply_themed_dialog_style, show_themed_confirm, show_themed_message
 
 _ROLE_HL_ID = Qt.ItemDataRole.UserRole + 1
 
@@ -118,6 +126,13 @@ class BookHighlightsDialog(QDialog):
         self.btn_copy_md.clicked.connect(self._copy_markdown)
         btn_row.addWidget(self.btn_copy_md)
 
+        self.btn_export_md = QPushButton(tr("library.btn_highlights_export_md"))
+        self.btn_export_md.setObjectName("SecondaryButton")
+        self.btn_export_md.setProperty("variant", "secondary")
+        self.btn_export_md.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_export_md.clicked.connect(self._export_markdown)
+        btn_row.addWidget(self.btn_export_md)
+
         self.btn_delete = QPushButton(tr("library.btn_highlights_delete"))
         self.btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_delete.clicked.connect(self._delete_selected)
@@ -171,6 +186,7 @@ class BookHighlightsDialog(QDialog):
         self.lbl_empty.setVisible(len(self._all_highlights) == 0)
         self.lbl_count.setText(tr("library.highlights_count", count=len(self._visible_highlights)))
         self.btn_copy_md.setEnabled(has_any)
+        self.btn_export_md.setEnabled(has_any)
         if has_any:
             self.list_widget.setCurrentRow(0)
         else:
@@ -214,6 +230,51 @@ class BookHighlightsDialog(QDialog):
         parent = self.parent()
         if parent is not None and hasattr(parent, "show_toast"):
             parent.show_toast(tr("library.msg_highlights_copied"), kind="success")
+
+    def _export_markdown(self) -> None:
+        if not self._visible_highlights:
+            return
+        parent = self.parent()
+        app_settings = getattr(parent, "app_settings", None) if parent is not None else None
+        saved_dir = str((app_settings or {}).get("highlights_export_dir") or "").strip()
+        base_dir = saved_dir if (saved_dir and os.path.isdir(saved_dir)) else os.path.expanduser("~")
+        default_name = build_safe_markdown_filename(self._title, self._author, book_key=self._book_key)
+        default_path = os.path.join(base_dir, default_name)
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("library.dlg_export_highlight_file"),
+            default_path,
+            tr("library.filter_markdown"),
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".md"):
+            path = f"{path}.md"
+        if isinstance(app_settings, dict):
+            app_settings["highlights_export_dir"] = os.path.dirname(os.path.abspath(path))
+            if hasattr(parent, "save_app_settings"):
+                parent.save_app_settings()
+        item = self._store.get_item(book_key=self._book_key) if hasattr(self._store, "get_item") else None
+        try:
+            export_book_highlights_to_file(
+                self._visible_highlights,
+                path,
+                title=self._title,
+                author=self._author,
+                status=str(item.status or "") if item is not None else "",
+                rating=item.rating if item is not None else None,
+                progress_pct=item.progress_pct if item is not None else None,
+                user_note=str(item.user_note or "") if item is not None else "",
+                book_key=self._book_key,
+                options=MarkdownExportOptions(style="obsidian"),
+            )
+        except Exception as exc:
+            show_themed_message(self, tr("common.error"), tr("library.err_export_highlights_md", e=exc), "error")
+            return
+        if parent is not None and hasattr(parent, "show_toast"):
+            parent.show_toast(tr("library.msg_highlights_exported", path=path), kind="success")
+        else:
+            show_themed_message(self, tr("common.success"), tr("library.msg_highlights_exported", path=path), "info")
 
     def _delete_selected(self) -> None:
         it = self.list_widget.currentItem()
