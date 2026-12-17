@@ -64,6 +64,7 @@
     "ctx_convert_selected_multi": "Сконвертировать выбранные ({count})",
     "ctx_debug_convert": "Сконвертировать с отчётом",
     "ctx_inspect": "Инспектор книги...",
+    "ctx_comic_preview": "Предпросмотр комикса...",
     "ctx_clean_menu": "Очистить",
     "ctx_clean_menu_multi": "Очистить ({count})",
     "ctx_clean_review": "Посмотреть...",
@@ -157,6 +158,7 @@
     "err_save_source": "Не удалось сохранить изменения в исходный файл:\n{e}",
     "msg_cbr_to_cbz_ok": "Конвертация CBR → CBZ завершена ({count} шт.).",
     "err_cbr_to_cbz": "Не удалось конвертировать CBR → CBZ:\n{e}",
+    "msg_comic_preview_settings_saved": "Настройки обработки комиксов сохранены.",
     "btn_apply": "Применить",
     "btn_cancel": "Отменить",
     "columns": [
@@ -283,6 +285,7 @@
     "sel_edit": "Редактировать",
     "sel_batch_edit": "Пакетно",
     "sel_inspect": "Инспектор",
+    "sel_comic_preview": "Превью",
     "sel_clean": "Очистить",
     "sel_ai": "AI ▾",
     "sel_omnibus": "Омнибус",
@@ -2656,5 +2659,25 @@
     "toast_added_library": "Создана «{name}», статья сохранена и добавлена в очередь.",
     "toast_saved": "Статья «{title}» сохранена и добавлена в очередь.",
     "toast_digest_saved": "Дайджест «{title}» ({count} ст.) сохранён и добавлен в очередь."
+  },
+  "comic_preview": {
+    "title": "Предпросмотр комикса — {name}",
+    "btn_apply": "Применить настройки",
+    "mode_split": "До / После",
+    "mode_result": "Только результат",
+    "btn_find_spread": "Найти разворот",
+    "pane_original": "ОРИГИНАЛ",
+    "pane_result": "РЕЗУЛЬТАТ ДЛЯ РИДЕРА",
+    "lbl_eink_profile": "Профиль экрана E Ink:",
+    "lbl_simulate_eink": "Имитация экрана E Ink в превью",
+    "msg_no_spread_found": "Широкие развороты или длинные ленты в этом комиксе не найдены.",
+    "status_rendering": "Обработка страницы...",
+    "err_render": "Ошибка рендера: {e}",
+    "slice_indicator": "Часть {cur} из {total}",
+    "badge_split": "разворот разделён ({count} стр.)",
+    "badge_sliced": "лента нарезана ({count} фрагм.)",
+    "badge_merged": "объединён разворот",
+    "badge_cover": "обложка",
+    "metrics_line": "Оригинал: {ow}×{oh} ({osize})  →  Результат: {rw}×{rh} ({rsize}){extra}"
   }
 }

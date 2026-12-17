@@ -64,6 +64,7 @@
     "ctx_convert_selected_multi": "Convert Selected ({count})",
     "ctx_debug_convert": "Convert with Debug Report",
     "ctx_inspect": "Book Inspector...",
+    "ctx_comic_preview": "Comic Preview...",
     "ctx_clean_menu": "Clean",
     "ctx_clean_menu_multi": "Clean ({count})",
     "ctx_clean_review": "Review...",
@@ -157,6 +158,7 @@
     "err_save_source": "Failed to save changes to source file:\n{e}",
     "msg_cbr_to_cbz_ok": "Converted CBR → CBZ ({count}).",
     "err_cbr_to_cbz": "Failed to convert CBR → CBZ:\n{e}",
+    "msg_comic_preview_settings_saved": "Comic processing settings saved.",
     "btn_apply": "Apply",
     "btn_cancel": "Cancel",
     "columns": [
@@ -283,6 +285,7 @@
     "sel_edit": "Edit",
     "sel_batch_edit": "Batch Edit",
     "sel_inspect": "Inspector",
+    "sel_comic_preview": "Preview",
     "sel_clean": "Clean",
     "sel_ai": "AI ▾",
     "sel_omnibus": "Omnibus",
@@ -2656,5 +2659,25 @@
     "toast_added_library": "Created '{name}', saved the article, and added it to the queue.",
     "toast_saved": "Article '{title}' saved and added to the queue.",
     "toast_digest_saved": "Digest '{title}' ({count} articles) saved and added to the queue."
+  },
+  "comic_preview": {
+    "title": "Comic Preview — {name}",
+    "btn_apply": "Apply Settings",
+    "mode_split": "Before / After",
+    "mode_result": "Result Only",
+    "btn_find_spread": "Find Spread",
+    "pane_original": "ORIGINAL",
+    "pane_result": "READER RESULT",
+    "lbl_eink_profile": "E Ink display profile:",
+    "lbl_simulate_eink": "Simulate E Ink display in preview",
+    "msg_no_spread_found": "No wide spreads or tall strips were found in this comic.",
+    "status_rendering": "Rendering page...",
+    "err_render": "Render error: {e}",
+    "slice_indicator": "Part {cur} of {total}",
+    "badge_split": "spread split ({count} pages)",
+    "badge_sliced": "strip sliced ({count} parts)",
+    "badge_merged": "merged spread",
+    "badge_cover": "cover",
+    "metrics_line": "Original: {ow}×{oh} ({osize})  →  Result: {rw}×{rh} ({rsize}){extra}"
   }
 }

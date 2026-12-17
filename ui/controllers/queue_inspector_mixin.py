@@ -31,6 +31,7 @@ from core.undo_commands import UpdateBooksCommand
 from ui.dialogs import (
     BatchCleanerDialog,
     BookInspectorDialog,
+    ComicPreviewDialog,
     show_themed_message,
 )
 
@@ -485,3 +486,96 @@ class QueueInspectorCleanerMixin:
             action_text=tr("common.toast_undo") if summary.queue_changes else None,
             action_callback=self.undo_last_action if summary.queue_changes else None,
         )
+
+    def open_comic_preview_row(self, row, item_id):
+        """Открывает окно живого предпросмотра обработки комикса для выбранной строки."""
+        data = self.files_data.get(item_id)
+        if not data or not data.get("path"):
+            return None
+        preview_dlg_cls = _qc_attr("ComicPreviewDialog", ComicPreviewDialog)
+        meta = data.get("meta") or {}
+        dlg = preview_dlg_cls(
+            self,
+            comic_path=data.get("path", ""),
+            display_name=data.get("display_name") or os.path.basename(data.get("path", "")),
+            app_settings=getattr(self, "app_settings", None),
+            cover_override_bytes=data.get("cover_bytes") if data.get("cover_modified") else None,
+            manga_tag=str(meta.get("manga") or ""),
+        )
+        applied = None
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                applied = dlg.get_applied_settings()
+        finally:
+            dlg.deleteLater()
+        if isinstance(applied, dict) and applied:
+            self._apply_comic_preview_settings(applied)
+        return applied
+
+    def _apply_comic_preview_settings(self, applied: dict[str, object]) -> None:
+        """Сохраняет параметры обработки комиксов из окна превью и синхронизирует виджеты настроек."""
+        app_settings = getattr(self, "app_settings", None)
+        prev_profile = app_settings.get("image_color_profile") if isinstance(app_settings, dict) else None
+        if isinstance(app_settings, dict):
+            app_settings.update(applied)
+            if "image_color_profile" in applied and applied["image_color_profile"] != prev_profile:
+                app_settings.pop("image_color_profile_custom", None)
+
+        pill_map = (
+            ("comic_manga_rtl", "comic_manga_rtl_selector"),
+            ("comic_webtoon_mode", "comic_webtoon_mode_selector"),
+            ("comic_crop_margins", "comic_crop_margins_selector"),
+            ("comic_fit_screen", "comic_fit_screen_selector"),
+            ("comic_kaleido_anti_moire", "comic_kaleido_anti_moire_selector"),
+        )
+        for key, attr in pill_map:
+            if key not in applied or not hasattr(self, attr):
+                continue
+            widget = getattr(self, attr)
+            widget.blockSignals(True)
+            try:
+                widget.set(str(applied[key]))
+            finally:
+                widget.blockSignals(False)
+
+        combo_data_map = (
+            ("comic_spread_mode", "comic_spread_mode_cb"),
+            ("image_color_profile", "image_color_profile_cb"),
+        )
+        for key, attr in combo_data_map:
+            if key not in applied or not hasattr(self, attr):
+                continue
+            cb = getattr(self, attr)
+            idx = cb.findData(str(applied[key]))
+            if idx >= 0:
+                cb.blockSignals(True)
+                try:
+                    cb.setCurrentIndex(idx)
+                finally:
+                    cb.blockSignals(False)
+
+        if "jpeg_quality_level" in applied and hasattr(self, "jpeg_qual_cb"):
+            cb = self.jpeg_qual_cb
+            q_text = str(applied["jpeg_quality_level"])
+            cb.blockSignals(True)
+            try:
+                idx = cb.findText(q_text)
+                if idx >= 0:
+                    cb.setCurrentIndex(idx)
+                else:
+                    cb.setCurrentText(q_text)
+            finally:
+                cb.blockSignals(False)
+
+        if "preview_simulate_eink" in applied and hasattr(self, "btn_preview_simulate_eink"):
+            btn = self.btn_preview_simulate_eink
+            btn.blockSignals(True)
+            try:
+                btn.setChecked(str(applied["preview_simulate_eink"]).lower() == "true")
+            finally:
+                btn.blockSignals(False)
+
+        if hasattr(self, "save_app_settings"):
+            self.save_app_settings()
+        if hasattr(self, "_notify_success"):
+            self._notify_success(tr("common.success"), tr("converter.msg_comic_preview_settings_saved"))

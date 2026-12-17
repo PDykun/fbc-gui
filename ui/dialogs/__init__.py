@@ -8,6 +8,7 @@ from ui.dialogs.book_edit import (
 )
 from ui.dialogs.book_highlights_dialog import BookHighlightsDialog
 from ui.dialogs.cleaner_rules import CleanerRulesDialog
+from ui.dialogs.comic_preview_dialog import ComicPreviewDialog
 from ui.dialogs.common import (
     _format_bytes_human,
     ask_themed_item,
@@ -61,6 +62,7 @@ __all__ = [
     "BatchCleanerDialog",
     "BookInspectorDialog",
     "CleanerRulesDialog",
+    "ComicPreviewDialog",
     "LanServerDialog",
     "AuthorTodayLoginDialog",
     "LitresLoginDialog",

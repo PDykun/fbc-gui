@@ -200,8 +200,12 @@ class QueueTableMenusMixin:
             if hasattr(self.btn_sel_edit, "set_badge_count"):
                 self.btn_sel_edit.set_badge_count(cnt if cnt > 1 else 0)
         if hasattr(self, "btn_sel_inspect"):
-            self.btn_sel_inspect.setVisible(not has_comic)
-            self.btn_sel_inspect.setText(tr("converter.sel_inspect") if cnt == 1 else tr("converter.sel_clean"))
+            is_single_comic = cnt == 1 and has_comic
+            self.btn_sel_inspect.setVisible((not has_comic) or is_single_comic)
+            if is_single_comic:
+                self.btn_sel_inspect.setText(tr("converter.sel_comic_preview"))
+            else:
+                self.btn_sel_inspect.setText(tr("converter.sel_inspect") if cnt == 1 else tr("converter.sel_clean"))
             if hasattr(self.btn_sel_inspect, "set_badge_count"):
                 self.btn_sel_inspect.set_badge_count(cnt if cnt > 1 else 0)
         if hasattr(self, "btn_sel_ai"):
@@ -231,7 +235,12 @@ class QueueTableMenusMixin:
         if len(rows) == 1:
             it0 = self.table.item(rows[0], 0)
             if it0:
-                self.inspect_book_row(rows[0], it0.data(Qt.ItemDataRole.UserRole))
+                item_id = it0.data(Qt.ItemDataRole.UserRole)
+                data = self.files_data.get(item_id) if hasattr(self, "files_data") else None
+                if data and is_comic_book_data(data):
+                    self.open_comic_preview_row(rows[0], item_id)
+                else:
+                    self.inspect_book_row(rows[0], item_id)
         else:
             self.clean_books_rows(rows, mode="review")
 
@@ -514,6 +523,13 @@ class QueueTableMenusMixin:
                     if len(cbr_rows) == 1
                     else tr("converter.ctx_cbr_to_cbz_multi", count=len(cbr_rows)),
                     lambda r=cbr_rows: self.convert_cbr_rows_to_cbz(r),
+                )
+            )
+        if is_single and has_comic and primary_id is not None:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_comic_preview"),
+                    lambda r=primary_row, iid=primary_id: self.open_comic_preview_row(r, iid),
                 )
             )
         if not has_comic:
