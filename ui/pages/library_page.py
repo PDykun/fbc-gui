@@ -261,6 +261,14 @@ def _build_online_library_view(win):
     win.online_lib_export_html_btn.setEnabled(False)
     win.online_lib_export_html_btn.clicked.connect(win._export_undownloaded_online_books_html)
 
+    win.online_lib_delete_books_btn = BadgeButton(tr("online_lib.btn_delete_books"))
+    win.online_lib_delete_books_btn.setObjectName("DangerBtn")
+    win.online_lib_delete_books_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.online_lib_delete_books_btn.setToolTip(tr("online_lib.tip_delete_books"))
+    win.online_lib_delete_books_btn.setVisible(False)
+    win.online_lib_delete_books_btn.setEnabled(False)
+    win.online_lib_delete_books_btn.clicked.connect(win._delete_selected_online_local_books)
+
     win.online_lib_clear_checks_btn = BadgeButton(tr("library.btn_clear_checks"))
     win.online_lib_clear_checks_btn.setObjectName("SecondaryButton")
     win.online_lib_clear_checks_btn.setProperty("variant", "secondary")
@@ -282,6 +290,7 @@ def _build_online_library_view(win):
             win.online_lib_download_all_btn,
             win.online_lib_select_undownloaded_btn,
             win.online_lib_export_html_btn,
+            win.online_lib_delete_books_btn,
             win.online_lib_clear_checks_btn,
         ],
         info_widget=win.online_lib_count_lbl,

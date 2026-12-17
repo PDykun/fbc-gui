@@ -48,6 +48,7 @@ from core.online_libraries.models import (
     LibrarySourceConfig,
     RemoteBook,
     SyncResult,
+    get_book_local_files,
 )
 from core.online_libraries.storage import (
     build_book_target_path,
@@ -906,6 +907,161 @@ def organize_local_folder_books(
         skipped=skipped,
         failed=failed,
         removed_dirs=removed_dirs,
+        items=tuple(results),
+    )
+
+
+@dataclass(frozen=True)
+class LocalDeleteItemResult:
+    """Результат удаления одной книги/статьи из локальной папки-библиотеки."""
+
+    remote_id: str
+    paths: tuple[str, ...] = ()
+    removed_files: int = 0
+    status: str = "deleted"  # deleted | failed
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class LocalDeleteSummary:
+    """Сводка по операции удаления файлов локальной папки-библиотеки из БД и с диска."""
+
+    total: int = 0
+    deleted: int = 0
+    failed: int = 0
+    removed_files: int = 0
+    removed_dirs: int = 0
+    items: tuple[LocalDeleteItemResult, ...] = ()
+
+
+def delete_local_folder_books(
+    source: LibrarySourceConfig,
+    books: Sequence[RemoteBook],
+    *,
+    catalog_index: Any = None,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+    cancel_event=None,
+) -> LocalDeleteSummary:
+    """Безопасно удаляет выбранные файлы локальной папки с диска и их записи из каталога."""
+    raw_root = str(source.custom_dir or "").strip()
+    if not raw_root:
+        raise OnlineLibraryError("Не указана локальная папка библиотеки.")
+    root_dir = os.path.abspath(os.path.expanduser(raw_root))
+    if not os.path.isdir(root_dir):
+        raise OnlineLibraryError(f"Локальная папка не найдена: {root_dir}")
+    real_root = os.path.realpath(root_dir)
+
+    book_list = list(books or ())
+    total = len(book_list)
+    results: list[LocalDeleteItemResult] = []
+    deleted = 0
+    failed = 0
+    removed_files_total = 0
+    removed_dirs_total = 0
+    deleted_remote_ids: list[str] = []
+
+    for idx, book in enumerate(book_list, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            break
+
+        raw_paths: list[str] = []
+        seen_norm: set[str] = set()
+        if book.local_path:
+            p_str = str(book.local_path).strip()
+            if p_str:
+                norm_p = os.path.normcase(os.path.abspath(p_str))
+                seen_norm.add(norm_p)
+                raw_paths.append(p_str)
+        for copy_meta in get_book_local_files(book, verify_exists=False).values():
+            p_str = str(copy_meta.get("path") or "").strip()
+            if not p_str:
+                continue
+            norm_p = os.path.normcase(os.path.abspath(p_str))
+            if norm_p not in seen_norm:
+                seen_norm.add(norm_p)
+                raw_paths.append(p_str)
+
+        validated_paths: list[str] = []
+        item_error = ""
+        for p_str in raw_paths:
+            abs_p = os.path.abspath(p_str)
+            io_p = prepare_windows_io_path(abs_p)
+            if os.path.islink(io_p):
+                item_error = "Символическая ссылка не может быть удалена"
+                break
+            try:
+                ensure_within_dir(root_dir, abs_p)
+                ensure_within_dir(real_root, os.path.realpath(abs_p))
+            except ValueError:
+                item_error = "Файл находится вне папки библиотеки"
+                break
+            validated_paths.append(abs_p)
+
+        if item_error:
+            failed += 1
+            results.append(
+                LocalDeleteItemResult(
+                    remote_id=book.remote_id,
+                    paths=tuple(raw_paths),
+                    removed_files=0,
+                    status="failed",
+                    error=item_error,
+                )
+            )
+            if progress_callback is not None:
+                progress_callback(idx, total, book.title or book.remote_id)
+            continue
+
+        item_removed = 0
+        try:
+            for abs_p in validated_paths:
+                io_p = prepare_windows_io_path(abs_p)
+                if os.path.isfile(io_p):
+                    os.remove(io_p)
+                    item_removed += 1
+                    removed_dirs_total += _cleanup_empty_parent_dirs(os.path.dirname(abs_p), root_dir)
+                elif os.path.exists(io_p):
+                    raise OSError(f"Путь не является файлом: {abs_p}")
+        except OSError as exc:
+            failed += 1
+            logger.warning("Ошибка удаления файла книги %s: %s", book.remote_id, exc)
+            results.append(
+                LocalDeleteItemResult(
+                    remote_id=book.remote_id,
+                    paths=tuple(validated_paths),
+                    removed_files=item_removed,
+                    status="failed",
+                    error=str(exc),
+                )
+            )
+            removed_files_total += item_removed
+            if progress_callback is not None:
+                progress_callback(idx, total, book.title or book.remote_id)
+            continue
+
+        deleted += 1
+        removed_files_total += item_removed
+        deleted_remote_ids.append(book.remote_id)
+        results.append(
+            LocalDeleteItemResult(
+                remote_id=book.remote_id,
+                paths=tuple(validated_paths),
+                removed_files=item_removed,
+                status="deleted",
+            )
+        )
+        if progress_callback is not None:
+            progress_callback(idx, total, book.title or book.remote_id)
+
+    if catalog_index is not None and deleted_remote_ids:
+        catalog_index.delete_books(source.source_id, deleted_remote_ids)
+
+    return LocalDeleteSummary(
+        total=total,
+        deleted=deleted,
+        failed=failed,
+        removed_files=removed_files_total,
+        removed_dirs=removed_dirs_total,
         items=tuple(results),
     )
 

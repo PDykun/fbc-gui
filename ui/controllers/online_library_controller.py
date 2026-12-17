@@ -18,12 +18,14 @@ from core.online_libraries import (
     MEDIA_TYPE_TEXT,
     PROVIDER_OPDS,
     LibrarySourceConfig,
+    LocalDeleteSummary,
     LocalOrganizeSummary,
     OnlineLibraryCatalogIndex,
     OnlineLibraryCredentials,
     RemoteBook,
     apply_local_book_edit_and_sync,
     convert_local_cbr_to_cbz_and_sync,
+    delete_local_folder_books,
     is_strict_format_priority,
     load_local_book_for_edit,
     organize_local_folder_books,
@@ -881,6 +883,95 @@ class OnlineLibraryControllerMixin(OnlineLibraryViewMixin):
             show_themed_message(self, tr("common.error"), tr("online_lib.err_organize", error=err), "error")
 
         self._set_online_busy_ui(True, tr("online_lib.status_organizing", count=len(target_books)))
+        self._get_online_library_task_runner().start_bg_task(
+            _run,
+            on_done=_on_done,
+            on_error=_on_err,
+        )
+
+    def _delete_selected_online_local_books(self) -> None:
+        """Удаляет выбранные книги/статьи активной локальной папки-библиотеки из БД и с диска."""
+        self._ensure_online_library_state()
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        if not is_local_folder_source(src):
+            return
+        books = self._get_selected_online_books()
+        if books:
+            self._delete_online_local_books(books)
+
+    def _delete_online_local_books(self, books: list[RemoteBook]) -> None:
+        """Подтверждает и удаляет выбранные книги/статьи локальной папки из базы каталога и с диска."""
+        self._ensure_online_library_state()
+        if self._is_online_library_busy():
+            show_themed_message(self, tr("common.info"), tr("online_lib.warn_busy"), "info")
+            return
+        src = self._get_online_source_by_id(self._active_library_source_id)
+        if not is_local_folder_source(src) or not books:
+            return
+
+        target_books = list(books)
+        if len(target_books) == 1:
+            confirm_msg = tr("online_lib.confirm_delete_book_one_msg", title=target_books[0].title)
+        else:
+            confirm_msg = tr("online_lib.confirm_delete_books_multi_msg", count=len(target_books))
+
+        if not show_themed_confirm(self, tr("online_lib.confirm_delete_books_title"), confirm_msg):
+            return
+
+        db_path = self._online_catalog_db_path()
+
+        def _run() -> LocalDeleteSummary:
+            idx = OnlineLibraryCatalogIndex(db_path)
+            return delete_local_folder_books(
+                src,
+                target_books,
+                catalog_index=idx,
+            )
+
+        def _on_done(summary: LocalDeleteSummary) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            deleted_rids = {item.remote_id for item in summary.items if item.status == "deleted"}
+            if deleted_rids:
+                self._online_checked_rids.difference_update(deleted_rids)
+                cur_book = getattr(self, "_online_current_book", None)
+                if cur_book is not None and cur_book.source_id == src.source_id and cur_book.remote_id in deleted_rids:
+                    self._online_current_book = None
+                dirty_book = getattr(self, "_online_dirty_note_book", None)
+                if (
+                    dirty_book is not None
+                    and dirty_book.source_id == src.source_id
+                    and dirty_book.remote_id in deleted_rids
+                ):
+                    timer = getattr(self, "_online_note_timer", None)
+                    if timer is not None and timer.isActive():
+                        timer.stop()
+                    self._online_dirty_note_book = None
+            self._refresh_online_books_view()
+            if summary.failed > 0:
+                self._notify_online_toast(
+                    tr(
+                        "online_lib.toast_delete_books_partial",
+                        deleted=summary.deleted,
+                        failed=summary.failed,
+                    ),
+                    kind="warning",
+                )
+            else:
+                self._notify_online_toast(
+                    tr("online_lib.toast_delete_books_done", deleted=summary.deleted),
+                    kind="success",
+                )
+
+        def _on_err(err: str) -> None:
+            if getattr(self, "_closing", False):
+                return
+            self._set_online_busy_ui(False)
+            self._refresh_online_books_view()
+            show_themed_message(self, tr("common.error"), tr("online_lib.err_delete_books", error=err), "error")
+
+        self._set_online_busy_ui(True, tr("online_lib.status_deleting_books", count=len(target_books)))
         self._get_online_library_task_runner().start_bg_task(
             _run,
             on_done=_on_done,

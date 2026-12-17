@@ -269,6 +269,7 @@ class TestLibraryChrome(unittest.TestCase):
                     win.online_lib_download_all_btn,
                     win.online_lib_select_undownloaded_btn,
                     win.online_lib_export_html_btn,
+                    win.online_lib_delete_books_btn,
                     win.online_lib_clear_checks_btn,
                     win.online_lib_count_lbl,
                 ],

@@ -178,6 +178,7 @@ class OnlineLibraryViewMixin:
             "online_lib_download_sel_btn",
             "online_lib_download_all_btn",
             "online_lib_send_reader_btn",
+            "online_lib_delete_books_btn",
         ):
             w = getattr(self, attr, None)
             if w is not None:
@@ -239,6 +240,10 @@ class OnlineLibraryViewMixin:
             w = getattr(self, attr, None)
             if w is not None:
                 w.setVisible(not is_local)
+
+        del_books_btn = getattr(self, "online_lib_delete_books_btn", None)
+        if del_books_btn is not None:
+            del_books_btn.setVisible(is_local)
 
         sync_btn = getattr(self, "online_lib_sync_btn", None)
         if sync_btn is not None:
@@ -922,6 +927,16 @@ class OnlineLibraryViewMixin:
             if hasattr(send_btn, "set_badge_count"):
                 send_btn.set_badge_count(downloaded_sel)
 
+        del_books_btn = getattr(self, "online_lib_delete_books_btn", None)
+        if del_books_btn is not None:
+            is_local = is_local_folder_source(src)
+            local_sel = len(selected_books) if is_local else 0
+            del_books_btn.setVisible(is_local)
+            del_books_btn.setEnabled((not busy) and is_local and local_sel > 0)
+            del_books_btn.setText(tr("online_lib.btn_delete_books"))
+            if hasattr(del_books_btn, "set_badge_count"):
+                del_books_btn.set_badge_count(local_sel)
+
     def _show_online_tree_context_menu(self, pos) -> None:
         tree = getattr(self, "online_lib_tree", None)
         if tree is None:
@@ -1017,6 +1032,19 @@ class OnlineLibraryViewMixin:
                 target_path = resolved_path or single_book.local_path
                 folder = os.path.dirname(target_path)
                 act_open.triggered.connect(lambda _=False, d=folder: QDesktopServices.openUrl(QUrl.fromLocalFile(d)))
+
+        if is_local_folder_source(src) and books:
+            if not menu.isEmpty():
+                menu.addSeparator()
+            act_del_books = menu.addAction(
+                tr("online_lib.ctx_delete_one")
+                if len(books) == 1
+                else tr("online_lib.ctx_delete_multi", count=len(books))
+            )
+            act_del_books.setEnabled(not self._is_online_library_busy())
+            act_del_books.triggered.connect(
+                lambda _=False, bks=list(books): self._delete_online_local_books(bks)
+            )
 
         if hasattr(self, "_get_user_state_store"):
             if not menu.isEmpty():

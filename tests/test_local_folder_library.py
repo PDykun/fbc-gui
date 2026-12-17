@@ -49,6 +49,7 @@ from core.online_libraries import (
     classify_local_file_format,
     convert_local_cbr_to_cbz_and_sync,
     create_provider,
+    delete_local_folder_books,
     extract_local_file_preview,
     load_local_book_for_edit,
     organize_local_folder_books,
@@ -758,6 +759,95 @@ class TestLocalFolderLibraryCore(unittest.TestCase):
         finally:
             store.close()
 
+    def test_delete_local_folder_books_removes_files_db_and_protects_outside_and_symlinks(self) -> None:
+        nested_dir = os.path.join(self.lib_dir, "Articles", "2026")
+        os.makedirs(nested_dir, exist_ok=True)
+        fb2_path = os.path.join(nested_dir, "article_1.fb2")
+        with open(fb2_path, "wb") as fh:
+            fh.write(_make_fb2_bytes("Статья 1", "Иван", "Иванов"))
+        keep_path = os.path.join(self.lib_dir, "keep.fb2")
+        with open(keep_path, "wb") as fh:
+            fh.write(_make_fb2_bytes("Оставить", "Пётр", "Петров"))
+
+        src = LibrarySourceConfig(
+            source_id="local_del",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Библиотека URL",
+            custom_dir=self.lib_dir,
+            include_media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        )
+        books, _ = LocalFolderLibraryProvider(src).sync_catalog()
+        index = OnlineLibraryCatalogIndex(self.db_path)
+        index.upsert_books(src.source_id, books, prune_missing=True)
+        by_id = index.get_books_map(src.source_id)
+        art_book = by_id["Articles/2026/article_1.fb2"]
+
+        # 1. Normal delete removes file, empty parent folders (not root), and DB record
+        summary = delete_local_folder_books(src, [art_book], catalog_index=index)
+        self.assertEqual(summary.deleted, 1)
+        self.assertEqual(summary.failed, 0)
+        self.assertEqual(summary.removed_files, 1)
+        self.assertFalse(os.path.exists(fb2_path))
+        self.assertFalse(os.path.exists(nested_dir))
+        self.assertFalse(os.path.exists(os.path.join(self.lib_dir, "Articles")))
+        self.assertTrue(os.path.isdir(self.lib_dir))
+        self.assertTrue(os.path.isfile(keep_path))
+        remaining = index.get_books_map(src.source_id)
+        self.assertNotIn("Articles/2026/article_1.fb2", remaining)
+        self.assertIn("keep.fb2", remaining)
+
+        # 2. Outside file and symlink must be rejected without deleting files or DB records
+        outside_path = os.path.join(self.root, "outside_secret.fb2")
+        with open(outside_path, "wb") as fh:
+            fh.write(_make_fb2_bytes("Внешний", "А", "Б"))
+        outside_book = RemoteBook(
+            source_id=src.source_id,
+            remote_id="outside_secret.fb2",
+            title="Внешний",
+            local_path=outside_path,
+            local_format="fb2",
+        )
+        symlink_path = os.path.join(self.lib_dir, "sym_link.fb2")
+        has_symlink = False
+        try:
+            os.symlink(outside_path, symlink_path)
+            has_symlink = True
+        except (OSError, NotImplementedError):
+            has_symlink = False
+        symlink_book = RemoteBook(
+            source_id=src.source_id,
+            remote_id="sym_link.fb2",
+            title="Ссылка",
+            local_path=symlink_path,
+            local_format="fb2",
+        )
+        rejected_books = [outside_book] + ([symlink_book] if has_symlink else [])
+        index.upsert_books(src.source_id, rejected_books, prune_missing=False)
+        summary_rej = delete_local_folder_books(src, rejected_books, catalog_index=index)
+        self.assertEqual(summary_rej.deleted, 0)
+        self.assertEqual(summary_rej.failed, len(rejected_books))
+        self.assertTrue(os.path.isfile(outside_path))
+        if has_symlink:
+            self.assertTrue(os.path.islink(symlink_path))
+        after_rej = index.get_books_map(src.source_id)
+        self.assertIn("outside_secret.fb2", after_rej)
+
+        # 3. Missing file inside root_dir still cleans up stale DB record
+        stale_path = os.path.join(self.lib_dir, "gone.fb2")
+        stale_book = RemoteBook(
+            source_id=src.source_id,
+            remote_id="gone.fb2",
+            title="Исчезнувшая",
+            local_path=stale_path,
+            local_format="fb2",
+        )
+        index.upsert_books(src.source_id, [stale_book], prune_missing=False)
+        summary_stale = delete_local_folder_books(src, [stale_book], catalog_index=index)
+        self.assertEqual(summary_stale.deleted, 1)
+        self.assertEqual(summary_stale.failed, 0)
+        self.assertEqual(summary_stale.removed_files, 0)
+        self.assertNotIn("gone.fb2", index.get_books_map(src.source_id))
+
 
 class TestLocalFolderOpdsServer(unittest.TestCase):
     """OPDS 1.2 integration tests for Local Folder sources without INPX."""
@@ -924,6 +1014,7 @@ class _DummyLocalFolderWindow(QWidget, OnlineLibraryControllerMixin):
         self.online_lib_export_html_btn = QPushButton()
         self.online_lib_add_conv_btn = QPushButton()
         self.online_lib_send_reader_btn = QPushButton()
+        self.online_lib_delete_books_btn = QPushButton()
         self.online_lib_clear_checks_btn = QPushButton()
         self.online_lib_book_details = QTextBrowser()
         self.online_lib_book_cover = QLabel()
@@ -1260,6 +1351,69 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
             self.assertNotIn("Saga_01.cbz", win._online_checked_rids)
             self.assertIsNotNone(store.get_item(make_online_book_key(moved)))
             self.assertEqual(store.get_item(make_online_book_key(moved)).status, "reading")
+            self.assertTrue(any(kind == "success" for kind, _txt in win.toasts))
+        finally:
+            for w in list(getattr(win, "_online_lib_preview_workers", ()) or ()):
+                try:
+                    w.wait(2000)
+                except RuntimeError:
+                    pass
+            if win._user_state_store is not None:
+                win._user_state_store.close()
+            win._close_online_catalog_index()
+            win.close()
+            win.deleteLater()
+            self._app.processEvents()
+
+    def test_delete_books_button_confirm_cancel_and_delete(self) -> None:
+        import time
+
+        src = LibrarySourceConfig(
+            source_id="local_ui_del",
+            provider_type=PROVIDER_LOCAL_FOLDER,
+            name="Библиотека URL",
+            custom_dir=self.lib_dir,
+            include_media_types=(MEDIA_TYPE_TEXT, MEDIA_TYPE_COMIC),
+        )
+        win = _DummyLocalFolderWindow(self.root, [src])
+        try:
+            books, _ = LocalFolderLibraryProvider(src).sync_catalog()
+            win._get_online_catalog_index().upsert_books(src.source_id, books, prune_missing=True)
+            win._active_library_source_id = src.source_id
+            win._refresh_online_books_view()
+            self._wait_online_query(win)
+
+            # Visible for local folder, disabled when nothing selected
+            self.assertFalse(win.online_lib_delete_books_btn.isHidden())
+            self.assertFalse(win.online_lib_delete_books_btn.isEnabled())
+
+            book_fb2 = win._online_books_by_rid["book.fb2"]
+            win._online_checked_rids.add("book.fb2")
+            win._online_current_book = book_fb2
+            win._update_online_selection_buttons()
+            self.assertTrue(win.online_lib_delete_books_btn.isEnabled())
+
+            # Cancelled confirm keeps file & DB entry intact
+            with mock.patch("ui.controllers.online_library_controller.show_themed_confirm", return_value=False):
+                win._delete_selected_online_local_books()
+            self.assertTrue(os.path.isfile(book_fb2.local_path))
+            self.assertIn("book.fb2", win._get_online_catalog_index().get_books_map(src.source_id))
+
+            # Confirmed delete removes file from disk, DB record, checked set, and current book
+            with mock.patch("ui.controllers.online_library_controller.show_themed_confirm", return_value=True):
+                win._delete_selected_online_local_books()
+            deadline = time.monotonic() + 10.0
+            while win._online_lib_bg_worker is not None and time.monotonic() < deadline:
+                self._app.processEvents()
+                time.sleep(0.02)
+            self._wait_online_query(win)
+
+            self.assertFalse(os.path.exists(book_fb2.local_path))
+            self.assertNotIn("book.fb2", win._get_online_catalog_index().get_books_map(src.source_id))
+            self.assertNotIn("book.fb2", win._online_books_by_rid)
+            self.assertNotIn("book.fb2", win._online_checked_rids)
+            self.assertIsNone(win._online_current_book)
+            self.assertEqual(win.online_lib_tree.topLevelItemCount(), 1)
             self.assertTrue(any(kind == "success" for kind, _txt in win.toasts))
         finally:
             for w in list(getattr(win, "_online_lib_preview_workers", ()) or ()):
