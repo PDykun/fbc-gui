@@ -447,19 +447,20 @@ class MainWindowShellMixin:
 
     def dropEvent(self, event: QDropEvent):
         self._hide_drop_overlay()
-        dropped_url = ""
+        dropped_urls: list[str] = []
         paths = []
         for u in event.mimeData().urls():
             p = u.toLocalFile()
             if not p:
-                if not dropped_url and u.scheme().lower() in ("http", "https"):
-                    dropped_url = u.toString().strip()
+                if u.scheme().lower() in ("http", "https"):
+                    s = u.toString().strip()
+                    if s and s not in dropped_urls:
+                        dropped_urls.append(s)
                 continue
             if os.path.isfile(p) and p.lower().endswith((".webloc", ".url")):
-                if not dropped_url:
-                    extracted = extract_url_from_drop_file(p)
-                    if extracted:
-                        dropped_url = extracted
+                extracted = extract_url_from_drop_file(p)
+                if extracted and extracted not in dropped_urls:
+                    dropped_urls.append(extracted)
                 continue
             paths.append(p)
         font_paths = [p for p in paths if os.path.isfile(p) and p.lower().endswith(VALID_FONT_EXTENSIONS)]
@@ -468,8 +469,10 @@ class MainWindowShellMixin:
             self._install_font_files(font_paths)
         if book_paths:
             self.process_files(book_paths)
-        if dropped_url:
-            QTimer.singleShot(0, lambda u=dropped_url: self.open_web_article_dialog(initial_url=u))
+        if len(dropped_urls) == 1:
+            QTimer.singleShot(0, lambda u=dropped_urls[0]: self.open_web_article_dialog(initial_url=u))
+        elif len(dropped_urls) > 1:
+            QTimer.singleShot(0, lambda us=list(dropped_urls): self.open_web_article_dialog(initial_urls=us))
 
     def create_widgets(self):
         self._detach_preview_native_view()

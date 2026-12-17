@@ -50,8 +50,10 @@ from core.queue_store import (
 from core.undo_commands import UpdateBooksCommand, snapshot_book_state
 from core.web_article import (
     build_web_article_fb2,
+    build_web_digest_fb2,
     ensure_web_articles_library_source,
     save_web_article_to_library,
+    save_web_digest_to_library,
 )
 from ui.controllers.queue_ai_mixin import QueueAiControllerMixin
 from ui.controllers.queue_inspector_mixin import QueueInspectorCleanerMixin
@@ -704,11 +706,12 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
             queued.clear()
             QTimer.singleShot(0, lambda b=next_batch: self.process_files(b))
 
-    def open_web_article_dialog(self, initial_url: str = ""):
-        """Открывает диалог импорта веб-статьи по URL, сохраняет FB2 в Библиотеку URL и добавляет в очередь."""
+    def open_web_article_dialog(self, initial_url: str = "", initial_urls: list[str] | None = None):
+        """Открывает диалог импорта веб-статьи или дайджеста по URL, сохраняет FB2 в Библиотеку URL и добавляет в очередь."""
         dlg = WebArticleDialog(
             self,
             initial_url=initial_url,
+            initial_urls=initial_urls,
             fonts_dir=getattr(self, "fonts_dir", None),
         )
         try:
@@ -718,8 +721,15 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
         finally:
             dlg.deleteLater()
 
-        article = res.get("article") if isinstance(res, dict) else None
-        if article is None:
+        if not isinstance(res, dict):
+            return
+
+        is_digest = res.get("mode") == "digest"
+        digest = res.get("digest") if is_digest else None
+        article = res.get("article") if not is_digest else None
+        if is_digest and digest is None:
+            return
+        if not is_digest and article is None:
             return
 
         library_name = tr("web_article.library_name")
@@ -729,16 +739,26 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
                 self.base_dir,
                 library_name=library_name,
             )
-            fb2_bytes = build_web_article_fb2(
-                article,
-                include_images=bool(res.get("include_images", True)),
-                footnotes_for_links=bool(res.get("footnotes_for_links", False)),
-                cover_bytes=res.get("cover_bytes") or b"",
-                cover_mime=res.get("cover_mime") or "image/jpeg",
-            )
-            fb2_path = save_web_article_to_library(article, fb2_bytes, library_dir)
+            if is_digest:
+                fb2_bytes = build_web_digest_fb2(
+                    digest,
+                    include_images=bool(res.get("include_images", True)),
+                    footnotes_for_links=bool(res.get("footnotes_for_links", False)),
+                    cover_bytes=res.get("cover_bytes") or b"",
+                    cover_mime=res.get("cover_mime") or "image/jpeg",
+                )
+                fb2_path = save_web_digest_to_library(digest, fb2_bytes, library_dir)
+            else:
+                fb2_bytes = build_web_article_fb2(
+                    article,
+                    include_images=bool(res.get("include_images", True)),
+                    footnotes_for_links=bool(res.get("footnotes_for_links", False)),
+                    cover_bytes=res.get("cover_bytes") or b"",
+                    cover_mime=res.get("cover_mime") or "image/jpeg",
+                )
+                fb2_path = save_web_article_to_library(article, fb2_bytes, library_dir)
         except Exception as e:
-            logger.error("Ошибка сохранения веб-статьи: %s", e)
+            logger.error("Ошибка сохранения веб-статьи / дайджеста: %s", e)
             show_themed_message(self, tr("common.error"), tr("web_article.err_save", e=e), "error")
             return
 
@@ -755,6 +775,11 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
             self._notify_success(
                 tr("common.success"),
                 tr("web_article.toast_added_library", name=library_name),
+            )
+        elif is_digest:
+            self._notify_success(
+                tr("common.success"),
+                tr("web_article.toast_digest_saved", title=digest.title, count=len(digest.articles)),
             )
         else:
             self._notify_success(

@@ -182,6 +182,44 @@ class WebArticle:
         return out
 
 
+@dataclass
+class WebDigest:
+    """Модель омнибуса / дайджеста из нескольких очищенных веб-статей."""
+
+    title: str
+    author: str = ""
+    series: str = ""
+    lang: str = "ru"
+    articles: list[WebArticle] = field(default_factory=list)
+    created_at: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.created_at:
+            self.created_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+    @property
+    def total_words(self) -> int:
+        return sum(max(0, int(a.word_count or 0)) for a in self.articles)
+
+    @property
+    def total_reading_minutes(self) -> int:
+        words = self.total_words
+        return max(1, round(words / 200)) if words else max(1, len(self.articles))
+
+    @property
+    def total_images(self) -> int:
+        return sum(len(a.images) for a in self.articles)
+
+    @property
+    def domains(self) -> list[str]:
+        seen: list[str] = []
+        for a in self.articles:
+            d = (a.domain or a.site_name or "").strip()
+            if d and d not in seen:
+                seen.append(d)
+        return seen
+
+
 # ---------------------------------------------------------------------------
 # Безопасный HTTP-загрузчик с защитой от SSRF
 # ---------------------------------------------------------------------------
@@ -210,6 +248,51 @@ def normalize_article_url(raw_url: str) -> str:
         if "." in url.split("/", 1)[0] and " " not in url:
             url = "https://" + url
     return url
+
+
+_MD_LINK_URL_RE = re.compile(r"\[[^\]]*\]\((https?://[^\s)]+)\)", re.IGNORECASE)
+_BARE_HTTP_URL_RE = re.compile(r"https?://[^\s<>\"'`\])]+", re.IGNORECASE)
+
+
+def parse_article_urls(raw_text: str) -> list[str]:
+    """Извлекает и дедуплицирует список http(s) URL из многострочного текста (по строкам, списком или Markdown)."""
+    urls: list[str] = []
+    seen: set[str] = set()
+
+    def _add(cand: str) -> None:
+        cleaned = cand.strip().rstrip(",;.")
+        norm = normalize_article_url(cleaned)
+        if not norm or norm in seen:
+            return
+        if not is_safe_http_url(norm, allow_relative=False, require_https=False):
+            return
+        seen.add(norm)
+        urls.append(norm)
+
+    for raw_line in str(raw_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        # Снимаем маркеры списка (-, *, •, 1.)
+        line = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line).strip()
+        if not line:
+            continue
+        md_matches = _MD_LINK_URL_RE.findall(line)
+        if md_matches:
+            for m in md_matches:
+                _add(m)
+            continue
+        http_matches = _BARE_HTTP_URL_RE.findall(line)
+        if http_matches:
+            for m in http_matches:
+                _add(m)
+            continue
+        # Домен без схемы (например, example.com/post)
+        for token in re.split(r"[\s,;]+", line):
+            tok = token.strip()
+            if tok and "." in tok.split("/", 1)[0]:
+                _add(tok)
+    return urls
 
 
 def _validate_public_http_url(url: str) -> None:
@@ -1378,6 +1461,63 @@ def fetch_and_extract_web_article(
     return article
 
 
+def fetch_and_extract_web_digest(
+    urls: list[str],
+    *,
+    include_images: bool = True,
+    cancel_event=None,
+    progress_cb: Callable[[int, int, str, str, int, int], None] | None = None,
+    article_fetcher: Callable[..., WebArticle] | None = None,
+) -> tuple[list[WebArticle], list[tuple[str, str]]]:
+    """Загружает и очищает список статей для дайджеста, не прерываясь на одиночных ошибках.
+
+    Возвращает ``(articles, errors)``, где ``errors`` — список ``(url, error_message)``.
+    ``progress_cb(art_idx, art_total, url, stage, done, total)`` вызывается по ходу загрузки.
+    """
+    clean_urls: list[str] = []
+    seen: set[str] = set()
+    for raw_u in urls:
+        u = normalize_article_url(raw_u)
+        if u and u not in seen:
+            seen.add(u)
+            clean_urls.append(u)
+
+    articles: list[WebArticle] = []
+    errors: list[tuple[str, str]] = []
+    total_urls = len(clean_urls)
+
+    for idx, u in enumerate(clean_urls, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            break
+
+        def _sub_progress(stage: str, done: int, total: int, _idx=idx, _u=u) -> None:
+            if progress_cb is not None:
+                progress_cb(_idx, total_urls, _u, stage, done, total)
+
+        try:
+            if callable(article_fetcher):
+                _sub_progress("page", 0, 0)
+                art = article_fetcher(u, include_images, cancel_event)
+            else:
+                art = fetch_and_extract_web_article(
+                    u,
+                    include_images=include_images,
+                    cancel_event=cancel_event,
+                    progress_cb=_sub_progress,
+                )
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            if art is not None:
+                articles.append(art)
+        except Exception as e:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            logger.warning("Дайджест: ошибка загрузки %s: %s", u, e)
+            errors.append((u, str(e)))
+
+    return articles, errors
+
+
 # ---------------------------------------------------------------------------
 # Генератор обложки в виде превью страницы (Pillow, 1200x1800)
 # ---------------------------------------------------------------------------
@@ -1565,6 +1705,165 @@ def render_web_article_preview_cover(
     return buf.getvalue(), "image/jpeg"
 
 
+def render_web_digest_preview_cover(
+    digest: WebDigest,
+    *,
+    fonts_dir: Path | str | None = None,
+    size: tuple[int, int] = (1200, 1800),
+) -> tuple[bytes, str]:
+    """Генерирует обложку-превью для веб-дайджеста (коллекции статей) в формате JPEG 1200x1800."""
+    w, h = size
+    bg_color = (244, 241, 234)
+    card_bg = (255, 255, 255)
+    bar_bg = (234, 230, 221)
+    border_col = (208, 203, 192)
+    ink_dark = (24, 26, 31)
+    ink_body = (48, 52, 60)
+    ink_muted = (108, 114, 124)
+    accent = (58, 102, 178)
+
+    img = Image.new("RGB", (w, h), bg_color)
+    draw = ImageDraw.Draw(img)
+
+    # Лёгкий эффект стопки страниц позади основной карточки дайджеста
+    pad_x = 54
+    pad_y = 54
+    draw.rounded_rectangle(
+        (pad_x + 14, pad_y - 14, w - pad_x + 14, h - pad_y - 14),
+        radius=26,
+        fill=(238, 235, 228),
+        outline=border_col,
+        width=2,
+    )
+    card_rect = (pad_x, pad_y, w - pad_x, h - pad_y)
+    draw.rounded_rectangle(card_rect, radius=26, fill=card_bg, outline=border_col, width=3)
+
+    # Верхняя полоса дайджеста
+    bar_h = 84
+    draw.rounded_rectangle((pad_x, pad_y, w - pad_x, pad_y + bar_h), radius=26, fill=bar_bg)
+    draw.rectangle((pad_x, pad_y + bar_h - 26, w - pad_x, pad_y + bar_h), fill=bar_bg)
+    draw.line((pad_x, pad_y + bar_h, w - pad_x, pad_y + bar_h), fill=border_col, width=2)
+
+    dot_y = pad_y + bar_h // 2
+    for i, col in enumerate(((196, 192, 184), (180, 176, 168), (164, 160, 152))):
+        cx = pad_x + 38 + i * 26
+        draw.ellipse((cx - 7, dot_y - 7, cx + 7, dot_y + 7), fill=col)
+
+    font_url = _load_pil_font(fonts_dir, 26, bold=False)
+    font_meta = _load_pil_font(fonts_dir, 28, bold=False)
+    font_title = _load_pil_font(fonts_dir, 58, bold=True)
+    font_item_title = _load_pil_font(fonts_dir, 32, bold=True)
+    font_item_meta = _load_pil_font(fonts_dir, 24, bold=False)
+
+    url_pill = (pad_x + 128, pad_y + 18, w - pad_x - 32, pad_y + bar_h - 18)
+    draw.rounded_rectangle(url_pill, radius=14, fill=card_bg, outline=border_col, width=2)
+    domains = digest.domains
+    pill_txt = ", ".join(domains[:3]) + (f" +{len(domains) - 3}" if len(domains) > 3 else "")
+    draw.text((url_pill[0] + 20, url_pill[1] + 10), (pill_txt or "web digest")[:50], fill=ink_muted, font=font_url)
+
+    cx0 = pad_x + 56
+    cx1 = w - pad_x - 56
+    content_w = cx1 - cx0
+    y = pad_y + bar_h + 44
+
+    # Мета-строка дайджеста
+    n_art = len(digest.articles)
+    date_str = (digest.created_at or "")[:10]
+    meta_parts = [p for p in (f"{n_art} art.", f"~{digest.total_reading_minutes} min", date_str) if p]
+    draw.text((cx0, y), "  ·  ".join(meta_parts), fill=accent, font=font_meta)
+    y += 48
+
+    # Заголовок дайджеста
+    title_lines = _wrap_text_lines(draw, digest.title or "Web Digest", font_title, content_w, max_lines=3)
+    for ln in title_lines:
+        draw.text((cx0, y), ln, fill=ink_dark, font=font_title)
+        y += 70
+    y += 6
+
+    if digest.author:
+        draw.text((cx0, y), digest.author[:64], fill=ink_muted, font=font_meta)
+        y += 44
+
+    draw.line((cx0, y + 6, cx1, y + 6), fill=border_col, width=2)
+    y += 28
+
+    # Коллаж превью-изображений (до 3 обложек статей в ряд)
+    hero_blobs = [a.lead_image_bytes for a in digest.articles if a.lead_image_bytes][:3]
+    if hero_blobs:
+        gap = 14
+        cols = len(hero_blobs)
+        tile_w = (content_w - gap * (cols - 1)) // cols
+        tile_h = 300 if cols == 1 else (240 if cols == 2 else 200)
+        drawn_any = False
+        for idx_b, blob in enumerate(hero_blobs):
+            try:
+                with Image.open(io.BytesIO(blob)) as src:
+                    rgb = src.convert("RGB")
+                    src_r = rgb.width / max(1, rgb.height)
+                    dst_r = tile_w / max(1, tile_h)
+                    if src_r > dst_r:
+                        nw = int(round(rgb.height * dst_r))
+                        left = max(0, (rgb.width - nw) // 2)
+                        rgb = rgb.crop((left, 0, left + nw, rgb.height))
+                    else:
+                        nh = int(round(rgb.width / dst_r))
+                        top = max(0, (rgb.height - nh) // 2)
+                        rgb = rgb.crop((0, top, rgb.width, top + nh))
+                    tile = rgb.resize((tile_w, tile_h), Image.Resampling.LANCZOS)
+                    tx = cx0 + idx_b * (tile_w + gap)
+                    img.paste(tile, (tx, y))
+                    draw.rectangle((tx, y, tx + tile_w, y + tile_h), outline=border_col, width=2)
+                    drawn_any = True
+            except Exception:
+                continue
+        if drawn_any:
+            y += tile_h + 32
+
+    # Содержание дайджеста (нумерованный список статей)
+    bottom_limit = h - pad_y - 68
+    shown = 0
+    for idx_a, art in enumerate(digest.articles, start=1):
+        if y + 76 > bottom_limit:
+            break
+        num_label = f"{idx_a:02d}"
+        draw.text((cx0, y + 2), num_label, fill=accent, font=font_item_title)
+        item_x = cx0 + 56
+        item_w = content_w - 56
+        lines = _wrap_text_lines(draw, art.title or art.domain or art.url, font_item_title, item_w, max_lines=2)
+        for ln in lines:
+            if y + 38 > bottom_limit:
+                break
+            draw.text((item_x, y), ln, fill=ink_body, font=font_item_title)
+            y += 40
+        sub_meta = "  ·  ".join(p for p in (art.site_name or art.domain, f"~{art.reading_minutes} min") if p)
+        if y + 30 <= bottom_limit:
+            draw.text((item_x, y), sub_meta[:58], fill=ink_muted, font=font_item_meta)
+            y += 38
+        shown += 1
+        if idx_a < len(digest.articles) and y + 18 <= bottom_limit:
+            draw.line((item_x, y - 6, cx1, y - 6), fill=(236, 232, 224), width=1)
+            y += 10
+
+    remaining = len(digest.articles) - shown
+    if remaining > 0 and y + 34 <= h - pad_y - 24:
+        draw.text((cx0 + 56, y), f"+ {remaining} more…", fill=ink_muted, font=font_meta)
+
+    # Мягкое затухание внизу карточки
+    fade_h = 80
+    fade_top = h - pad_y - fade_h - 10
+    if fade_top > pad_y + bar_h:
+        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ov_draw = ImageDraw.Draw(overlay)
+        for dy in range(fade_h):
+            alpha = int(round(220 * (dy / max(1, fade_h - 1)) ** 1.4))
+            ov_draw.line((pad_x + 3, fade_top + dy, w - pad_x - 3, fade_top + dy), fill=(255, 255, 255, alpha))
+        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=88, optimize=True)
+    return buf.getvalue(), "image/jpeg"
+
+
 # ---------------------------------------------------------------------------
 # Сборка валидного FB2 2.1
 # ---------------------------------------------------------------------------
@@ -1671,20 +1970,49 @@ def build_web_article_fb2(
     # Вся одиночная статья — одна <section> без принудительных разрывов страниц на подзаголовках.
     # Внутренние подзаголовки статьи оформляются как <subtitle> (а не новые главы <section>).
     current_sec = ET.SubElement(body, _fb2_tag("section"))
-    sec_has_content = False
+    _append_article_blocks_to_section(
+        current_sec,
+        article,
+        include_images=include_images,
+        footnotes_for_links=footnotes_for_links,
+        footnotes=footnotes,
+        note_counter=note_counter,
+        binaries=binaries,
+        xlink_href=xlink_href,
+    )
 
+    _append_notes_and_binaries(fb2, footnotes, binaries)
+
+    xml_body = ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
+    return xml_body
+
+
+def _append_article_blocks_to_section(
+    section_el: ET.Element,
+    article: WebArticle,
+    *,
+    include_images: bool,
+    footnotes_for_links: bool,
+    footnotes: dict[str, tuple[str, list[str]]],
+    note_counter: list[int],
+    binaries: dict[str, tuple[str, bytes]],
+    xlink_href: str,
+    bin_prefix: str = "",
+) -> None:
+    """Заполняет FB2 <section> блоками статьи (подзаголовки → <subtitle>, картинки с уникальным bin_prefix)."""
+    sec_has_content = False
     for blk in article.blocks:
         if blk.kind == "heading":
             clean_h = _XML_INVALID_CHARS_RE.sub("", blk.text).strip()
             if not clean_h:
                 continue
             if sec_has_content:
-                ET.SubElement(current_sec, _fb2_tag("empty-line"))
-            sub = ET.SubElement(current_sec, _fb2_tag("subtitle"))
+                ET.SubElement(section_el, _fb2_tag("empty-line"))
+            sub = ET.SubElement(section_el, _fb2_tag("subtitle"))
             sub.text = clean_h
             sec_has_content = True
         elif blk.kind == "paragraph":
-            p_el = ET.SubElement(current_sec, _fb2_tag("p"))
+            p_el = ET.SubElement(section_el, _fb2_tag("p"))
             if blk.runs:
                 _populate_runs_into_fb2_p(
                     p_el,
@@ -1697,7 +2025,7 @@ def build_web_article_fb2(
                 p_el.text = _XML_INVALID_CHARS_RE.sub("", blk.text)
             sec_has_content = True
         elif blk.kind == "quote":
-            cite_el = ET.SubElement(current_sec, _fb2_tag("cite"))
+            cite_el = ET.SubElement(section_el, _fb2_tag("cite"))
             p_el = ET.SubElement(cite_el, _fb2_tag("p"))
             if blk.runs:
                 _populate_runs_into_fb2_p(
@@ -1712,44 +2040,153 @@ def build_web_article_fb2(
             sec_has_content = True
         elif blk.kind == "code":
             for ln in blk.text.splitlines():
-                p_el = ET.SubElement(current_sec, _fb2_tag("p"))
+                p_el = ET.SubElement(section_el, _fb2_tag("p"))
                 code_el = ET.SubElement(p_el, _fb2_tag("code"))
                 code_el.text = _XML_INVALID_CHARS_RE.sub("", ln or " ")
             sec_has_content = True
         elif blk.kind == "list":
             for idx, item_txt in enumerate(blk.items, start=1):
                 prefix = f"{idx}. " if blk.ordered else "• "
-                p_el = ET.SubElement(current_sec, _fb2_tag("p"))
+                p_el = ET.SubElement(section_el, _fb2_tag("p"))
                 p_el.text = _XML_INVALID_CHARS_RE.sub("", prefix + item_txt)
             sec_has_content = True
         elif blk.kind == "table":
             for row_txt in blk.items:
-                p_el = ET.SubElement(current_sec, _fb2_tag("p"))
+                p_el = ET.SubElement(section_el, _fb2_tag("p"))
                 p_el.text = _XML_INVALID_CHARS_RE.sub("", row_txt)
             sec_has_content = True
         elif blk.kind == "hr":
-            ET.SubElement(current_sec, _fb2_tag("empty-line"))
+            ET.SubElement(section_el, _fb2_tag("empty-line"))
             sec_has_content = True
         elif blk.kind == "image" and include_images:
             img_obj = article.images.get(blk.image_url)
             if img_obj is not None and img_obj.raw_bytes and img_obj.bin_id:
-                binaries[img_obj.bin_id] = (img_obj.mime_type, img_obj.raw_bytes)
-                ET.SubElement(current_sec, _fb2_tag("image"), {xlink_href: f"#{img_obj.bin_id}"})
+                unique_id = f"{bin_prefix}{img_obj.bin_id}"
+                binaries[unique_id] = (img_obj.mime_type, img_obj.raw_bytes)
+                ET.SubElement(section_el, _fb2_tag("image"), {xlink_href: f"#{unique_id}"})
                 if blk.image_caption:
-                    cap_p = ET.SubElement(current_sec, _fb2_tag("p"))
+                    cap_p = ET.SubElement(section_el, _fb2_tag("p"))
                     em = ET.SubElement(cap_p, _fb2_tag("emphasis"))
                     em.text = _XML_INVALID_CHARS_RE.sub("", blk.image_caption)
                 sec_has_content = True
 
     if not sec_has_content:
-        ET.SubElement(current_sec, _fb2_tag("p")).text = _XML_INVALID_CHARS_RE.sub(
+        ET.SubElement(section_el, _fb2_tag("p")).text = _XML_INVALID_CHARS_RE.sub(
             "", article.description or article.title or article.url
         )
 
-    _append_notes_and_binaries(fb2, footnotes, binaries)
 
-    xml_body = ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
-    return xml_body
+def build_web_digest_fb2(
+    digest: WebDigest,
+    *,
+    include_images: bool = True,
+    footnotes_for_links: bool = False,
+    cover_bytes: bytes = b"",
+    cover_mime: str = "image/jpeg",
+) -> bytes:
+    """Собирает валидный FictionBook 2.1 (.fb2) дайджест/омнибус из нескольких статей.
+
+    Каждая статья оформляется отдельной главой <section> с собственным <title>,
+    а внутренние подзаголовки внутри статей остаются <subtitle> без ложных разрывов страниц.
+    """
+    if not digest.articles:
+        raise WebArticleError("Список статей дайджеста пуст")
+
+    first, mid, last = split_author_name(digest.author or "FBC Digest")
+    if not any((first, mid, last)):
+        last = "Digest"
+
+    # Определяем преобладающий язык дайджеста
+    lang_counts: dict[str, int] = {}
+    for a in digest.articles:
+        lc = _normalize_lang(a.lang or "ru")
+        lang_counts[lc] = lang_counts.get(lc, 0) + 1
+    digest_lang = _normalize_lang(digest.lang) if digest.lang else max(lang_counts, key=lang_counts.get)
+
+    # Аннотация содержит оглавление выпуска
+    ann_lines = [
+        f"{i}. {a.title or a.domain} ({a.site_name or a.domain}, ~{a.reading_minutes} min)"
+        for i, a in enumerate(digest.articles, start=1)
+    ]
+    if digest.created_at:
+        ann_lines.append(f"Собрано: {digest.created_at}")
+
+    publisher = ", ".join(digest.domains[:3]) or "Web Digest"
+    fb2, body = _build_fb2_shell(
+        title=digest.title or "Web Digest",
+        authors=[(first, mid, last)],
+        genres=["nonf_publicism"],
+        lang=digest_lang,
+        annotation="\n".join(ann_lines),
+        series=digest.series,
+        publisher=publisher,
+        program_used="FBC GUI Web Digest Builder",
+    )
+
+    xlink_ns = "http://www.w3.org/1999/xlink"
+    ET.register_namespace("", "http://www.gribuser.ru/xml/fictionbook/2.0")
+    ET.register_namespace("l", xlink_ns)
+    xlink_href = f"{{{xlink_ns}}}href"
+
+    desc = fb2.find(_fb2_tag("description"))
+    ti = desc.find(_fb2_tag("title-info")) if desc is not None else None
+    doc_info = desc.find(_fb2_tag("document-info")) if desc is not None else None
+    if doc_info is not None:
+        for art in digest.articles:
+            src = art.canonical_url or art.url
+            if src:
+                ET.SubElement(doc_info, _fb2_tag("src-url")).text = _XML_INVALID_CHARS_RE.sub("", src)
+
+    binaries: dict[str, tuple[str, bytes]] = {}
+    if cover_bytes:
+        cov_ext = "png" if cover_mime == "image/png" else "jpg"
+        cov_id = f"cover.{cov_ext}"
+        binaries[cov_id] = (cover_mime or "image/jpeg", cover_bytes)
+        if ti is not None:
+            cp = ET.SubElement(ti, _fb2_tag("coverpage"))
+            ET.SubElement(cp, _fb2_tag("image"), {xlink_href: f"#{cov_id}"})
+
+    body_title = ET.SubElement(body, _fb2_tag("title"))
+    ET.SubElement(body_title, _fb2_tag("p")).text = _XML_INVALID_CHARS_RE.sub("", digest.title or "Web Digest")
+
+    footnotes: dict[str, tuple[str, list[str]]] = {}
+    note_counter = [0]
+
+    for art_idx, art in enumerate(digest.articles, start=1):
+        sec = ET.SubElement(body, _fb2_tag("section"))
+        sec_title = ET.SubElement(sec, _fb2_tag("title"))
+        ET.SubElement(sec_title, _fb2_tag("p")).text = _XML_INVALID_CHARS_RE.sub(
+            "", art.title or art.domain or f"Article {art_idx}"
+        )
+
+        # Компактная строка метаданных статьи в начале главы
+        meta_bits = [art.site_name or art.domain]
+        if art.author and art.author.lower() != (art.site_name or "").lower():
+            meta_bits.append(art.author)
+        if art.published_at:
+            meta_bits.append(art.published_at)
+        meta_bits.append(f"~{art.reading_minutes} min")
+        meta_str = " · ".join(b for b in meta_bits if b)
+        if meta_str:
+            mp = ET.SubElement(sec, _fb2_tag("p"))
+            em = ET.SubElement(mp, _fb2_tag("emphasis"))
+            em.text = _XML_INVALID_CHARS_RE.sub("", meta_str)
+            ET.SubElement(sec, _fb2_tag("empty-line"))
+
+        _append_article_blocks_to_section(
+            sec,
+            art,
+            include_images=include_images,
+            footnotes_for_links=footnotes_for_links,
+            footnotes=footnotes,
+            note_counter=note_counter,
+            binaries=binaries,
+            xlink_href=xlink_href,
+            bin_prefix=f"a{art_idx:02d}_",
+        )
+
+    _append_notes_and_binaries(fb2, footnotes, binaries)
+    return ET.tostring(fb2, encoding="utf-8", xml_declaration=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1849,6 +2286,72 @@ def save_web_article_to_library(
         "word_count": article.word_count,
         "reading_minutes": article.reading_minutes,
         "images_count": len(article.images),
+    })
+
+    tmp_idx = index_path + ".tmp"
+    with open(tmp_idx, "w", encoding="utf-8") as fh:
+        json.dump(index_data, fh, ensure_ascii=False, indent=2)
+    os.replace(tmp_idx, index_path)
+    return candidate
+
+
+def save_web_digest_to_library(
+    digest: WebDigest,
+    fb2_bytes: bytes,
+    library_dir: str,
+) -> str:
+    """Сохраняет дайджест .fb2 в Библиотеку URL и записывает его состав в articles_index.json."""
+    os.makedirs(library_dir, exist_ok=True)
+    raw_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(digest.title or "web_digest"))
+    raw_name = re.sub(r"\s+", " ", raw_name).strip(" ._-\t\n\r")[:90].rstrip(" ._-\t")
+    if not raw_name or raw_name.upper() in WIN_RESERVED_NAMES:
+        raw_name = "web_digest"
+    base_stem = raw_name
+    candidate = os.path.join(library_dir, f"{base_stem}.fb2")
+    idx = 2
+    while os.path.exists(candidate):
+        candidate = os.path.join(library_dir, f"{base_stem} ({idx}).fb2")
+        idx += 1
+
+    tmp_fb2 = candidate + ".tmp"
+    with open(tmp_fb2, "wb") as fh:
+        fh.write(fb2_bytes)
+    os.replace(tmp_fb2, candidate)
+
+    index_path = os.path.join(library_dir, WEB_ARTICLES_INDEX_FILE)
+    index_data: list[dict[str, Any]] = []
+    if os.path.isfile(index_path):
+        try:
+            with open(index_path, encoding="utf-8") as fh:
+                parsed = json.load(fh)
+            if isinstance(parsed, list):
+                index_data = parsed
+        except Exception:
+            index_data = []
+
+    index_data.append({
+        "kind": "digest",
+        "filename": os.path.basename(candidate),
+        "title": digest.title,
+        "author": digest.author,
+        "series": digest.series,
+        "created_at": digest.created_at,
+        "saved_ts": round(time.time(), 3),
+        "articles_count": len(digest.articles),
+        "word_count": digest.total_words,
+        "reading_minutes": digest.total_reading_minutes,
+        "images_count": digest.total_images,
+        "articles": [
+            {
+                "url": a.url,
+                "canonical_url": a.canonical_url or a.url,
+                "domain": a.domain,
+                "title": a.title,
+                "author": a.author,
+                "word_count": a.word_count,
+            }
+            for a in digest.articles
+        ],
     })
 
     tmp_idx = index_path + ".tmp"
