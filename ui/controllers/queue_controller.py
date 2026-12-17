@@ -48,6 +48,11 @@ from core.queue_store import (
     snapshot_book_for_bg_task,
 )
 from core.undo_commands import UpdateBooksCommand, snapshot_book_state
+from core.web_article import (
+    build_web_article_fb2,
+    ensure_web_articles_library_source,
+    save_web_article_to_library,
+)
 from ui.controllers.queue_ai_mixin import QueueAiControllerMixin
 from ui.controllers.queue_inspector_mixin import QueueInspectorCleanerMixin
 from ui.controllers.queue_table_view import QueueTableViewMixin
@@ -58,6 +63,7 @@ from ui.dialogs import (
     BookEditDialog,
     BookInspectorDialog,  # noqa: F401 (patch-compat facade)
     OrganizeBooksDialog,
+    WebArticleDialog,
     show_themed_message,
 )
 
@@ -665,6 +671,18 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
         self.update_header_status()
         self._refresh_filename_builder_preview()
         self._sync_lan_server_if_running()
+
+        pending_send = getattr(self, "_pending_web_article_send_paths", None)
+        if pending_send and imported_items and not cancelled:
+            matched_items = []
+            for data in self.files_data.values():
+                p = os.path.abspath(str(data.get("path") or ""))
+                if p in pending_send:
+                    matched_items.append(data)
+                    pending_send.discard(p)
+            if matched_items and hasattr(self, "send_to_reader_clicked"):
+                QTimer.singleShot(0, lambda items=matched_items: self.send_to_reader_clicked(target_items=items))
+
         skipped = list(skipped_items or [])
         logger.info("Импорт книг завершён: добавлено=%d, пропущено=%d, отменено=%s", len(imported_items), len(skipped), cancelled)
 
@@ -685,6 +703,73 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
             next_batch = list(queued)
             queued.clear()
             QTimer.singleShot(0, lambda b=next_batch: self.process_files(b))
+
+    def open_web_article_dialog(self, initial_url: str = ""):
+        """Открывает диалог импорта веб-статьи по URL, сохраняет FB2 в Библиотеку URL и добавляет в очередь."""
+        dlg = WebArticleDialog(
+            self,
+            initial_url=initial_url,
+            fonts_dir=getattr(self, "fonts_dir", None),
+        )
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            res = dlg.get_result()
+        finally:
+            dlg.deleteLater()
+
+        article = res.get("article") if isinstance(res, dict) else None
+        if article is None:
+            return
+
+        library_name = tr("web_article.library_name")
+        try:
+            library_dir, created = ensure_web_articles_library_source(
+                self.app_settings,
+                self.base_dir,
+                library_name=library_name,
+            )
+            fb2_bytes = build_web_article_fb2(
+                article,
+                include_images=bool(res.get("include_images", True)),
+                footnotes_for_links=bool(res.get("footnotes_for_links", False)),
+                cover_bytes=res.get("cover_bytes") or b"",
+                cover_mime=res.get("cover_mime") or "image/jpeg",
+            )
+            fb2_path = save_web_article_to_library(article, fb2_bytes, library_dir)
+        except Exception as e:
+            logger.error("Ошибка сохранения веб-статьи: %s", e)
+            show_themed_message(self, tr("common.error"), tr("web_article.err_save", e=e), "error")
+            return
+
+        if created:
+            self.app_settings["library_enabled"] = "true"
+            if hasattr(self, "save_app_settings"):
+                self.save_app_settings()
+            if hasattr(self, "_update_library_nav_visibility"):
+                self._update_library_nav_visibility()
+            if hasattr(self, "_rebuild_library_source_rail"):
+                self._rebuild_library_source_rail()
+            if hasattr(self, "_refresh_online_library_view_on_show"):
+                self._refresh_online_library_view_on_show(preserve_checks=True)
+            self._notify_success(
+                tr("common.success"),
+                tr("web_article.toast_added_library", name=library_name),
+            )
+        else:
+            self._notify_success(
+                tr("common.success"),
+                tr("web_article.toast_saved", title=article.title),
+            )
+
+        if res.get("action") == "send_reader":
+            pending = getattr(self, "_pending_web_article_send_paths", None)
+            if pending is None:
+                pending = set()
+                self._pending_web_article_send_paths = pending
+            pending.add(os.path.abspath(fb2_path))
+
+        self.process_files([fb2_path])
 
     def load_files(self):
         files, _ = QFileDialog.getOpenFileNames(self, tr("converter.dlg_select_books"), "", tr("converter.filter_books"))

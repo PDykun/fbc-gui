@@ -2,6 +2,8 @@
   "_lang_code": "en",
   "_lang_name": "English",
   "menu": {
+    "file": "File",
+    "add_url": "Add Article from URL…",
     "edit": "Edit",
     "undo": "Undo",
     "redo": "Redo",
@@ -47,6 +49,8 @@
     "mismatch_sync_mode": "Connected reader is '{device}', but an incompatible delivery mode '{mode}' is selected.",
     "btn_switch_target": "Switch to '{target}'",
     "btn_add": "Add",
+    "btn_add_url": "From URL",
+    "btn_add_url_tip": "Save a web article by URL as FB2 and add to queue (Ctrl+Shift+U)",
     "btn_clear": "Clear",
     "format_tooltip": "Quickly switch target conversion format",
     "btn_convert": "Convert",
@@ -289,7 +293,9 @@
     "drop_fonts_title": "Drop to install fonts",
     "drop_fonts_desc": "TTF, OTF, WOFF, and WOFF2 fonts will be added to your fonts folder",
     "drop_mixed_title": "Drop to add books and install fonts",
-    "drop_mixed_desc": "Books will be added to the queue and fonts installed into your fonts folder"
+    "drop_mixed_desc": "Books will be added to the queue and fonts installed into your fonts folder",
+    "drop_url_title": "Drop link to save web article",
+    "drop_url_desc": "Opens the web article importer with cleaned text and preview cover"
   },
   "styles": {
     "btn_copy_css": "Copy CSS",
@@ -2574,5 +2580,30 @@
     "fbc_ready": "fb2cng engine is ready ({ver}).",
     "fbc_skipped": "Engine setup skipped. You can download it later on your first conversion.",
     "fbc_error": "Failed to install fb2cng: {e}"
+  },
+  "web_article": {
+    "library_name": "URL Library",
+    "dlg_title": "Add Article from URL",
+    "sec_url": "ARTICLE LINK",
+    "url_placeholder": "https://example.com/article...",
+    "btn_fetch": "Fetch",
+    "chk_include_images": "Embed article images",
+    "chk_footnotes_links": "Convert links to footnotes",
+    "sec_preview": "PREVIEW & METADATA",
+    "preview_empty": "Paste an article URL and click Fetch to preview the generated page cover and cleaned text.",
+    "lbl_title": "Title:",
+    "lbl_author": "Author:",
+    "lbl_series": "Source / series:",
+    "stats_line": "{domain}  •  ~{minutes} min  •  {words} words  •  images: {images}",
+    "warn_low_content": "Very little article text was extracted (the page may require JavaScript or sign-in).",
+    "btn_add_queue": "Add to Queue",
+    "btn_send_reader": "Send to Reader",
+    "status_loading": "Fetching and cleaning article…",
+    "status_cancelled": "Fetch cancelled.",
+    "err_invalid_url": "Please enter a valid HTTP/HTTPS article URL.",
+    "err_fetch": "Failed to fetch article: {e}",
+    "err_save": "Failed to save article as FB2: {e}",
+    "toast_added_library": "Created '{name}', saved the article, and added it to the queue.",
+    "toast_saved": "Article '{title}' saved and added to the queue."
   }
 }

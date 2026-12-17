@@ -42,6 +42,7 @@ from ui.dialogs.tts_script_dialog import TtsScriptDialog
 from ui.dialogs.tts_setup_dialog import TtsSetupDialog
 from ui.dialogs.voice_profiles_dialog import VoiceProfilesDialog
 from ui.dialogs.watch_folder import WatchFolderRuleDialog
+from ui.dialogs.web_article_dialog import WebArticleDialog
 from ui.dialogs.xray_dialog import XRayDialog
 
 __all__ = [
@@ -72,6 +73,7 @@ __all__ = [
     "BookHighlightsDialog",
     "ReverseSyncDialog",
     "WatchFolderRuleDialog",
+    "WebArticleDialog",
     "CoverStudioDialog",
     "apply_cover_studio_to_books",
     "XRayDialog",

@@ -43,6 +43,14 @@ def _build_converter_banner(win):
     btn_add.clicked.connect(win.load_files)
     b_layout.addWidget(btn_add)
 
+    win.btn_add_url = QPushButton(tr("converter.btn_add_url"))
+    win.btn_add_url.setObjectName("SecondaryButton")
+    win.btn_add_url.setProperty("variant", "secondary")
+    win.btn_add_url.setToolTip(tr("converter.btn_add_url_tip"))
+    win.btn_add_url.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_add_url.clicked.connect(lambda: win.open_web_article_dialog())
+    b_layout.addWidget(win.btn_add_url)
+
     btn_clear = QPushButton(tr("converter.btn_clear"))
     btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
     btn_clear.clicked.connect(win.clear_list)

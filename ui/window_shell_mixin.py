@@ -6,7 +6,7 @@ import os
 import sys
 import webbrowser
 
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, Qt, QTimer
 from PyQt6.QtGui import QActionGroup, QDragEnterEvent, QDropEvent, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
@@ -25,6 +25,7 @@ from core.i18n import LOCALE, get_theme_choices, tr
 from core.logger import get_logger
 from core.updater import is_safe_http_url
 from core.version import __author__, __email__, __url__
+from core.web_article import extract_url_from_drop_file
 from ui.app_runtime import THIRD_PARTY_NAME, THIRD_PARTY_URL, THIRD_PARTY_VERSION, get_user_guide_url
 from ui.dialogs import show_themed_message
 from ui.pages import (
@@ -177,6 +178,11 @@ class MainWindowShellMixin:
     def setup_menubar(self):
         menubar = self.menuBar()
         menubar.clear()
+        file_menu = menubar.addMenu(tr("menu.file"))
+        act_add_url = file_menu.addAction(tr("menu.add_url"))
+        act_add_url.setShortcut(QKeySequence("Ctrl+Shift+U"))
+        act_add_url.triggered.connect(lambda: self.open_web_article_dialog())
+
         edit_menu = menubar.addMenu(tr("menu.edit"))
         if hasattr(self, "undo_stack"):
             act_undo = self.undo_stack.createUndoAction(self, tr("menu.undo"))
@@ -378,7 +384,7 @@ class MainWindowShellMixin:
         self._drop_overlay = overlay
         return overlay
 
-    def _show_drop_overlay(self, has_books: bool, has_fonts: bool):
+    def _show_drop_overlay(self, has_books: bool, has_fonts: bool, has_url: bool = False):
         overlay = getattr(self, "_drop_overlay", None)
         central = self.centralWidget()
         if overlay is None or central is None:
@@ -387,6 +393,8 @@ class MainWindowShellMixin:
             title_key, desc_key = "converter.drop_mixed_title", "converter.drop_mixed_desc"
         elif has_fonts:
             title_key, desc_key = "converter.drop_fonts_title", "converter.drop_fonts_desc"
+        elif has_url and not has_books and not has_fonts:
+            title_key, desc_key = "converter.drop_url_title", "converter.drop_url_desc"
         else:
             title_key, desc_key = "converter.drop_books_title", "converter.drop_books_desc"
         self._drop_overlay_title.setText(tr(title_key))
@@ -414,17 +422,22 @@ class MainWindowShellMixin:
         if event.mimeData().hasUrls():
             has_books = False
             has_fonts = False
+            has_url = False
             for url in event.mimeData().urls():
                 p = url.toLocalFile()
                 if not p:
+                    if url.scheme().lower() in ("http", "https"):
+                        has_url = True
                     continue
                 low = p.lower()
-                if os.path.isfile(p) and low.endswith(VALID_FONT_EXTENSIONS):
+                if os.path.isfile(p) and low.endswith((".webloc", ".url")):
+                    has_url = True
+                elif os.path.isfile(p) and low.endswith(VALID_FONT_EXTENSIONS):
                     has_fonts = True
                 elif os.path.isdir(p) or low.endswith(SUPPORTED_BOOK_EXTENSIONS):
                     has_books = True
-            if has_books or has_fonts:
-                self._show_drop_overlay(has_books, has_fonts)
+            if has_books or has_fonts or has_url:
+                self._show_drop_overlay(has_books, has_fonts, has_url=has_url)
                 event.acceptProposedAction()
                 return
 
@@ -434,13 +447,29 @@ class MainWindowShellMixin:
 
     def dropEvent(self, event: QDropEvent):
         self._hide_drop_overlay()
-        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile()]
+        dropped_url = ""
+        paths = []
+        for u in event.mimeData().urls():
+            p = u.toLocalFile()
+            if not p:
+                if not dropped_url and u.scheme().lower() in ("http", "https"):
+                    dropped_url = u.toString().strip()
+                continue
+            if os.path.isfile(p) and p.lower().endswith((".webloc", ".url")):
+                if not dropped_url:
+                    extracted = extract_url_from_drop_file(p)
+                    if extracted:
+                        dropped_url = extracted
+                continue
+            paths.append(p)
         font_paths = [p for p in paths if os.path.isfile(p) and p.lower().endswith(VALID_FONT_EXTENSIONS)]
         book_paths = [p for p in paths if p not in font_paths]
         if font_paths:
             self._install_font_files(font_paths)
         if book_paths:
             self.process_files(book_paths)
+        if dropped_url:
+            QTimer.singleShot(0, lambda u=dropped_url: self.open_web_article_dialog(initial_url=u))
 
     def create_widgets(self):
         self._detach_preview_native_view()
