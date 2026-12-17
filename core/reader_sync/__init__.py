@@ -30,6 +30,10 @@ from core.reader_sync.models import (
     ReverseSyncPlan,
     ReverseSyncResult,
 )
+from core.reader_sync.remarkable_reader import (
+    parse_remarkable_xochitl_dir,
+    read_remarkable_ssh_reading_state,
+)
 
 __all__ = [
     "DeviceHighlightRecord",
@@ -47,9 +51,11 @@ __all__ = [
     "parse_kindle_clippings_text",
     "parse_koreader_metadata_lua",
     "parse_lua_table",
+    "parse_remarkable_xochitl_dir",
     "read_folder_reading_state",
     "read_kindle_clippings",
     "read_kindle_clippings_from_mtp",
     "read_kobo_reading_state",
     "read_koreader_sdr_state",
+    "read_remarkable_ssh_reading_state",
 ]

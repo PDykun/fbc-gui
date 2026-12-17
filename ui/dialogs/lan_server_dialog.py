@@ -68,6 +68,7 @@ class LanServerDialog(QDialog):
         port: int,
         url_builder,
         opds_url_builder=None,
+        kosync_url_builder=None,
         opds_badge_text: str = "",
         initial_mode: str = "web",
         books_count: int = 0,
@@ -84,8 +85,14 @@ class LanServerDialog(QDialog):
         self._port = int(port or 0)
         self._url_builder = url_builder
         self._opds_url_builder = opds_url_builder
+        self._kosync_url_builder = kosync_url_builder
         self._opds_badge_text = str(opds_badge_text or "")
-        self._active_mode = "opds" if (initial_mode == "opds" and opds_url_builder is not None) else "web"
+        if initial_mode == "kosync" and kosync_url_builder is not None:
+            self._active_mode = "kosync"
+        elif initial_mode == "opds" and opds_url_builder is not None:
+            self._active_mode = "opds"
+        else:
+            self._active_mode = "web"
         self._books_count = int(books_count or 0)
         self._ready_count = int(ready_count or 0)
         self._current_url = ""
@@ -142,12 +149,14 @@ class LanServerDialog(QDialog):
         info_col.setSpacing(10)
 
         self.mode_selector = None
+        mode_options = [(tr("lan_server.mode_web"), "web")]
         if self._opds_url_builder is not None:
+            mode_options.append((tr("lan_server.mode_opds"), "opds"))
+        if self._kosync_url_builder is not None:
+            mode_options.append((tr("lan_server.mode_kosync"), "kosync"))
+        if len(mode_options) > 1:
             self.mode_selector = PillSelector(
-                [
-                    (tr("lan_server.mode_web"), "web"),
-                    (tr("lan_server.mode_opds"), "opds"),
-                ],
+                mode_options,
                 default=self._active_mode,
                 callback=self._on_mode_changed,
                 segmented=True,
@@ -327,19 +336,28 @@ class LanServerDialog(QDialog):
         mode = self.auth_combo.currentData()
         self.basic_creds_wrap.setVisible(mode == "basic")
 
+    def _normalize_mode(self, mode: str) -> str:
+        if mode == "kosync" and self._kosync_url_builder is not None:
+            return "kosync"
+        if mode == "opds" and self._opds_url_builder is not None:
+            return "opds"
+        return "web"
+
     def _on_mode_changed(self, mode: str) -> None:
-        self._active_mode = "opds" if (mode == "opds" and self._opds_url_builder is not None) else "web"
+        self._active_mode = self._normalize_mode(mode)
         self._refresh_books_badge()
         self._refresh_url_and_qr()
 
     def set_mode(self, mode: str) -> None:
-        target = "opds" if (mode == "opds" and self._opds_url_builder is not None) else "web"
+        target = self._normalize_mode(mode)
         if self.mode_selector is not None:
             self.mode_selector.set(target)
         self._on_mode_changed(target)
 
     def _refresh_books_badge(self) -> None:
-        if self._active_mode == "opds":
+        if self._active_mode == "kosync":
+            self.lbl_books_badge.setText(tr("lan_server.kosync_badge"))
+        elif self._active_mode == "opds":
             if self._opds_badge_text:
                 self.lbl_books_badge.setText(self._opds_badge_text)
             else:
@@ -355,6 +373,7 @@ class LanServerDialog(QDialog):
         port: int,
         url_builder,
         opds_url_builder=None,
+        kosync_url_builder=None,
         opds_badge_text: str | None = None,
         books_count: int | None = None,
         ready_count: int | None = None,
@@ -363,6 +382,8 @@ class LanServerDialog(QDialog):
         self._url_builder = url_builder
         if opds_url_builder is not None:
             self._opds_url_builder = opds_url_builder
+        if kosync_url_builder is not None:
+            self._kosync_url_builder = kosync_url_builder
         if opds_badge_text is not None:
             self._opds_badge_text = str(opds_badge_text)
         if books_count is not None:
@@ -374,7 +395,11 @@ class LanServerDialog(QDialog):
 
     def _refresh_url_and_qr(self) -> None:
         ip = self.ip_combo.currentData() or self._ips[0]
-        if self._active_mode == "opds" and callable(self._opds_url_builder):
+        if self._active_mode == "kosync" and callable(self._kosync_url_builder):
+            url = self._kosync_url_builder(ip)
+            self.lbl_url_hdr.setText(tr("lan_server.lbl_kosync_address"))
+            self.lbl_hint.setText(tr("lan_server.kosync_client_hint"))
+        elif self._active_mode == "opds" and callable(self._opds_url_builder):
             url = self._opds_url_builder(ip)
             self.lbl_url_hdr.setText(tr("lan_server.lbl_opds_address"))
             self.lbl_hint.setText(tr("lan_server.opds_client_hint"))

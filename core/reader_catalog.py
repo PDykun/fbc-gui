@@ -101,6 +101,7 @@ def resolve_reader_capabilities(
                 can_upload_books=True,
                 can_move_books=True,
                 can_rename_books=True,
+                can_pull_reading_state=True,
                 has_trash=True,
                 requires_ui_reload=True,
             )

@@ -158,6 +158,7 @@ class LanDeliveryServer:
         online_catalog_index=None,
         local_folder_sources: list | None = None,
         opds_enabled: bool = True,
+        kosync_enabled: bool = True,
         opds_page_size: int = OPDS_PAGE_SIZE,
         on_transfer=None,
     ) -> None:
@@ -187,6 +188,7 @@ class LanDeliveryServer:
             if str(getattr(src, "source_id", "")).strip()
         }
         self.opds_enabled = bool(opds_enabled)
+        self.kosync_enabled = bool(kosync_enabled)
         self.opds_page_size = max(5, min(200, int(opds_page_size or OPDS_PAGE_SIZE)))
         self._on_transfer = on_transfer
 
@@ -288,6 +290,10 @@ class LanDeliveryServer:
     def build_opds_url(self, host_ip: str) -> str:
         prefix = self.url_prefix()
         return f"http://{host_ip}:{self._port}{prefix}/opds"
+
+    def build_kosync_url(self, host_ip: str) -> str:
+        prefix = self.url_prefix()
+        return f"http://{host_ip}:{self._port}{prefix}/kosync"
 
     def update_queue_snapshot(self, books: list[LanQueueBook]) -> None:
         clean = list(books or [])

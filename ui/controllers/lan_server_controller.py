@@ -263,11 +263,11 @@ class LanServerController:
                 logger.debug("Не удалось подключить локальные папки к OPDS: %s", e)
 
         user_state_store = None
-        if (inpx_index is not None or local_folder_sources) and hasattr(self, "_get_user_state_store"):
+        if hasattr(self, "_get_user_state_store"):
             try:
                 user_state_store = self._get_user_state_store()
             except Exception as e:
-                logger.debug("Не удалось подключить user_state_store к OPDS: %s", e)
+                logger.debug("Не удалось подключить user_state_store к LAN-серверу: %s", e)
 
         srv = LanDeliveryServer(
             app_name=str(getattr(self, "app_name", "FBC GUI")),
@@ -428,6 +428,7 @@ class LanServerController:
 
         bg_mode = str(self.app_settings.get("lan_server_background_mode", "false")).strip().lower() == "true"
         opds_builder = srv.build_opds_url if srv.opds_enabled else None
+        kosync_builder = srv.build_kosync_url if (srv.kosync_enabled and srv.user_state_store is not None) else None
 
         dlg = LanServerDialog(
             self,
@@ -435,6 +436,7 @@ class LanServerController:
             port=srv.port,
             url_builder=srv.build_base_url,
             opds_url_builder=opds_builder,
+            kosync_url_builder=kosync_builder,
             opds_badge_text=self._format_opds_badge(srv, total_cnt) if srv.opds_enabled else "",
             initial_mode=initial_mode,
             books_count=total_cnt,
@@ -467,6 +469,7 @@ class LanServerController:
                     port=new_srv.port,
                     url_builder=new_srv.build_base_url,
                     opds_url_builder=new_srv.build_opds_url if new_srv.opds_enabled else None,
+                    kosync_url_builder=new_srv.build_kosync_url if (new_srv.kosync_enabled and new_srv.user_state_store is not None) else None,
                     opds_badge_text=self._format_opds_badge(new_srv, new_total) if new_srv.opds_enabled else "",
                     books_count=new_total,
                     ready_count=new_ready,

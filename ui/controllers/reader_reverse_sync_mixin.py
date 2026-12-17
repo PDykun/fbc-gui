@@ -15,6 +15,7 @@ from core.reader_sync import (
     build_reverse_sync_plan,
     read_folder_reading_state,
     read_kindle_clippings_from_mtp,
+    read_remarkable_ssh_reading_state,
 )
 from core.workers import BackgroundTaskWorker
 from ui.controllers.reader_tree_controller import _rc_attr
@@ -42,7 +43,7 @@ class ReaderReverseSyncMixin:
         return getattr(self, "_lib_index", None)
 
     def pull_reader_reading_state(self) -> bool:
-        """Забирает прогресс чтения и цитаты с активного ридера (Kobo, Kindle USB/MTP, KOReader) в user_state.db."""
+        """Забирает прогресс чтения и цитаты с активного ридера (Kobo, Kindle USB/MTP, KOReader, reMarkable SSH)."""
         if self._is_reader_op_running():
             return False
         reader = self._get_active_reader()
@@ -54,8 +55,9 @@ class ReaderReverseSyncMixin:
 
         target_path = getattr(reader, "mount_path", "") or reader.path
         device_name = reader.name
+        cfg_snap = dict(getattr(self, "app_settings", None) or {})
         conflict_policy = str(
-            (getattr(self, "app_settings", None) or {}).get("reverse_sync_conflict_policy") or "newest"
+            cfg_snap.get("reverse_sync_conflict_policy") or "newest"
         ).strip().lower()
         store = self._get_user_state_store()
         inpx_idx = self._get_inpx_index_for_sync()
@@ -68,6 +70,20 @@ class ReaderReverseSyncMixin:
             self.lbl_reader_status.setText(tr("reader.status_pulling_sync", name=device_name))
 
         def _work():
+            if reader.kind == "remarkable":
+                snapshot = read_remarkable_ssh_reading_state(
+                    settings=cfg_snap,
+                    device_id=reader.device_id or "remarkable",
+                    device_name=device_name,
+                    cancel_event=cancel_ev,
+                )
+                return build_reverse_sync_plan(
+                    snapshot,
+                    store,
+                    inpx_index=inpx_idx,
+                    online_catalog=online_cat,
+                    conflict_policy=conflict_policy,
+                )
             if reader.kind == "mtp":
                 with _rc_attr("MtpSession", MtpSession)(device_id=reader.device_id) as mtp:
                     snapshot = read_kindle_clippings_from_mtp(

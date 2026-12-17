@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import tempfile
@@ -502,6 +503,9 @@ class TestKoboReaderAndMatcher(unittest.TestCase):
         self.assertTrue(resolve_reader_capabilities("folder").can_pull_reading_state)
         self.assertTrue(resolve_reader_capabilities("mtp").can_pull_reading_state)
         self.assertFalse(resolve_reader_capabilities("remarkable").can_pull_reading_state)
+        self.assertTrue(
+            resolve_reader_capabilities("remarkable", {"remarkable_transport": "ssh"}).can_pull_reading_state
+        )
 
         book_fp = os.path.join(self.books_dir, "TestBook.kepub.epub")
         with open(book_fp, "wb") as f:
@@ -803,6 +807,371 @@ class TestKindleClippingsAndKOReaderSdr(unittest.TestCase):
             # Повторный план пустой (идемпотентность)
             plan2 = build_combined_reverse_sync_plan(snaps, store)
             self.assertEqual(len(plan2.updates), 0)
+
+
+class TestKosyncAndRemarkableSync(unittest.TestCase):
+    """Тесты Фазы 3: встроенный KOSync-эндпоинт в LAN-сервере и обратная синхронизация reMarkable по SSH."""
+
+    @staticmethod
+    def _dispatch_json(
+        owner,
+        method: str,
+        path: str,
+        *,
+        body: dict | None = None,
+        headers: dict[str, str] | None = None,
+        client_ip: str = "127.0.0.1",
+    ) -> tuple[int, dict]:
+        import io
+        from types import SimpleNamespace
+
+        from core.lan_server import _LanRequestHandler
+
+        class _MemSocket:
+            def __init__(self, raw_req: bytes):
+                self._rfile = io.BytesIO(raw_req)
+                self._wfile = io.BytesIO()
+
+            def makefile(self, mode: str, *_args, **_kwargs):
+                return self._rfile if "r" in mode else self._wfile
+
+            def sendall(self, data: bytes) -> None:
+                self._wfile.write(data)
+
+            def settimeout(self, _timeout: float) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+            @property
+            def response_bytes(self) -> bytes:
+                return self._wfile.getvalue()
+
+        payload = json.dumps(body).encode("utf-8") if body is not None else b""
+        req_lines = [f"{method} {path} HTTP/1.1", "Host: localhost"]
+        hdrs = dict(headers or {})
+        if body is not None:
+            hdrs.setdefault("Content-Type", "application/json")
+            hdrs["Content-Length"] = str(len(payload))
+        for k, v in hdrs.items():
+            req_lines.append(f"{k}: {v}")
+        raw_req = ("\r\n".join(req_lines) + "\r\n\r\n").encode("utf-8") + payload
+
+        sock = _MemSocket(raw_req)
+        _LanRequestHandler(sock, (client_ip, 54321), SimpleNamespace(owner=owner))
+        head_bytes, _, resp_body = sock.response_bytes.partition(b"\r\n\r\n")
+        status_code = int(head_bytes.decode("iso-8859-1").split("\r\n")[0].split(" ", 2)[1])
+        text = resp_body.decode("utf-8", errors="replace").strip()
+        try:
+            parsed = json.loads(text) if text else {}
+        except json.JSONDecodeError:
+            parsed = {"raw": text}
+        return status_code, parsed
+
+    def test_kosync_endpoints_none_basic_and_token_auth(self):
+        import hashlib
+
+        from core.lan_server import LanDeliveryServer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = UserStateStore(os.path.join(tmp, "user_state.db"))
+            store.link_device_book("koreader", "koreader:a1b2c3d4e5f60718", "inpx:777", confidence="exact")
+            store.link_device_book("koreader", "koreader:1111222233334444", "inpx:888", confidence="exact")
+            store.set_status("inpx:888", "reading", progress_pct=48)
+
+            events: list[dict] = []
+            srv = LanDeliveryServer(
+                auth_mode="none",
+                lan_only=True,
+                user_state_store=store,
+                on_transfer=lambda ev: events.append(ev),
+            )
+            srv._port = 8787
+            self.assertTrue(srv.build_kosync_url("127.0.0.1").endswith(":8787/kosync"))
+
+            st, data = self._dispatch_json(srv, "GET", "/kosync/healthcheck")
+            self.assertEqual(st, 200)
+            self.assertEqual(data.get("state"), "OK")
+
+            st, data = self._dispatch_json(
+                srv,
+                "POST",
+                "/kosync/users/create",
+                body={"username": "reader", "password": "secret"},
+            )
+            self.assertEqual(st, 201)
+            self.assertEqual(data.get("username"), "reader")
+
+            st, data = self._dispatch_json(
+                srv,
+                "GET",
+                "/kosync/users/auth",
+                headers={"x-auth-user": "reader", "x-auth-key": "any"},
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(data.get("authorized"), "OK")
+
+            # PUT прогресса для привязанной книги -> обновляет user_state.db
+            st, data = self._dispatch_json(
+                srv,
+                "PUT",
+                "/kosync/syncs/progress",
+                body={
+                    "document": "a1b2c3d4e5f60718",
+                    "progress": "/body/DocFragment[5]/body/p[2]/text().0",
+                    "percentage": 0.63,
+                    "device": "Kobo Clara",
+                    "device_id": "dev-1",
+                },
+                headers={"x-auth-user": "reader", "x-auth-key": "any"},
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(data.get("document"), "a1b2c3d4e5f60718")
+            self.assertGreater(int(data.get("timestamp") or 0), 0)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0]["mode"], "kosync")
+
+            item = store.get_item("inpx:777")
+            self.assertIsNotNone(item)
+            self.assertEqual(item.status, "reading")
+            self.assertEqual(item.progress_pct, 63)
+
+            # GET возвращает сохранённый прогресс
+            st, data = self._dispatch_json(
+                srv,
+                "GET",
+                "/kosync/syncs/progress/a1b2c3d4e5f60718",
+                headers={"x-auth-user": "reader", "x-auth-key": "any"},
+            )
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(float(data.get("percentage")), 0.63, places=3)
+            self.assertEqual(data.get("device"), "Kobo Clara")
+
+            # GET для книги, обновлённой локально (фолбэк из reading_items)
+            st, data = self._dispatch_json(
+                srv,
+                "GET",
+                "/kosync/syncs/progress/1111222233334444",
+                headers={"x-auth-user": "reader", "x-auth-key": "any"},
+            )
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(float(data.get("percentage")), 0.48, places=2)
+
+            # GET для неизвестного документа -> 200 {}
+            st, data = self._dispatch_json(
+                srv,
+                "GET",
+                "/kosync/syncs/progress/unknown_doc_999",
+                headers={"x-auth-user": "reader", "x-auth-key": "any"},
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(data, {})
+
+            # PUT вне /kosync -> 405 Method Not Allowed
+            st, _ = self._dispatch_json(srv, "PUT", "/opds", body={"x": 1})
+            self.assertEqual(st, 405)
+
+            # Режим basic: проверка x-auth-user + md5(password)
+            srv_basic = LanDeliveryServer(
+                auth_mode="basic",
+                username="pavel",
+                password="topsecret",
+                lan_only=True,
+                user_state_store=store,
+            )
+            st, _ = self._dispatch_json(
+                srv_basic,
+                "GET",
+                "/kosync/users/auth",
+                headers={"x-auth-user": "pavel", "x-auth-key": "wrong"},
+            )
+            self.assertEqual(st, 401)
+
+            md5_pwd = hashlib.md5(b"topsecret").hexdigest()
+            st, data = self._dispatch_json(
+                srv_basic,
+                "GET",
+                "/kosync/users/auth",
+                headers={"x-auth-user": "pavel", "x-auth-key": md5_pwd},
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(data.get("authorized"), "OK")
+
+            # Режим token: URL /s/<token>/kosync
+            srv_tok = LanDeliveryServer(
+                auth_mode="token",
+                token="abc12345",
+                lan_only=True,
+                user_state_store=store,
+            )
+            srv_tok._port = 8787
+            self.assertIn("/s/abc12345/kosync", srv_tok.build_kosync_url("127.0.0.1"))
+            st, data = self._dispatch_json(srv_tok, "GET", "/s/abc12345/kosync/healthcheck")
+            self.assertEqual(st, 200)
+            self.assertEqual(data.get("state"), "OK")
+
+            st, _ = self._dispatch_json(srv_tok, "GET", "/s/wrongtok/kosync/healthcheck")
+            self.assertEqual(st, 403)
+            store.close()
+
+    def test_remarkable_xochitl_dir_v2_v3_and_highlights(self):
+        from core.reader_sync import parse_remarkable_xochitl_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            xdir = os.path.join(tmp, "xochitl")
+            os.makedirs(xdir)
+
+            # 1) EPUB (xochitl 2.x: lastOpenedPage + pageCount + nested highlights)
+            uid1 = "11111111-2222-3333-4444-555555555555"
+            with open(os.path.join(xdir, f"{uid1}.metadata"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "deleted": False,
+                        "lastModified": "1734400000000",
+                        "lastOpened": "1734400500000",
+                        "lastOpenedPage": 49,
+                        "parent": "",
+                        "type": "DocumentType",
+                        "visibleName": "Булгаков Михаил - Мастер и Маргарита",
+                    },
+                    fh,
+                )
+            with open(os.path.join(xdir, f"{uid1}.content"), "w", encoding="utf-8") as fh:
+                json.dump({"fileType": "epub", "pageCount": 100}, fh)
+            hl_dir1 = os.path.join(xdir, f"{uid1}.highlights")
+            os.makedirs(hl_dir1)
+            with open(os.path.join(hl_dir1, "page49.json"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {"highlights": [[{"color": 3, "start": 10, "length": 20, "text": "Рукописи не горят."}]]},
+                    fh,
+                )
+
+            # 2) PDF (xochitl 3.x: cPages + finished)
+            uid2 = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            with open(os.path.join(xdir, f"{uid2}.metadata"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "deleted": False,
+                        "lastOpened": "1734401000000",
+                        "parent": "",
+                        "type": "DocumentType",
+                        "visibleName": "Clean Architecture",
+                    },
+                    fh,
+                )
+            with open(os.path.join(xdir, f"{uid2}.content"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "fileType": "pdf",
+                        "documentMetadata": {"title": "Clean Architecture", "authors": ["Robert Martin"]},
+                        "cPages": {
+                            "lastOpened": {"value": "p3"},
+                            "pages": [{"id": "p1"}, {"id": "p2"}, {"id": "p3"}],
+                        },
+                    },
+                    fh,
+                )
+
+            # 3) Должны быть пропущены: папка, блокнот, корзина
+            for skip_uid, meta, cont in (
+                ("skip-folder", {"deleted": False, "type": "CollectionType", "visibleName": "Folder"}, {}),
+                ("skip-note", {"deleted": False, "type": "DocumentType", "lastOpenedPage": 5, "visibleName": "Notes"}, {"fileType": "notebook", "pageCount": 10}),
+                ("skip-trash", {"deleted": False, "type": "DocumentType", "parent": "trash", "lastOpenedPage": 5, "visibleName": "Old"}, {"fileType": "pdf", "pageCount": 10}),
+            ):
+                with open(os.path.join(xdir, f"{skip_uid}.metadata"), "w", encoding="utf-8") as fh:
+                    json.dump(meta, fh)
+                with open(os.path.join(xdir, f"{skip_uid}.content"), "w", encoding="utf-8") as fh:
+                    json.dump(cont, fh)
+
+            snap = parse_remarkable_xochitl_dir(xdir, device_id="rm-1", device_name="reMarkable Paper Pro")
+            self.assertEqual(snap.device_family, "remarkable")
+            self.assertEqual(len(snap.records), 2)
+            self.assertEqual(len(snap.highlights), 1)
+            self.assertEqual(snap.highlights[0].quote_text, "Рукописи не горят.")
+            self.assertEqual(snap.highlights[0].color, "yellow")
+
+            by_id = {r.external_id: r for r in snap.records}
+            rec1 = by_id[f"remarkable:{uid1}"]
+            self.assertEqual(rec1.title, "Мастер и Маргарита")
+            self.assertEqual(rec1.author, "Булгаков Михаил")
+            self.assertEqual(rec1.progress_pct, 50)
+            self.assertEqual(rec1.status, "reading")
+
+            rec2 = by_id[f"remarkable:{uid2}"]
+            self.assertEqual(rec2.title, "Clean Architecture")
+            self.assertEqual(rec2.author, "Robert Martin")
+            self.assertEqual(rec2.progress_pct, 100)
+            self.assertTrue(rec2.is_finished)
+
+            store = UserStateStore(os.path.join(tmp, "user_state.db"))
+            plan = build_reverse_sync_plan(snap, store)
+            self.assertEqual(len(plan.updates), 2)
+            res = apply_reverse_sync_plan(plan, store)
+            self.assertEqual(res.books_updated, 2)
+            self.assertEqual(res.highlights_inserted, 1)
+
+            # Повторный прогон идемпотентен
+            plan2 = build_reverse_sync_plan(snap, store)
+            self.assertEqual(len(plan2.updates), 0)
+            store.close()
+
+    def test_remarkable_ssh_reading_state_mocked_sftp(self):
+        import subprocess
+        from unittest.mock import patch
+
+        from core.reader_sync import read_remarkable_ssh_reading_state
+
+        uid = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+        ls_out = (
+            f"-rw-r--r-- 1 root root 120 Dec 17 08:00 {uid}.metadata\n"
+            f"-rw-r--r-- 1 root root 80 Dec 17 08:00 {uid}.content\n"
+            f"drwxr-xr-x 2 root root 40 Dec 17 08:00 {uid}.highlights\n"
+        )
+        hl_ls_out = f"{uid}.highlights/p1.json\n"
+
+        def _fake_sftp(batch_lines, **_kwargs):
+            joined = "\n".join(batch_lines)
+            if "ls -l" in joined:
+                return subprocess.CompletedProcess(["sftp"], 0, ls_out, "")
+            if "-ls -1" in joined:
+                return subprocess.CompletedProcess(["sftp"], 0, hl_ls_out, "")
+            # Эмулируем -get записью JSON во временный каталог
+            for line in batch_lines:
+                if line.startswith("-get "):
+                    parts = line.split('"')
+                    if len(parts) >= 4:
+                        src_name, dst_path = parts[1], parts[3]
+                        os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+                        if src_name.endswith(".metadata"):
+                            payload = {
+                                "deleted": False,
+                                "lastOpened": "1734400000000",
+                                "lastOpenedPage": 29,
+                                "parent": "",
+                                "type": "DocumentType",
+                                "visibleName": "Dune",
+                            }
+                        elif src_name.endswith(".content"):
+                            payload = {"fileType": "epub", "pageCount": 100}
+                        else:
+                            payload = {"highlights": [{"color": 4, "start": 5, "text": "Fear is the mind-killer."}]}
+                        with open(dst_path, "w", encoding="utf-8") as fh:
+                            json.dump(payload, fh)
+            return subprocess.CompletedProcess(["sftp"], 0, "", "")
+
+        with patch("core.remarkable_driver._run_remarkable_sftp_batch", side_effect=_fake_sftp):
+            snap = read_remarkable_ssh_reading_state(
+                settings={"remarkable_host": "10.11.99.1", "remarkable_ssh_user": "root"},
+                device_id="rm-ssh",
+                device_name="reMarkable 2",
+            )
+        self.assertEqual(len(snap.records), 1)
+        self.assertEqual(snap.records[0].title, "Dune")
+        self.assertEqual(snap.records[0].progress_pct, 30)
+        self.assertEqual(len(snap.highlights), 1)
+        self.assertEqual(snap.highlights[0].quote_text, "Fear is the mind-killer.")
+        self.assertEqual(snap.highlights[0].color, "green")
 
 
 if __name__ == "__main__":

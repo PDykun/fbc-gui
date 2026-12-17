@@ -544,3 +544,102 @@ class UserStateHighlightsMixin:
                 self._reload_cache_locked()
                 raise
             return item, True, reason
+
+    # --- KOSync (KOReader Progress Sync) ---
+
+    def upsert_kosync_progress(
+        self,
+        *,
+        document: str,
+        progress: str = "",
+        percentage: float = 0.0,
+        device: str = "KOReader",
+        device_id: str = "",
+        timestamp: int | None = None,
+        conflict_policy: str = "newest",
+    ) -> dict:
+        """Сохраняет прогресс KOSync в ``sync_cursors`` и обновляет связанную книгу в ``reading_items``."""
+        import time
+        from datetime import UTC, datetime
+
+        doc = str(document or "").strip()
+        if not doc:
+            raise ValueError("KOSync document must not be empty")
+        pct_f = max(0.0, min(1.0, float(percentage or 0.0)))
+        ts_int = int(timestamp if timestamp is not None else time.time())
+        iso_ts = datetime.fromtimestamp(ts_int, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        payload = {
+            "document": doc,
+            "progress": str(progress or ""),
+            "percentage": pct_f,
+            "device": str(device or "KOReader").strip() or "KOReader",
+            "device_id": str(device_id or "").strip(),
+            "timestamp": ts_int,
+        }
+        self.set_sync_cursor(
+            f"kosync:{doc}",
+            last_synced_at=iso_ts,
+            last_cursor=payload["progress"],
+            stats=payload,
+        )
+
+        # Если книга уже привязана в device_book_links (например, после синхронизации .sdr),
+        # сразу обновляем прогресс в трекере чтения
+        link = self.get_device_book_link("koreader", f"koreader:{doc}") or self.get_device_book_link("koreader", doc)
+        if link is not None:
+            pct_int = int(round(pct_f * 100.0))
+            self.apply_device_progress(
+                link.book_key,
+                progress_pct=pct_int,
+                status_hint="read" if pct_int >= 95 else ("reading" if pct_int > 0 else None),
+                source_device=f"kosync:{payload['device']}",
+                device_updated_at=iso_ts,
+                conflict_policy=conflict_policy,
+            )
+        return payload
+
+    def get_kosync_progress(self, document: str) -> dict | None:
+        """Возвращает сохранённый прогресс KOSync для документа (или синтезирует из ``reading_items`` по привязке)."""
+        from datetime import UTC, datetime
+
+        doc = str(document or "").strip()
+        if not doc:
+            return None
+        cur = self.get_sync_cursor(f"kosync:{doc}")
+        if cur is not None:
+            try:
+                data = json.loads(cur.stats_json or "{}")
+            except json.JSONDecodeError:
+                data = {}
+            if isinstance(data, dict) and data.get("document"):
+                return {
+                    "document": str(data.get("document") or doc),
+                    "progress": str(data.get("progress") or cur.last_cursor or ""),
+                    "percentage": float(data.get("percentage") or 0.0),
+                    "device": str(data.get("device") or "KOReader"),
+                    "device_id": str(data.get("device_id") or ""),
+                    "timestamp": int(data.get("timestamp") or 0),
+                }
+
+        # Фолбэк: отдаём прогресс из трекера чтения, если документ привязан к книге
+        link = self.get_device_book_link("koreader", f"koreader:{doc}") or self.get_device_book_link("koreader", doc)
+        if link is None:
+            return None
+        item = self.get_item(link.book_key)
+        if item is None or item.progress_pct <= 0:
+            return None
+        ts_int = 0
+        if item.updated_at:
+            try:
+                iso = item.updated_at[:-1] + "+00:00" if item.updated_at.endswith("Z") else item.updated_at
+                ts_int = int(datetime.fromisoformat(iso).astimezone(UTC).timestamp())
+            except ValueError:
+                ts_int = 0
+        return {
+            "document": doc,
+            "progress": "",
+            "percentage": round(max(0, min(100, int(item.progress_pct))) / 100.0, 4),
+            "device": str(item.source_device or "FBC GUI"),
+            "device_id": "fbc_gui",
+            "timestamp": ts_int,
+        }

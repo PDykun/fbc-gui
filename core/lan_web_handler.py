@@ -22,6 +22,7 @@ from core.lan_http_utils import (
     parse_byte_range,
     sanitize_cover_mime,
 )
+from core.lan_kosync_handler import _LanKosyncHandlerMixin
 from core.lan_opds_handler import _LanOpdsHandlerMixin
 from core.logger import get_logger, redact_url_credentials
 from core.zip_security import read_zip_entry_streaming
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
 logger = get_logger("lan_server")
 
 
-class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
+class _LanRequestHandler(_LanKosyncHandlerMixin, _LanOpdsHandlerMixin, BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = SOCKET_TIMEOUT_SEC
 
@@ -118,6 +119,9 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
                 return None
 
         if owner.auth_mode == "basic":
+            # KOSync-клиенты KOReader передают x-auth-user / x-auth-key вместо Basic Auth
+            if raw_path == "/kosync" or raw_path.startswith("/kosync/"):
+                return raw_path
             auth_hdr = self.headers.get("Authorization", "")
             if not owner._check_basic_auth(auth_hdr):
                 if auth_hdr:
@@ -279,13 +283,22 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
                 size_bytes=len(slice_bytes),
             )
 
-    def _handle_request(self, *, head_only: bool = False) -> None:
+    def _handle_request(self, *, method: str = "GET", head_only: bool = False) -> None:
         parsed_url = urllib.parse.urlsplit(self.path)
         rel_path = self._authorize_and_strip_prefix(parsed_url.path, head_only=head_only)
         if rel_path is None:
             return
 
         owner = self._owner()
+        segments = [urllib.parse.unquote(seg) for seg in rel_path.strip("/").split("/") if seg]
+        if segments and segments[0] == "kosync":
+            self._handle_kosync_request(segments[1:], method=method, head_only=head_only)
+            return
+
+        if method not in ("GET", "HEAD"):
+            self._send_error_text(HTTPStatus.METHOD_NOT_ALLOWED, "Method Not Allowed")
+            return
+
         if rel_path in ("/", "/index.html"):
             body = owner.render_queue_html()
             self._send_bytes(
@@ -298,7 +311,6 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
             )
             return
 
-        segments = [urllib.parse.unquote(seg) for seg in rel_path.strip("/").split("/") if seg]
         if segments and segments[0] == "opds":
             if not owner.opds_enabled:
                 self._send_error_text(HTTPStatus.NOT_FOUND, "OPDS disabled", head_only=head_only)
@@ -403,7 +415,13 @@ class _LanRequestHandler(_LanOpdsHandlerMixin, BaseHTTPRequestHandler):
         self._send_error_text(HTTPStatus.NOT_FOUND, "Not found", head_only=head_only)
 
     def do_GET(self) -> None:
-        self._handle_request(head_only=False)
+        self._handle_request(method="GET", head_only=False)
 
     def do_HEAD(self) -> None:
-        self._handle_request(head_only=True)
+        self._handle_request(method="HEAD", head_only=True)
+
+    def do_PUT(self) -> None:
+        self._handle_request(method="PUT", head_only=False)
+
+    def do_POST(self) -> None:
+        self._handle_request(method="POST", head_only=False)
