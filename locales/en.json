@@ -1193,6 +1193,7 @@
     "sec_warnings": "DIAGNOSTICS & WARNINGS",
     "no_warnings": "✓ No issues detected — ready to convert.",
     "warn_broken_xml": "XML defects detected (requires parser recovery)",
+    "xml_error_line": "Line {line}, col. {column}: {message}",
     "warn_missing_title": "Missing book title (<book-title>)",
     "warn_missing_author": "Missing author (<author>)",
     "warn_missing_cover": "Missing book cover",

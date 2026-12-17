@@ -19,9 +19,9 @@ import xml.etree.ElementTree as ET
 import zlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -76,33 +76,11 @@ _AD_NOISE_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_VOID_TAGS = frozenset({
-    "area", "base", "br", "col", "embed", "hr", "img", "input",
-    "link", "meta", "param", "source", "track", "wbr",
-})
 _DROP_SUBTREE_TAGS = frozenset({
     "script", "style", "noscript", "iframe", "svg", "canvas", "form",
     "nav", "footer", "aside", "button", "select", "textarea", "input",
     "template", "dialog", "audio", "video", "object", "embed",
 })
-_BLOCK_TAGS = frozenset({
-    "p", "div", "section", "article", "main", "blockquote", "pre",
-    "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "figure",
-    "figcaption", "table", "tr", "hr", "dd", "dt", "header",
-})
-
-_NEGATIVE_HINT_RE = re.compile(
-    r"(?:comment|combx|disqus|foot|header|menu|meta|nav|pager|pagination|"
-    r"popup|promo|related|remark|rss|share|shoutbox|sidebar|social|sponsor|"
-    r"subscribe|newsletter|cookie|gdpr|consent|breadcrumb|author-bio|widget|"
-    r"advert|ad-|ads-|banner|modal|overlay|login|signup|paywall|toc)",
-    re.IGNORECASE,
-)
-_POSITIVE_HINT_RE = re.compile(
-    r"(?:article|body|content|entry|hentry|h-entry|main|page|post|story|"
-    r"text|blog|markdown|prose|post-content|article-body|entry-content)",
-    re.IGNORECASE,
-)
 _CHARSET_RE = re.compile(r"charset\s*=\s*['\"]?([a-zA-Z0-9._-]+)", re.IGNORECASE)
 _WHITESPACE_RE = re.compile(r"\s+")
 _WORD_RE = re.compile(r"[\wА-Яа-яЁё]+", re.UNICODE)
@@ -456,100 +434,45 @@ def decode_html_bytes(raw: bytes, content_type: str = "") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Лёгкий DOM-парсер на базе stdlib html.parser + Readability-эвристика
+# Однопроходный разбор HTML на базе lxml.html + trafilatura
 # ---------------------------------------------------------------------------
 
 
-class _DomNode:
-    __slots__ = ("tag", "attrs", "children", "parent")
-
-    def __init__(self, tag: str, attrs: dict[str, str] | None = None, parent: _DomNode | None = None):
-        self.tag = tag
-        self.attrs = attrs or {}
-        self.children: list[_DomNode | str] = []
-        self.parent = parent
-
-    def attr(self, name: str, default: str = "") -> str:
-        return self.attrs.get(name, default)
-
-    def iter_elements(self):
-        yield self
-        for ch in self.children:
-            if isinstance(ch, _DomNode):
-                yield from ch.iter_elements()
-
-    def text_content(self) -> str:
-        parts: list[str] = []
-
-        def _walk(node: _DomNode) -> None:
-            for ch in node.children:
-                if isinstance(ch, str):
-                    parts.append(ch)
-                elif isinstance(ch, _DomNode) and ch.tag not in _DROP_SUBTREE_TAGS:
-                    if ch.tag == "br":
-                        parts.append("\n")
-                    else:
-                        _walk(ch)
-
-        _walk(self)
-        return _WHITESPACE_RE.sub(" ", "".join(parts)).strip()
-
-    def link_text_length(self) -> int:
-        total = 0
-        for el in self.iter_elements():
-            if el.tag == "a":
-                total += len(el.text_content())
-        return total
+def _parse_html_tree(html_text: str):
+    """Разбирает HTML-строку в дерево lxml.html один раз с безопасным парсером."""
+    if not html_text or not html_text.strip():
+        return None
+    try:
+        from lxml import html as lxml_html
+    except Exception:
+        return None
+    try:
+        parser = lxml_html.HTMLParser(
+            recover=True,
+            no_network=True,
+            huge_tree=False,
+            encoding="utf-8",
+        )
+        return lxml_html.fromstring(html_text.encode("utf-8", errors="replace"), parser=parser)
+    except Exception as e:
+        logger.debug("lxml.html.fromstring failed: %s", e)
+        return None
 
 
-class _DomBuilder(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.root = _DomNode("document")
-        self._stack: list[_DomNode] = [self.root]
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        t = tag.lower()
-        attr_map = {str(k).lower(): ("" if v is None else str(v)) for k, v in attrs}
-        node = _DomNode(t, attr_map, parent=self._stack[-1])
-        self._stack[-1].children.append(node)
-        if t not in _VOID_TAGS:
-            self._stack.append(node)
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        t = tag.lower()
-        attr_map = {str(k).lower(): ("" if v is None else str(v)) for k, v in attrs}
-        node = _DomNode(t, attr_map, parent=self._stack[-1])
-        self._stack[-1].children.append(node)
-
-    def handle_endtag(self, tag: str) -> None:
-        t = tag.lower()
-        if t in _VOID_TAGS:
-            return
-        for idx in range(len(self._stack) - 1, 0, -1):
-            if self._stack[idx].tag == t:
-                del self._stack[idx:]
-                break
-
-    def handle_data(self, data: str) -> None:
-        if data:
-            self._stack[-1].children.append(data)
+def _lxml_text(el) -> str:
+    return _WHITESPACE_RE.sub(" ", "".join(el.itertext())).strip()
 
 
-def _parse_html_dom(html_text: str) -> _DomNode:
-    builder = _DomBuilder()
-    builder.feed(html_text or "")
-    builder.close()
-    return builder.root
-
-
-def _extract_json_ld_article(root: _DomNode) -> dict[str, Any]:
-    """Ищет JSON-LD объект типа Article / NewsArticle / BlogPosting."""
+def _extract_json_ld_article(tree) -> dict[str, Any]:
+    """Ищет JSON-LD объект типа Article / NewsArticle / BlogPosting в дереве lxml.html."""
+    if tree is None:
+        return {}
     article_types = {"article", "newsarticle", "blogposting", "techarticle", "report", "scholarlyarticle"}
-    for el in root.iter_elements():
-        if el.tag != "script" or "ld+json" not in el.attr("type").lower():
-            continue
-        raw = "".join(ch for ch in el.children if isinstance(ch, str)).strip()
+    scripts = tree.xpath(
+        ".//script[contains(translate(@type,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'ld+json')]"
+    )
+    for el in scripts:
+        raw = "".join(el.itertext()).strip()
         if not raw:
             continue
         try:
@@ -622,286 +545,153 @@ def _clean_title_suffix(title: str, site_name: str, domain: str) -> str:
     return t
 
 
-def _pick_best_src_from_srcset(srcset: str) -> str:
-    best_url = ""
-    best_w = -1
-    for part in (srcset or "").split(","):
-        tokens = part.strip().split()
-        if not tokens:
-            continue
-        u = tokens[0].strip()
-        w = 0
-        if len(tokens) > 1:
-            m = re.match(r"(\d+)(?:w|x)", tokens[1].lower())
-            if m:
-                w = int(m.group(1))
-        if u and w >= best_w:
-            best_w = w
-            best_url = u
-    return best_url
-
-
-def _resolve_img_url(el: _DomNode, base_url: str) -> str:
-    for attr_name in ("data-src", "data-original", "data-lazy-src", "src"):
-        val = el.attr(attr_name).strip()
-        if val and not val.lower().startswith("data:"):
-            return urllib.parse.urljoin(base_url, val)
-    srcset = el.attr("data-srcset") or el.attr("srcset")
-    if srcset:
-        picked = _pick_best_src_from_srcset(srcset)
-        if picked and not picked.lower().startswith("data:"):
-            return urllib.parse.urljoin(base_url, picked)
-    return ""
-
-
-def _is_noise_node(node: _DomNode) -> bool:
-    if node.tag in _DROP_SUBTREE_TAGS:
-        return True
-    if node.attr("hidden") != "" or "display:none" in node.attr("style").replace(" ", "").lower():
-        return True
-    if node.attr("aria-hidden").lower() == "true":
-        return True
-    hint = f"{node.attr('id')} {node.attr('class')} {node.attr('role')}".strip()
-    if hint and _NEGATIVE_HINT_RE.search(hint) and not _POSITIVE_HINT_RE.search(hint):
-        if node.tag not in ("body", "html", "article", "main"):
-            return True
-    return False
-
-
-def _score_candidate(node: _DomNode) -> float:
-    text = node.text_content()
-    text_len = len(text)
-    if text_len < 120:
-        return 0.0
-
-    score = 0.0
-    if node.tag == "article":
-        score += 35.0
-    elif node.tag == "main":
-        score += 28.0
-    elif node.tag == "section":
-        score += 8.0
-    elif node.tag == "div":
-        score += 5.0
-
-    hint = f"{node.attr('id')} {node.attr('class')} {node.attr('role')} {node.attr('itemprop')}"
-    if _POSITIVE_HINT_RE.search(hint):
-        score += 25.0
-    if _NEGATIVE_HINT_RE.search(hint):
-        score -= 30.0
-
-    p_count = 0
-    p_text_len = 0
-    for ch in node.iter_elements():
-        if ch.tag == "p":
-            pt = ch.text_content()
-            if len(pt) >= 35:
-                p_count += 1
-                p_text_len += len(pt)
-                score += 3.0 + min(len(pt) / 100.0, 5.0) + pt.count(",") * 0.6
-
-    if p_count == 0:
-        # Фолбэк для статей на <div>/<br> без <p>
-        score += min(text_len / 120.0, 20.0)
-    else:
-        score += min(p_text_len / 200.0, 40.0)
-
-    link_density = node.link_text_length() / max(1, text_len)
-    if link_density > 0.45:
-        score *= 0.25
-    elif link_density > 0.25:
-        score *= (1.0 - link_density)
-    return score
-
-
-def _select_main_content_node(root: _DomNode) -> _DomNode:
-    best_node = root
-    best_score = -1.0
-    body_node = None
-
-    for el in root.iter_elements():
-        if el.tag == "body":
-            body_node = el
-        if _is_noise_node(el):
-            continue
-        if el.tag not in ("article", "main", "section", "div", "body"):
-            continue
-        sc = _score_candidate(el)
-        if sc > best_score:
-            best_score = sc
-            best_node = el
-
-    if best_score <= 0.0 and body_node is not None:
-        return body_node
-    return best_node
-
-
-def _collect_inline_runs(node: _DomNode, base_url: str) -> list[tuple[str, str, str]]:
-    """Извлекает линейную последовательность inline-фрагментов (text, em, strong, code, link)."""
+def _collect_lxml_inline_runs(el, base_url: str) -> list[tuple[str, str, str]]:
+    """Извлекает inline-фрагменты (text, em, strong, code, link) из элемента lxml.html."""
     runs: list[tuple[str, str, str]] = []
 
-    def _walk(cur: _DomNode, style: str = "text", href: str = "") -> None:
-        for ch in cur.children:
-            if isinstance(ch, str):
-                txt = html.unescape(ch)
-                if txt:
-                    runs.append((style, txt, href))
-            elif isinstance(ch, _DomNode):
-                if _is_noise_node(ch) or ch.tag == "img":
-                    continue
-                if ch.tag == "br":
-                    runs.append(("text", "\n", ""))
-                elif ch.tag in ("em", "i"):
-                    _walk(ch, "em", href)
-                elif ch.tag in ("strong", "b"):
-                    _walk(ch, "strong", href)
-                elif ch.tag in ("code", "kbd", "samp"):
-                    _walk(ch, "code", href)
-                elif ch.tag == "a":
-                    raw_href = ch.attr("href").strip()
-                    resolved = ""
-                    if raw_href and not raw_href.startswith(("#", "javascript:", "mailto:")):
-                        resolved = urllib.parse.urljoin(base_url, raw_href)
-                        if not is_safe_http_url(resolved, allow_relative=False, require_https=False):
-                            resolved = ""
-                    _walk(ch, "link" if resolved else style, resolved)
-                else:
-                    _walk(ch, style, href)
-
-    _walk(node)
-    # Нормализуем пробелы, сохраняя границы между соседними ранами
-    merged: list[tuple[str, str, str]] = []
-    for kind, txt, href in runs:
-        norm = re.sub(r"[ \t\r\f\v]+", " ", txt)
+    def _emit(style: str, text: str | None, href: str = "") -> None:
+        if not text:
+            return
+        norm = re.sub(r"[ \t\r\f\v]+", " ", text)
         if not norm:
-            continue
-        if merged and merged[-1][0] == kind and merged[-1][2] == href:
-            merged[-1] = (kind, merged[-1][1] + norm, href)
+            return
+        if runs and runs[-1][0] == style and runs[-1][2] == href:
+            runs[-1] = (style, runs[-1][1] + norm, href)
         else:
-            merged.append((kind, norm, href))
-    if merged:
-        k0, t0, h0 = merged[0]
-        merged[0] = (k0, t0.lstrip(), h0)
-        kl, tl, hl = merged[-1]
-        merged[-1] = (kl, tl.rstrip(), hl)
-    return [(k, t, h) for k, t, h in merged if t]
+            runs.append((style, norm, href))
+
+    def _walk(node, style: str = "text", href: str = "") -> None:
+        _emit(style, node.text, href)
+        for ch in node:
+            if not isinstance(ch.tag, str):
+                _emit(style, ch.tail, href)
+                continue
+            ctag = ch.tag.lower()
+            if ctag in _DROP_SUBTREE_TAGS or ctag == "img":
+                _emit(style, ch.tail, href)
+                continue
+            if ctag == "br":
+                _emit("text", "\n", "")
+            elif ctag in ("em", "i"):
+                _walk(ch, "em", href)
+            elif ctag in ("strong", "b"):
+                _walk(ch, "strong", href)
+            elif ctag in ("code", "kbd", "samp"):
+                _walk(ch, "code", href)
+            elif ctag == "a":
+                raw_href = (ch.get("href") or "").strip()
+                resolved = ""
+                if raw_href and not raw_href.startswith(("#", "javascript:", "mailto:")):
+                    resolved = urllib.parse.urljoin(base_url, raw_href)
+                    if not is_safe_http_url(resolved, allow_relative=False, require_https=False):
+                        resolved = ""
+                _walk(ch, "link" if resolved else style, resolved)
+            else:
+                _walk(ch, style, href)
+            _emit(style, ch.tail, href)
+
+    _walk(el)
+    if runs:
+        k0, t0, h0 = runs[0]
+        runs[0] = (k0, t0.lstrip(), h0)
+        kl, tl, hl = runs[-1]
+        runs[-1] = (kl, tl.rstrip(), hl)
+    return [(k, t, h) for k, t, h in runs if t]
 
 
-def _extract_blocks_from_node(content_node: _DomNode, base_url: str, title_to_skip: str = "") -> list[WebArticleBlock]:
+def _extract_fallback_blocks_lxml(tree, base_url: str, title_to_skip: str = "") -> list[WebArticleBlock]:
+    """Компактный lxml-фолбэк для коротких/нестандартных страниц, если trafilatura вернула мало текста."""
+    if tree is None:
+        return []
+    containers = tree.xpath(".//article") or tree.xpath(".//main") or tree.xpath(".//body") or [tree]
+    root = deepcopy(containers[0])
+    for bad in list(root.iter()):
+        if isinstance(bad.tag, str) and bad.tag.lower() in (_DROP_SUBTREE_TAGS | {"header"}):
+            parent = bad.getparent()
+            if parent is not None:
+                parent.remove(bad)
+
     blocks: list[WebArticleBlock] = []
-    seen_img_urls: set[str] = set()
-    norm_skip_title = _WHITESPACE_RE.sub(" ", title_to_skip or "").strip().lower()
+    seen_imgs: set[str] = set()
+    norm_skip = _WHITESPACE_RE.sub(" ", title_to_skip or "").strip().lower()
 
-    def _add_img(img_el: _DomNode, caption: str = "") -> None:
-        img_url = _resolve_img_url(img_el, base_url)
-        if not img_url or img_url in seen_img_urls:
+    def _add_img(img_el, caption: str = "") -> None:
+        raw_src = ""
+        for attr_name in ("data-src", "data-original", "data-lazy-src", "src"):
+            val = (img_el.get(attr_name) or "").strip()
+            if val and not val.lower().startswith("data:"):
+                raw_src = val
+                break
+        if not raw_src:
             return
-        if not is_safe_http_url(img_url, allow_relative=False, require_https=False):
+        img_url = urllib.parse.urljoin(base_url, raw_src)
+        if img_url in seen_imgs or not is_safe_http_url(img_url, allow_relative=False, require_https=False):
             return
-        # Пропускаем крошечные иконки/трекеры по явным атрибутам width/height
         for dim_attr in ("width", "height"):
-            raw_d = img_el.attr(dim_attr).strip().lower().rstrip("px")
+            raw_d = (img_el.get(dim_attr) or "").strip().lower().rstrip("px")
             if raw_d.isdigit() and 0 < int(raw_d) < 40:
                 return
-        seen_img_urls.add(img_url)
+        seen_imgs.add(img_url)
         blocks.append(
             WebArticleBlock(
                 kind="image",
                 image_url=img_url,
-                image_alt=img_el.attr("alt").strip(),
+                image_alt=(img_el.get("alt") or "").strip(),
                 image_caption=caption.strip(),
             )
         )
 
-    def _walk(node: _DomNode) -> None:
-        for ch in node.children:
-            if isinstance(ch, str):
+    def _walk(node) -> None:
+        for ch in node:
+            if not isinstance(ch.tag, str):
                 continue
-            if not isinstance(ch, _DomNode) or _is_noise_node(ch):
-                continue
-
-            tag = ch.tag
+            tag = ch.tag.lower()
             if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-                txt = ch.text_content()
-                if not txt:
-                    continue
-                if tag == "h1" and norm_skip_title and txt.lower() == norm_skip_title:
-                    continue
-                blocks.append(WebArticleBlock(kind="heading", text=txt, level=int(tag[1])))
+                txt = _lxml_text(ch)
+                if txt and not (tag == "h1" and norm_skip and txt.lower() == norm_skip):
+                    blocks.append(WebArticleBlock(kind="heading", text=txt, level=int(tag[1])))
             elif tag == "p":
-                for sub in ch.iter_elements():
-                    if sub.tag == "img":
-                        _add_img(sub)
-                runs = _collect_inline_runs(ch, base_url)
+                for sub_img in ch.xpath(".//img"):
+                    _add_img(sub_img)
+                runs = _collect_lxml_inline_runs(ch, base_url)
                 plain = _WHITESPACE_RE.sub(" ", "".join(r[1] for r in runs)).strip()
                 if plain:
                     blocks.append(WebArticleBlock(kind="paragraph", text=plain, runs=runs))
             elif tag == "blockquote":
-                txt = ch.text_content()
-                if txt:
-                    blocks.append(WebArticleBlock(kind="quote", text=txt, runs=_collect_inline_runs(ch, base_url)))
+                runs = _collect_lxml_inline_runs(ch, base_url)
+                plain = _WHITESPACE_RE.sub(" ", "".join(r[1] for r in runs)).strip()
+                if plain:
+                    blocks.append(WebArticleBlock(kind="quote", text=plain, runs=runs))
             elif tag == "pre":
-                raw_code = "".join(
-                    c if isinstance(c, str) else c.text_content()
-                    for c in ch.children
-                )
-                code_lines = [ln.rstrip() for ln in html.unescape(raw_code).replace("\r\n", "\n").splitlines()]
-                code_text = "\n".join(code_lines).strip("\n")
+                code_text = "".join(ch.itertext()).replace("\r\n", "\n").strip("\n")
                 if code_text:
                     blocks.append(WebArticleBlock(kind="code", text=code_text))
             elif tag in ("ul", "ol"):
-                items = []
-                for li in ch.children:
-                    if isinstance(li, _DomNode) and li.tag == "li":
-                        li_txt = li.text_content()
-                        if li_txt:
-                            items.append(li_txt)
+                items = [_lxml_text(li) for li in ch.xpath("./li") if _lxml_text(li)]
                 if items:
                     blocks.append(WebArticleBlock(kind="list", items=items, ordered=(tag == "ol")))
             elif tag == "figure":
-                cap = ""
-                imgs = []
-                for sub in ch.iter_elements():
-                    if sub.tag == "figcaption" and not cap:
-                        cap = sub.text_content()
-                    elif sub.tag == "img":
-                        imgs.append(sub)
-                for i_idx, img_el in enumerate(imgs):
-                    _add_img(img_el, caption=cap if i_idx == len(imgs) - 1 else "")
+                caps = ch.xpath(".//figcaption")
+                cap = _lxml_text(caps[0]) if caps else ""
+                imgs = ch.xpath(".//img")
+                for idx_i, img_el in enumerate(imgs):
+                    _add_img(img_el, caption=cap if idx_i == len(imgs) - 1 else "")
             elif tag == "img":
                 _add_img(ch)
             elif tag == "hr":
                 blocks.append(WebArticleBlock(kind="hr"))
             elif tag == "table":
                 rows_txt = []
-                for tr_el in ch.iter_elements():
-                    if tr_el.tag == "tr":
-                        cells = [
-                            td.text_content()
-                            for td in tr_el.children
-                            if isinstance(td, _DomNode) and td.tag in ("td", "th")
-                        ]
-                        cells = [c for c in cells if c]
-                        if cells:
-                            rows_txt.append(" | ".join(cells))
+                for tr_el in ch.xpath(".//tr"):
+                    cells = [_lxml_text(td) for td in tr_el.xpath("./td|./th") if _lxml_text(td)]
+                    if cells:
+                        rows_txt.append(" | ".join(cells))
                 if rows_txt:
                     blocks.append(WebArticleBlock(kind="table", items=rows_txt))
             else:
-                has_block_children = any(
-                    isinstance(sub, _DomNode) and sub.tag in _BLOCK_TAGS for sub in ch.children
-                )
-                if has_block_children:
-                    _walk(ch)
-                else:
-                    for sub in ch.iter_elements():
-                        if sub.tag == "img":
-                            _add_img(sub)
-                    runs = _collect_inline_runs(ch, base_url)
-                    plain = _WHITESPACE_RE.sub(" ", "".join(r[1] for r in runs)).strip()
-                    if len(plain) >= 25:
-                        blocks.append(WebArticleBlock(kind="paragraph", text=plain, runs=runs))
+                _walk(ch)
 
-    _walk(content_node)
+    _walk(root)
     return blocks
 
 
@@ -963,11 +753,16 @@ def _parse_trafilatura_inline_runs(el: ET.Element, base_url: str) -> list[tuple[
 
 
 def _extract_with_trafilatura(
-    html_text: str,
+    tree_or_html,
     base_url: str,
     title_to_skip: str = "",
+    *,
+    favor_recall: bool = False,
+    extract_meta: bool = True,
 ) -> tuple[list[WebArticleBlock], dict[str, str]]:
-    """Извлекает очищенные блоки и метаданные статьи через trafilatura (ленивый импорт)."""
+    """Извлекает очищенные блоки и метаданные статьи через trafilatura (принимает готовое дерево lxml или HTML)."""
+    if tree_or_html is None:
+        return [], {}
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -975,20 +770,24 @@ def _extract_with_trafilatura(
     except Exception:
         return [], {}
 
+    is_str = isinstance(tree_or_html, str)
     meta_out: dict[str, str] = {}
-    try:
-        meta = trafilatura.extract_metadata(html_text, default_url=base_url)
-        if meta is not None:
-            for attr_name in ("title", "author", "sitename", "date", "description", "image", "language"):
-                val = getattr(meta, attr_name, None)
-                if isinstance(val, str) and val.strip():
-                    meta_out[attr_name] = val.strip()
-    except Exception as e:
-        logger.debug("trafilatura.extract_metadata failed: %s", e)
+    if extract_meta:
+        try:
+            meta_input = tree_or_html if is_str else deepcopy(tree_or_html)
+            meta = trafilatura.extract_metadata(meta_input, default_url=base_url)
+            if meta is not None:
+                for attr_name in ("title", "author", "sitename", "date", "description", "image", "language"):
+                    val = getattr(meta, attr_name, None)
+                    if isinstance(val, str) and val.strip():
+                        meta_out[attr_name] = val.strip()
+        except Exception as e:
+            logger.debug("trafilatura.extract_metadata failed: %s", e)
 
     try:
+        extract_input = tree_or_html if is_str else deepcopy(tree_or_html)
         xml_str = trafilatura.extract(
-            html_text,
+            extract_input,
             url=base_url,
             output_format="xml",
             include_formatting=True,
@@ -997,6 +796,7 @@ def _extract_with_trafilatura(
             include_tables=True,
             include_comments=False,
             deduplicate=True,
+            favor_recall=favor_recall,
         )
     except Exception as e:
         logger.debug("trafilatura.extract failed: %s", e)
@@ -1123,14 +923,14 @@ def _blocks_text_length(blocks: list[WebArticleBlock]) -> int:
 
 
 def extract_web_article(html_text: str, url: str) -> WebArticle:
-    """Извлекает метаданные и очищенную структуру статьи из HTML-строки (trafilatura + DOM-фолбэк)."""
-    root = _parse_html_dom(html_text)
+    """Извлекает метаданные и очищенную структуру статьи из HTML-строки (однопроходный lxml + trafilatura)."""
+    tree = _parse_html_tree(html_text)
     parsed_url = urllib.parse.urlsplit(url)
     domain = (parsed_url.hostname or "").lower()
     if domain.startswith("www."):
         domain = domain[4:]
 
-    # Собираем <meta>, <link rel="canonical">, <title>, <html lang>
+    # Собираем <meta>, <link rel="canonical">, <title>, <html lang>, <h1> из готового дерева lxml
     meta_by_name: dict[str, str] = {}
     meta_by_prop: dict[str, str] = {}
     canonical_url = url
@@ -1138,35 +938,49 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
     html_lang = ""
     first_h1 = ""
 
-    for el in root.iter_elements():
-        if el.tag == "html" and not html_lang:
-            html_lang = el.attr("lang").strip()
-        elif el.tag == "title" and not doc_title:
-            doc_title = el.text_content()
-        elif el.tag == "h1" and not first_h1 and not _is_noise_node(el):
-            first_h1 = el.text_content()
-        elif el.tag == "link" and el.attr("rel").lower() == "canonical":
-            href = el.attr("href").strip()
-            if href:
-                cand = urllib.parse.urljoin(url, href)
-                if is_safe_http_url(cand, allow_relative=False, require_https=False):
-                    canonical_url = cand
-        elif el.tag == "meta":
-            content = html.unescape(el.attr("content").strip())
+    if tree is not None:
+        html_lang = (tree.get("lang") or "").strip()
+        if not html_lang:
+            html_nodes = tree.xpath(".//html[@lang]")
+            if html_nodes:
+                html_lang = (html_nodes[0].get("lang") or "").strip()
+        title_nodes = tree.xpath(".//title")
+        if title_nodes:
+            doc_title = _lxml_text(title_nodes[0])
+        for h1_el in tree.xpath(".//h1"):
+            ancestors = {a.tag.lower() for a in h1_el.iterancestors() if isinstance(a.tag, str)}
+            if ancestors & _DROP_SUBTREE_TAGS:
+                continue
+            cand_h1 = _lxml_text(h1_el)
+            if cand_h1:
+                first_h1 = cand_h1
+                break
+        for link_el in tree.xpath(".//link[@href]"):
+            rel_tokens = (link_el.get("rel") or "").strip().lower().split()
+            if "canonical" in rel_tokens:
+                href = (link_el.get("href") or "").strip()
+                if href:
+                    cand = urllib.parse.urljoin(url, href)
+                    if is_safe_http_url(cand, allow_relative=False, require_https=False):
+                        canonical_url = cand
+                        break
+        for meta_el in tree.xpath(".//meta[@content]"):
+            content = html.unescape((meta_el.get("content") or "").strip())
             if not content:
                 continue
-            n = el.attr("name").strip().lower()
-            p = el.attr("property").strip().lower()
+            n = (meta_el.get("name") or "").strip().lower()
+            p = (meta_el.get("property") or "").strip().lower()
             if n and n not in meta_by_name:
                 meta_by_name[n] = content
             if p and p not in meta_by_prop:
                 meta_by_prop[p] = content
 
-    ld = _extract_json_ld_article(root)
+    ld = _extract_json_ld_article(tree)
     base_url = canonical_url or url
+    traf_input = tree if tree is not None else html_text
 
-    # Основной экстрактор: trafilatura (XML + метаданные) с фолбэком на встроенный DOM-парсер
-    traf_blocks, traf_meta = _extract_with_trafilatura(html_text, base_url)
+    # Основной экстрактор: trafilatura по уже разобранному дереву lxml
+    traf_blocks, traf_meta = _extract_with_trafilatura(traf_input, base_url)
 
     site_name = (
         meta_by_prop.get("og:site_name")
@@ -1240,13 +1054,22 @@ def extract_web_article(html_text: str, url: str) -> WebArticle:
     )
     lang = normalize_lang_code(lang_raw)
 
-    # Выбираем trafilatura, если она дала полноценный текст; иначе сравниваем с DOM-фолбэком
-    if _blocks_text_length(traf_blocks) >= 120:
-        blocks = traf_blocks
-    else:
-        content_node = _select_main_content_node(root)
-        dom_blocks = _extract_blocks_from_node(content_node, base_url, title_to_skip=title)
-        blocks = dom_blocks if _blocks_text_length(dom_blocks) > _blocks_text_length(traf_blocks) else traf_blocks
+    # Если trafilatura вернула мало текста, пробуем favor_recall=True и затем компактный lxml-фолбэк
+    blocks = traf_blocks
+    if _blocks_text_length(blocks) < 120:
+        recall_blocks, _ = _extract_with_trafilatura(
+            traf_input,
+            base_url,
+            title_to_skip=title,
+            favor_recall=True,
+            extract_meta=False,
+        )
+        if _blocks_text_length(recall_blocks) > _blocks_text_length(blocks):
+            blocks = recall_blocks
+    if _blocks_text_length(blocks) < 120 and tree is not None:
+        fb_blocks = _extract_fallback_blocks_lxml(tree, base_url, title_to_skip=title)
+        if _blocks_text_length(fb_blocks) > _blocks_text_length(blocks):
+            blocks = fb_blocks
 
     blocks = _postprocess_blocks(blocks, title=title)
 

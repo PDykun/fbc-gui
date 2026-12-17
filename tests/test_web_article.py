@@ -587,6 +587,46 @@ class TestWebArticleCore(unittest.TestCase):
             self.assertEqual(idx[0]["articles_count"], 2)
             self.assertEqual(len(idx[0]["articles"]), 2)
 
+    def test_extract_web_article_favor_recall_retry_and_lxml_fallback(self):
+        short_html = f"""<!doctype html>
+<html lang="ru">
+<head><title>Короткая заметка — Blog</title></head>
+<body>
+  <nav><a href="/home">Меню</a></nav>
+  <article>
+    <h1>Короткая заметка</h1>
+    <p>Основной <strong>текст</strong> заметки со <a href="{_SPEC_URL}">ссылкой</a>.</p>
+    <ul><li>Первый пункт</li><li>Второй пункт</li></ul>
+    <figure><img src="/img/pic.jpg" alt="Фото"><figcaption>Подпись</figcaption></figure>
+  </article>
+  <footer>Копирайт</footer>
+</body>
+</html>"""
+        # 1) Когда trafilatura возвращает пустой результат, срабатывает компактный lxml-фолбэк
+        with patch("core.web_article._extract_with_trafilatura", return_value=([], {})) as mock_traf:
+            art = extract_web_article(short_html, _SAMPLE_URL)
+        self.assertEqual(mock_traf.call_count, 2)  # обычный проход + favor_recall=True
+        self.assertTrue(mock_traf.call_args_list[1].kwargs.get("favor_recall"))
+        self.assertEqual(art.title, "Короткая заметка")
+        kinds = [b.kind for b in art.blocks]
+        self.assertIn("paragraph", kinds)
+        self.assertIn("list", kinds)
+        self.assertIn("image", kinds)
+        joined = " ".join(b.text for b in art.blocks)
+        self.assertIn("Основной текст заметки", joined)
+        self.assertNotIn("Меню", joined)
+        self.assertNotIn("Копирайт", joined)
+
+        # 2) Проверяем, что favor_recall=True подхватывается без потери дерева lxml
+        recall_blocks = [WebArticleBlock(kind="paragraph", text="Длинный текст из повторного прохода " * 6)]
+        with patch(
+            "core.web_article._extract_with_trafilatura",
+            side_effect=[([], {}), (recall_blocks, {})],
+        ):
+            art2 = extract_web_article(short_html, _SAMPLE_URL)
+        self.assertEqual(len(art2.blocks), 1)
+        self.assertIn("повторного прохода", art2.blocks[0].text)
+
 
 class TestWebArticleGui(unittest.TestCase):
     @classmethod

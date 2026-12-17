@@ -1193,6 +1193,7 @@
     "sec_warnings": "ДИАГНОСТИКА И ПРЕДУПРЕЖДЕНИЯ",
     "no_warnings": "✓ Проблем не обнаружено — книга готова к конвертации.",
     "warn_broken_xml": "Обнаружены ошибки XML (требуется восстановление парсером)",
+    "xml_error_line": "Строка {line}, поз. {column}: {message}",
     "warn_missing_title": "Не указано название книги (<book-title>)",
     "warn_missing_author": "Не указан автор книги (<author>)",
     "warn_missing_cover": "Отсутствует обложка книги",

@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from xml.parsers import expat as _xml_expat
 
-from core.fb2.common import FB2_NS, HAS_PIL, Image, logger
+from core.fb2.common import FB2_NS, HAS_LXML, HAS_PIL, LXML_ET, Image, logger
 from core.fs_utils import decode_bytes_with_fallback
 from core.zip_security import (
     DEFAULT_MAX_ENTRY_BYTES,
@@ -247,6 +247,47 @@ def _has_unsafe_xml_prolog(raw_bytes: bytes, decoded_text: str) -> bool:
     return False
 
 
+_XML_DECL_STRIP_RE = re.compile(r"^\s*<\?xml\b[^>]*\?>\s*", re.IGNORECASE)
+_BARE_AMP_RE = re.compile(r"&(?!#(?:\d+|x[0-9a-fA-F]+);|[A-Za-z][A-Za-z0-9._-]*;)")
+
+
+def _recover_xml_with_lxml(cleaned_bytes: bytes, *, html_entities: bool) -> ET.Element | None:
+    """Восстанавливает битый XML/XHTML внутри EPUB через защищённый парсер lxml."""
+    if not (HAS_LXML and LXML_ET is not None):
+        return None
+    if html_entities:
+        try:
+            from lxml import html as lxml_html
+
+            html_text = _XML_DECL_STRIP_RE.sub("", cleaned_bytes.decode("utf-8", errors="replace"), count=1)
+            html_parser = lxml_html.HTMLParser(
+                recover=True,
+                no_network=True,
+                huge_tree=False,
+                encoding="utf-8",
+            )
+            html_root = lxml_html.fromstring(html_text.encode("utf-8"), parser=html_parser)
+            if html_root is not None:
+                return ET.fromstring(LXML_ET.tostring(html_root, encoding="utf-8"))
+        except Exception:
+            pass
+    try:
+        sanitized = _BARE_AMP_RE.sub("&amp;", cleaned_bytes.decode("utf-8", errors="replace")).encode("utf-8")
+        xml_parser = LXML_ET.XMLParser(
+            recover=True,
+            resolve_entities=False,
+            no_network=True,
+            load_dtd=False,
+            huge_tree=False,
+        )
+        xml_root = LXML_ET.fromstring(sanitized, parser=xml_parser)
+        if xml_root is not None:
+            return ET.fromstring(LXML_ET.tostring(xml_root, encoding="utf-8"))
+    except Exception:
+        return None
+    return None
+
+
 def _safe_parse_xml(raw_bytes: bytes, *, html_entities: bool = False) -> ET.Element:
     if not raw_bytes:
         raise EpubError("Empty XML document inside EPUB")
@@ -258,7 +299,15 @@ def _safe_parse_xml(raw_bytes: bytes, *, html_entities: bool = False) -> ET.Elem
     if html_entities:
         cleaned = _XML_INVALID_CHARS_RE.sub("", cleaned)
         cleaned = _replace_html_entities(cleaned)
-    return ET.fromstring(cleaned.encode("utf-8"))
+    cleaned_bytes = cleaned.encode("utf-8")
+    try:
+        return ET.fromstring(cleaned_bytes)
+    except ET.ParseError:
+        recovered = _recover_xml_with_lxml(cleaned_bytes, html_entities=html_entities)
+        if recovered is not None:
+            logger.debug("Recovered malformed EPUB %s via lxml", "XHTML" if html_entities else "XML")
+            return recovered
+        raise
 
 
 def _clean_text(text: str) -> str:

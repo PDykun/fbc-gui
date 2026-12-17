@@ -463,6 +463,57 @@ class TestEpubImporter(unittest.TestCase):
         self.assertFalse(dlg_fb2.btn_repair.isHidden())
         self.assertTrue(dlg_fb2.btn_repair.isEnabled())
 
+    def test_malformed_xhtml_and_opf_recovered_via_lxml(self):
+        from unittest.mock import patch
+
+        from core.epub_xml_utils import _safe_parse_xml
+
+        broken_opf = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Рок & Ролл</dc:title>
+    <dc:creator>Иван Петров</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="pic" href="images/pic.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"""
+        broken_xhtml = """<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<body>
+  <h1>Глава 1</h1>
+  <p>Строка до разрыва<br>Строка после разрыва с <b><i>перекрёстными тегами</b></i> и Rock & Roll.</p>
+  <img src="images/pic.png" alt="картинка">
+  <p>Текст после незакрытого img.</p>
+</body>
+</html>"""
+        epub_path = _create_epub(
+            os.path.join(self.tmp.name, "broken_xhtml.epub"),
+            version="2.0",
+            opf_xml=broken_opf,
+            files={
+                "OEBPS/ch1.xhtml": broken_xhtml,
+                "OEBPS/images/pic.png": _SAMPLE_PNG,
+            },
+        )
+        fb2_bytes = epub_to_fb2_bytes(epub_path)
+        meta = parse_metadata(fb2_bytes)
+        self.assertEqual(meta["title"], "Рок & Ролл")
+        xml_text = fb2_bytes.decode("utf-8")
+        self.assertIn("Строка до разрыва", xml_text)
+        self.assertIn("Текст после незакрытого img.", xml_text)
+        self.assertIn("Rock &amp; Roll", xml_text)
+        root = ET.fromstring(fb2_bytes)
+        binaries = [el for el in root.iter() if el.tag.endswith("binary")]
+        self.assertGreaterEqual(len(binaries), 1)
+
+        # Graceful degradation: без lxml битый XHTML поднимает ET.ParseError
+        with patch("core.epub_xml_utils.HAS_LXML", False):
+            with self.assertRaises(ET.ParseError):
+                _safe_parse_xml(broken_xhtml.encode("utf-8"), html_entities=True)
+
 
 if __name__ == "__main__":
     unittest.main()

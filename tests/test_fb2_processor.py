@@ -1487,6 +1487,54 @@ class TestFb2Processor(unittest.TestCase):
         self.assertIn('{{- if not $out -}}{{- $out = "book" -}}{{- end -}}', tpl)
         self.assertEqual(render_filename_from_tokens([{"type": "tag", "id": "title"}], {"title": ""}), "book")
 
+    def test_inspect_fb2_xml_errors_and_inspector_dialog_rendering(self):
+        from PyQt6.QtWidgets import QApplication
+
+        from core.fb2_processor import inspect_fb2
+        from ui.dialogs.inspector import BookInspectorDialog
+
+        # 1) На валидном FB2 список xml_errors пуст
+        rep_ok = inspect_fb2(VALID_FB2, cover_bytes=FAKE_JPG)
+        self.assertEqual(rep_ok["xml_errors"], [])
+
+        # 2) На битом FB2 lxml собирает конкретные строки/колонки (не более 5)
+        broken_fb2 = (
+            b'<?xml version="1.0" encoding="utf-8"?>\n'
+            b'<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">\n'
+            b"<description><title-info><book-title>A & B</book-title></title-info></description>\n"
+            b"<body><section><p>Line 1 & 2</p><p>Unclosed</section></body>\n"
+            b"</FictionBook>\n"
+        )
+        rep_bad = inspect_fb2(broken_fb2, cover_bytes=FAKE_JPG)
+        self.assertFalse(rep_bad["xml_valid_strict"])
+        self.assertTrue(rep_bad["xml_recovered"])
+        self.assertGreater(len(rep_bad["xml_errors"]), 0)
+        self.assertLessEqual(len(rep_bad["xml_errors"]), 5)
+        first_err = rep_bad["xml_errors"][0]
+        self.assertGreater(first_err["line"], 0)
+        self.assertGreater(first_err["column"], 0)
+        self.assertTrue(bool(first_err["message"]))
+
+        # 3) Graceful degradation при HAS_LXML=False и защита на DOCTYPE/ENTITY
+        with patch("core.fb2_processor.HAS_LXML", False):
+            rep_no_lxml = inspect_fb2(broken_fb2, cover_bytes=FAKE_JPG)
+        self.assertEqual(rep_no_lxml["xml_errors"], [])
+
+        xxe_fb2 = b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "1">]><FictionBook/>'
+        self.assertEqual(inspect_fb2(xxe_fb2, cover_bytes=None)["xml_errors"], [])
+
+        # 4) BookInspectorDialog отображает номера строк под предупреждением broken_xml
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _app = QApplication.instance() or QApplication([])
+        dlg = BookInspectorDialog(None, "broken.fb2", rep_bad, source_format="FB2")
+        try:
+            txt = dlg.warnings_box.toPlainText()
+            self.assertIn(str(first_err["line"]), txt)
+            self.assertIn(first_err["message"], txt)
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

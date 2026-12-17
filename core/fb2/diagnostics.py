@@ -8,7 +8,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from core.fb2.common import (
+    HAS_LXML,
     HAS_PIL,
+    LXML_ET,
     MAX_FB2_XML_BYTES,
     Image,
     get_facade_attr,
@@ -61,6 +63,43 @@ def _is_strict_xml_valid(xml_bytes):
         return True
     except Exception:
         return False
+
+
+def _collect_fb2_xml_errors(xml_bytes, max_errors=5):
+    """Собирает до max_errors конкретных синтаксических ошибок XML (строка, колонка, сообщение) через lxml."""
+    if not xml_bytes or _has_disallowed_xml_declarations(xml_bytes):
+        return []
+    has_lxml = get_facade_attr("HAS_LXML", HAS_LXML)
+    lxml_et = get_facade_attr("LXML_ET", LXML_ET)
+    if not (has_lxml and lxml_et is not None):
+        return []
+    try:
+        parser = lxml_et.XMLParser(
+            recover=True,
+            resolve_entities=False,
+            no_network=True,
+            load_dtd=False,
+            huge_tree=False,
+        )
+        lxml_et.fromstring(xml_bytes, parser=parser)
+    except Exception:
+        return []
+    errors = []
+    seen = set()
+    for entry in getattr(parser, "error_log", ()):
+        line = int(getattr(entry, "line", 0) or 0)
+        col = int(getattr(entry, "column", 0) or 0)
+        msg = str(getattr(entry, "message", "") or "").strip()
+        if not msg:
+            continue
+        key = (line, col, msg)
+        if key in seen:
+            continue
+        seen.add(key)
+        errors.append({"line": line, "column": col, "message": msg})
+        if len(errors) >= max_errors:
+            break
+    return errors
 
 
 def quick_check_fb2(xml_bytes, meta=None, cover_bytes=None, xml_valid_strict=None):
@@ -131,6 +170,7 @@ def inspect_fb2(xml_bytes, meta=None, cover_bytes=_UNSET):
     encoding = _detect_declared_encoding(xml_bytes)
     file_size = len(xml_bytes) if xml_bytes else 0
     xml_valid_strict = _is_strict_xml_valid(xml_bytes)
+    xml_errors = [] if xml_valid_strict else _collect_fb2_xml_errors(xml_bytes)
     root = _parse_fb2_root(xml_bytes) if xml_bytes else None
     xml_recovered = (not xml_valid_strict) and (root is not None)
 
@@ -263,6 +303,7 @@ def inspect_fb2(xml_bytes, meta=None, cover_bytes=_UNSET):
         "file_size_bytes": file_size,
         "xml_valid_strict": xml_valid_strict,
         "xml_recovered": xml_recovered,
+        "xml_errors": xml_errors,
         "warnings": warnings,
         "toc": toc,
         "chapter_count": chapter_count,

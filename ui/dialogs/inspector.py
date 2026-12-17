@@ -208,12 +208,24 @@ class BookInspectorDialog(InspectorTocMixin, InspectorCleanerTypoMixin, QDialog)
         if not warnings:
             self.warnings_box.setPlainText(tr("inspector.no_warnings"))
         else:
+            xml_errors = list(report.get("xml_errors") or [])
             lines = []
             for w in warnings:
                 code = w.get("code", "")
                 sev = "✕" if w.get("severity") == "error" else "⚠"
                 cnt = w.get("count", 1)
                 lines.append(f"{sev} {tr(f'inspector.warn_{code}', count=cnt)}")
+                if code == "broken_xml" and xml_errors:
+                    for err in xml_errors:
+                        lines.append(
+                            "   • "
+                            + tr(
+                                "inspector.xml_error_line",
+                                line=err.get("line", 0),
+                                column=err.get("column", 0),
+                                message=err.get("message", ""),
+                            )
+                        )
             self.warnings_box.setPlainText("\n".join(lines))
         sum_l.addWidget(self.warnings_box, 1)
         return tab_summary
