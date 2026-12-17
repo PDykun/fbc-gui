@@ -4,7 +4,7 @@ import time
 import webbrowser
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDialog
 
 from core.fbc_manager import FBC_TARGET_VERSION, FbcEnsureWorker
 from core.i18n import LOCALE, tr
@@ -19,6 +19,7 @@ from core.updater import (
 )
 from ui.dialogs import (
     FbcSetupDialog,
+    FirstRunWizardDialog,
     UpdateDownloadDialog,
     show_themed_message,
     show_update_dialog,
@@ -30,8 +31,80 @@ logger = get_logger("app")
 class UpdatesController:
     """Контроллер проверки/установки fb2cng и автообновлений FBC GUI."""
 
+    def _should_show_first_run_wizard(self) -> bool:
+        raw = self.app_settings.get("onboarding_completed", "false")
+        if isinstance(raw, bool):
+            return not raw
+        return str(raw).strip().lower() != "true"
+
+    def open_first_run_wizard(self, *, is_first_run=False):
+        """Открывает 3-шаговый мастер настройки (при первом запуске или вручную из Настроек / Справки)."""
+        if getattr(self, "_closing", False) or getattr(self, "_wizard_open", False):
+            return False
+        self._wizard_open = True
+        self._pending_first_run_wizard = False
+
+        update_timer = getattr(self, "_startup_update_timer", None)
+        restart_update_timer = False
+        if update_timer is not None and update_timer.isActive():
+            update_timer.stop()
+            restart_update_timer = True
+
+        dlg = FirstRunWizardDialog(
+            self,
+            base_dir=self.base_dir,
+            presets_dir=self.presets_dir,
+            bundled_presets_dir=self.bundled_presets_dir,
+            app_settings=self.app_settings,
+            connected_readers=getattr(self, "_connected_readers", None),
+            initial_fbc_cmd=getattr(self, "fbc_cmd", ""),
+            initial_fbc_version=getattr(self, "fbc_version", ""),
+            is_first_run=is_first_run,
+        )
+        accepted = False
+        try:
+            accepted = dlg.exec() == QDialog.DialogCode.Accepted
+            if accepted:
+                res = dlg.get_result()
+                preset_name = res.get("preset_name") or ""
+                profile_key = res.get("device_profile") or ""
+                if preset_name and hasattr(self, "apply_preset_by_name"):
+                    self.apply_preset_by_name(preset_name, show_alert=False)
+                elif profile_key and hasattr(self, "on_device_profile_changed"):
+                    self.on_device_profile_changed(profile_key)
+                if res.get("ui_mode") and hasattr(self, "apply_ui_mode"):
+                    self.apply_ui_mode(res["ui_mode"], save=False, notify_watch=False)
+                if res.get("fbc_cmd"):
+                    self.fbc_cmd = res["fbc_cmd"]
+                if res.get("fbc_version"):
+                    self.fbc_version = res["fbc_version"]
+                    if hasattr(self, "lbl_third_party_ver"):
+                        try:
+                            self.lbl_third_party_ver.setText(
+                                f"<b>{tr('about.third_party_ver', ver=self.fbc_version)}</b>"
+                            )
+                        except RuntimeError:
+                            pass
+                if hasattr(self, "update_header_status"):
+                    self.update_header_status()
+            if is_first_run or accepted:
+                self.app_settings["onboarding_completed"] = "true"
+                self.save_app_settings()
+        finally:
+            dlg.deleteLater()
+            self._wizard_open = False
+            if restart_update_timer and not getattr(self, "_closing", False):
+                update_timer.start()
+        return accepted
+
     def _ensure_fbc_on_startup(self, interactive=False, on_ready=None):
         if getattr(self, "_closing", False):
+            return
+        if not interactive and on_ready is None and self._should_show_first_run_wizard():
+            if not self.isVisible():
+                self._pending_first_run_wizard = True
+                return
+            self.open_first_run_wizard(is_first_run=True)
             return
         if self._fbc_worker is not None and self._fbc_worker.isRunning():
             if on_ready is not None:

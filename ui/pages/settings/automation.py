@@ -31,7 +31,7 @@ from ui.theme import PillSelector, RoundedRowDelegate, create_section_card
 def _build_watch_folder_section(win, s_layout):
     title = tr("watch.sec_watch_tray")
     card_watch, l_watch = create_section_card(title)
-    _register_card(win, card_watch, "automation", title)
+    _register_card(win, card_watch, "automation", title, studio_only=True)
 
     win.tray_enabled_selector = PillSelector(
         [(tr("settings.opt_off"), "false"), (tr("settings.opt_on"), "true")],

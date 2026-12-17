@@ -32,6 +32,23 @@ LEGACY_THEME_MAP = {
     "Авто": "Auto",
 }
 
+UI_MODE_BASIC = "basic"
+UI_MODE_STUDIO = "studio"
+UI_MODES = (UI_MODE_BASIC, UI_MODE_STUDIO)
+
+
+def normalize_ui_mode(value, default: str = UI_MODE_STUDIO) -> str:
+    raw = str(value or "").strip().lower()
+    if raw in UI_MODES:
+        return raw
+    return default if default in UI_MODES else UI_MODE_STUDIO
+
+
+def is_basic_ui_mode(app_settings) -> bool:
+    if not isinstance(app_settings, dict):
+        return False
+    return normalize_ui_mode(app_settings.get("ui_mode"), default=UI_MODE_STUDIO) == UI_MODE_BASIC
+
 
 DEVICE_PROFILES = {
     "kindle": {
@@ -243,6 +260,8 @@ def get_default_app_settings():
         "theme_family": "Modern",
         "theme_mode": "auto",
         "language": "",
+        "ui_mode": UI_MODE_STUDIO,
+        "onboarding_completed": "false",
         "active_user_preset": "",
         "device_preset_bindings": {},
         "device_profile": "custom",

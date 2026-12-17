@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.autostart import is_autostart_enabled, is_autostart_supported, set_autostart_enabled
+from core.config import is_basic_ui_mode
 from core.i18n import tr
 from core.logger import get_logger
 from core.notifier import send_system_notification, set_macos_dock_visible
@@ -185,9 +186,11 @@ class TrayWatchController:
                 act_r.setEnabled(False)
 
         # Встроенный Wi-Fi / OPDS-сервер
+        basic_mode = is_basic_ui_mode(getattr(self, "app_settings", None))
         if hasattr(self, "is_lan_server_running"):
-            menu.addSeparator()
             lan_running = self.is_lan_server_running()
+            if lan_running or not basic_mode:
+                menu.addSeparator()
             if lan_running:
                 web_url, opds_url = self.get_lan_server_urls()
                 lan_lbl = tr("lan_server.tray_status_running", url=opds_url or web_url)
@@ -204,7 +207,7 @@ class TrayWatchController:
 
                 act_lan_stop = menu.addAction(tr("lan_server.tray_stop"))
                 act_lan_stop.triggered.connect(self.stop_lan_server)
-            else:
+            elif not basic_mode:
                 act_lan_start = menu.addAction(tr("lan_server.tray_start"))
                 act_lan_start.triggered.connect(lambda: self.start_lan_server_background(quiet=False))
 
@@ -247,13 +250,17 @@ class TrayWatchController:
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        if getattr(self, "_pending_first_run_wizard", False) and hasattr(self, "open_first_run_wizard"):
+            self._pending_first_run_wizard = False
+            QTimer.singleShot(100, lambda: self.open_first_run_wizard(is_first_run=True))
 
     def _open_watch_settings(self):
         self.restore_from_tray()
         if hasattr(self, "switch_page"):
             self.switch_page(PAGE_SETTINGS_INDEX)
         if hasattr(self, "select_settings_category"):
-            self.select_settings_category("automation")
+            target_cat = "general" if is_basic_ui_mode(getattr(self, "app_settings", None)) else "automation"
+            self.select_settings_category(target_cat)
 
     def _open_local_folder(self, folder_path):
         if folder_path and os.path.isdir(folder_path):

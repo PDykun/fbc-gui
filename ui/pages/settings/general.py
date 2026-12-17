@@ -5,6 +5,7 @@ import os
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
 
+from core.config import UI_MODE_BASIC, UI_MODE_STUDIO, normalize_ui_mode
 from core.i18n import LOCALE, get_theme_choices, tr
 from ui.pages.settings.common import _register_card, _register_row
 from ui.theme import FormatComboBox, PillSelector, create_section_card
@@ -14,6 +15,21 @@ def _build_appearance_section(win, s_layout):
     title = tr("settings.sec_appearance")
     card_theme, l_theme = create_section_card(title)
     _register_card(win, card_theme, "general", title)
+
+    win.ui_mode_selector = PillSelector(
+        [
+            (tr("settings.opt_ui_mode_basic"), UI_MODE_BASIC),
+            (tr("settings.opt_ui_mode_studio"), UI_MODE_STUDIO),
+        ],
+        default=normalize_ui_mode(win.app_settings.get("ui_mode"), default=UI_MODE_STUDIO),
+        callback=lambda val: win.apply_ui_mode(val, save=True, notify_watch=True),
+    )
+    _register_row(
+        win, card_theme, "general", l_theme,
+        tr("settings.lbl_ui_mode"),
+        tr("settings.desc_ui_mode"),
+        win.ui_mode_selector,
+    )
 
     win.theme_selector = PillSelector(
         get_theme_choices(),
@@ -37,6 +53,18 @@ def _build_appearance_section(win, s_layout):
         tr("settings.lbl_language"),
         tr("settings.desc_language"),
         win.lang_selector,
+    )
+
+    win.btn_run_setup_wizard = QPushButton(tr("settings.btn_run_wizard"))
+    win.btn_run_setup_wizard.setObjectName("SecondaryButton")
+    win.btn_run_setup_wizard.setProperty("variant", "secondary")
+    win.btn_run_setup_wizard.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_run_setup_wizard.clicked.connect(lambda: win.open_first_run_wizard(is_first_run=False))
+    _register_row(
+        win, card_theme, "general", l_theme,
+        tr("settings.lbl_setup_wizard"),
+        tr("settings.desc_setup_wizard"),
+        win.btn_run_setup_wizard,
     )
     s_layout.addWidget(card_theme)
 

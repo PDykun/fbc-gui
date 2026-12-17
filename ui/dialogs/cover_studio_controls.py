@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.config import is_basic_ui_mode
 from core.cover_studio import (
     PALETTES,
     TEMPLATES,
@@ -133,7 +134,8 @@ class CoverStudioControlsMixin:
         c_lay.addWidget(self._build_templates_card())
         c_lay.addWidget(self._build_palette_card())
         c_lay.addWidget(self._build_typography_card())
-        c_lay.addWidget(self._build_ai_background_card())
+        if not is_basic_ui_mode(getattr(self, "_app_settings", None)):
+            c_lay.addWidget(self._build_ai_background_card())
         c_lay.addStretch(1)
 
         scroll.setWidget(scroll_content)

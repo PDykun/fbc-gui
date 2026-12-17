@@ -743,6 +743,7 @@ def _build_css_code_section(win):
     win.custom_css_edit.textChanged.connect(win.on_custom_css_changed)
     l_code.addWidget(win.custom_css_edit)
 
+    win.css_code_card = c_code
     return c_code
 
 

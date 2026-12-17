@@ -508,6 +508,35 @@ def _migrate_online_libraries_default_path_template(ctx: MigrationContext) -> No
             entry.migration_ids.append("383_online_libraries_default_path_template")
 
 
+@register_migration("448_existing_user_skip_onboarding")
+def _migrate_existing_user_skip_onboarding(ctx: MigrationContext) -> None:
+    """
+    Для существующих установок (где settings.json уже был на диске до обновления)
+    проставляет onboarding_completed='true' и ui_mode='studio' без показа мастера.
+    Для чистых установок файл settings.json ещё не создан, поэтому мастер запустится.
+    """
+    if not ctx.settings_path or not os.path.isfile(ctx.settings_path):
+        return
+    try:
+        with open(ctx.settings_path, encoding="utf-8-sig") as fh:
+            st_data = json.load(fh)
+    except json.JSONDecodeError as e:
+        logger.warning("Повреждён settings.json при миграции онбординга (%s): %s", ctx.settings_path, e)
+        return
+    if not isinstance(st_data, dict):
+        return
+
+    changed = False
+    if "onboarding_completed" not in st_data:
+        st_data["onboarding_completed"] = "true"
+        changed = True
+    if "ui_mode" not in st_data:
+        st_data["ui_mode"] = "studio"
+        changed = True
+    if changed:
+        atomic_write_text(ctx.settings_path, json.dumps(st_data, ensure_ascii=False, indent=2))
+
+
 def _sync_builtin_presets_3way(
     bundled_dir: str,
     presets_dir: str,

@@ -489,7 +489,7 @@ def _build_device_sync_section(win, s_layout):
 def _build_lan_server_section(win, s_layout):
     title = tr("settings.sec_lan_server")
     card_lan, l_lan = create_section_card(title)
-    _register_card(win, card_lan, "delivery", title)
+    _register_card(win, card_lan, "delivery", title, studio_only=True)
 
     def _cur_lan_auth():
         return str(win.app_settings.get("lan_server_auth_mode", "none") or "none").strip().lower()

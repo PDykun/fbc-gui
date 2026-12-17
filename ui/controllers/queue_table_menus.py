@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QMenu, QWidget
 
 from core.comic_converter import is_comic_convertible_format
 from core.comic_importer import is_comic_book_data
-from core.config import DEFAULT_OUTPUT_FORMAT
+from core.config import DEFAULT_OUTPUT_FORMAT, is_basic_ui_mode
 from core.i18n import LOCALE, tr
 
 
@@ -205,7 +205,9 @@ class QueueTableMenusMixin:
             if hasattr(self.btn_sel_inspect, "set_badge_count"):
                 self.btn_sel_inspect.set_badge_count(cnt if cnt > 1 else 0)
         if hasattr(self, "btn_sel_ai"):
-            self.btn_sel_ai.setVisible(cnt == 1 and not has_comic)
+            self.btn_sel_ai.setVisible(
+                cnt == 1 and not has_comic and not is_basic_ui_mode(getattr(self, "app_settings", None))
+            )
         if hasattr(self, "btn_sel_omnibus"):
             self.btn_sel_omnibus.setVisible(cnt >= 2 and (not has_comic or all_comics))
             if hasattr(self.btn_sel_omnibus, "set_badge_count"):
@@ -362,7 +364,7 @@ class QueueTableMenusMixin:
                 lambda r=rows: self.autonumber_series_rows(r),
             )
         )
-        if not has_comic:
+        if not has_comic and not is_basic_ui_mode(getattr(self, "app_settings", None)):
             specs.extend(
                 (
                     ContextMenuActionSpec(separator=True),
@@ -491,6 +493,7 @@ class QueueTableMenusMixin:
         is_single = cnt == 1
         target_rows = [primary_row] if is_single else list(rows)
         has_comic = self._selection_has_comic(target_rows)
+        basic_mode = is_basic_ui_mode(getattr(self, "app_settings", None))
         out_fmt = (getattr(self, "app_settings", None) or {}).get("output_format", DEFAULT_OUTPUT_FORMAT)
         can_convert = (not has_comic) or is_comic_convertible_format(out_fmt)
         specs: list[ContextMenuActionSpec] = []
@@ -514,9 +517,10 @@ class QueueTableMenusMixin:
                 )
             )
         if not has_comic:
-            specs.append(
-                ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True))
-            )
+            if not basic_mode:
+                specs.append(
+                    ContextMenuActionSpec(tr("converter.ctx_debug_convert"), lambda: self.convert_selected(debug=True))
+                )
             if is_single and primary_id is not None:
                 specs.append(
                     ContextMenuActionSpec(
@@ -589,7 +593,7 @@ class QueueTableMenusMixin:
                 lambda r=target_rows: self.open_cover_studio_rows(r),
             )
         )
-        if is_single and primary_id is not None and not has_comic:
+        if is_single and primary_id is not None and not has_comic and not basic_mode:
             specs.extend(
                 (
                     ContextMenuActionSpec(

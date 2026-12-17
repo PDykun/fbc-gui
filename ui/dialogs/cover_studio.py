@@ -65,7 +65,7 @@ class CoverStudioDialog(CoverStudioControlsMixin, CoverStudioAiMixin, QDialog):
         self._books_count = max(1, int(books_count or 1))
         self._is_batch = self._books_count > 1
         self._fonts_dir = fonts_dir
-        self._app_settings = dict(app_settings or {})
+        self._app_settings = dict(app_settings if app_settings is not None else (getattr(parent, "app_settings", None) or {}))
         self._ai_cache_path = resolve_ai_cache_path(base_dir) if base_dir else None
         self._meta = CoverMetadata.from_book_data(book_data or {}, lang=self._lang)
         self._spec = initial_spec or CoverSpec()

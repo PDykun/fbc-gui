@@ -21,6 +21,7 @@ from ui.dialogs.cover_studio import (
     CoverStudioDialog,
     apply_cover_studio_to_books,
 )
+from ui.dialogs.first_run_wizard import FirstRunWizardDialog
 from ui.dialogs.inspector import BatchCleanerDialog, BookInspectorDialog
 from ui.dialogs.lan_server_dialog import LanServerDialog
 from ui.dialogs.litres_login_dialog import LitresLoginDialog, is_embedded_browser_supported
@@ -53,6 +54,7 @@ __all__ = [
     "show_update_dialog",
     "ConversionProgressDialog",
     "ImportProgressDialog",
+    "FirstRunWizardDialog",
     "FbcSetupDialog",
     "UpdateDownloadDialog",
     "BatchCleanerDialog",

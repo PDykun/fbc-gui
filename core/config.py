@@ -34,13 +34,28 @@ from core.config_defaults import (
     LEGACY_THEME_MAP as LEGACY_THEME_MAP,
 )
 from core.config_defaults import (
+    UI_MODE_BASIC as UI_MODE_BASIC,
+)
+from core.config_defaults import (
+    UI_MODE_STUDIO as UI_MODE_STUDIO,
+)
+from core.config_defaults import (
+    UI_MODES as UI_MODES,
+)
+from core.config_defaults import (
     get_default_app_settings as get_default_app_settings,
 )
 from core.config_defaults import (
     get_default_library_output_dir as get_default_library_output_dir,
 )
 from core.config_defaults import (
+    is_basic_ui_mode as is_basic_ui_mode,
+)
+from core.config_defaults import (
     is_library_book_item as is_library_book_item,
+)
+from core.config_defaults import (
+    normalize_ui_mode as normalize_ui_mode,
 )
 from core.config_defaults import (
     resolve_book_output_dir as resolve_book_output_dir,
@@ -523,6 +538,16 @@ def load_app_settings(settings_path, app_settings):
             changed = True
         if app_settings.get("theme_mode") not in ("auto", "light", "dark"):
             app_settings["theme_mode"] = "auto"
+            changed = True
+
+        norm_ui_mode = normalize_ui_mode(app_settings.get("ui_mode"), default=UI_MODE_STUDIO)
+        if app_settings.get("ui_mode") != norm_ui_mode:
+            app_settings["ui_mode"] = norm_ui_mode
+            changed = True
+        raw_onboard = str(app_settings.get("onboarding_completed", "false")).strip().lower()
+        norm_onboard = "true" if raw_onboard in ("true", "1", "yes") else "false"
+        if app_settings.get("onboarding_completed") != norm_onboard:
+            app_settings["onboarding_completed"] = norm_onboard
             changed = True
 
         available_langs = {code for _, code in LOCALE.discover_locales()}

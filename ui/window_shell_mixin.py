@@ -7,7 +7,7 @@ import sys
 import webbrowser
 
 from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence
+from PyQt6.QtGui import QActionGroup, QDragEnterEvent, QDropEvent, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.config import UI_MODE_BASIC, UI_MODE_STUDIO, is_basic_ui_mode, normalize_ui_mode
 from core.css_preview import VALID_FONT_EXTENSIONS
 from core.fb2.xml_io import SUPPORTED_BOOK_EXTENSIONS
 from core.i18n import LOCALE, get_theme_choices, tr
@@ -184,16 +185,84 @@ class MainWindowShellMixin:
             act_redo = self.undo_stack.createRedoAction(self, tr("menu.redo"))
             act_redo.setShortcuts(QKeySequence.StandardKey.Redo)
             edit_menu.addAction(act_redo)
+
+        view_menu = menubar.addMenu(tr("menu.view"))
+        mode_group = QActionGroup(self)
+        mode_group.setExclusive(True)
+        cur_mode = normalize_ui_mode(getattr(self, "app_settings", {}).get("ui_mode", UI_MODE_STUDIO))
+        self._act_ui_mode_basic = view_menu.addAction(tr("menu.ui_mode_basic"))
+        self._act_ui_mode_basic.setCheckable(True)
+        self._act_ui_mode_basic.setChecked(cur_mode == UI_MODE_BASIC)
+        self._act_ui_mode_basic.triggered.connect(
+            lambda checked=False: self.apply_ui_mode(UI_MODE_BASIC, save=True, notify_watch=True)
+        )
+        mode_group.addAction(self._act_ui_mode_basic)
+
+        self._act_ui_mode_studio = view_menu.addAction(tr("menu.ui_mode_studio"))
+        self._act_ui_mode_studio.setCheckable(True)
+        self._act_ui_mode_studio.setChecked(cur_mode == UI_MODE_STUDIO)
+        self._act_ui_mode_studio.triggered.connect(
+            lambda checked=False: self.apply_ui_mode(UI_MODE_STUDIO, save=True, notify_watch=False)
+        )
+        mode_group.addAction(self._act_ui_mode_studio)
+
         help_menu = menubar.addMenu(tr("menu.help"))
         act_docs = help_menu.addAction(tr("menu.user_guide"))
         act_docs.setShortcut(QKeySequence.StandardKey.HelpContents)
         act_docs.triggered.connect(self.open_user_guide)
+        act_wizard = help_menu.addAction(tr("menu.setup_wizard"))
+        act_wizard.triggered.connect(lambda: self.open_first_run_wizard(is_first_run=False))
         help_menu.addSeparator()
         act_check_updates = help_menu.addAction(tr("menu.check_updates"))
         act_check_updates.triggered.connect(lambda: self.check_for_updates(manual=True))
         help_menu.addSeparator()
         act_about = help_menu.addAction(tr("menu.about", app=self.app_name))
         act_about.triggered.connect(lambda: self.switch_page(PAGE_ABOUT_INDEX))
+
+    def apply_ui_mode(self, mode, *, save=True, notify_watch=False):
+        """Мгновенно и неразрушительно переключает режим интерфейса («Базовый» / «Студия»)."""
+        prev_mode = normalize_ui_mode(self.app_settings.get("ui_mode", UI_MODE_STUDIO))
+        target_mode = normalize_ui_mode(mode)
+        self.app_settings["ui_mode"] = target_mode
+        if save and hasattr(self, "save_app_settings"):
+            self.save_app_settings()
+
+        basic = is_basic_ui_mode(self.app_settings)
+
+        sel = getattr(self, "ui_mode_selector", None)
+        if sel is not None and sel.get() != target_mode:
+            sel.set(target_mode)
+
+        for act, is_target in (
+            (getattr(self, "_act_ui_mode_basic", None), target_mode == UI_MODE_BASIC),
+            (getattr(self, "_act_ui_mode_studio", None), target_mode == UI_MODE_STUDIO),
+        ):
+            if act is not None:
+                act.blockSignals(True)
+                act.setChecked(is_target)
+                act.blockSignals(False)
+
+        btn_lan = getattr(self, "btn_lan_server", None)
+        if btn_lan is not None:
+            btn_lan.setVisible(not basic)
+
+        css_code = getattr(self, "css_code_card", None)
+        if css_code is not None:
+            css_code.setVisible(not basic)
+
+        if hasattr(self, "_update_selection_action_bar") and hasattr(self, "_get_active_visible_rows"):
+            self._update_selection_action_bar(self._get_active_visible_rows())
+
+        if hasattr(self, "refresh_settings_visibility"):
+            self.refresh_settings_visibility()
+
+        if hasattr(self, "refresh_tray_menu"):
+            self.refresh_tray_menu()
+
+        if notify_watch and basic and prev_mode != UI_MODE_BASIC:
+            watch_rules = self.app_settings.get("watch_folders") or []
+            if any(isinstance(r, dict) and r.get("enabled") for r in watch_rules):
+                self.show_toast(tr("settings.toast_basic_watch_active"), kind="info", timeout_ms=7000)
 
     def open_user_guide(self):
         url = get_user_guide_url(LOCALE.lang_code)
@@ -480,6 +549,7 @@ class MainWindowShellMixin:
         self.update_convert_button_text()
         self.update_header_status()
         self._restore_widgets_layout_state()
+        self.apply_ui_mode(self.app_settings.get("ui_mode", UI_MODE_STUDIO), save=False)
 
     def _update_converter_nav_badge(self):
         cnt = len(getattr(self, "files_data", None) or {})
