@@ -77,12 +77,13 @@ class FileImportWorker(QThread):
             cover_bytes=cover_bytes,
             xml_valid_strict=xml_valid_strict,
         )
-        return {
+        src_fmt = detect_source_format(path, archive_entry)
+        entry = {
             "path": path,
             "archive_entry": archive_entry,
             "source_key": source_key,
             "display_name": display_name,
-            "source_format": detect_source_format(path, archive_entry),
+            "source_format": src_fmt,
             "from_library": bool(from_library),
             "meta": meta,
             "orig_meta": copy_meta_dict(file_meta),
@@ -96,6 +97,9 @@ class FileImportWorker(QThread):
             "cover_modified": False,
             "warnings": warnings,
         }
+        if src_fmt == "PDF":
+            entry["is_comic"] = False
+        return entry
 
     def _build_comic_book_entry(
         self,
@@ -152,7 +156,7 @@ class FileImportWorker(QThread):
         cancelled = False
         seen_keys = set(self.existing_keys)
 
-        from core.comic_importer import is_comic_path
+        from core.pdf_text_importer import is_comic_source_file
 
         if self.explicit_entries:
             import zipfile
@@ -173,7 +177,7 @@ class FileImportWorker(QThread):
                     self.progress.emit(idx, total, display_name)
                     if source_key in seen_keys:
                         continue
-                    if archive_entry is None and is_comic_path(path):
+                    if archive_entry is None and is_comic_source_file(path):
                         try:
                             entry = self._build_comic_book_entry(
                                 path,
@@ -244,7 +248,7 @@ class FileImportWorker(QThread):
                 break
             base_name = os.path.basename(path)
             self.progress.emit(idx, total, base_name)
-            if is_comic_path(path):
+            if is_comic_source_file(path):
                 source_key = os.path.abspath(path)
                 if source_key in seen_keys:
                     continue

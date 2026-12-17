@@ -64,11 +64,11 @@ def is_comic_path(filepath: str | None) -> bool:
 
 
 def is_comic_book_data(data: Mapping[str, Any] | None) -> bool:
-    """Возвращает True, если запись книги в очереди является комиксом (.cbz / .cbr / .pdf)."""
+    """Возвращает True, если запись книги в очереди является комиксом (.cbz / .cbr / комикс .pdf)."""
     if not isinstance(data, Mapping):
         return False
-    if bool(data.get("is_comic", False)):
-        return True
+    if "is_comic" in data:
+        return bool(data.get("is_comic"))
     if str(data.get("source_format") or "").strip().upper() in ("CBZ", "CBR", "PDF"):
         return True
     return is_comic_path(data.get("path"))

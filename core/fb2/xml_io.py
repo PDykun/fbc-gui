@@ -278,6 +278,18 @@ def iter_fb2_from_file(filepath, *, on_error=None):
             _report_error(base_name, "parse_error", e)
         return
 
+    if low.endswith('.pdf'):
+        from core.pdf_text_importer import pdf_to_fb2_bytes
+
+        try:
+            xml_bytes = pdf_to_fb2_bytes(filepath)
+            if xml_bytes:
+                yield (abs_path, None, base_name, xml_bytes)
+        except Exception as e:
+            logger.warning("Не удалось импортировать текстовый PDF %s: %s", filepath, e)
+            _report_error(base_name, "parse_error", e)
+        return
+
     if low.endswith('.zip'):
         from core.fb3_importer import Fb3DrmError, fb3_bytes_to_fb2_bytes
 
@@ -375,6 +387,9 @@ def load_book_xml(filepath, archive_entry=None):
         if low.endswith('.txt'):
             from core.doc_importer import txt_to_fb2_bytes
             return txt_to_fb2_bytes(filepath)
+        if low.endswith('.pdf'):
+            from core.pdf_text_importer import pdf_to_fb2_bytes
+            return pdf_to_fb2_bytes(filepath)
         if low.endswith('.zip'):
             return extract_fb2_xml(filepath)
         return _read_plain_file_limited(filepath)

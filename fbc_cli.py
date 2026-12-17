@@ -17,7 +17,7 @@ import threading
 
 from core.ai import TTS_BITRATES, TTS_ENGINES, test_image_connection, test_llm_connection, test_tts_connection
 from core.comic_converter import convert_comic_file
-from core.comic_importer import COMIC_EXTENSIONS, inspect_comic
+from core.comic_importer import inspect_comic
 from core.comic_rar import convert_cbr_to_cbz, resolve_cbz_output_path
 from core.config import (
     DEFAULT_OUTPUT_FORMAT,
@@ -43,6 +43,7 @@ from core.fbc_manager import resolve_local_fbc
 from core.fs_utils import atomic_write_bytes
 from core.i18n import LOCALE, init_locale
 from core.logger import get_logger, init_logging
+from core.pdf_text_importer import is_comic_source_file
 from core.version import __app_name__, __build__, __version__
 from core.watch_folder import (
     PRESET_CURRENT_TOKEN,
@@ -184,7 +185,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
         _safe_print("No supported book files found.", file=sys.stderr)
         return 1
 
-    all_comics = all(p.lower().endswith(COMIC_EXTENSIONS) for p in resolved_paths)
+    pdf_mode = getattr(args, "pdf_mode", "auto") or "auto"
+    force_cbz = (args.to or "").strip().lower() == "cbz"
+    all_comics = all(
+        (force_cbz and p.lower().endswith(".pdf")) or is_comic_source_file(p, pdf_mode=pdf_mode)
+        for p in resolved_paths
+    )
     if (not all_comics) and (not fbc_cmd or not os.path.isfile(fbc_cmd)):
         _safe_print("Error: fb2cng (fbc) binary not found. Pass --fbc <path> or install fb2cng.", file=sys.stderr)
         return 2
@@ -226,7 +232,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 _safe_print("Cancelled.", file=sys.stderr)
                 return 130
             try:
-                if src_path.lower().endswith(COMIC_EXTENSIONS):
+                is_comic_item = (
+                    (selected_format == "cbz" and src_path.lower().endswith(".pdf"))
+                    or is_comic_source_file(src_path, pdf_mode=pdf_mode)
+                )
+                if is_comic_item:
                     dest_dir = os.path.abspath(args.out) if args.out else os.path.dirname(os.path.abspath(src_path))
                     os.makedirs(dest_dir, exist_ok=True)
                     if selected_format == "cbz":
@@ -466,7 +476,7 @@ def run_watch_pass_headless(
                 created_all: list[str] = []
                 err_msg = ""
                 try:
-                    if src_path.lower().endswith(COMIC_EXTENSIONS):
+                    if is_comic_source_file(src_path):
                         info = inspect_comic(src_path)
                         meta = dict(info.get("meta") or {})
                         item_data = {
@@ -885,6 +895,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument("--preset", default="", help="User preset name")
     p_conv.add_argument("--no-cover", action="store_true", help="Exclude cover page")
     p_conv.add_argument("--skip-existing", action="store_true", help="Skip already converted up-to-date files")
+    p_conv.add_argument(
+        "--pdf-mode",
+        choices=("auto", "comic", "text"),
+        default="auto",
+        help="PDF import mode: auto-detect (default), force comic, or force text book",
+    )
     p_conv.add_argument("--debug", action="store_true", help="Save fbc debug report")
     p_conv.set_defaults(func=cmd_convert)
 
@@ -910,7 +926,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ai.set_defaults(func=cmd_ai_check)
 
     p_xray = sub.add_parser("xray", help="Generate spoiler-free X-Ray glossary and optional Word Wise hints")
-    p_xray.add_argument("book", help="Input book file (.fb2, .fb3, .zip, .epub, .mobi, .docx, .md, .txt)")
+    p_xray.add_argument("book", help="Input book file (.fb2, .fb3, .zip, .epub, .mobi, .docx, .md, .txt, .pdf)")
     p_xray.add_argument("--lang", default="ru", help="Output language for glossary & hints (default: ru)")
     p_xray.add_argument("--wordwise", action="store_true", help="Also generate Word Wise rare-word glossary")
     p_xray.add_argument("--difficulty", choices=("medium", "advanced"), default="medium", help="Word Wise difficulty")
@@ -921,7 +937,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_xray.set_defaults(func=cmd_xray)
 
     p_tts = sub.add_parser("tts", help="Narrate a book into a chaptered .m4b audiobook with cover art")
-    p_tts.add_argument("book", help="Input book file (.fb2, .fb3, .zip, .epub, .mobi, .docx, .md, .txt)")
+    p_tts.add_argument("book", help="Input book file (.fb2, .fb3, .zip, .epub, .mobi, .docx, .md, .txt, .pdf)")
     p_tts.add_argument("--out", default="", help="Output .m4b file path")
     p_tts.add_argument("--engine", choices=TTS_ENGINES, default="", help="TTS backend override")
     p_tts.add_argument("--voice", default="", help="Voice / speaker identifier")

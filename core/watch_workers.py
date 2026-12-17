@@ -228,7 +228,8 @@ class WatchJobWorker(QThread):
         self._output_meta_map = {}
 
         from core.comic_converter import convert_comic_file, is_comic_convertible_format
-        from core.comic_importer import inspect_comic, is_comic_path
+        from core.comic_importer import inspect_comic
+        from core.pdf_text_importer import is_comic_source_file
 
         prepare_fn = _resolve_watch_hook("prepare_watch_book_item", _default_prepare_watch_book_item)
         convert_fn = _resolve_watch_hook("convert_book_file", convert_book_file)
@@ -250,7 +251,7 @@ class WatchJobWorker(QThread):
             src_err = ""
             src_written_back = False
             try:
-                if is_comic_path(src_path):
+                if is_comic_source_file(src_path):
                     if not is_comic_convertible_format(selected_format):
                         raise RuntimeError(
                             f"Формат {selected_format} не поддерживается для конвертации комиксов CBZ/CBR/PDF."
@@ -510,9 +511,9 @@ class WatchJobWorker(QThread):
             "cancelled": False,
         }
 
-        from core.comic_importer import is_comic_path
+        from core.pdf_text_importer import is_comic_source_file
 
-        has_non_comics = any(not is_comic_path(fp) for fp in self.filepaths)
+        has_non_comics = any(not is_comic_source_file(fp) for fp in self.filepaths)
         if has_non_comics and (not self.fbc_cmd or not os.path.isfile(self.fbc_cmd)):
             summary["error_count"] = len(self.filepaths)
             summary["errors"].append(("fb2cng", "fb2cng binary not found"))
