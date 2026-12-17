@@ -158,6 +158,7 @@ class SettingsController(DeliverySettingsControllerMixin, AiSettingsControllerMi
             "comic_spread_mode",
             "comic_webtoon_mode",
             "comic_kaleido_anti_moire",
+            "pdf_import_mode",
         ):
             return
         self._set_setting(key, str(val or ""), update_fbc=False)

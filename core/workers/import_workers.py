@@ -37,12 +37,14 @@ class FileImportWorker(QThread):
         parent=None,
         explicit_entries=None,
         library_metadata_policy=DEFAULT_LIBRARY_METADATA_POLICY,
+        pdf_import_mode="auto",
     ):
         super().__init__(parent)
         self.filepaths = list(filepaths or [])
         self.explicit_entries = list(explicit_entries or [])
         self.existing_keys = set(existing_keys or ())
         self.library_metadata_policy = normalize_library_metadata_policy(library_metadata_policy)
+        self.pdf_import_mode = str(pdf_import_mode or "auto").strip().lower() or "auto"
         self.skipped_files = []
 
     def _build_book_entry(
@@ -177,7 +179,7 @@ class FileImportWorker(QThread):
                     self.progress.emit(idx, total, display_name)
                     if source_key in seen_keys:
                         continue
-                    if archive_entry is None and is_comic_source_file(path):
+                    if archive_entry is None and is_comic_source_file(path, pdf_mode=self.pdf_import_mode):
                         try:
                             entry = self._build_comic_book_entry(
                                 path,
@@ -248,7 +250,7 @@ class FileImportWorker(QThread):
                 break
             base_name = os.path.basename(path)
             self.progress.emit(idx, total, base_name)
-            if is_comic_source_file(path):
+            if is_comic_source_file(path, pdf_mode=self.pdf_import_mode):
                 source_key = os.path.abspath(path)
                 if source_key in seen_keys:
                     continue

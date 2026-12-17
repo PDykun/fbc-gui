@@ -10,12 +10,14 @@ import xml.etree.ElementTree as ET
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QTableWidget
 
 from core.comic_importer import is_comic_book_data
 from core.comic_pdf import HAS_PYPDFIUM2
+from core.config_defaults import get_default_app_settings
 from core.fb2.metadata import parse_metadata
 from core.fb2.xml_io import extract_cover_from_fb2, iter_fb2_from_file, load_book_xml
+from core.i18n import tr
 from core.pdf_text_importer import (
     classify_pdf_content,
     is_comic_source_file,
@@ -25,6 +27,7 @@ from core.pdf_text_importer import (
 )
 from core.workers.import_workers import FileImportWorker
 from fbc_cli import build_parser
+from ui.controllers.queue_controller import QueueController
 
 
 def _pdf_escape(text: str) -> str:
@@ -248,10 +251,111 @@ class TestPdfTextImporter(unittest.TestCase):
         self.assertEqual(text_entry["meta"]["title"], "The Stone Bridge")
         self.assertIsNotNone(text_entry.get("cover_bytes"))
 
-    def test_cli_parser_pdf_mode_flag(self) -> None:
+    def test_cli_parser_and_default_settings_pdf_mode(self) -> None:
+        self.assertEqual(get_default_app_settings().get("pdf_import_mode"), "auto")
         parser = build_parser()
+        default_args = parser.parse_args(["convert", self.text_pdf])
+        self.assertEqual(default_args.pdf_mode, "")
         args = parser.parse_args(["convert", "--pdf-mode", "text", self.text_pdf])
         self.assertEqual(args.pdf_mode, "text")
+
+    def test_file_import_worker_respects_explicit_pdf_import_mode(self) -> None:
+        comic_worker = FileImportWorker([self.text_pdf], pdf_import_mode="comic")
+        comic_res: list[tuple[list, bool, list]] = []
+        comic_worker.finished_import.connect(lambda imp, canc, sk: comic_res.append((imp, canc, sk)))
+        comic_worker.run()
+        self.assertEqual(len(comic_res[0][0]), 1)
+        forced_comic = comic_res[0][0][0]
+        self.assertTrue(forced_comic.get("is_comic"))
+        self.assertEqual(forced_comic.get("page_count"), 4)
+
+        text_worker = FileImportWorker([self.comic_pdf], pdf_import_mode="text")
+        text_res: list[tuple[list, bool, list]] = []
+        text_worker.finished_import.connect(lambda imp, canc, sk: text_res.append((imp, canc, sk)))
+        text_worker.run()
+        self.assertEqual(len(text_res[0][0]), 1)
+        forced_text = text_res[0][0][0]
+        self.assertIs(forced_text.get("is_comic"), False)
+        self.assertEqual(forced_text.get("source_format"), "PDF")
+
+    def test_queue_context_menu_and_reimport_pdf_mode(self) -> None:
+        class _QueueHarness(QueueController):
+            def __init__(self_inner) -> None:
+                self_inner.table = QTableWidget(0, 9)
+                self_inner.files_data = {}
+                self_inner.app_settings = get_default_app_settings()
+                self_inner._updating_table_items = False
+                self_inner.toasts: list[str] = []
+
+            def _run_queue_bg_task(self_inner, fn, on_done):
+                try:
+                    res = fn()
+                except Exception as exc:
+                    on_done(None, exc)
+                else:
+                    on_done(res, None)
+
+            def show_toast(self_inner, text, **_kwargs):
+                self_inner.toasts.append(text)
+
+            def _refresh_duplicates_state(self_inner):
+                return set()
+
+            def apply_table_filter(self_inner):
+                pass
+
+            def on_table_selection_changed(self_inner):
+                pass
+
+            def _refresh_filename_builder_preview(self_inner):
+                pass
+
+            def _sync_lan_server_if_running(self_inner):
+                pass
+
+            def convert_selected(self_inner, debug=False):
+                pass
+
+        harness = _QueueHarness()
+        item_id = "pdf_item_1"
+        harness.files_data[item_id] = {
+            "item_id": item_id,
+            "path": self.text_pdf,
+            "display_name": os.path.basename(self.text_pdf),
+            "source_format": "PDF",
+            "is_comic": True,
+            "page_count": 4,
+            "meta": {"last": "", "first": "", "mid": "", "series": "", "num": "", "title": "Old Comic Title"},
+            "orig_meta": {"last": "", "first": "", "mid": "", "series": "", "num": "", "title": "Old Comic Title"},
+            "cover_bytes": None,
+            "cover_mime": None,
+            "cover_modified": False,
+            "warnings": [],
+        }
+        harness.table.insertRow(0)
+        harness._populate_table_row(0, item_id, harness.files_data[item_id])
+
+        specs_comic = harness._build_table_context_menu_spec([0], 0, item_id)
+        labels_comic = [s.label for s in specs_comic]
+        self.assertIn(tr("converter.ctx_pdf_reimport_as_text"), labels_comic)
+        self.assertNotIn(tr("converter.ctx_pdf_reimport_as_comic"), labels_comic)
+
+        harness.reimport_pdf_rows_as_mode([0], "text")
+        self.assertIs(harness.files_data[item_id]["is_comic"], False)
+        self.assertEqual(harness.files_data[item_id]["page_count"], 0)
+        self.assertEqual(harness.files_data[item_id]["meta"]["title"], "The Stone Bridge")
+        self.assertEqual(harness.table.item(0, 6).text(), "The Stone Bridge")
+        self.assertEqual(len(harness.toasts), 1)
+
+        specs_text = harness._build_table_context_menu_spec([0], 0, item_id)
+        labels_text = [s.label for s in specs_text]
+        self.assertIn(tr("converter.ctx_pdf_reimport_as_comic"), labels_text)
+        self.assertNotIn(tr("converter.ctx_pdf_reimport_as_text"), labels_text)
+
+        harness.reimport_pdf_rows_as_mode([0], "comic")
+        self.assertIs(harness.files_data[item_id]["is_comic"], True)
+        self.assertEqual(harness.files_data[item_id]["page_count"], 4)
+        self.assertEqual(len(harness.toasts), 2)
 
 
 if __name__ == "__main__":

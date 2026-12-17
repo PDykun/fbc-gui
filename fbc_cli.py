@@ -185,7 +185,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         _safe_print("No supported book files found.", file=sys.stderr)
         return 1
 
-    pdf_mode = getattr(args, "pdf_mode", "auto") or "auto"
+    pdf_mode = getattr(args, "pdf_mode", "") or str(settings.get("pdf_import_mode", "auto") or "auto")
     force_cbz = (args.to or "").strip().lower() == "cbz"
     all_comics = all(
         (force_cbz and p.lower().endswith(".pdf")) or is_comic_source_file(p, pdf_mode=pdf_mode)
@@ -470,13 +470,14 @@ def run_watch_pass_headless(
             enrich_cache: dict = {}
             state_entries: list[dict] = []
 
+            pdf_mode = str(merged.get("pdf_import_mode", "auto") or "auto")
             for src_path, src_size, src_mtime in pending:
                 if cancel_event is not None and cancel_event.is_set():
                     break
                 created_all: list[str] = []
                 err_msg = ""
                 try:
-                    if is_comic_source_file(src_path):
+                    if is_comic_source_file(src_path, pdf_mode=pdf_mode):
                         info = inspect_comic(src_path)
                         meta = dict(info.get("meta") or {})
                         item_data = {
@@ -898,8 +899,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_conv.add_argument(
         "--pdf-mode",
         choices=("auto", "comic", "text"),
-        default="auto",
-        help="PDF import mode: auto-detect (default), force comic, or force text book",
+        default="",
+        help="PDF import mode: auto-detect, force comic, or force text book (default: from settings.json or auto)",
     )
     p_conv.add_argument("--debug", action="store_true", help="Save fbc debug report")
     p_conv.set_defaults(func=cmd_convert)

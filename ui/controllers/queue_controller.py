@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QDialog, QFileDialog
+from PyQt6.QtWidgets import QDialog, QFileDialog, QTableWidgetItem
 
 from core.config import DEFAULT_OUTPUT_FORMAT
 from core.fb2_processor import (
@@ -501,6 +501,146 @@ class QueueController(QueueTableViewMixin, QueueInspectorCleanerMixin, QueueAiCo
                 self._notify_success(
                     tr("common.success"), tr("converter.msg_cbr_to_cbz_ok", count=len(updated_ids))
                 )
+
+        self._run_queue_bg_task(_work, _done)
+
+    def reimport_pdf_rows_as_mode(self, rows, target_mode: str):
+        """Переоткрывает выбранные .pdf строки в очереди как текстовую книгу (text) или комикс/скан (comic)."""
+        if not rows or not hasattr(self, "table"):
+            return
+        mode = "text" if str(target_mode or "").strip().lower() == "text" else "comic"
+        targets = []
+        for iid in self._row_item_ids(rows, sort_rows=True, deduplicate=False):
+            data = self.files_data.get(iid)
+            if not data:
+                continue
+            path = str(data.get("path") or "")
+            if path.lower().endswith(".pdf"):
+                targets.append((iid, path))
+        if not targets:
+            return
+
+        def _work():
+            from core.comic_importer import inspect_comic
+            from core.fb2.diagnostics import quick_check_fb2
+            from core.fb2.metadata import parse_metadata
+            from core.fb2.xml_io import _parse_fb2_root_with_validity, extract_cover_from_fb2
+            from core.pdf_text_importer import pdf_to_fb2_bytes
+
+            reimported, errors = [], []
+            for item_id, pdf_path in targets:
+                try:
+                    if mode == "comic":
+                        info = inspect_comic(pdf_path)
+                        meta = copy_meta_dict(info["meta"])
+                        reimported.append(
+                            (
+                                item_id,
+                                {
+                                    "is_comic": True,
+                                    "comic_manga": str(info.get("manga") or ""),
+                                    "page_count": int(info.get("page_count", 0) or 0),
+                                    "meta": meta,
+                                    "orig_meta": copy_meta_dict(meta),
+                                    "baseline_meta": copy_meta_dict(meta),
+                                    "cover_bytes": info.get("cover_bytes"),
+                                    "cover_mime": info.get("cover_mime"),
+                                    "orig_cover_bytes": info.get("cover_bytes"),
+                                    "orig_cover_mime": info.get("cover_mime"),
+                                    "cover_modified": False,
+                                    "warnings": list(info.get("warnings") or ()),
+                                },
+                            )
+                        )
+                    else:
+                        xml_bytes = pdf_to_fb2_bytes(pdf_path)
+                        root, xml_valid_strict = _parse_fb2_root_with_validity(xml_bytes)
+                        meta = parse_metadata(xml_bytes, root=root)
+                        cover_bytes, cover_mime = extract_cover_from_fb2(xml_bytes, root=root)
+                        warnings = quick_check_fb2(
+                            xml_bytes,
+                            meta=meta,
+                            cover_bytes=cover_bytes,
+                            xml_valid_strict=xml_valid_strict,
+                        )
+                        meta_copy = copy_meta_dict(meta)
+                        reimported.append(
+                            (
+                                item_id,
+                                {
+                                    "is_comic": False,
+                                    "comic_manga": "",
+                                    "page_count": 0,
+                                    "meta": meta_copy,
+                                    "orig_meta": copy_meta_dict(meta_copy),
+                                    "baseline_meta": copy_meta_dict(meta_copy),
+                                    "cover_bytes": cover_bytes,
+                                    "cover_mime": cover_mime,
+                                    "orig_cover_bytes": cover_bytes,
+                                    "orig_cover_mime": cover_mime,
+                                    "cover_modified": False,
+                                    "warnings": list(warnings or ()),
+                                },
+                            )
+                        )
+                except Exception as e:
+                    logger.error("Ошибка переоткрытия PDF (%s -> %s): %s", pdf_path, mode, e)
+                    errors.append(f"{os.path.basename(pdf_path)}: {e}")
+            return reimported, errors
+
+        def _done(res, err):
+            if err is not None:
+                show_themed_message(self, tr("common.error"), tr("converter.err_pdf_reimport", e=err), "error")
+                return
+            reimported, errors = res or ([], [])
+            updated_ids = []
+            if reimported:
+                from ui.controllers.queue_table_view import _META_COLUMN_KEYS
+
+                self._updating_table_items = True
+                try:
+                    for item_id, updates in reimported:
+                        live = self.files_data.get(item_id)
+                        if live is None:
+                            continue
+                        live.update(updates)
+                        live["converted_outputs"] = []
+                        live["cleaned_xml_path"] = ""
+                        live["content_modified"] = False
+                        live["clean_summary"] = None
+                        live["status"] = ""
+                        live["status_error"] = ""
+                        updated_ids.append(item_id)
+                    updated_set = set(updated_ids)
+                    for r in range(self.table.rowCount()):
+                        it0 = self.table.item(r, 0)
+                        if it0 and (iid := it0.data(Qt.ItemDataRole.UserRole)) in updated_set:
+                            live = self.files_data[iid]
+                            meta = live["meta"]
+                            for col_idx, key in enumerate(_META_COLUMN_KEYS, start=1):
+                                cell = self.table.item(r, col_idx)
+                                if cell is not None:
+                                    cell.setText(meta.get(key, ""))
+                                else:
+                                    self.table.setItem(r, col_idx, QTableWidgetItem(meta.get(key, "")))
+                            it_target = QTableWidgetItem(self._format_target_cell_text(live))
+                            it_target.setFlags(it_target.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                            self.table.setItem(r, 7, it_target)
+                            self.table.setItem(r, 8, self._make_status_item("", "", live.get("warnings")))
+                finally:
+                    self._updating_table_items = False
+                self._refresh_duplicates_state()
+                self.apply_table_filter()
+                self.on_table_selection_changed()
+                self._refresh_filename_builder_preview()
+                self._sync_lan_server_if_running()
+            if errors:
+                show_themed_message(
+                    self, tr("common.error"), tr("converter.err_pdf_reimport", e="\n".join(errors)), "error"
+                )
+            elif updated_ids:
+                msg_key = "converter.msg_pdf_reimport_text_ok" if mode == "text" else "converter.msg_pdf_reimport_comic_ok"
+                self._notify_success(tr("common.success"), tr(msg_key, count=len(updated_ids)))
 
         self._run_queue_bg_task(_work, _done)
 

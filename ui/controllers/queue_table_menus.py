@@ -197,6 +197,25 @@ class QueueTableMenusMixin:
                 ro_rows.append(r)
         return ro_rows
 
+    def _selection_pdf_rows_by_mode(self, rows) -> tuple[list[int], list[int]]:
+        if not rows or not hasattr(self, "table") or not hasattr(self, "files_data"):
+            return [], []
+        comic_pdf_rows: list[int] = []
+        text_pdf_rows: list[int] = []
+        for r in rows:
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if not data or not str(data.get("path") or "").lower().endswith(".pdf"):
+                continue
+            if is_comic_book_data(data):
+                comic_pdf_rows.append(r)
+            else:
+                text_pdf_rows.append(r)
+        return comic_pdf_rows, text_pdf_rows
+
     def _update_selection_action_bar(self, rows):
         bar = getattr(self, "selection_action_bar", None)
         if bar is None:
@@ -380,6 +399,25 @@ class QueueTableMenusMixin:
                     lambda r=cbr_rows: self.convert_cbr_rows_to_cbz(r),
                 )
             )
+        comic_pdf_rows, text_pdf_rows = self._selection_pdf_rows_by_mode(rows)
+        if comic_pdf_rows:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_pdf_reimport_as_text")
+                    if len(comic_pdf_rows) == 1
+                    else tr("converter.ctx_pdf_reimport_as_text_multi", count=len(comic_pdf_rows)),
+                    lambda r=comic_pdf_rows: self.reimport_pdf_rows_as_mode(r, "text"),
+                )
+            )
+        if text_pdf_rows:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_pdf_reimport_as_comic")
+                    if len(text_pdf_rows) == 1
+                    else tr("converter.ctx_pdf_reimport_as_comic_multi", count=len(text_pdf_rows)),
+                    lambda r=text_pdf_rows: self.reimport_pdf_rows_as_mode(r, "comic"),
+                )
+            )
         if not has_comic:
             specs.append(ContextMenuActionSpec(tr("converter.ctx_organize_fb2"), lambda r=rows: self.organize_fb2_rows(r)))
         specs.append(
@@ -538,6 +576,25 @@ class QueueTableMenusMixin:
                     if len(cbr_rows) == 1
                     else tr("converter.ctx_cbr_to_cbz_multi", count=len(cbr_rows)),
                     lambda r=cbr_rows: self.convert_cbr_rows_to_cbz(r),
+                )
+            )
+        comic_pdf_rows, text_pdf_rows = self._selection_pdf_rows_by_mode(target_rows)
+        if comic_pdf_rows:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_pdf_reimport_as_text")
+                    if len(comic_pdf_rows) == 1
+                    else tr("converter.ctx_pdf_reimport_as_text_multi", count=len(comic_pdf_rows)),
+                    lambda r=comic_pdf_rows: self.reimport_pdf_rows_as_mode(r, "text"),
+                )
+            )
+        if text_pdf_rows:
+            specs.append(
+                ContextMenuActionSpec(
+                    tr("converter.ctx_pdf_reimport_as_comic")
+                    if len(text_pdf_rows) == 1
+                    else tr("converter.ctx_pdf_reimport_as_comic_multi", count=len(text_pdf_rows)),
+                    lambda r=text_pdf_rows: self.reimport_pdf_rows_as_mode(r, "comic"),
                 )
             )
         if is_single and has_comic and primary_id is not None:

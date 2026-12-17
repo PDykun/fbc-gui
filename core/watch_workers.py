@@ -234,6 +234,7 @@ class WatchJobWorker(QThread):
         prepare_fn = _resolve_watch_hook("prepare_watch_book_item", _default_prepare_watch_book_item)
         convert_fn = _resolve_watch_hook("convert_book_file", convert_book_file)
         comic_convert_fn = _resolve_watch_hook("convert_comic_file", convert_comic_file)
+        pdf_mode = str(merged_settings.get("pdf_import_mode", "auto") or "auto")
 
         for src_path in self.filepaths:
             if self._cancel_event.is_set() or self.isInterruptionRequested():
@@ -251,7 +252,7 @@ class WatchJobWorker(QThread):
             src_err = ""
             src_written_back = False
             try:
-                if is_comic_source_file(src_path):
+                if is_comic_source_file(src_path, pdf_mode=pdf_mode):
                     if not is_comic_convertible_format(selected_format):
                         raise RuntimeError(
                             f"Формат {selected_format} не поддерживается для конвертации комиксов CBZ/CBR/PDF."
@@ -513,7 +514,8 @@ class WatchJobWorker(QThread):
 
         from core.pdf_text_importer import is_comic_source_file
 
-        has_non_comics = any(not is_comic_source_file(fp) for fp in self.filepaths)
+        pdf_mode = str(self.base_app_settings.get("pdf_import_mode", "auto") or "auto")
+        has_non_comics = any(not is_comic_source_file(fp, pdf_mode=pdf_mode) for fp in self.filepaths)
         if has_non_comics and (not self.fbc_cmd or not os.path.isfile(self.fbc_cmd)):
             summary["error_count"] = len(self.filepaths)
             summary["errors"].append(("fb2cng", "fb2cng binary not found"))

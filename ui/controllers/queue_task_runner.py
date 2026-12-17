@@ -215,7 +215,10 @@ class QueueTaskRunner:
         dlg = ImportProgressDialog(parent_w)
         self._host._import_progress_dlg = dlg
 
-        worker_kwargs: dict[str, Any] = {"parent": parent_w}
+        worker_kwargs: dict[str, Any] = {
+            "parent": parent_w,
+            "pdf_import_mode": str((getattr(self._host, "app_settings", None) or {}).get("pdf_import_mode", "auto")),
+        }
         if explicit_entries is not None:
             worker_kwargs["explicit_entries"] = explicit_entries
         if library_metadata_policy is not None:

@@ -297,6 +297,7 @@ class LibraryTaskRunner:
             parent=self._parent_qobject(),
             explicit_entries=explicit_entries,
             library_metadata_policy=library_metadata_policy,
+            pdf_import_mode=str((getattr(self._host, "app_settings", None) or {}).get("pdf_import_mode", "auto")),
         )
         self._host._import_worker = worker
 

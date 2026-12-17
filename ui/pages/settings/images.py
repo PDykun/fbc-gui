@@ -223,4 +223,20 @@ def _build_images_section(win, s_layout):
         tr("settings.desc_comic_kaleido_anti_moire"),
         win.comic_kaleido_anti_moire_selector,
     )
+
+    win.pdf_import_mode_selector = PillSelector(
+        [
+            (tr("settings.opt_auto"), "auto"),
+            (tr("settings.opt_pdf_mode_comic"), "comic"),
+            (tr("settings.opt_pdf_mode_text"), "text"),
+        ],
+        default=str(win.app_settings.get("pdf_import_mode", "auto")),
+        callback=lambda v: win.on_comic_setting_changed("pdf_import_mode", v),
+    )
+    _register_row(
+        win, card_img, "images", l_img,
+        tr("settings.lbl_pdf_import_mode"),
+        tr("settings.desc_pdf_import_mode"),
+        win.pdf_import_mode_selector,
+    )
     s_layout.addWidget(card_img)
