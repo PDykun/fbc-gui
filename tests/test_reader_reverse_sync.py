@@ -17,8 +17,15 @@ from core.reader_sync import (
     DeviceReadingRecord,
     DeviceSyncSnapshot,
     apply_reverse_sync_plan,
+    build_combined_reverse_sync_plan,
     build_reverse_sync_plan,
+    parse_kindle_clippings_text,
+    parse_lua_table,
+    read_folder_reading_state,
+    read_kindle_clippings,
+    read_kindle_clippings_from_mtp,
     read_kobo_reading_state,
+    read_koreader_sdr_state,
 )
 from core.user_state import (
     USER_STATE_BACKUP_VERSION,
@@ -493,7 +500,7 @@ class TestKoboReaderAndMatcher(unittest.TestCase):
 
     def test_capabilities_and_kobo_db_synced_content_ids(self):
         self.assertTrue(resolve_reader_capabilities("folder").can_pull_reading_state)
-        self.assertFalse(resolve_reader_capabilities("mtp").can_pull_reading_state)
+        self.assertTrue(resolve_reader_capabilities("mtp").can_pull_reading_state)
         self.assertFalse(resolve_reader_capabilities("remarkable").can_pull_reading_state)
 
         book_fp = os.path.join(self.books_dir, "TestBook.kepub.epub")
@@ -601,6 +608,201 @@ class TestReverseSyncDialogsOffscreen(unittest.TestCase):
             finally:
                 dlg.deleteLater()
                 self._app.processEvents()
+
+
+class TestKindleClippingsAndKOReaderSdr(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.user_db = os.path.join(self._tmp.name, "user_state.db")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_parse_kindle_clippings_en_and_ru(self):
+        raw = (
+            "\ufeffDune (Deluxe Edition) (Frank Herbert)\r\n"
+            "- Your Highlight on page 12 | Location 123-125 | Added on Monday, June 10, 2026 6:30:00 PM\r\n"
+            "\r\n"
+            "Fear is the mind-killer.\r\n"
+            "==========\r\n"
+            "Dune (Deluxe Edition) (Frank Herbert)\r\n"
+            "- Your Note on Location 125 | Added on Monday, June 10, 2026 6:31:00 PM\r\n"
+            "\r\n"
+            "Remember this mantra\r\n"
+            "==========\r\n"
+            "Солярис (Станислав Лем)\r\n"
+            "- Ваш выделенный фрагмент на стр. 45 | в месте 600-605 | Добавлено: среда, 12 июня 2026 г. в 20:15:00\r\n"
+            "\r\n"
+            "Человеку нужен человек.\r\n"
+            "==========\r\n"
+            "Солярис (Станислав Лем)\r\n"
+            "- Ваша закладка в месте 610 | Добавлено: среда, 12 июня 2026 г. в 20:16:00\r\n"
+            "\r\n"
+            "\r\n"
+            "==========\r\n"
+        )
+        snap = parse_kindle_clippings_text(raw, device_id="kindle:pw", device_name="Kindle Paperwhite")
+        self.assertEqual(snap.device_family, "kindle")
+        self.assertEqual(len(snap.records), 2)
+        self.assertEqual(len(snap.highlights), 4)
+
+        by_title = {r.title: r for r in snap.records}
+        self.assertEqual(by_title["Dune (Deluxe Edition)"].author, "Frank Herbert")
+        self.assertEqual(by_title["Dune (Deluxe Edition)"].last_read_at, "2026-06-10T18:31:00Z")
+        self.assertEqual(by_title["Солярис"].author, "Станислав Лем")
+        self.assertEqual(by_title["Солярис"].last_read_at, "2026-06-12T20:16:00Z")
+
+        kinds = [h.kind for h in snap.highlights]
+        self.assertEqual(kinds, ["highlight", "note", "highlight", "bookmark"])
+        self.assertEqual(snap.highlights[0].location, "p. 12, loc. 123-125")
+        self.assertEqual(snap.highlights[1].note_text, "Remember this mantra")
+
+    def test_read_kindle_clippings_usb_and_mtp(self):
+        docs_dir = os.path.join(self._tmp.name, "Kindle", "documents")
+        os.makedirs(docs_dir, exist_ok=True)
+        clip_fp = os.path.join(docs_dir, "My Clippings.txt")
+        sample = (
+            "Foundation (Isaac Asimov)\n"
+            "- Your Highlight on Location 10-12 | Added on Tuesday, July 1, 2026 9:00:00 AM\n\n"
+            "Violence is the last refuge of the incompetent.\n"
+            "==========\n"
+        )
+        with open(clip_fp, "w", encoding="utf-8-sig") as f:
+            f.write(sample)
+
+        snap_usb = read_kindle_clippings(docs_dir, device_name="Kindle USB")
+        self.assertEqual(len(snap_usb.records), 1)
+        self.assertEqual(len(snap_usb.highlights), 1)
+
+        class _FakeMtp:
+            def find_entry_by_path(self, path, cancel_event=None):
+                if path == "documents/My Clippings.txt":
+                    return SimpleNamespace(object_id="obj-clip", path=path, is_dir=False)
+                return None
+
+            def download_file(self, object_id, dest_path, progress_cb=None):
+                with open(dest_path, "w", encoding="utf-8") as out:
+                    out.write(sample)
+                return dest_path
+
+        snap_mtp = read_kindle_clippings_from_mtp(_FakeMtp(), device_id="scribe1", device_name="Kindle Scribe")
+        self.assertEqual(snap_mtp.device_family, "kindle")
+        self.assertEqual(len(snap_mtp.highlights), 1)
+        self.assertEqual(snap_mtp.highlights[0].quote_text, "Violence is the last refuge of the incompetent.")
+
+    def test_koreader_lua_parser_modern_and_legacy_sdr(self):
+        parsed = parse_lua_table(
+            """
+            -- comment line
+            return {
+                ["doc_props"] = {
+                    ["title"] = "Пикник на обочине",
+                    ["authors"] = "Стругацкий Аркадий",
+                },
+                ["percent_finished"] = 0.64,
+                ["partial_md5_checksum"] = "abc123def456",
+                ["summary"] = {
+                    ["status"] = "reading",
+                    ["modified"] = "2026-06-15 14:20:00",
+                },
+                --[[ block comment ]]
+                ["annotations"] = {
+                    [1] = {
+                        ["text"] = [[Счастье для всех, даром!]],
+                        ["note"] = "Финал",
+                        ["chapter"] = "Глава 4",
+                        ["datetime"] = "2026-06-15 14:19:00",
+                        ["pos0"] = "/body/DocFragment[4]/p[10]",
+                        ["color"] = "yellow",
+                    },
+                },
+            }
+            """
+        )
+        self.assertEqual(parsed["doc_props"]["title"], "Пикник на обочине")
+        self.assertAlmostEqual(parsed["percent_finished"], 0.64)
+
+        vol = os.path.join(self._tmp.name, "KOReaderVol")
+        sdr1 = os.path.join(vol, "Books", "Пикник на обочине.sdr")
+        sdr2 = os.path.join(vol, "Books", "LegacyBook.sdr")
+        os.makedirs(sdr1, exist_ok=True)
+        os.makedirs(sdr2, exist_ok=True)
+
+        with open(os.path.join(sdr1, "metadata.epub.lua"), "w", encoding="utf-8") as f:
+            f.write(
+                """return {
+                    ["doc_props"] = { ["title"] = "Пикник на обочине", ["authors"] = "Стругацкий Аркадий" },
+                    ["percent_finished"] = 0.64,
+                    ["partial_md5_checksum"] = "abc123def456",
+                    ["summary"] = { ["status"] = "reading", ["modified"] = "2026-06-15 14:20:00" },
+                    ["annotations"] = {
+                        [1] = { ["text"] = "Счастье для всех, даром!", ["note"] = "Финал", ["chapter"] = "Глава 4", ["datetime"] = "2026-06-15 14:19:00", ["pos0"] = "p.10" },
+                    },
+                }"""
+            )
+        with open(os.path.join(sdr2, "metadata.fb2.lua"), "w", encoding="utf-8") as f:
+            f.write(
+                """return {
+                    ["doc_props"] = { ["title"] = "Legacy Book", ["authors"] = "Old Author" },
+                    ["percent_finished"] = 1.0,
+                    ["summary"] = { ["status"] = "complete", ["modified"] = "2026-06-14 10:00:00" },
+                    ["highlight"] = {
+                        [12] = {
+                            [1] = { ["text"] = "Legacy highlight text", ["chapter"] = "Ch 2", ["datetime"] = "2026-06-14 09:00:00" },
+                        },
+                    },
+                }"""
+            )
+
+        snap = read_koreader_sdr_state(vol, device_name="PocketBook KOReader")
+        self.assertEqual(snap.device_family, "koreader")
+        self.assertEqual(len(snap.records), 2)
+        self.assertEqual(len(snap.highlights), 2)
+
+        by_title = {r.title: r for r in snap.records}
+        self.assertEqual(by_title["Пикник на обочине"].external_id, "koreader:abc123def456")
+        self.assertEqual(by_title["Пикник на обочине"].status, "reading")
+        self.assertEqual(by_title["Пикник на обочине"].progress_pct, 64)
+        self.assertEqual(by_title["Legacy Book"].status, "read")
+        self.assertEqual(by_title["Legacy Book"].progress_pct, 100)
+
+    def test_multi_source_folder_dispatcher_kobo_plus_koreader(self):
+        vol = os.path.join(self._tmp.name, "ComboKobo")
+        os.makedirs(os.path.join(vol, "Books"), exist_ok=True)
+        kobo_db = _create_kobo_sqlite(vol)
+        conn = sqlite3.connect(kobo_db)
+        conn.execute(
+            """
+            INSERT INTO content (ContentID, ContentType, Title, Attribution, ReadStatus, ___PercentRead, DateLastRead, Hidden)
+            VALUES ('file:///mnt/onboard/Books/KoboBook.kepub.epub', '6', 'Kobo Book', 'Author K', 1, 30, '2026-06-10T10:00:00Z', 'false')
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        sdr = os.path.join(vol, "Books", "KOReaderBook.sdr")
+        os.makedirs(sdr, exist_ok=True)
+        with open(os.path.join(sdr, "metadata.epub.lua"), "w", encoding="utf-8") as f:
+            f.write(
+                """return {
+                    ["doc_props"] = { ["title"] = "KO Book", ["authors"] = "Author KO" },
+                    ["percent_finished"] = 0.75,
+                    ["partial_md5_checksum"] = "ff0011",
+                    ["summary"] = { ["status"] = "reading", ["modified"] = "2026-06-11 10:00:00" },
+                }"""
+            )
+
+        snaps = read_folder_reading_state(vol, device_name="Kobo Clara")
+        self.assertEqual(len(snaps), 2)
+        with UserStateStore(self.user_db) as store:
+            plan = build_combined_reverse_sync_plan(snaps, store)
+            self.assertEqual(len(plan.updates), 2)
+            res = apply_reverse_sync_plan(plan, store)
+            self.assertEqual(res.books_updated, 2)
+
+            # Повторный план пустой (идемпотентность)
+            plan2 = build_combined_reverse_sync_plan(snaps, store)
+            self.assertEqual(len(plan2.updates), 0)
 
 
 if __name__ == "__main__":

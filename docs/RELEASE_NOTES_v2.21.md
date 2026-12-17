@@ -1,11 +1,11 @@
-# FBC GUI v2.21 (build 444)
+# FBC GUI v2.21 (build 445)
 
 ## Русская версия
 
-**Добавлена обратная синхронизация прогресса чтения, цитат и заметок с ридеров Kobo, а также просмотр и копирование цитат книг в Библиотеке, режим сохранения исходного имени файла и улучшения локальной генерации AI-обложек в Cover Studio.**
+**Добавлена обратная синхронизация прогресса чтения, цитат и заметок с ридеров Kobo, Kindle (USB и MTP) и KOReader, а также просмотр и копирование цитат книг в Библиотеке, режим сохранения исходного имени файла и улучшения локальной генерации AI-обложек в Cover Studio.**
 
 **Новые возможности и улучшения**
-- **Обратная синхронизация с ридеров Kobo**: на вкладке **Ридер** для подключённых USB-ридеров появилась кнопка **«Забрать прогресс»**. Приложение безопасно (в режиме только чтения) считывает прогресс чтения, статусы, цитаты и заметки из базы данных Kobo, показывает предпросмотр найденных изменений и позволяет выборочно перенести их в трекер чтения Библиотеки.
+- **Обратная синхронизация с ридеров Kobo, Kindle и KOReader**: на вкладке **Ридер** для подключённых USB- и MTP-ридеров появилась кнопка **«Забрать прогресс»**. Приложение в режиме только чтения считывает прогресс чтения, статусы, цитаты и заметки с устройств Kobo, Kindle (включая современные модели, работающие по протоколу MTP) и KOReader, автоматически объединяет несколько источников на одном устройстве, показывает предпросмотр найденных изменений и позволяет выборочно перенести их в трекер чтения Библиотеки.
 - **Просмотр и копирование цитат книг**: в контекстном меню книги в локальной и сетевых библиотеках появился пункт **«Цитаты и заметки...»** со счётчиком сохранённых записей, поиском, удалением и копированием всех цитат книги в буфер обмена в формате Markdown.
 - **Резервные копии с цитатами и связями ридеров**: JSON-бэкап состояния чтения теперь сохраняет и восстанавливает также цитаты, заметки и привязки книг к ридерам (с полной обратной совместимостью со старыми резервными копиями).
 - **Режим «Не менять» для имени выходного файла**: в разделе **Настройки → Профиль и формат → Шаблон имени выходного файла** появилась опция **«Не менять»**. Конвертер, органайзер и конвертация комиксов сохраняют исходное имя файла без переименования по шаблону.
@@ -24,10 +24,10 @@
 
 ## English Version
 
-**Added two-way reading progress, quote, and note sync from Kobo e-readers alongside a per-book Quotes & Notes viewer in the Library, keep-original filename modes, and local AI cover generation improvements in Cover Studio.**
+**Added two-way reading progress, quote, and note sync from Kobo, Kindle (USB and MTP), and KOReader e-readers alongside a per-book Quotes & Notes viewer in the Library, keep-original filename modes, and local AI cover generation improvements in Cover Studio.**
 
 **New Features & Improvements**
-- **Pull reading progress and quotes from Kobo**: added a **Pull Progress** button on the **Reader** tab for connected USB e-readers. FBC GUI reads reading progress, statuses, highlights, and notes from the Kobo database in strict read-only mode, previews matched changes, and lets you selectively apply them to your Library reading tracker.
+- **Pull reading progress and quotes from Kobo, Kindle, and KOReader**: added a **Pull Progress** button on the **Reader** tab for connected USB and MTP e-readers. FBC GUI reads reading progress, statuses, highlights, and notes in strict read-only mode from Kobo, Kindle (including modern MTP-based models), and KOReader, automatically combines multiple sources on the same device, previews matched changes, and lets you selectively apply them to your Library reading tracker.
 - **Quotes & Notes viewer in Libraries**: added a **Quotes & Notes...** item (with saved entry count) to the book context menu in local and online libraries, featuring search, deletion, and one-click copy to clipboard in Markdown format.
 - **Backups include quotes and device links**: reading state JSON backups now include saved quotes, notes, and e-reader book links while remaining backward-compatible with earlier backup files.
 - **Keep original filename mode in Settings**: added a **Keep original** option under **Settings → Profile & Format → Output filename template**. The converter, file organizer, and comic conversion preserve the source filename stem instead of renaming from metadata.

@@ -7,11 +7,14 @@ import threading
 
 from core.i18n import tr
 from core.logger import get_logger
+from core.mtp import MtpSession
 from core.online_libraries import OnlineLibraryCatalogIndex
 from core.reader_sync import (
     apply_reverse_sync_plan,
+    build_combined_reverse_sync_plan,
     build_reverse_sync_plan,
-    read_kobo_reading_state,
+    read_folder_reading_state,
+    read_kindle_clippings_from_mtp,
 )
 from core.workers import BackgroundTaskWorker
 from ui.controllers.reader_tree_controller import _rc_attr
@@ -39,7 +42,7 @@ class ReaderReverseSyncMixin:
         return getattr(self, "_lib_index", None)
 
     def pull_reader_reading_state(self) -> bool:
-        """Забирает прогресс чтения и цитаты с активного ридера (Kobo USB) в user_state.db."""
+        """Забирает прогресс чтения и цитаты с активного ридера (Kobo, Kindle USB/MTP, KOReader) в user_state.db."""
         if self._is_reader_op_running():
             return False
         reader = self._get_active_reader()
@@ -65,9 +68,28 @@ class ReaderReverseSyncMixin:
             self.lbl_reader_status.setText(tr("reader.status_pulling_sync", name=device_name))
 
         def _work():
-            snapshot = read_kobo_reading_state(target_path, device_name=device_name)
-            return build_reverse_sync_plan(
-                snapshot,
+            if reader.kind == "mtp":
+                with _rc_attr("MtpSession", MtpSession)(device_id=reader.device_id) as mtp:
+                    snapshot = read_kindle_clippings_from_mtp(
+                        mtp,
+                        device_id=reader.device_id or "",
+                        device_name=device_name,
+                        cancel_event=cancel_ev,
+                    )
+                return build_reverse_sync_plan(
+                    snapshot,
+                    store,
+                    inpx_index=inpx_idx,
+                    online_catalog=online_cat,
+                    conflict_policy=conflict_policy,
+                )
+            snapshots = read_folder_reading_state(
+                target_path,
+                device_name=device_name,
+                cancel_event=cancel_ev,
+            )
+            return build_combined_reverse_sync_plan(
+                snapshots,
                 store,
                 inpx_index=inpx_idx,
                 online_catalog=online_cat,

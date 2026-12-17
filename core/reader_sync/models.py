@@ -74,6 +74,7 @@ class PlannedBookUpdate:
     highlights: tuple[DeviceHighlightRecord, ...] = ()
     last_read_at: str | None = None
     selected_by_default: bool = True
+    source_device: str = ""
 
 
 @dataclass(frozen=True)

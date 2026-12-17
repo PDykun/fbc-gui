@@ -1844,7 +1844,7 @@
     "btn_pull_sync": "Pull Progress",
     "tip_pull_sync": "Import reading progress, quotes, and notes from the connected e-reader",
     "status_pulling_sync": "Reading progress and quotes from \"{name}\"...",
-    "err_reverse_sync_unsupported": "Reverse sync is not yet supported for \"{device}\" (a Kobo database is required).",
+    "err_reverse_sync_unsupported": "No reading progress or quotes were found on \"{device}\" (Kobo, Kindle, and KOReader are supported).",
     "err_reverse_sync": "Failed to read progress from e-reader: {e}",
     "msg_reverse_sync_up_to_date": "No new reading progress or quotes found on \"{device}\".",
     "msg_reverse_sync_done": "Sync complete: {books} books updated, {highlights} new quotes imported.",

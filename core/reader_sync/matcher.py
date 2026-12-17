@@ -255,6 +255,7 @@ def build_reverse_sync_plan(
                 highlights=book_hls,
                 last_read_at=rec.last_read_at,
                 selected_by_default=True,
+                source_device=source_device,
             )
         )
 
@@ -282,7 +283,7 @@ def apply_reverse_sync_plan(
     from core.user_state import BookHighlight
 
     ts = now_iso or utc_now_iso()
-    source_device = plan.device_id or plan.device_family
+    default_source = plan.device_id or plan.device_family
 
     books_updated = 0
     hl_inserted = 0
@@ -294,13 +295,15 @@ def apply_reverse_sync_plan(
         if selected_external_ids is not None and upd.external_id not in selected_external_ids:
             continue
 
+        eff_source = upd.source_device or default_source
+
         if upd.status_changed or upd.progress_changed:
             _item, applied, _reason = user_state.apply_device_progress(
                 upd.book_key,
                 progress_pct=upd.target_progress,
                 status_hint=upd.target_status,
                 fallback_fp=upd.fallback_fp,
-                source_device=source_device,
+                source_device=eff_source,
                 device_updated_at=upd.last_read_at,
                 conflict_policy=plan.conflict_policy,
                 now_iso=ts,
@@ -313,7 +316,7 @@ def apply_reverse_sync_plan(
                 BookHighlight(
                     id=None,
                     book_key=upd.book_key,
-                    source_device=source_device,
+                    source_device=eff_source,
                     external_uid=h.external_uid,
                     kind=h.kind,
                     quote_text=h.quote_text,
@@ -345,7 +348,7 @@ def apply_reverse_sync_plan(
             links_saved += 1
 
     user_state.set_sync_cursor(
-        source_device,
+        default_source,
         last_synced_at=ts,
         last_cursor=ts,
         stats={
