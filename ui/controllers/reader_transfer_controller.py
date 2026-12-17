@@ -113,6 +113,8 @@ class ReaderTransferControllerMixin:
     def _set_reader_busy(self, busy: bool):
         if hasattr(self, "btn_reader_refresh"):
             self.btn_reader_refresh.setEnabled(not busy)
+        if hasattr(self, "btn_reader_pull_sync"):
+            self.btn_reader_pull_sync.setEnabled(not busy)
         if hasattr(self, "btn_reader_cancel"):
             self.btn_reader_cancel.setVisible(busy)
         if hasattr(self, "reader_scope_combo"):

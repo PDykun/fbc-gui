@@ -13,6 +13,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from core.logger import get_logger
+from core.user_state_highlights import (
+    VALID_CONFLICT_POLICIES,
+    VALID_HIGHLIGHT_KINDS,
+    VALID_LINK_CONFIDENCES,
+    BookHighlight,
+    DeviceBookLink,
+    SyncCursor,
+    UserStateHighlightsMixin,
+    compute_target_status_and_progress,
+)
 from core.user_state_io import (
     export_state_csv,
     export_state_json,
@@ -23,8 +33,32 @@ from core.user_state_io import (
 
 logger = get_logger("user_state")
 
-USER_STATE_SCHEMA_VERSION = 1
-USER_STATE_BACKUP_VERSION = 1
+USER_STATE_SCHEMA_VERSION = 2
+USER_STATE_BACKUP_VERSION = 2
+
+__all__ = [
+    "BookHighlight",
+    "CSV_EXPORT_COLUMNS",
+    "DEFAULT_SHELF_COLOR",
+    "DeviceBookLink",
+    "ReadingItem",
+    "Shelf",
+    "SyncCursor",
+    "USER_STATE_BACKUP_VERSION",
+    "USER_STATE_SCHEMA_VERSION",
+    "UserStateStore",
+    "VALID_CONFLICT_POLICIES",
+    "VALID_HIGHLIGHT_KINDS",
+    "VALID_LINK_CONFIDENCES",
+    "VALID_READING_STATUSES",
+    "compute_target_status_and_progress",
+    "extract_book_identity",
+    "make_book_key",
+    "make_fallback_fp",
+    "normalize_book_text",
+    "sanitize_shelf_color",
+    "utc_now_iso",
+]
 VALID_READING_STATUSES = ("want", "reading", "read", "dropped")
 DEFAULT_SHELF_COLOR = "#4A90E2"
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -140,7 +174,7 @@ class Shelf:
         }
 
 
-class UserStateStore:
+class UserStateStore(UserStateHighlightsMixin):
     """Хранилище пользовательского состояния чтения (user_state.db) с потокобезопасным in-memory кэшем."""
 
     def __init__(self, db_path: str):
@@ -216,6 +250,53 @@ class UserStateStore:
             )
             with conn:
                 for stmt in ddl_statements:
+                    conn.execute(stmt)
+                conn.execute("PRAGMA user_version = 1")
+            ver = 1
+        if ver < 2:
+            ddl_v2 = (
+                """
+                CREATE TABLE IF NOT EXISTS book_highlights (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_key      TEXT NOT NULL,
+                    source_device TEXT NOT NULL,
+                    external_uid  TEXT NOT NULL,
+                    kind          TEXT NOT NULL CHECK (kind IN ('highlight', 'note', 'bookmark')),
+                    quote_text    TEXT NOT NULL DEFAULT '',
+                    note_text     TEXT NOT NULL DEFAULT '',
+                    chapter       TEXT DEFAULT '',
+                    location      TEXT DEFAULT '',
+                    progress_pct  INTEGER CHECK (progress_pct IS NULL OR (progress_pct BETWEEN 0 AND 100)),
+                    color         TEXT DEFAULT '',
+                    created_at    TEXT,
+                    updated_at    TEXT NOT NULL,
+                    deleted       INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(source_device, external_uid)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS device_book_links (
+                    device_family TEXT NOT NULL,
+                    external_id   TEXT NOT NULL,
+                    book_key      TEXT NOT NULL,
+                    confidence    TEXT NOT NULL DEFAULT 'exact',
+                    updated_at    TEXT NOT NULL,
+                    PRIMARY KEY (device_family, external_id)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS sync_cursors (
+                    device_id      TEXT PRIMARY KEY,
+                    last_synced_at TEXT NOT NULL,
+                    last_cursor    TEXT DEFAULT '',
+                    stats_json     TEXT DEFAULT '{}'
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_highlights_book_key ON book_highlights(book_key)",
+                "CREATE INDEX IF NOT EXISTS idx_device_links_book_key ON device_book_links(book_key)",
+            )
+            with conn:
+                for stmt in ddl_v2:
                     conn.execute(stmt)
                 conn.execute(f"PRAGMA user_version = {USER_STATE_SCHEMA_VERSION}")
 
@@ -649,7 +730,7 @@ class UserStateStore:
             return count
 
     def migrate_book_key(self, old_key: str, new_key: str) -> bool:
-        """Переносит запись трекера и привязки к полкам со старого ключа книги на новый."""
+        """Переносит запись трекера, привязки к полкам, цитаты и связи с ридерами на новый ключ книги."""
         src = str(old_key or "").strip()
         dst = str(new_key or "").strip()
         if not src or not dst or src == dst:
@@ -659,7 +740,15 @@ class UserStateStore:
             conn = self._ensure_open_and_loaded()
             old_item = self._items_by_key.get(src)
             old_shelves = set(self._book_shelves.get(src, ()))
-            if old_item is None and not old_shelves:
+            has_highlights = (
+                conn.execute("SELECT 1 FROM book_highlights WHERE book_key = ? LIMIT 1", (src,)).fetchone()
+                is not None
+            )
+            has_links = (
+                conn.execute("SELECT 1 FROM device_book_links WHERE book_key = ? LIMIT 1", (src,)).fetchone()
+                is not None
+            )
+            if old_item is None and not old_shelves and not has_highlights and not has_links:
                 return False
 
             try:
@@ -691,6 +780,17 @@ class UserStateStore:
                         conn.execute("DELETE FROM book_shelves WHERE book_key = ?", (src,))
                         self._book_shelves.pop(src, None)
                         self._book_shelves.setdefault(dst, set()).update(old_shelves)
+
+                    if has_highlights:
+                        conn.execute(
+                            "UPDATE book_highlights SET book_key = ? WHERE book_key = ?",
+                            (dst, src),
+                        )
+                    if has_links:
+                        conn.execute(
+                            "UPDATE device_book_links SET book_key = ? WHERE book_key = ?",
+                            (dst, src),
+                        )
             except Exception:
                 self._reload_cache_locked()
                 raise

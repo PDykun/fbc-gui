@@ -1063,6 +1063,21 @@ class OnlineLibraryViewMixin:
             act_new_sh.triggered.connect(
                 lambda _=False, bks=books: self._create_shelf_and_assign_online_books(bks)
             )
+            if len(books) == 1 and hasattr(self, "open_book_highlights_dialog"):
+                single_b = books[0]
+                bk_key = make_online_book_key(single_b)
+                hl_count = store.count_highlights(bk_key) if hasattr(store, "count_highlights") else 0
+                hl_label = (
+                    tr("library.ctx_highlights_count", count=hl_count)
+                    if hl_count > 0
+                    else tr("library.ctx_highlights")
+                )
+                act_hl = menu.addAction(hl_label)
+                act_hl.triggered.connect(
+                    lambda _=False, k=bk_key, t=single_b.title, a=single_b.author_display: self.open_book_highlights_dialog(
+                        k, title=t, author=a
+                    )
+                )
 
         if len(books) == 1:
             web_url = get_book_web_url(books[0], src)

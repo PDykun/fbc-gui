@@ -72,6 +72,7 @@ from core.settings_services import (
 )
 from core.workers import BackgroundTaskWorker as BackgroundTaskWorker
 from ui.controllers.reader_remarkable_mixin import ReaderRemarkableMixin
+from ui.controllers.reader_reverse_sync_mixin import ReaderReverseSyncMixin
 from ui.controllers.reader_transfer_controller import (
     _ROLE_READER_BOOK as _ROLE_READER_BOOK,
 )
@@ -102,6 +103,7 @@ __all__ = [
     "PAGE_READER_INDEX",
     "ReaderController",
     "ReaderRemarkableMixin",
+    "ReaderReverseSyncMixin",
     "ReaderTransferControllerMixin",
     "ReaderTreeControllerMixin",
     "_NumericTableItem",
@@ -115,6 +117,7 @@ class ReaderController(
     ReaderTreeControllerMixin,
     ReaderTransferControllerMixin,
     ReaderRemarkableMixin,
+    ReaderReverseSyncMixin,
 ):
     """Контроллер вкладки «Ридер», событийного монитора подключения и подсветки книг «На ридере»."""
 
@@ -519,6 +522,8 @@ class ReaderController(
                 self.btn_reader_new_folder.setVisible(bool(caps.can_manage_folders))
             if hasattr(self, "btn_reader_reload_ui"):
                 self.btn_reader_reload_ui.setVisible(bool(caps.requires_ui_reload))
+            if hasattr(self, "btn_reader_pull_sync"):
+                self.btn_reader_pull_sync.setVisible(bool(caps.can_pull_reading_state))
             if hasattr(self, "btn_reader_restore"):
                 self.btn_reader_restore.setVisible(bool(caps.has_trash and in_trash))
             if hasattr(self, "reader_table"):

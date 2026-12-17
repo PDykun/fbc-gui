@@ -356,3 +356,62 @@ class CatalogSearchMixin:
                         found.append((int(r["id"]), self._row_to_remote_book(r)))
         found.sort(key=lambda pair: (pair[1].author_display.lower(), pair[1].title.lower()))
         return found
+
+    def find_books_by_title_author_low(
+        self,
+        title: str,
+        author: str = "",
+        *,
+        allowed_source_ids: Sequence[str] | None = None,
+        limit: int = 10,
+    ) -> list[RemoteBook]:
+        """Ищет книги онлайн-библиотек по точному/префиксному названию и (опционально) автору."""
+        t_low = " ".join(str(title or "").strip().lower().split())
+        if not t_low:
+            return []
+        lim = max(1, min(50, int(limit or 10)))
+        a_low = " ".join(str(author or "").strip().lower().split())
+        sids = (
+            [sanitize_source_id(s) for s in allowed_source_ids if str(s or "").strip()]
+            if allowed_source_ids is not None
+            else None
+        )
+        if sids is not None and not sids:
+            return []
+
+        where = ["title_low = ?"]
+        params: list = [t_low]
+        if sids is not None:
+            ph = ",".join("?" for _ in sids)
+            where.append(f"source_id IN ({ph})")
+            params.extend(sids)
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM remote_books WHERE {' AND '.join(where)} ORDER BY id LIMIT ?",
+                params + [lim],
+            ).fetchall()
+            items = [self._row_to_remote_book(r) for r in rows]
+            if not items and len(t_low) >= 4:
+                like_where = ["title_low LIKE ? ESCAPE '\\'"]
+                like_params: list = [f"{_escape_like_pattern(t_low)}%"]
+                if sids is not None:
+                    ph = ",".join("?" for _ in sids)
+                    like_where.append(f"source_id IN ({ph})")
+                    like_params.extend(sids)
+                rows = conn.execute(
+                    f"SELECT * FROM remote_books WHERE {' AND '.join(like_where)} ORDER BY id LIMIT ?",
+                    like_params + [lim],
+                ).fetchall()
+                items = [self._row_to_remote_book(r) for r in rows]
+
+        if a_low and len(items) > 1:
+            tokens = [tok for tok in a_low.replace(",", " ").split() if len(tok) >= 2]
+            if tokens:
+                items.sort(
+                    key=lambda b: (
+                        -sum(1 for tok in tokens if tok in b.author_display.lower()),
+                        b.title.lower(),
+                    )
+                )
+        return items[:lim]

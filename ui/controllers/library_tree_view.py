@@ -796,6 +796,25 @@ class LibraryTreeViewMixin:
                 submenu=self._build_shelves_menu_specs(books),
             )
         )
+        if is_single and hasattr(self, "open_book_highlights_dialog"):
+            single_book = books[0]
+            bk_key = make_book_key(single_book)
+            hl_count = store.count_highlights(bk_key) if hasattr(store, "count_highlights") else 0
+            hl_label = (
+                tr("library.ctx_highlights_count", count=hl_count)
+                if hl_count > 0
+                else tr("library.ctx_highlights")
+            )
+            bk_title = str(single_book.get("title") or "")
+            bk_author = str(single_book.get("author") or "")
+            specs.append(
+                LibraryMenuActionSpec(
+                    label=hl_label,
+                    handler=lambda k=bk_key, t=bk_title, a=bk_author: self.open_book_highlights_dialog(
+                        k, title=t, author=a
+                    ),
+                )
+            )
 
         if series_name:
             specs.extend(

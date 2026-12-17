@@ -115,6 +115,26 @@ class UserStatePort(Protocol):
         *,
         metadata_resolver: Callable[[Sequence[str]], dict[str, Any]],
     ) -> int: ...
+    def get_highlights(
+        self,
+        book_key_or_row: Any = None,
+        *,
+        include_deleted: bool = False,
+    ) -> list[Any]: ...
+    def count_highlights(self, book_key_or_row: Any) -> int: ...
+    def upsert_highlights(self, highlights: Sequence[Any]) -> tuple[int, int]: ...
+    def delete_highlight(self, highlight_id: int, *, hard: bool = False) -> bool: ...
+    def link_device_book(
+        self,
+        device_family: str,
+        external_id: str,
+        book_key: str,
+        *,
+        confidence: str = "exact",
+        now_iso: str | None = None,
+    ) -> Any: ...
+    def get_device_book_link(self, device_family: str, external_id: str) -> Any | None: ...
+    def migrate_book_key(self, old_key: str, new_key: str) -> bool: ...
 
 
 class LibraryTaskRunnerPort(Protocol):

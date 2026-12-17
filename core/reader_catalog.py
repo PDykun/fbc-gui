@@ -24,6 +24,7 @@ class ReaderCapabilities:
     can_upload_books: bool = False
     can_move_books: bool = False
     can_rename_books: bool = False
+    can_pull_reading_state: bool = False
     has_trash: bool = False
     requires_ui_reload: bool = False
 
@@ -70,6 +71,7 @@ def resolve_reader_capabilities(
             can_upload_books=True,
             can_move_books=True,
             can_rename_books=True,
+            can_pull_reading_state=True,
             has_trash=False,
             requires_ui_reload=False,
         )

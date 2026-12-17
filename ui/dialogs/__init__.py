@@ -6,6 +6,7 @@ from ui.dialogs.book_edit import (
     BatchEditDialog,
     BookEditDialog,
 )
+from ui.dialogs.book_highlights_dialog import BookHighlightsDialog
 from ui.dialogs.cleaner_rules import CleanerRulesDialog
 from ui.dialogs.common import (
     _format_bytes_human,
@@ -31,6 +32,7 @@ from ui.dialogs.progress import (
     ConversionProgressDialog,
     ImportProgressDialog,
 )
+from ui.dialogs.reverse_sync_dialog import ReverseSyncDialog
 from ui.dialogs.setup_update import (
     FbcSetupDialog,
     UpdateDownloadDialog,
@@ -65,6 +67,8 @@ __all__ = [
     "MetadataLookupDialog",
     "BatchEditDialog",
     "BookEditDialog",
+    "BookHighlightsDialog",
+    "ReverseSyncDialog",
     "WatchFolderRuleDialog",
     "CoverStudioDialog",
     "apply_cover_studio_to_books",

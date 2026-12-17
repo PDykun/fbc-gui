@@ -488,6 +488,7 @@ def sync_kobo_database(
         "inserted_stubs": 0,
         "shelves_created": [],
         "shelf_links": 0,
+        "synced_content_ids": [],
         "dry_run": bool(dry_run),
     }
     kobo_root, sqlite_path = find_kobo_sqlite_path(target_dir)
@@ -625,6 +626,7 @@ def sync_kobo_database(
             raise
 
         result["applied"] = True
+        result["synced_content_ids"] = [(abs_bp, cid) for abs_bp, cid, _meta, _shelves in prepared_items]
         logger.info(
             "KoboReader.sqlite обновлён: updated=%d, stubs=%d, shelves=%d, links=%d",
             result["updated_books"],

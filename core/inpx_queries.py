@@ -656,3 +656,46 @@ class _InpxQueryMixin:
         except sqlite3.Error:
             return None
         return None
+
+    def find_books_by_title_author_low(self, title, author="", *, hide_deleted=True, limit=10):
+        """Ищет книги по точному/нормализованному названию и (опционально) автору для сопоставления с ридером."""
+        t_low = " ".join(str(title or "").strip().lower().split())
+        if not t_low or not os.path.isfile(self.db_path):
+            return []
+        lim = max(1, min(50, int(limit or 10)))
+        a_low = " ".join(str(author or "").strip().lower().split())
+        where = ["title_low = ?"]
+        params = [t_low]
+        if hide_deleted:
+            where.append("deleted = 0")
+        try:
+            with self._open_readonly() as conn:
+                rows = conn.execute(
+                    f"SELECT * FROM books WHERE {' AND '.join(where)} ORDER BY id LIMIT ?",
+                    params + [lim],
+                ).fetchall()
+                items = [dict(r) for r in rows]
+                if not items and len(t_low) >= 4:
+                    like_where = ["title_low LIKE ? ESCAPE '\\'"]
+                    like_params = [f"{_escape_like_pattern(t_low)}%"]
+                    if hide_deleted:
+                        like_where.append("deleted = 0")
+                    rows = conn.execute(
+                        f"SELECT * FROM books WHERE {' AND '.join(like_where)} ORDER BY id LIMIT ?",
+                        like_params + [lim],
+                    ).fetchall()
+                    items = [dict(r) for r in rows]
+        except sqlite3.Error as e:
+            logger.debug("Не удалось найти книги по title/author: %s", e)
+            return []
+
+        if a_low and len(items) > 1:
+            tokens = [tok for tok in a_low.replace(",", " ").split() if len(tok) >= 2]
+            if tokens:
+                items.sort(
+                    key=lambda r: (
+                        -sum(1 for tok in tokens if tok in str(r.get("author_low") or "")),
+                        int(r.get("id") or 0),
+                    )
+                )
+        return items[:lim]

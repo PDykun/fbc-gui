@@ -232,6 +232,17 @@ def build_reader_page(win, parent):
     win.btn_reader_refresh.clicked.connect(lambda: win.refresh_reader_books(force=True))
     top_lay.addWidget(win.btn_reader_refresh)
 
+    win.btn_reader_pull_sync = QPushButton(tr("reader.btn_pull_sync"))
+    win.btn_reader_pull_sync.setObjectName("SecondaryButton")
+    win.btn_reader_pull_sync.setProperty("variant", "secondary")
+    win.btn_reader_pull_sync.setToolTip(tr("reader.tip_pull_sync"))
+    win.btn_reader_pull_sync.setCursor(Qt.CursorShape.PointingHandCursor)
+    win.btn_reader_pull_sync.setVisible(False)
+    win.btn_reader_pull_sync.clicked.connect(
+        lambda: win.pull_reader_reading_state() if hasattr(win, "pull_reader_reading_state") else None
+    )
+    top_lay.addWidget(win.btn_reader_pull_sync)
+
     win.btn_reader_reload_ui = QPushButton(tr("reader.btn_reload_ui"))
     win.btn_reader_reload_ui.setObjectName("SecondaryButton")
     win.btn_reader_reload_ui.setProperty("variant", "secondary")

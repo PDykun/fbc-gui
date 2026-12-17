@@ -48,6 +48,8 @@ def export_state_to_dict(store: UserStateStore) -> dict:
                 sname = shelf_name_by_id.get(sid)
                 if sname:
                     links.append({"book_key": bk, "shelf_name": sname})
+        highlights = [h.to_dict() for h in store.get_highlights(include_deleted=True)]
+        device_links = [dl.to_dict() for dl in store.list_device_book_links()]
         return {
             "backup_version": USER_STATE_BACKUP_VERSION,
             "schema_version": USER_STATE_SCHEMA_VERSION,
@@ -55,6 +57,8 @@ def export_state_to_dict(store: UserStateStore) -> dict:
             "reading_items": [it.to_dict() for it in sorted(store._items_by_key.values(), key=lambda x: x.book_key)],
             "shelves": [s.to_dict() for s in shelves_list],
             "book_shelves": links,
+            "book_highlights": highlights,
+            "device_book_links": device_links,
         }
 
 
@@ -66,12 +70,22 @@ def export_state_json(store: UserStateStore, filepath: str) -> dict:
         "items": len(payload["reading_items"]),
         "shelves": len(payload["shelves"]),
         "links": len(payload["book_shelves"]),
+        "highlights": len(payload["book_highlights"]),
     }
 
 
 def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = "merge") -> dict:
     """Импортирует состояние из словаря JSON в режиме ``merge`` (по ``updated_at``) или ``overwrite``."""
-    from core.user_state import VALID_READING_STATUSES, ReadingItem, Shelf, sanitize_shelf_color, utc_now_iso
+    from core.user_state import (
+        VALID_HIGHLIGHT_KINDS,
+        VALID_LINK_CONFIDENCES,
+        VALID_READING_STATUSES,
+        BookHighlight,
+        ReadingItem,
+        Shelf,
+        sanitize_shelf_color,
+        utc_now_iso,
+    )
 
     if not isinstance(payload, dict):
         raise ValueError("Backup JSON root must be an object")
@@ -81,12 +95,18 @@ def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = 
     raw_items = payload.get("reading_items")
     raw_shelves = payload.get("shelves")
     raw_links = payload.get("book_shelves")
+    raw_highlights = payload.get("book_highlights")
+    raw_dev_links = payload.get("device_book_links")
     if raw_items is not None and not isinstance(raw_items, list):
         raise ValueError("Invalid reading_items list in backup")
     if raw_shelves is not None and not isinstance(raw_shelves, list):
         raise ValueError("Invalid shelves list in backup")
     if raw_links is not None and not isinstance(raw_links, list):
         raise ValueError("Invalid book_shelves list in backup")
+    if raw_highlights is not None and not isinstance(raw_highlights, list):
+        raise ValueError("Invalid book_highlights list in backup")
+    if raw_dev_links is not None and not isinstance(raw_dev_links, list):
+        raise ValueError("Invalid device_book_links list in backup")
 
     # Предварительная валидация всех полей до изменения БД и кэша
     parsed_shelves: list[tuple[int | None, str, str, int]] = []
@@ -136,10 +156,59 @@ def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = 
             )
         )
 
+    parsed_highlights: list[BookHighlight] = []
+    for raw_hl in (raw_highlights or []):
+        if not isinstance(raw_hl, dict):
+            continue
+        bk = str(raw_hl.get("book_key") or "").strip()
+        src_dev = str(raw_hl.get("source_device") or "").strip()
+        ext_uid = str(raw_hl.get("external_uid") or "").strip()
+        if not bk or not src_dev or not ext_uid:
+            continue
+        kind = str(raw_hl.get("kind") or "highlight").strip()
+        if kind not in VALID_HIGHLIGHT_KINDS:
+            kind = "highlight"
+        raw_pct = _safe_int(raw_hl.get("progress_pct"), None)
+        pct = max(0, min(100, raw_pct)) if raw_pct is not None else None
+        parsed_highlights.append(
+            BookHighlight(
+                id=None,
+                book_key=bk,
+                source_device=src_dev,
+                external_uid=ext_uid,
+                kind=kind,
+                quote_text=str(raw_hl.get("quote_text") or ""),
+                note_text=str(raw_hl.get("note_text") or ""),
+                chapter=str(raw_hl.get("chapter") or ""),
+                location=str(raw_hl.get("location") or ""),
+                progress_pct=pct,
+                color=str(raw_hl.get("color") or ""),
+                created_at=raw_hl.get("created_at") or None,
+                updated_at=str(raw_hl.get("updated_at") or "").strip() or utc_now_iso(),
+                deleted=bool(raw_hl.get("deleted", False)),
+            )
+        )
+
+    parsed_dev_links: list[tuple[str, str, str, str, str]] = []
+    for raw_dl in (raw_dev_links or []):
+        if not isinstance(raw_dl, dict):
+            continue
+        fam = str(raw_dl.get("device_family") or "").strip().lower()
+        ext_id = str(raw_dl.get("external_id") or "").strip()
+        bk = str(raw_dl.get("book_key") or "").strip()
+        if not fam or not ext_id or not bk:
+            continue
+        conf = str(raw_dl.get("confidence") or "exact").strip().lower()
+        if conf not in VALID_LINK_CONFIDENCES:
+            conf = "exact"
+        upd = str(raw_dl.get("updated_at") or "").strip() or utc_now_iso()
+        parsed_dev_links.append((fam, ext_id, bk, conf, upd))
+
     imported_items = 0
     skipped_older = 0
     imported_shelves = 0
     imported_links = 0
+    imported_highlights = 0
 
     with store._lock:
         conn = store._ensure_open_and_loaded()
@@ -149,6 +218,8 @@ def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = 
                     conn.execute("DELETE FROM book_shelves")
                     conn.execute("DELETE FROM shelves")
                     conn.execute("DELETE FROM reading_items")
+                    conn.execute("DELETE FROM book_highlights")
+                    conn.execute("DELETE FROM device_book_links")
                     store._items_by_key.clear()
                     store._keys_by_fp.clear()
                     store._shelves.clear()
@@ -203,6 +274,79 @@ def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = 
                     if cur.rowcount > 0:
                         imported_links += 1
                     store._book_shelves.setdefault(bk, set()).add(sid)
+
+                # 4. Цитаты и заметки
+                for hl in parsed_highlights:
+                    existing_hl = conn.execute(
+                        "SELECT id, updated_at FROM book_highlights WHERE source_device = ? AND external_uid = ? LIMIT 1",
+                        (hl.source_device, hl.external_uid),
+                    ).fetchone()
+                    if existing_hl is None:
+                        conn.execute(
+                            """
+                            INSERT INTO book_highlights (
+                                book_key, source_device, external_uid, kind,
+                                quote_text, note_text, chapter, location,
+                                progress_pct, color, created_at, updated_at, deleted
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                hl.book_key,
+                                hl.source_device,
+                                hl.external_uid,
+                                hl.kind,
+                                hl.quote_text,
+                                hl.note_text,
+                                hl.chapter,
+                                hl.location,
+                                hl.progress_pct,
+                                hl.color,
+                                hl.created_at,
+                                hl.updated_at,
+                                1 if hl.deleted else 0,
+                            ),
+                        )
+                        imported_highlights += 1
+                    elif mode == "overwrite" or not existing_hl["updated_at"] or hl.updated_at > str(existing_hl["updated_at"]):
+                        conn.execute(
+                            """
+                            UPDATE book_highlights SET
+                                book_key = ?, kind = ?, quote_text = ?, note_text = ?,
+                                chapter = ?, location = ?, progress_pct = ?, color = ?,
+                                created_at = ?, updated_at = ?, deleted = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                hl.book_key,
+                                hl.kind,
+                                hl.quote_text,
+                                hl.note_text,
+                                hl.chapter,
+                                hl.location,
+                                hl.progress_pct,
+                                hl.color,
+                                hl.created_at,
+                                hl.updated_at,
+                                1 if hl.deleted else 0,
+                                int(existing_hl["id"]),
+                            ),
+                        )
+                        imported_highlights += 1
+
+                # 5. Привязки устройств
+                for fam, ext_id, bk, conf, upd in parsed_dev_links:
+                    conn.execute(
+                        """
+                        INSERT INTO device_book_links (device_family, external_id, book_key, confidence, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(device_family, external_id) DO UPDATE SET
+                            book_key = excluded.book_key,
+                            confidence = excluded.confidence,
+                            updated_at = excluded.updated_at
+                        WHERE excluded.updated_at > device_book_links.updated_at
+                        """,
+                        (fam, ext_id, bk, conf, upd),
+                    )
         except Exception:
             store._reload_cache_locked()
             raise
@@ -212,6 +356,7 @@ def import_state_from_dict(store: UserStateStore, payload: dict, *, mode: str = 
         "skipped_older": skipped_older,
         "shelves": imported_shelves,
         "links": imported_links,
+        "highlights": imported_highlights,
     }
 
 

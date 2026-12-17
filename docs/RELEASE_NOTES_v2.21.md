@@ -1,10 +1,13 @@
-# FBC GUI v2.21 (build 443)
+# FBC GUI v2.21 (build 444)
 
 ## Русская версия
 
-**Добавлен режим сохранения исходного имени файла в настройках конвертера и сетевых библиотеках (без переименования и подпапок), а также улучшена работа локальной генерации AI-обложек в Cover Studio.**
+**Добавлена обратная синхронизация прогресса чтения, цитат и заметок с ридеров Kobo, а также просмотр и копирование цитат книг в Библиотеке, режим сохранения исходного имени файла и улучшения локальной генерации AI-обложек в Cover Studio.**
 
 **Новые возможности и улучшения**
+- **Обратная синхронизация с ридеров Kobo**: на вкладке **Ридер** для подключённых USB-ридеров появилась кнопка **«Забрать прогресс»**. Приложение безопасно (в режиме только чтения) считывает прогресс чтения, статусы, цитаты и заметки из базы данных Kobo, показывает предпросмотр найденных изменений и позволяет выборочно перенести их в трекер чтения Библиотеки.
+- **Просмотр и копирование цитат книг**: в контекстном меню книги в локальной и сетевых библиотеках появился пункт **«Цитаты и заметки...»** со счётчиком сохранённых записей, поиском, удалением и копированием всех цитат книги в буфер обмена в формате Markdown.
+- **Резервные копии с цитатами и связями ридеров**: JSON-бэкап состояния чтения теперь сохраняет и восстанавливает также цитаты, заметки и привязки книг к ридерам (с полной обратной совместимостью со старыми резервными копиями).
 - **Режим «Не менять» для имени выходного файла**: в разделе **Настройки → Профиль и формат → Шаблон имени выходного файла** появилась опция **«Не менять»**. Конвертер, органайзер и конвертация комиксов сохраняют исходное имя файла без переименования по шаблону.
 - **Сохранение исходных имён в корневую папку в Библиотеке**: в настройках источников **Литрес**, **Author.Today**, **OPDS** и **Локальная папка** добавлен режим **«Не менять исходное имя (в корневую папку)»** — книги скачиваются и раскладываются с оригинальным именем файла напрямую в корневую папку источника без создания подпапок и с автоматической защитой от перезаписи одноимённых файлов.
 - **Живой прогресс-бар генерации ComfyUI в Cover Studio**: во время рендера обложки Cover Studio подключается к WebSocket-потоку ComfyUI и в реальном времени отображает текущий этап (в очереди, загрузка модели, шаг генерации `X/Y (Z%)`, декодирование, сохранение) вместе с индикатором прогресса; при нажатии **«Отмена»** в ComfyUI также отправляется запрос на прерывание текущего задания.
@@ -21,9 +24,12 @@
 
 ## English Version
 
-**Added keep-original filename modes for the converter and online/local libraries (preserving original filenames directly in the root folder without subfolders), alongside local AI cover generation improvements in Cover Studio.**
+**Added two-way reading progress, quote, and note sync from Kobo e-readers alongside a per-book Quotes & Notes viewer in the Library, keep-original filename modes, and local AI cover generation improvements in Cover Studio.**
 
 **New Features & Improvements**
+- **Pull reading progress and quotes from Kobo**: added a **Pull Progress** button on the **Reader** tab for connected USB e-readers. FBC GUI reads reading progress, statuses, highlights, and notes from the Kobo database in strict read-only mode, previews matched changes, and lets you selectively apply them to your Library reading tracker.
+- **Quotes & Notes viewer in Libraries**: added a **Quotes & Notes...** item (with saved entry count) to the book context menu in local and online libraries, featuring search, deletion, and one-click copy to clipboard in Markdown format.
+- **Backups include quotes and device links**: reading state JSON backups now include saved quotes, notes, and e-reader book links while remaining backward-compatible with earlier backup files.
 - **Keep original filename mode in Settings**: added a **Keep original** option under **Settings → Profile & Format → Output filename template**. The converter, file organizer, and comic conversion preserve the source filename stem instead of renaming from metadata.
 - **Keep original filename in root folder for Libraries**: added **Keep original filename (root folder)** in source settings for **Litres**, **Author.Today**, **OPDS**, and **Local Folder** — books are saved with their original filename directly into the library root directory without subfolders, with automatic collision protection.
 - **Live ComfyUI progress bar in Cover Studio**: during cover rendering, Cover Studio connects to the ComfyUI WebSocket stream to display real-time stages (queued, loading model, sampling step `X/Y (Z%)`, decoding, saving) alongside a progress bar; clicking **Cancel** also requests ComfyUI to interrupt the active job.
