@@ -39,7 +39,7 @@ class TestSqliteFtsSecurity(unittest.TestCase):
                 ],
             )
             with patch(
-                "core.online_libraries.storage._build_fts_match_expr",
+                "core.online_libraries.catalog_search._build_fts_match_expr",
                 return_value='INVALID FTS5 SYNTAX """ (( NEAR/0',
             ):
                 res = store.search("src1", query="Dune")
