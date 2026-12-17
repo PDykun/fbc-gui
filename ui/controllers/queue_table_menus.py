@@ -183,6 +183,20 @@ class QueueTableMenusMixin:
                 cbr_rows.append(r)
         return cbr_rows
 
+    def _selection_readonly_comic_rows(self, rows) -> list[int]:
+        if not rows or not hasattr(self, "table") or not hasattr(self, "files_data"):
+            return []
+        ro_rows: list[int] = []
+        for r in rows:
+            it0 = self.table.item(r, 0)
+            if not it0:
+                continue
+            item_id = it0.data(Qt.ItemDataRole.UserRole)
+            data = self.files_data.get(item_id)
+            if data and str(data.get("path") or "").lower().endswith((".cbr", ".pdf")):
+                ro_rows.append(r)
+        return ro_rows
+
     def _update_selection_action_bar(self, rows):
         bar = getattr(self, "selection_action_bar", None)
         if bar is None:
@@ -347,7 +361,8 @@ class QueueTableMenusMixin:
             specs.append(ContextMenuActionSpec(separator=True))
 
         cbr_rows = self._selection_cbr_rows(rows)
-        if len(cbr_rows) < cnt:
+        ro_comic_rows = self._selection_readonly_comic_rows(rows)
+        if len(ro_comic_rows) < cnt:
             specs.append(
                 ContextMenuActionSpec(
                     tr("converter.ctx_save_source")
@@ -624,7 +639,8 @@ class QueueTableMenusMixin:
                     ),
                 )
             )
-        if len(cbr_rows) < cnt:
+        ro_comic_rows = self._selection_readonly_comic_rows(target_rows)
+        if len(ro_comic_rows) < cnt:
             specs.append(
                 ContextMenuActionSpec(
                     tr("converter.ctx_save_source")

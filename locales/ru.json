@@ -229,7 +229,7 @@
     "filter_images": "Изображения (*.jpg *.jpeg *.png *.webp *.bmp)",
     "err_update_cover": "Не удалось обновить обложку:\n{e}",
     "dlg_select_books": "Выберите книги (FB2, FB3, ZIP, EPUB, MOBI, PRC, AZW, AZW3, DOCX, TXT, MD)",
-    "filter_books": "Книги и комиксы (*.fb2 *.fb3 *.zip *.epub *.docx *.txt *.md *.mobi *.prc *.azw *.azw3 *.cbz *.cbr)",
+    "filter_books": "Книги и комиксы (*.fb2 *.fb3 *.zip *.epub *.docx *.txt *.md *.mobi *.prc *.azw *.azw3 *.cbz *.cbr *.pdf)",
     "msg_comic_convert_unsupported": "Выбранный формат не поддерживается для комиксов CBZ. Выберите EPUB, KEPUB или PDF для конвертации, либо отправьте CBZ напрямую на ридер или по LAN/OPDS.",
     "warn_empty_list": "Список файлов пуст.",
     "err_convert_title": "Ошибка конвертации",

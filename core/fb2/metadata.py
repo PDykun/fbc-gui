@@ -739,6 +739,8 @@ def save_book_changes_to_source(data, *, mutate=True, return_updates=False):
     low_src = src_path.lower()
     if low_src.endswith(".cbr"):
         raise RuntimeError("Формат CBR (RAR) доступен только для чтения. Сначала конвертируйте файл в CBZ.")
+    if low_src.endswith(".pdf"):
+        raise RuntimeError("Формат PDF доступен только для чтения. Изменённые метаданные применятся при конвертации.")
 
     if low_src.endswith(".cbz"):
         from core.comic_importer import inspect_cbz, save_cbz_metadata_to_source

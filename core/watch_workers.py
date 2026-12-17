@@ -253,16 +253,18 @@ class WatchJobWorker(QThread):
                 if is_comic_path(src_path):
                     if not is_comic_convertible_format(selected_format):
                         raise RuntimeError(
-                            f"Формат {selected_format} не поддерживается для конвертации комиксов CBZ/CBR."
+                            f"Формат {selected_format} не поддерживается для конвертации комиксов CBZ/CBR/PDF."
                         )
                     info = inspect_comic(src_path)
                     meta = copy_meta_dict(info.get("meta") or {})
+                    low_src = src_path.lower()
+                    src_fmt = "PDF" if low_src.endswith(".pdf") else ("CBR" if low_src.endswith(".cbr") else "CBZ")
                     item_data = {
                         "path": src_path,
                         "archive_entry": None,
                         "source_key": os.path.abspath(src_path),
                         "display_name": os.path.basename(src_path),
-                        "source_format": "CBR" if src_path.lower().endswith(".cbr") else "CBZ",
+                        "source_format": src_fmt,
                         "is_comic": True,
                         "comic_manga": str(info.get("manga") or ""),
                         "meta": meta,

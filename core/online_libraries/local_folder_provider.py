@@ -79,7 +79,7 @@ LOCAL_TEXT_FORMATS = frozenset(
         "md",
     }
 )
-LOCAL_COMIC_FORMATS = frozenset({"cbz", "cbr"})
+LOCAL_COMIC_FORMATS = frozenset({"cbz", "cbr", "pdf"})
 LOCAL_SUPPORTED_FORMATS = LOCAL_TEXT_FORMATS | LOCAL_COMIC_FORMATS
 LOCAL_WRITABLE_FORMATS = frozenset({"cbz", "fb2", "fb2.zip", "fb3", "epub", "docx", "md"})
 
@@ -346,6 +346,49 @@ def _extract_cbr_meta(filepath: str) -> dict[str, Any]:
     }
 
 
+def _extract_pdf_meta(filepath: str) -> dict[str, Any]:
+    from core.comic_pdf import PdfComicReader, _build_meta_from_pdf_dict
+
+    io_path = prepare_windows_io_path(filepath)
+    with PdfComicReader(io_path) as reader:
+        meta = _build_meta_from_pdf_dict(reader.raw_metadata, filepath)
+        page_count = reader.page_count
+
+    author = _format_person_name(meta.get("first", ""), meta.get("mid", ""), meta.get("last", ""))
+    title = str(meta.get("title") or "").strip()
+    series = str(meta.get("series") or "").strip()
+    series_index = str(meta.get("num") or "").strip()
+    year = str(meta.get("year") or "").strip()
+    if not title or (not series and not author):
+        q = parse_comic_query(os.path.basename(filepath))
+        if not title:
+            title = q.title or split_ebook_ext(os.path.basename(filepath))[0]
+        if not series and q.series:
+            series = q.series
+        if not series_index and q.issue:
+            series_index = q.issue
+        if not author and q.author:
+            author = q.author
+        if not year and q.year:
+            year = q.year
+
+    return {
+        "title": title,
+        "authors": (author,) if author else (),
+        "series": series,
+        "series_index": series_index,
+        "genres": tuple(str(g).strip() for g in (meta.get("genres") or ()) if str(g).strip()),
+        "lang": str(meta.get("lang") or "").strip().lower(),
+        "annotation": str(meta.get("annotation") or "").strip(),
+        "year": year,
+        "extra": {
+            "is_comic": True,
+            "has_comic_info": False,
+            "page_count": page_count,
+        },
+    }
+
+
 def extract_local_file_metadata(filepath: str, fmt: str) -> dict[str, Any]:
     """Быстро извлекает метаданные локального файла без полного парсинга тела книги."""
     norm = str(fmt or "").strip().lower().lstrip(".")
@@ -354,6 +397,8 @@ def extract_local_file_metadata(filepath: str, fmt: str) -> dict[str, Any]:
             return _extract_cbz_meta(filepath)
         if norm == "cbr":
             return _extract_cbr_meta(filepath)
+        if norm == "pdf":
+            return _extract_pdf_meta(filepath)
         if norm == "fb2":
             return _extract_fb2_meta(filepath, is_zip=False)
         if norm == "fb2.zip":
@@ -425,7 +470,7 @@ def extract_local_file_preview(filepath: str, fmt: str = "") -> dict[str, Any]:
         norm = ext.lower().lstrip(".")
 
     try:
-        if norm in ("cbz", "cbr"):
+        if norm in ("cbz", "cbr", "pdf"):
             info = inspect_comic(filepath)
             meta = info.get("meta") if isinstance(info.get("meta"), dict) else {}
             result["annotation"] = str(meta.get("annotation") or "").strip()

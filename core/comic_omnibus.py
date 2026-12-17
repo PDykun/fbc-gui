@@ -1,4 +1,4 @@
-"""Объединение нескольких выпусков комиксов (.cbz / .cbr) в один том (Comic Omnibus) без PyQt6."""
+"""Объединение нескольких выпусков комиксов (.cbz / .cbr / .pdf) в один том (Comic Omnibus) без PyQt6."""
 
 from __future__ import annotations
 
@@ -132,17 +132,6 @@ def _build_omnibus_cbz_archive(
                 if not src_path or not os.path.isfile(src_path):
                     raise FileNotFoundError(f"Файл комикса не найден: {src_path}")
 
-                zip_src = src_path
-                if src_path.lower().endswith(".cbr"):
-                    from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
-
-                    if not is_zip_renamed_as_cbr(src_path):
-                        fd_c, tmp_c = tempfile.mkstemp(prefix="fbc_omni_cbr_", suffix=".cbz")
-                        os.close(fd_c)
-                        temp_cbr_files.append(tmp_c)
-                        convert_cbr_to_cbz(src_path, tmp_c, overwrite=True)
-                        zip_src = tmp_c
-
                 issue_title = _resolve_issue_title(item, issue_idx, default_book_prefix)
                 issue_titles.append(issue_title)
 
@@ -154,6 +143,36 @@ def _build_omnibus_cbz_archive(
                 cover_modified = bool(item.get("cover_modified", False))
                 custom_cover = item.get("cover_bytes") if cover_modified else None
                 front_cover_idx = 0
+
+                if src_path.lower().endswith(".pdf"):
+                    from core.comic_pdf import PdfComicReader
+
+                    with PdfComicReader(src_path) as pdf_reader:
+                        if pdf_reader.page_count <= 0:
+                            continue
+                        chapter_bookmarks.append((total_pages, issue_title))
+                        for page_idx in range(pdf_reader.page_count):
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise ConversionCancelledError("Comic omnibus cancelled")
+                            if page_idx == front_cover_idx and custom_cover:
+                                raw_img = custom_cover
+                            else:
+                                raw_img = pdf_reader.render_page_bytes(page_idx, fmt="JPEG", quality=92)
+                            arcname = f"{issue_idx:03d}/{page_idx + 1:04d}.jpg"
+                            zout.writestr(arcname, raw_img, compress_type=zipfile.ZIP_STORED)
+                            total_pages += 1
+                    continue
+
+                zip_src = src_path
+                if src_path.lower().endswith(".cbr"):
+                    from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
+
+                    if not is_zip_renamed_as_cbr(src_path):
+                        fd_c, tmp_c = tempfile.mkstemp(prefix="fbc_omni_cbr_", suffix=".cbz")
+                        os.close(fd_c)
+                        temp_cbr_files.append(tmp_c)
+                        convert_cbr_to_cbz(src_path, tmp_c, overwrite=True)
+                        zip_src = tmp_c
 
                 with zipfile.ZipFile(zip_src, "r") as zin:
                     infos = validate_zip_entries_count(zin)

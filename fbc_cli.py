@@ -247,6 +247,26 @@ def cmd_convert(args: argparse.Namespace) -> int:
                             )
                             ok_count += 1
                             _safe_print(f"[OK] {out_cbz}")
+                        elif src_path.lower().endswith(".pdf"):
+                            from core.comic_pdf import convert_pdf_to_cbz, resolve_pdf_cbz_output_path
+
+                            target_cbz = resolve_pdf_cbz_output_path(src_path, output_dir=dest_dir, overwrite=True)
+                            if (
+                                args.skip_existing
+                                and os.path.isfile(target_cbz)
+                                and os.path.getmtime(target_cbz) >= os.path.getmtime(src_path)
+                            ):
+                                skipped_count += 1
+                                _safe_print(f"[SKIP] {os.path.basename(src_path)}")
+                                continue
+                            out_cbz = convert_pdf_to_cbz(
+                                src_path,
+                                output_dir=dest_dir,
+                                overwrite=True,
+                                cancel_event=cancel_event,
+                            )
+                            ok_count += 1
+                            _safe_print(f"[OK] {out_cbz}")
                         else:
                             skipped_count += 1
                             _safe_print(f"[SKIP] {os.path.basename(src_path)}")

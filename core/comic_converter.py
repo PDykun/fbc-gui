@@ -1,4 +1,4 @@
-"""Headless-конвертер и E Ink-оптимизатор комиксов CBZ в Fixed-Layout EPUB/KEPUB и PDF."""
+"""Headless-конвертер и E Ink-оптимизатор комиксов CBZ/CBR/PDF в Fixed-Layout EPUB/KEPUB и PDF."""
 
 from __future__ import annotations
 
@@ -611,76 +611,122 @@ def convert_comic_file(
     try:
         with tempfile.TemporaryDirectory(prefix="fbc_comic_pages_") as pages_dir:
             try:
-                if src_path.lower().endswith(".cbr"):
-                    from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
+                if src_path.lower().endswith(".pdf"):
+                    from core.comic_pdf import DEFAULT_PDF_RENDER_DPI, PdfComicReader
 
-                    if not is_zip_renamed_as_cbr(src_path):
-                        fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
-                        os.close(fd_cbr)
-                        convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True, cancel_event=cancel_event)
-                        zip_source_path = tmp_cbz_from_cbr
+                    with PdfComicReader(src_path) as pdf_reader:
+                        if not chapter_bookmarks and pdf_reader.bookmarks:
+                            chapter_bookmarks = list(pdf_reader.bookmarks)
+                        rtl = resolve_comic_rtl(manga_tag, manga_mode)
+                        transform_cfg = build_comic_transform_config(
+                            settings,
+                            rtl=rtl,
+                            image_color_profile=image_color_profile,
+                            jpeg_quality=jpeg_quality,
+                            custom_profile=image_color_profile_custom,
+                        )
+                        render_dpi = max(150, min(300, int(screen_dpi or DEFAULT_PDF_RENDER_DPI)))
 
-                with zipfile.ZipFile(zip_source_path, "r") as zf:
-                    infos = validate_zip_entries_count(zf)
-                    max_entry = MAX_COMIC_COVER_BYTES * 4
-                    budget = ZipReadBudget(
-                        max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
-                        max_entry_bytes=max_entry,
-                    )
-                    entries = _list_comic_image_entries(infos)
-                    if not entries:
-                        raise RuntimeError(
-                            f"В архиве комикса не найдены изображения страниц: {os.path.basename(src_path)}"
+                        def _iter_pdf_pages():
+                            for idx in range(pdf_reader.page_count):
+                                if cancel_event is not None and cancel_event.is_set():
+                                    raise ConversionCancelledError("Conversion cancelled")
+                                if idx == front_cover_idx and cover_bytes and not no_cover:
+                                    yield idx, cover_bytes
+                                else:
+                                    yield idx, pdf_reader.render_page_bytes(
+                                        idx,
+                                        fmt="JPEG",
+                                        quality=max(85, min(98, int(jpeg_quality or 92))),
+                                        target_dpi=render_dpi,
+                                    )
+
+                        for src_indices, out_batch in transform_comic_pages_sequence(
+                            _iter_pdf_pages(),
+                            transform_cfg,
+                            front_cover_idx=front_cover_idx,
+                            cancel_event=cancel_event,
+                        ):
+                            first_out_idx = len(processed_pages)
+                            for s_idx in src_indices:
+                                source_to_output_index.setdefault(s_idx, first_out_idx)
+                            for page_bytes, out_mime, w, h in out_batch:
+                                out_num = len(processed_pages) + 1
+                                page_fp = os.path.join(pages_dir, f"page_{out_num:05d}{_mime_to_ext(out_mime)}")
+                                with open(page_fp, "wb") as pfh:
+                                    pfh.write(page_bytes)
+                                processed_pages.append((page_fp, out_mime, w, h))
+                else:
+                    if src_path.lower().endswith(".cbr"):
+                        from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
+
+                        if not is_zip_renamed_as_cbr(src_path):
+                            fd_cbr, tmp_cbz_from_cbr = tempfile.mkstemp(prefix="fbc_cbr_src_", suffix=".cbz")
+                            os.close(fd_cbr)
+                            convert_cbr_to_cbz(src_path, tmp_cbz_from_cbr, overwrite=True, cancel_event=cancel_event)
+                            zip_source_path = tmp_cbz_from_cbr
+
+                    with zipfile.ZipFile(zip_source_path, "r") as zf:
+                        infos = validate_zip_entries_count(zf)
+                        max_entry = MAX_COMIC_COVER_BYTES * 4
+                        budget = ZipReadBudget(
+                            max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
+                            max_entry_bytes=max_entry,
+                        )
+                        entries = _list_comic_image_entries(infos)
+                        if not entries:
+                            raise RuntimeError(
+                                f"В архиве комикса не найдены изображения страниц: {os.path.basename(src_path)}"
+                            )
+
+                        ci_info = _select_comic_info_entry(infos)
+                        if ci_info is not None:
+                            try:
+                                raw_xml = read_zip_entry_streaming(zf, ci_info, max_bytes=MAX_COMIC_XML_BYTES, budget=budget)
+                                parsed = parse_comic_info_xml(raw_xml)
+                                if not manga_tag:
+                                    manga_tag = str(parsed.get("manga") or "")
+                                fc_idx = parsed.get("front_cover_index")
+                                if isinstance(fc_idx, int) and 0 <= fc_idx < len(entries):
+                                    front_cover_idx = fc_idx
+                                if not chapter_bookmarks and parsed.get("bookmarks"):
+                                    chapter_bookmarks = list(parsed["bookmarks"])
+                            except Exception as exc:
+                                logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
+
+                        rtl = resolve_comic_rtl(manga_tag, manga_mode)
+                        transform_cfg = build_comic_transform_config(
+                            settings,
+                            rtl=rtl,
+                            image_color_profile=image_color_profile,
+                            jpeg_quality=jpeg_quality,
+                            custom_profile=image_color_profile_custom,
                         )
 
-                    ci_info = _select_comic_info_entry(infos)
-                    if ci_info is not None:
-                        try:
-                            raw_xml = read_zip_entry_streaming(zf, ci_info, max_bytes=MAX_COMIC_XML_BYTES, budget=budget)
-                            parsed = parse_comic_info_xml(raw_xml)
-                            if not manga_tag:
-                                manga_tag = str(parsed.get("manga") or "")
-                            fc_idx = parsed.get("front_cover_index")
-                            if isinstance(fc_idx, int) and 0 <= fc_idx < len(entries):
-                                front_cover_idx = fc_idx
-                            if not chapter_bookmarks and parsed.get("bookmarks"):
-                                chapter_bookmarks = list(parsed["bookmarks"])
-                        except Exception as exc:
-                            logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
+                        def _iter_raw_pages():
+                            for idx, info in enumerate(entries):
+                                if cancel_event is not None and cancel_event.is_set():
+                                    raise ConversionCancelledError("Conversion cancelled")
+                                if idx == front_cover_idx and cover_bytes and not no_cover:
+                                    yield idx, cover_bytes
+                                else:
+                                    yield idx, read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
 
-                    rtl = resolve_comic_rtl(manga_tag, manga_mode)
-                    transform_cfg = build_comic_transform_config(
-                        settings,
-                        rtl=rtl,
-                        image_color_profile=image_color_profile,
-                        jpeg_quality=jpeg_quality,
-                        custom_profile=image_color_profile_custom,
-                    )
-
-                    def _iter_raw_pages():
-                        for idx, info in enumerate(entries):
-                            if cancel_event is not None and cancel_event.is_set():
-                                raise ConversionCancelledError("Conversion cancelled")
-                            if idx == front_cover_idx and cover_bytes and not no_cover:
-                                yield idx, cover_bytes
-                            else:
-                                yield idx, read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
-
-                    for src_indices, out_batch in transform_comic_pages_sequence(
-                        _iter_raw_pages(),
-                        transform_cfg,
-                        front_cover_idx=front_cover_idx,
-                        cancel_event=cancel_event,
-                    ):
-                        first_out_idx = len(processed_pages)
-                        for s_idx in src_indices:
-                            source_to_output_index.setdefault(s_idx, first_out_idx)
-                        for page_bytes, out_mime, w, h in out_batch:
-                            out_num = len(processed_pages) + 1
-                            page_fp = os.path.join(pages_dir, f"page_{out_num:05d}{_mime_to_ext(out_mime)}")
-                            with open(page_fp, "wb") as pfh:
-                                pfh.write(page_bytes)
-                            processed_pages.append((page_fp, out_mime, w, h))
+                        for src_indices, out_batch in transform_comic_pages_sequence(
+                            _iter_raw_pages(),
+                            transform_cfg,
+                            front_cover_idx=front_cover_idx,
+                            cancel_event=cancel_event,
+                        ):
+                            first_out_idx = len(processed_pages)
+                            for s_idx in src_indices:
+                                source_to_output_index.setdefault(s_idx, first_out_idx)
+                            for page_bytes, out_mime, w, h in out_batch:
+                                out_num = len(processed_pages) + 1
+                                page_fp = os.path.join(pages_dir, f"page_{out_num:05d}{_mime_to_ext(out_mime)}")
+                                with open(page_fp, "wb") as pfh:
+                                    pfh.write(page_bytes)
+                                processed_pages.append((page_fp, out_mime, w, h))
             finally:
                 if tmp_cbz_from_cbr and os.path.exists(tmp_cbz_from_cbr):
                     try:
@@ -722,14 +768,15 @@ def convert_comic_file(
         with _DEST_MOVE_LOCK:
             os.makedirs(dest_dir, exist_ok=True)
             dst_fp = os.path.join(dest_dir, target_filename)
-            if claimed_outputs is not None:
-                stem, ext = _split_output_name(target_filename)
+            norm_src = os.path.normcase(os.path.abspath(src_path))
+            stem, ext = _split_output_name(target_filename)
+            norm_dst = os.path.normcase(os.path.abspath(dst_fp))
+            suffix_n = 2
+            while norm_dst == norm_src or (claimed_outputs is not None and norm_dst in claimed_outputs):
+                dst_fp = os.path.join(dest_dir, f"{stem} ({suffix_n}){ext}")
                 norm_dst = os.path.normcase(os.path.abspath(dst_fp))
-                suffix_n = 2
-                while norm_dst in claimed_outputs:
-                    dst_fp = os.path.join(dest_dir, f"{stem} ({suffix_n}){ext}")
-                    norm_dst = os.path.normcase(os.path.abspath(dst_fp))
-                    suffix_n += 1
+                suffix_n += 1
+            if claimed_outputs is not None:
                 claimed_outputs.add(norm_dst)
             atomic_replace(tmp_dst, dst_fp)
         return [dst_fp]

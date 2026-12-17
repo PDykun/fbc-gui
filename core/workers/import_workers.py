@@ -122,7 +122,7 @@ class FileImportWorker(QThread):
             meta_source = "file"
         cover_bytes = info.get("cover_bytes")
         cover_mime = info.get("cover_mime")
-        src_fmt = detect_source_format(path) or ("CBR" if str(path).lower().endswith(".cbr") else "CBZ")
+        src_fmt = detect_source_format(path) or str(info.get("source_format") or "CBZ")
         return {
             "path": path,
             "archive_entry": None,
@@ -152,6 +152,8 @@ class FileImportWorker(QThread):
         cancelled = False
         seen_keys = set(self.existing_keys)
 
+        from core.comic_importer import is_comic_path
+
         if self.explicit_entries:
             import zipfile
 
@@ -171,7 +173,7 @@ class FileImportWorker(QThread):
                     self.progress.emit(idx, total, display_name)
                     if source_key in seen_keys:
                         continue
-                    if archive_entry is None and path.lower().endswith((".cbz", ".cbr")):
+                    if archive_entry is None and is_comic_path(path):
                         try:
                             entry = self._build_comic_book_entry(
                                 path,
@@ -242,7 +244,7 @@ class FileImportWorker(QThread):
                 break
             base_name = os.path.basename(path)
             self.progress.emit(idx, total, base_name)
-            if path.lower().endswith((".cbz", ".cbr")):
+            if is_comic_path(path):
                 source_key = os.path.abspath(path)
                 if source_key in seen_keys:
                     continue

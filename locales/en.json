@@ -229,7 +229,7 @@
     "filter_images": "Images (*.jpg *.jpeg *.png *.webp *.bmp)",
     "err_update_cover": "Failed to update cover:\n{e}",
     "dlg_select_books": "Select books (FB2, FB3, ZIP, EPUB, MOBI, PRC, AZW, AZW3, DOCX, TXT, MD)",
-    "filter_books": "Books & Comics (*.fb2 *.fb3 *.zip *.epub *.docx *.txt *.md *.mobi *.prc *.azw *.azw3 *.cbz *.cbr)",
+    "filter_books": "Books & Comics (*.fb2 *.fb3 *.zip *.epub *.docx *.txt *.md *.mobi *.prc *.azw *.azw3 *.cbz *.cbr *.pdf)",
     "msg_comic_convert_unsupported": "The selected format is not supported for CBZ comics. Choose EPUB, KEPUB, or PDF to convert, or send the CBZ directly to your reader or over LAN/OPDS.",
     "warn_empty_list": "File list is empty.",
     "err_convert_title": "Conversion Error",

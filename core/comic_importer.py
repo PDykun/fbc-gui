@@ -32,7 +32,7 @@ from core.zip_security import (
 
 logger = get_logger("comic_importer")
 
-COMIC_EXTENSIONS = (".cbz", ".cbr")
+COMIC_EXTENSIONS = (".cbz", ".cbr", ".pdf")
 COMIC_IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 MAX_COMIC_XML_BYTES = 2 * 1024 * 1024
 MAX_COMIC_COVER_BYTES = 32 * 1024 * 1024
@@ -59,17 +59,17 @@ _MIME_TO_EXT = {
 
 
 def is_comic_path(filepath: str | None) -> bool:
-    """Возвращает True, если путь относится к поддерживаемому формату комиксов (.cbz / .cbr)."""
+    """Возвращает True, если путь относится к поддерживаемому формату комиксов (.cbz / .cbr / .pdf)."""
     return str(filepath or "").strip().lower().endswith(COMIC_EXTENSIONS)
 
 
 def is_comic_book_data(data: Mapping[str, Any] | None) -> bool:
-    """Возвращает True, если запись книги в очереди является комиксом (.cbz / .cbr)."""
+    """Возвращает True, если запись книги в очереди является комиксом (.cbz / .cbr / .pdf)."""
     if not isinstance(data, Mapping):
         return False
     if bool(data.get("is_comic", False)):
         return True
-    if str(data.get("source_format") or "").strip().upper() in ("CBZ", "CBR"):
+    if str(data.get("source_format") or "").strip().upper() in ("CBZ", "CBR", "PDF"):
         return True
     return is_comic_path(data.get("path"))
 
@@ -422,17 +422,26 @@ def inspect_cbr(filepath: str) -> dict[str, Any]:
 
 
 def inspect_comic(filepath: str) -> dict[str, Any]:
-    """Универсальное чтение комикса (.cbz или .cbr)."""
-    if str(filepath or "").strip().lower().endswith(".cbr"):
+    """Универсальное чтение комикса (.cbz, .cbr или .pdf)."""
+    low = str(filepath or "").strip().lower()
+    if low.endswith(".pdf"):
+        from core.comic_pdf import inspect_pdf_comic
+
+        return inspect_pdf_comic(filepath)
+    if low.endswith(".cbr"):
         return inspect_cbr(filepath)
     return inspect_cbz(filepath)
 
 
 def extract_cbz_metadata_for_kobo(filepath: str) -> dict[str, Any]:
-    """Лёгкое чтение ComicInfo.xml (CBZ/CBR) для KoboReader.sqlite без декодирования изображений."""
+    """Лёгкое чтение метаданных комикса (CBZ/CBR/PDF) для KoboReader.sqlite без декодирования изображений."""
     out: dict[str, Any] = {"title": "", "author": "", "series": "", "series_index": "", "genres": []}
     if not filepath or not os.path.isfile(filepath) or not is_comic_path(filepath):
         return out
+    if filepath.lower().endswith(".pdf"):
+        from core.comic_pdf import extract_pdf_metadata_for_kobo
+
+        return extract_pdf_metadata_for_kobo(filepath)
     if filepath.lower().endswith(".cbr"):
         try:
             info = inspect_cbr(filepath)

@@ -80,7 +80,7 @@ def extract_fb2_xml(filepath):
     return None
 
 
-SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.fb3', '.zip', '.epub', '.docx', '.txt', '.md', '.mobi', '.prc', '.azw', '.azw3', '.cbz', '.cbr')
+SUPPORTED_BOOK_EXTENSIONS = ('.fb2', '.fb3', '.zip', '.epub', '.docx', '.txt', '.md', '.mobi', '.prc', '.azw', '.azw3', '.cbz', '.cbr', '.pdf')
 
 
 def detect_source_format(filepath, archive_entry=None):

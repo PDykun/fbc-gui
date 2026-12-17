@@ -183,9 +183,10 @@ class TestLocalFolderLibraryCore(unittest.TestCase):
         self.assertEqual(classify_local_file_format("book.EPUB"), ("epub", MEDIA_TYPE_TEXT))
         self.assertEqual(classify_local_file_format("issue.CBZ"), ("cbz", MEDIA_TYPE_COMIC))
         self.assertEqual(classify_local_file_format("issue.cbr"), ("cbr", MEDIA_TYPE_COMIC))
+        self.assertEqual(classify_local_file_format("manga.pdf"), ("pdf", MEDIA_TYPE_COMIC))
         self.assertIsNone(classify_local_file_format(".hidden.cbz"))
         self.assertIsNone(classify_local_file_format("Thumbs.db"))
-        self.assertIsNone(classify_local_file_format("readme.pdf"))
+        self.assertIsNone(classify_local_file_format("notes.rtf"))
 
     def test_mixed_scan_check_session_and_incremental_rescan(self) -> None:
         # 1. CBZ with ComicInfo.xml

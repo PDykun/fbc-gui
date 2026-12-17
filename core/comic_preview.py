@@ -1,10 +1,11 @@
-"""Headless-движок живого предпросмотра страниц комиксов CBZ/CBR (WYSIWYG-конвейер раскладки и E Ink)."""
+"""Headless-движок живого предпросмотра страниц комиксов CBZ/CBR/PDF (WYSIWYG-конвейер раскладки и E Ink)."""
 
 from __future__ import annotations
 
 import io
 import os
 import tempfile
+import threading
 import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -71,7 +72,7 @@ class ComicPreviewResult:
 
 
 class ComicPreviewSession:
-    """Управляет чтением страниц CBZ/CBR и потоковым рендером предпросмотра с LRU-кэшем."""
+    """Управляет чтением страниц CBZ/CBR/PDF и потоковым рендером предпросмотра с LRU-кэшем."""
 
     def __init__(
         self,
@@ -86,9 +87,11 @@ class ComicPreviewSession:
         if not HAS_PIL or Image is None:
             raise RuntimeError("Pillow не установлен — предпросмотр комиксов недоступен")
 
+        self._lock = threading.RLock()
         self._cover_override_bytes = bytes(cover_override_bytes) if cover_override_bytes else None
         self._tmp_dir: tempfile.TemporaryDirectory | None = None
         self._zf: zipfile.ZipFile | None = None
+        self._pdf_reader = None
         self._entries: list[zipfile.ZipInfo] = []
         self._raw_cache: OrderedDict[int, bytes] = OrderedDict()
         self._max_entry_bytes = MAX_COMIC_COVER_BYTES * 4
@@ -100,6 +103,14 @@ class ComicPreviewSession:
         self._open_archive()
 
     def _open_archive(self) -> None:
+        if self.comic_path.lower().endswith(".pdf"):
+            from core.comic_pdf import PdfComicReader
+
+            reader = PdfComicReader(self.comic_path)
+            self._pdf_reader = reader
+            self.bookmarks = reader.bookmarks
+            return
+
         zip_path = self.comic_path
         if self.comic_path.lower().endswith(".cbr"):
             from core.comic_rar import convert_cbr_to_cbz, is_zip_renamed_as_cbr
@@ -147,22 +158,31 @@ class ComicPreviewSession:
 
     @property
     def page_count(self) -> int:
+        if self._pdf_reader is not None:
+            return self._pdf_reader.page_count
         return len(self._entries)
 
     def close(self) -> None:
-        self._raw_cache.clear()
-        if self._zf is not None:
-            try:
-                self._zf.close()
-            except Exception:
-                pass
-            self._zf = None
-        if self._tmp_dir is not None:
-            try:
-                self._tmp_dir.cleanup()
-            except Exception:
-                pass
-            self._tmp_dir = None
+        with self._lock:
+            self._raw_cache.clear()
+            if self._pdf_reader is not None:
+                try:
+                    self._pdf_reader.close()
+                except Exception:
+                    pass
+                self._pdf_reader = None
+            if self._zf is not None:
+                try:
+                    self._zf.close()
+                except Exception:
+                    pass
+                self._zf = None
+            if self._tmp_dir is not None:
+                try:
+                    self._tmp_dir.cleanup()
+                except Exception:
+                    pass
+                self._tmp_dir = None
 
     def __enter__(self) -> ComicPreviewSession:
         return self
@@ -172,32 +192,43 @@ class ComicPreviewSession:
 
     def read_raw_page(self, page_idx: int) -> bytes:
         """Читает исходные байты страницы комикса (с LRU-кэшем до 8 страниц)."""
-        if self._zf is None:
-            raise RuntimeError("Сессия предпросмотра комикса закрыта")
-        idx = int(page_idx)
-        if idx < 0 or idx >= len(self._entries):
-            raise IndexError(f"Номер страницы вне диапазона: {idx} (всего {len(self._entries)})")
+        with self._lock:
+            total = self.page_count
+            if self._zf is None and self._pdf_reader is None:
+                raise RuntimeError("Сессия предпросмотра комикса закрыта")
+            idx = int(page_idx)
+            if idx < 0 or idx >= total:
+                raise IndexError(f"Номер страницы вне диапазона: {idx} (всего {total})")
 
-        if idx == self.front_cover_idx and self._cover_override_bytes is not None:
-            return self._cover_override_bytes
+            if idx == self.front_cover_idx and self._cover_override_bytes is not None:
+                return self._cover_override_bytes
 
-        cached = self._raw_cache.get(idx)
-        if cached is not None:
-            self._raw_cache.move_to_end(idx)
-            return cached
+            cached = self._raw_cache.get(idx)
+            if cached is not None:
+                self._raw_cache.move_to_end(idx)
+                return cached
 
-        budget = ZipReadBudget(
-            max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
-            max_entry_bytes=self._max_entry_bytes,
-        )
-        raw = read_zip_entry_streaming(self._zf, self._entries[idx], max_bytes=self._max_entry_bytes, budget=budget)
-        self._raw_cache[idx] = raw
-        while len(self._raw_cache) > _RAW_PAGE_CACHE_MAX:
-            self._raw_cache.popitem(last=False)
-        return raw
+            if self._pdf_reader is not None:
+                raw = self._pdf_reader.render_page_bytes(idx, fmt="JPEG", quality=92, target_dpi=180, max_dim=2400)
+            else:
+                budget = ZipReadBudget(
+                    max_total_bytes=MAX_COMIC_ARCHIVE_TOTAL_BYTES,
+                    max_entry_bytes=self._max_entry_bytes,
+                )
+                raw = read_zip_entry_streaming(
+                    self._zf, self._entries[idx], max_bytes=self._max_entry_bytes, budget=budget
+                )
+            self._raw_cache[idx] = raw
+            while len(self._raw_cache) > _RAW_PAGE_CACHE_MAX:
+                self._raw_cache.popitem(last=False)
+            return raw
 
     def _probe_page_size(self, page_idx: int) -> tuple[int, int] | None:
         try:
+            with self._lock:
+                if self._pdf_reader is not None:
+                    w_pt, h_pt = self._pdf_reader.get_page_size(page_idx)
+                    return max(1, int(round(w_pt))), max(1, int(round(h_pt)))
             raw = self.read_raw_page(page_idx)
             with Image.open(io.BytesIO(raw)) as im:
                 return int(im.size[0]), int(im.size[1])
@@ -206,7 +237,7 @@ class ComicPreviewSession:
 
     def find_next_interesting_page(self, current_idx: int = 0) -> int | None:
         """Ищет следующую страницу с двойным разворотом или webtoon-лентой (кроме обложки)."""
-        total = len(self._entries)
+        total = self.page_count
         if total <= 1:
             return None
         start = max(0, min(total - 1, int(current_idx)))
@@ -255,7 +286,7 @@ class ComicPreviewSession:
             and not is_cover
             and not is_double_spread(orig_w, orig_h)
             and not is_webtoon_strip(orig_w, orig_h, mode=config.webtoon_mode)
-            and (page_idx + 1) < len(self._entries)
+            and (page_idx + 1) < self.page_count
             and (page_idx + 1) != self.front_cover_idx
         ):
             next_raw = self.read_raw_page(page_idx + 1)
@@ -323,7 +354,7 @@ class ComicPreviewSession:
 
         return ComicPreviewResult(
             source_index=page_idx,
-            total_source_pages=len(self._entries),
+            total_source_pages=self.page_count,
             orig_bytes=raw_bytes,
             orig_width=orig_w,
             orig_height=orig_h,
