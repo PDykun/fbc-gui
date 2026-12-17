@@ -13,13 +13,14 @@ from core.logger import get_logger
 logger = get_logger("image_optimizer")
 
 try:
-    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+    from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
     HAS_PIL = True
 except ImportError:
-    Image = ImageEnhance = ImageFilter = ImageOps = None
+    Image = ImageChops = ImageEnhance = ImageFilter = ImageOps = None
     HAS_PIL = False
 
 MAX_OPTIMIZE_IMAGE_PIXELS = 40_000_000  # Защита от decompression bomb (как в xml_io.py)
+REDUCE_RAINBOW_MODES = ("off", "auto", "light", "strong")
 _PREVIEW_CACHE_MAX_ITEMS = 24
 _PREVIEW_CACHE = OrderedDict()
 _PREVIEW_CACHE_LOCK = threading.Lock()
@@ -279,6 +280,92 @@ def _open_raster_safely(raw_bytes):
     return open_raster_image_safely(raw_bytes, max_pixels=MAX_OPTIMIZE_IMAGE_PIXELS, load=True)
 
 
+def _resolve_reduce_rainbow_strength(reduce_rainbow, profile_id, mode):
+    """Определяет силу подавления цветового муара Kaleido 3 ('light' | 'strong' | None)."""
+    raw = str(reduce_rainbow or "off").strip().lower()
+    if raw in ("light", "strong"):
+        return raw if mode != "grayscale" else None
+    if raw == "auto":
+        pid = str(profile_id or "").strip().lower()
+        if pid == "eink_kaleido3" and mode == "color":
+            return "light"
+    return None
+
+
+def _is_nearly_monochrome(rgb_img, *, chroma_threshold=14, max_color_ratio=0.004):
+    """Проверяет, является ли RGB-страница практически монохромной (Ч/Б манга/графика)."""
+    if ImageChops is None or rgb_img is None:
+        return False
+    probe = rgb_img.copy()
+    try:
+        probe.thumbnail((160, 160))
+        ycbcr = probe.convert("YCbCr")
+        try:
+            _y, cb, cr = ycbcr.split()
+            cb_dev = cb.point([abs(v - 128) for v in range(256)])
+            cr_dev = cr.point([abs(v - 128) for v in range(256)])
+            chroma = ImageChops.add(cb_dev, cr_dev)
+            hist = chroma.histogram()
+            total = sum(hist)
+            if total <= 0:
+                return False
+            chromatic = sum(hist[chroma_threshold + 1 :])
+            return (chromatic / float(total)) <= float(max_color_ratio)
+        finally:
+            ycbcr.close()
+    finally:
+        probe.close()
+
+
+def _apply_kaleido_anti_moire(work_rgb, *, strength="light", sharpen=None):
+    """
+    Подавляет цветовой муар (rainbow effect) CFA-матрицы Kaleido 3:
+    1) Ч/Б страницы (без значимой цветности) переводит в чистый 8-bit grayscale ('L'),
+       полностью исключая цветной муар на штриховке и скринтонах.
+    2) Для цветных страниц сохраняет чёткий яркостный канал Y (300 PPI), сглаживает
+       только цветностные каналы Cb/Cr (150 PPI) и обнуляет слабый паразитный цветовой шум
+       вблизи нейтрального серого; резкость UnsharpMask применяется строго к каналу Y.
+    """
+    if _is_nearly_monochrome(work_rgb):
+        gray = work_rgb.convert("L")
+        if isinstance(sharpen, (tuple, list)) and len(sharpen) == 3:
+            gray = gray.filter(
+                ImageFilter.UnsharpMask(
+                    radius=float(sharpen[0]),
+                    percent=int(sharpen[1]),
+                    threshold=int(sharpen[2]),
+                )
+            )
+        return gray
+
+    if strength == "strong":
+        blur_radius = 1.6
+        deadzone = 10
+    else:
+        blur_radius = 1.0
+        deadzone = 6
+
+    ycbcr = work_rgb.convert("YCbCr")
+    try:
+        y_ch, cb_ch, cr_ch = ycbcr.split()
+        cb_ch = cb_ch.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+        cr_ch = cr_ch.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+        lut = [128 if abs(v - 128) <= deadzone else v for v in range(256)]
+        cb_ch = cb_ch.point(lut)
+        cr_ch = cr_ch.point(lut)
+        if isinstance(sharpen, (tuple, list)) and len(sharpen) == 3:
+            y_ch = y_ch.filter(
+                ImageFilter.UnsharpMask(
+                    radius=float(sharpen[0]),
+                    percent=int(sharpen[1]),
+                    threshold=int(sharpen[2]),
+                )
+            )
+        return Image.merge("YCbCr", (y_ch, cb_ch, cr_ch)).convert("RGB")
+    finally:
+        ycbcr.close()
+
+
 def optimize_image_bytes(
     raw_bytes,
     mime="image/jpeg",
@@ -287,10 +374,11 @@ def optimize_image_bytes(
     jpeg_quality=95,
     custom_profile=None,
     fast_encode=False,
+    reduce_rainbow="off",
 ):
     """
     Оптимизирует растровое изображение (обложку или иллюстрацию) под профиль экрана ридера.
-    Возвращает кортеж (out_bytes, out_mime). Для SVG или profile_id='none' возвращает исходные байты.
+    Возвращает кортеж (out_bytes, out_mime). Для SVG или неактивного профиля (без anti-moire) возвращает исходные байты.
     """
     if not raw_bytes or not HAS_PIL:
         return raw_bytes, (mime or "image/jpeg")
@@ -301,7 +389,8 @@ def optimize_image_bytes(
     prof = resolve_image_display_profile(profile_id, custom_profile=custom_profile)
     opt = prof.get("optimize")
     mode = prof.get("mode", "original")
-    if not opt or mode == "original":
+    anti_moire_strength = _resolve_reduce_rainbow_strength(reduce_rainbow, profile_id, mode)
+    if (not opt or mode == "original") and not anti_moire_strength:
         return raw_bytes, (mime or "image/jpeg")
 
     img = _open_raster_safely(raw_bytes)
@@ -317,7 +406,7 @@ def optimize_image_bytes(
         else:
             work = img.convert("RGB")
 
-        if mode == "grayscale":
+        if mode == "grayscale" and opt:
             work = work.convert("L")
             cutoff = float(opt.get("autocontrast_cutoff") or 0.0)
             if cutoff > 0.0:
@@ -343,19 +432,24 @@ def optimize_image_bytes(
                 return _encode_pil_image(out_img, "image/png", jpeg_quality=jpeg_quality, keep_alpha=True, fast_encode=fast_encode)
             return _encode_pil_image(work, mime, jpeg_quality=jpeg_quality, keep_alpha=False, fast_encode=fast_encode)
 
-        # Цветной профиль (Kaleido 3, Gallery 3 и любые будущие цветные E Ink)
-        cutoff = float(opt.get("autocontrast_cutoff") or 0.0)
-        if cutoff > 0.0:
-            work = ImageOps.autocontrast(work, cutoff=cutoff)
-        work = _apply_gamma_lut(work, opt.get("gamma", 1.0))
-        sat = float(opt.get("saturation") or 1.0)
-        if abs(sat - 1.0) >= 1e-3:
-            work = ImageEnhance.Color(work).enhance(sat)
-        contrast = float(opt.get("contrast") or 1.0)
-        if abs(contrast - 1.0) >= 1e-3:
-            work = ImageEnhance.Contrast(work).enhance(contrast)
-        sharpen = opt.get("sharpen")
-        if isinstance(sharpen, (tuple, list)) and len(sharpen) == 3:
+        # Цветной профиль (Kaleido 3, Gallery 3 и любые будущие цветные E Ink) или явный anti-moire
+        sharpen = None
+        if opt and mode != "original":
+            cutoff = float(opt.get("autocontrast_cutoff") or 0.0)
+            if cutoff > 0.0:
+                work = ImageOps.autocontrast(work, cutoff=cutoff)
+            work = _apply_gamma_lut(work, opt.get("gamma", 1.0))
+            sat = float(opt.get("saturation") or 1.0)
+            if abs(sat - 1.0) >= 1e-3:
+                work = ImageEnhance.Color(work).enhance(sat)
+            contrast = float(opt.get("contrast") or 1.0)
+            if abs(contrast - 1.0) >= 1e-3:
+                work = ImageEnhance.Contrast(work).enhance(contrast)
+            sharpen = opt.get("sharpen")
+
+        if anti_moire_strength:
+            work = _apply_kaleido_anti_moire(work, strength=anti_moire_strength, sharpen=sharpen)
+        elif isinstance(sharpen, (tuple, list)) and len(sharpen) == 3:
             work = work.filter(
                 ImageFilter.UnsharpMask(
                     radius=float(sharpen[0]),
@@ -363,9 +457,13 @@ def optimize_image_bytes(
                     threshold=int(sharpen[2]),
                 )
             )
+
         if alpha is not None and low_mime == "image/png":
-            out_img = work.convert("RGBA")
-            out_img.putalpha(alpha)
+            if work.mode == "L":
+                out_img = Image.merge("LA", (work, alpha))
+            else:
+                out_img = work.convert("RGBA")
+                out_img.putalpha(alpha)
             return _encode_pil_image(out_img, "image/png", jpeg_quality=jpeg_quality, keep_alpha=True, fast_encode=fast_encode)
         return _encode_pil_image(work, mime, jpeg_quality=jpeg_quality, keep_alpha=False, fast_encode=fast_encode)
     finally:
@@ -435,6 +533,7 @@ def optimize_and_preview_image_bytes(
     simulate_eink=False,
     jpeg_quality=95,
     custom_profile=None,
+    reduce_rainbow="off",
 ):
     """
     Единая кэшируемая точка входа для превью: сначала применяет ту же оптимизацию,
@@ -442,12 +541,26 @@ def optimize_and_preview_image_bytes(
     """
     if not raw_bytes:
         return raw_bytes, (mime or "image/jpeg")
-    if (not profile_id or profile_id == "none") and not simulate_eink and not custom_profile:
+    rr_norm = str(reduce_rainbow or "off").strip().lower()
+    if (
+        (not profile_id or profile_id == "none")
+        and not simulate_eink
+        and not custom_profile
+        and rr_norm in ("", "off", "auto")
+    ):
         return raw_bytes, (mime or "image/jpeg")
 
     digest = hashlib.sha256(raw_bytes).hexdigest()
     custom_sig = json.dumps(custom_profile, sort_keys=True, ensure_ascii=False) if custom_profile else ""
-    cache_key = (digest, str(mime or ""), str(profile_id or "none"), bool(simulate_eink), int(jpeg_quality), custom_sig)
+    cache_key = (
+        digest,
+        str(mime or ""),
+        str(profile_id or "none"),
+        bool(simulate_eink),
+        int(jpeg_quality),
+        custom_sig,
+        rr_norm,
+    )
 
     with _PREVIEW_CACHE_LOCK:
         cached = _PREVIEW_CACHE.get(cache_key)
@@ -461,6 +574,7 @@ def optimize_and_preview_image_bytes(
         profile_id=profile_id,
         jpeg_quality=jpeg_quality,
         custom_profile=custom_profile,
+        reduce_rainbow=rr_norm,
     )
     if simulate_eink:
         out_bytes, out_mime = simulate_eink_preview_bytes(

@@ -316,6 +316,71 @@ class TestImageOptimizer(unittest.TestCase):
         self.assertEqual(mono_bg_vals, ["#f4f4f4", "#ffffff", "transparent"])
         app.processEvents()
 
+    def test_kaleido_anti_moire_reduces_chroma_noise_and_detects_bw_manga(self):
+        # 1. Синтетический цветной паттерн с высокочастотным муаром (чередование красных/синих линий)
+        moire_im = Image.new("RGB", (96, 96), (255, 255, 255))
+        px = moire_im.load()
+        for y in range(96):
+            for x in range(96):
+                if x < 48:
+                    px[x, y] = (230, 30, 30) if (x + y) % 2 == 0 else (30, 220, 230)
+                else:
+                    # Чёткий вертикальный контраст яркости справа
+                    px[x, y] = (10, 10, 10) if x % 8 < 4 else (245, 245, 245)
+        buf = io.BytesIO()
+        moire_im.save(buf, format="PNG")
+        moire_bytes = buf.getvalue()
+        moire_im.close()
+
+        off_bytes, _ = optimize_image_bytes(moire_bytes, "image/png", "eink_kaleido3", reduce_rainbow="off")
+        light_bytes, _ = optimize_image_bytes(moire_bytes, "image/png", "eink_kaleido3", reduce_rainbow="light")
+        strong_bytes, _ = optimize_image_bytes(moire_bytes, "image/png", "eink_kaleido3", reduce_rainbow="strong")
+
+        def _chroma_energy(raw_b: bytes) -> float:
+            with Image.open(io.BytesIO(raw_b)) as im:
+                cb, cr = im.convert("YCbCr").split()[1:]
+                cb_data = list(cb.getdata())
+                cr_data = list(cr.getdata())
+                return sum(abs(v - 128) for v in cb_data) / len(cb_data) + sum(abs(v - 128) for v in cr_data) / len(
+                    cr_data
+                )
+
+        e_off = _chroma_energy(off_bytes)
+        e_light = _chroma_energy(light_bytes)
+        e_strong = _chroma_energy(strong_bytes)
+        self.assertGreater(e_off, e_light)
+        self.assertGreaterEqual(e_light, e_strong)
+
+        # 2. Почти монохромная Ч/Б страница манги с Kaleido 3 + reduce_rainbow="auto" -> чистый "L"
+        bw_im = Image.new("RGB", (64, 64), (250, 250, 250))
+        bpx = bw_im.load()
+        for y in range(64):
+            for x in range(64):
+                if (x + y) % 3 == 0:
+                    bpx[x, y] = (24, 22, 26)
+        bw_buf = io.BytesIO()
+        bw_im.save(bw_buf, format="PNG")
+        bw_bytes = bw_buf.getvalue()
+        bw_im.close()
+
+        auto_bw_bytes, _ = optimize_image_bytes(bw_bytes, "image/png", "eink_kaleido3", reduce_rainbow="auto")
+        with Image.open(io.BytesIO(auto_bw_bytes)) as im:
+            self.assertEqual(im.mode, "L")
+
+        # 3. reduce_rainbow="off" сохраняет RGB (без конвертации в L)
+        off_bw_bytes, _ = optimize_image_bytes(bw_bytes, "image/png", "eink_kaleido3", reduce_rainbow="off")
+        with Image.open(io.BytesIO(off_bw_bytes)) as im:
+            self.assertEqual(im.mode, "RGB")
+
+        # 4. Кэш optimize_and_preview_image_bytes различает reduce_rainbow="off" и "strong"
+        prev_off, _ = optimize_and_preview_image_bytes(
+            moire_bytes, "image/png", "eink_kaleido3", simulate_eink=False, reduce_rainbow="off"
+        )
+        prev_strong, _ = optimize_and_preview_image_bytes(
+            moire_bytes, "image/png", "eink_kaleido3", simulate_eink=False, reduce_rainbow="strong"
+        )
+        self.assertNotEqual(prev_off, prev_strong)
+
 
 if __name__ == "__main__":
     unittest.main()

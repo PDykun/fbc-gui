@@ -20,19 +20,28 @@ from core.comic_importer import (
     _select_comic_info_entry,
     parse_comic_info_xml,
 )
+from core.comic_layout import (
+    ComicTransformConfig,
+    build_comic_transform_config,
+    fit_image_to_screen,
+    normalize_comic_image_mode,
+    remap_bookmarks,
+    transform_comic_page,
+    transform_comic_pages_sequence,
+    trim_page_margins,
+)
 from core.fb2.common import (
     _DEST_MOVE_LOCK,
     FORMAT_EXT_MAP,
     HAS_PIL,
     ConversionCancelledError,
     Image,
-    ImageOps,
 )
 from core.fb2.converter import _split_output_name
 from core.fb2.organizer import _sanitize_fs_component
 from core.fb2.templates import simulate_fbc_target
 from core.fs_utils import atomic_replace
-from core.image_optimizer import open_raster_image_safely, optimize_image_bytes
+from core.image_optimizer import open_raster_image_safely
 from core.logger import get_logger
 from core.zip_security import ZipReadBudget, read_zip_entry_streaming, validate_zip_entries_count
 
@@ -42,10 +51,14 @@ COMIC_CONVERTIBLE_FORMATS: tuple[str, ...] = ("epub2", "epub3", "kepub", "kepub3
 _COMIC_EPUB_FORMATS = frozenset({"epub2", "epub3", "kepub", "kepub3"})
 _MANGA_RTL_VALUES = frozenset({"yes", "yesandrighttoleft", "rtl", "true", "1"})
 
-try:
-    from PIL import ImageChops
-except ImportError:
-    ImageChops = None
+__all__ = [
+    "COMIC_CONVERTIBLE_FORMATS",
+    "convert_comic_file",
+    "fit_image_to_screen",
+    "is_comic_convertible_format",
+    "resolve_comic_rtl",
+    "trim_page_margins",
+]
 
 
 def is_comic_convertible_format(fmt: str | None) -> bool:
@@ -63,86 +76,9 @@ def resolve_comic_rtl(manga_tag: str | None, setting_mode: str | None = "auto") 
     return str(manga_tag or "").strip().lower() in _MANGA_RTL_VALUES
 
 
-def trim_page_margins(
-    img,
-    *,
-    tolerance: int = 18,
-    pad_px: int = 4,
-    min_keep_ratio: float = 0.25,
-):
-    """Аккуратно обрезает однородные поля (белые/чёрные/цветные) вокруг страницы комикса."""
-    if not HAS_PIL or Image is None or ImageChops is None or img is None:
-        return img
-    w, h = img.size
-    if w < 32 or h < 32:
-        return img
-
-    work = img.convert("RGB") if img.mode != "RGB" else img
-    corners = (
-        work.getpixel((0, 0)),
-        work.getpixel((w - 1, 0)),
-        work.getpixel((0, h - 1)),
-        work.getpixel((w - 1, h - 1)),
-    )
-    # Выбираем наиболее частый (или средний) цвет углов в качестве фона полей
-    bg_color = tuple(int(round(sum(c[i] for c in corners) / 4.0)) for i in range(3))
-    bg = Image.new("RGB", (w, h), bg_color)
-    diff = ImageChops.difference(work, bg).convert("L")
-    tol = max(0, min(255, int(tolerance)))
-    mask = diff.point(lambda p: 255 if p > tol else 0)
-    bbox = mask.getbbox()
-    if not bbox:
-        return img
-
-    left, top, right, bottom = bbox
-    pad = max(0, int(pad_px))
-    left = max(0, left - pad)
-    top = max(0, top - pad)
-    right = min(w, right + pad)
-    bottom = min(h, bottom + pad)
-
-    new_w = right - left
-    new_h = bottom - top
-    if new_w < w * min_keep_ratio or new_h < h * min_keep_ratio:
-        return img
-    if left < 2 and top < 2 and (w - right) < 2 and (h - bottom) < 2:
-        return img
-    return img.crop((left, top, right, bottom))
-
-
-def fit_image_to_screen(img, max_width: int, max_height: int):
-    """Уменьшает страницу комикса под экран ридера с сохранением пропорций (без апскейла)."""
-    if not HAS_PIL or Image is None or img is None:
-        return img
-    try:
-        mw = int(max_width)
-        mh = int(max_height)
-    except (TypeError, ValueError):
-        return img
-    if mw <= 0 or mh <= 0:
-        return img
-    w, h = img.size
-    if w <= mw and h <= mh:
-        return img
-    scale = min(mw / float(w), mh / float(h))
-    new_w = max(1, int(round(w * scale)))
-    new_h = max(1, int(round(h * scale)))
-    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
-    return img.resize((new_w, new_h), resample)
-
-
 def _normalize_image_mode(img):
-    """Приводит изображение к безопасному режиму RGB/L (убирая прозрачность на белый фон)."""
-    if img.mode == "L":
-        return img
-    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
-        rgba = img.convert("RGBA")
-        bg = Image.new("RGB", rgba.size, (255, 255, 255))
-        bg.paste(rgba, mask=rgba.split()[-1])
-        return bg
-    if img.mode != "RGB":
-        return img.convert("RGB")
-    return img
+    """Совместимая обёртка для приведения изображения к безопасному режиму RGB/L."""
+    return normalize_comic_image_mode(img)
 
 
 def _encode_jpeg_bytes(img, quality: int = 92) -> bytes:
@@ -162,51 +98,20 @@ def _process_comic_page(
     image_color_profile: str,
     jpeg_quality: int,
     custom_profile: Mapping[str, Any] | None,
+    reduce_rainbow: str = "off",
 ) -> tuple[bytes, str, int, int]:
-    """Обрабатывает одну страницу комикса: EXIF-ориентация, обрезка полей, масштаб, E Ink-профиль."""
-    img = open_raster_image_safely(raw_bytes, load=True)
-
-    def _swap(cur, nxt):
-        if nxt is not cur:
-            try:
-                cur.close()
-            except Exception:
-                pass
-        return nxt
-
-    try:
-        if ImageOps is not None:
-            try:
-                img = _swap(img, ImageOps.exif_transpose(img))
-            except Exception:
-                pass
-        img = _swap(img, _normalize_image_mode(img))
-        if crop_margins:
-            img = _swap(img, trim_page_margins(img))
-        if fit_screen:
-            img = _swap(img, fit_image_to_screen(img, screen_width, screen_height))
-
-        w, h = img.size
-        encoded = _encode_jpeg_bytes(img, quality=jpeg_quality)
-    finally:
-        try:
-            img.close()
-        except Exception:
-            pass
-
-    has_opt = bool((image_color_profile and image_color_profile != "none") or custom_profile)
-    if has_opt:
-        out_bytes, out_mime = optimize_image_bytes(
-            encoded,
-            mime="image/jpeg",
-            profile_id=image_color_profile,
-            jpeg_quality=jpeg_quality,
-            custom_profile=custom_profile,
-            fast_encode=True,
-        )
-        return out_bytes, out_mime, w, h
-
-    return encoded, "image/jpeg", w, h
+    """Обрабатывает одну страницу комикса без изменения числа страниц (совместимая обёртка)."""
+    cfg = ComicTransformConfig(
+        crop_margins=crop_margins,
+        fit_screen=fit_screen,
+        screen_width=screen_width,
+        screen_height=screen_height,
+        image_color_profile=image_color_profile,
+        jpeg_quality=jpeg_quality,
+        custom_profile=custom_profile,
+        reduce_rainbow=reduce_rainbow,
+    )
+    return transform_comic_page(raw_bytes, cfg, is_cover=True)[0]
 
 
 def _mime_to_ext(mime: str) -> str:
@@ -682,17 +587,7 @@ def convert_comic_file(
         raise FileNotFoundError(f"Файл комикса не найден: {src_path}")
 
     settings = app_settings or {}
-    crop_margins = str(settings.get("comic_crop_margins", "false")).strip().lower() == "true"
-    fit_screen = str(settings.get("comic_fit_screen", "true")).strip().lower() == "true"
     manga_mode = str(settings.get("comic_manga_rtl", "auto")).strip().lower()
-    try:
-        screen_w = int(settings.get("screen_width", "1264"))
-    except (TypeError, ValueError):
-        screen_w = 1264
-    try:
-        screen_h = int(settings.get("screen_height", "1680"))
-    except (TypeError, ValueError):
-        screen_h = 1680
     try:
         screen_dpi = int(settings.get("screen_dpi", "300"))
     except (TypeError, ValueError):
@@ -704,6 +599,8 @@ def convert_comic_file(
     cover_bytes = data.get("cover_bytes") if cover_modified else None
     front_cover_idx = 0
     chapter_bookmarks: list[tuple[int, str]] = list(data.get("comic_bookmarks") or [])
+    rtl = False
+    source_to_output_index: dict[int, int] = {}
 
     tmp_cbz_from_cbr: str | None = None
     zip_source_path = src_path
@@ -751,29 +648,39 @@ def convert_comic_file(
                         except Exception as exc:
                             logger.debug("Пропущено чтение ComicInfo.xml при конвертации %s: %s", src_path, exc)
 
-                    for idx, info in enumerate(entries):
-                        if cancel_event is not None and cancel_event.is_set():
-                            raise ConversionCancelledError("Conversion cancelled")
+                    rtl = resolve_comic_rtl(manga_tag, manga_mode)
+                    transform_cfg = build_comic_transform_config(
+                        settings,
+                        rtl=rtl,
+                        image_color_profile=image_color_profile,
+                        jpeg_quality=jpeg_quality,
+                        custom_profile=image_color_profile_custom,
+                    )
 
-                        if idx == front_cover_idx and cover_bytes and not no_cover:
-                            raw_page = cover_bytes
-                        else:
-                            raw_page = read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
+                    def _iter_raw_pages():
+                        for idx, info in enumerate(entries):
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise ConversionCancelledError("Conversion cancelled")
+                            if idx == front_cover_idx and cover_bytes and not no_cover:
+                                yield idx, cover_bytes
+                            else:
+                                yield idx, read_zip_entry_streaming(zf, info, max_bytes=max_entry, budget=budget)
 
-                        page_bytes, out_mime, w, h = _process_comic_page(
-                            raw_page,
-                            crop_margins=crop_margins,
-                            fit_screen=fit_screen,
-                            screen_width=screen_w,
-                            screen_height=screen_h,
-                            image_color_profile=image_color_profile,
-                            jpeg_quality=jpeg_quality,
-                            custom_profile=image_color_profile_custom,
-                        )
-                        page_fp = os.path.join(pages_dir, f"page_{idx + 1:05d}{_mime_to_ext(out_mime)}")
-                        with open(page_fp, "wb") as pfh:
-                            pfh.write(page_bytes)
-                        processed_pages.append((page_fp, out_mime, w, h))
+                    for src_indices, out_batch in transform_comic_pages_sequence(
+                        _iter_raw_pages(),
+                        transform_cfg,
+                        front_cover_idx=front_cover_idx,
+                        cancel_event=cancel_event,
+                    ):
+                        first_out_idx = len(processed_pages)
+                        for s_idx in src_indices:
+                            source_to_output_index.setdefault(s_idx, first_out_idx)
+                        for page_bytes, out_mime, w, h in out_batch:
+                            out_num = len(processed_pages) + 1
+                            page_fp = os.path.join(pages_dir, f"page_{out_num:05d}{_mime_to_ext(out_mime)}")
+                            with open(page_fp, "wb") as pfh:
+                                pfh.write(page_bytes)
+                            processed_pages.append((page_fp, out_mime, w, h))
             finally:
                 if tmp_cbz_from_cbr and os.path.exists(tmp_cbz_from_cbr):
                     try:
@@ -784,7 +691,11 @@ def convert_comic_file(
             if cancel_event is not None and cancel_event.is_set():
                 raise ConversionCancelledError("Conversion cancelled")
 
-            rtl = resolve_comic_rtl(manga_tag, manga_mode)
+            remapped_bookmarks = remap_bookmarks(
+                chapter_bookmarks,
+                source_to_output_index,
+                len(processed_pages),
+            )
             target_filename = _resolve_comic_target_filename(data, fmt, settings)
 
             if fmt in _COMIC_EPUB_FORMATS:
@@ -795,7 +706,7 @@ def convert_comic_file(
                     selected_format=fmt,
                     rtl=rtl,
                     no_cover=no_cover,
-                    chapter_bookmarks=chapter_bookmarks,
+                    chapter_bookmarks=remapped_bookmarks,
                 )
             else:
                 _build_comic_pdf(

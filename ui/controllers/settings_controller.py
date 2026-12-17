@@ -151,7 +151,14 @@ class SettingsController(DeliverySettingsControllerMixin, AiSettingsControllerMi
         self._set_setting("baseline_jpeg", val)
 
     def on_comic_setting_changed(self, key, val):
-        if key not in ("comic_fit_screen", "comic_crop_margins", "comic_manga_rtl"):
+        if key not in (
+            "comic_fit_screen",
+            "comic_crop_margins",
+            "comic_manga_rtl",
+            "comic_spread_mode",
+            "comic_webtoon_mode",
+            "comic_kaleido_anti_moire",
+        ):
             return
         self._set_setting(key, str(val or ""), update_fbc=False)
 

@@ -165,4 +165,62 @@ def _build_images_section(win, s_layout):
         tr("settings.desc_comic_manga_rtl"),
         win.comic_manga_rtl_selector,
     )
+
+    win.comic_spread_mode_cb = QComboBox()
+    for lbl, val in (
+        (tr("settings.opt_comic_spread_off"), "off"),
+        (tr("settings.opt_comic_spread_split"), "split"),
+        (tr("settings.opt_comic_spread_rotate"), "rotate"),
+        (tr("settings.opt_comic_spread_split_keep"), "split_and_keep"),
+        (tr("settings.opt_comic_spread_merge"), "merge"),
+    ):
+        win.comic_spread_mode_cb.addItem(lbl, val)
+    cur_spread = str(win.app_settings.get("comic_spread_mode", "off"))
+    spread_idx = win.comic_spread_mode_cb.findData(cur_spread)
+    win.comic_spread_mode_cb.setCurrentIndex(spread_idx if spread_idx >= 0 else 0)
+    win.comic_spread_mode_cb.currentIndexChanged.connect(
+        lambda _idx: win.on_comic_setting_changed(
+            "comic_spread_mode",
+            win.comic_spread_mode_cb.currentData() or "off",
+        )
+    )
+    _register_row(
+        win, card_img, "images", l_img,
+        tr("settings.lbl_comic_spread_mode"),
+        tr("settings.desc_comic_spread_mode"),
+        win.comic_spread_mode_cb,
+    )
+
+    win.comic_webtoon_mode_selector = PillSelector(
+        [
+            (tr("settings.opt_off"), "off"),
+            (tr("settings.opt_auto"), "auto"),
+            (tr("settings.opt_comic_webtoon_force"), "force"),
+        ],
+        default=str(win.app_settings.get("comic_webtoon_mode", "off")),
+        callback=lambda v: win.on_comic_setting_changed("comic_webtoon_mode", v),
+    )
+    _register_row(
+        win, card_img, "images", l_img,
+        tr("settings.lbl_comic_webtoon_mode"),
+        tr("settings.desc_comic_webtoon_mode"),
+        win.comic_webtoon_mode_selector,
+    )
+
+    win.comic_kaleido_anti_moire_selector = PillSelector(
+        [
+            (tr("settings.opt_off"), "off"),
+            (tr("settings.opt_auto"), "auto"),
+            (tr("settings.opt_comic_moire_light"), "light"),
+            (tr("settings.opt_comic_moire_strong"), "strong"),
+        ],
+        default=str(win.app_settings.get("comic_kaleido_anti_moire", "auto")),
+        callback=lambda v: win.on_comic_setting_changed("comic_kaleido_anti_moire", v),
+    )
+    _register_row(
+        win, card_img, "images", l_img,
+        tr("settings.lbl_comic_kaleido_anti_moire"),
+        tr("settings.desc_comic_kaleido_anti_moire"),
+        win.comic_kaleido_anti_moire_selector,
+    )
     s_layout.addWidget(card_img)
