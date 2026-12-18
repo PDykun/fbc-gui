@@ -283,6 +283,34 @@ class TestBlock3UiLocalesAndCicd(unittest.TestCase):
                         f'Unbalanced @" ... "@ here-string in {wf_path.name}:{job_name}:{step.get("name")}',
                     )
 
+    def test_versto_rebrand_cicd_workflows_consistency(self):
+        rel = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        hb = (REPO_ROOT / ".github" / "workflows" / "homebrew-tap.yml").read_text(encoding="utf-8")
+        wg = (REPO_ROOT / ".github" / "workflows" / "winget.yml").read_text(encoding="utf-8")
+
+        # release.yml: Versto artifacts, bundle ID, new Inno AppId GUID, Schema v2 manifest
+        self.assertIn('--name "Versto"', rel)
+        self.assertIn('--osx-bundle-identifier "eu.pashka.versto"', rel)
+        self.assertIn("Versto_v${APP_VER}_macos_${TARGET_ARCH}.dmg", rel)
+        self.assertIn("dist/Versto.exe", rel)
+        self.assertIn("Versto_Setup_v{#MyAppVersion}_win_{#MyAppArch}", rel)
+        self.assertIn("4D1DCA42-FFF3-4F09-87CD-4F8C645C8313", rel)
+        self.assertNotIn("8D4F6A12-3C9B-4E7A-9F1E-2B5D8C7A0E3F", rel)
+        self.assertIn('"schema_version": 2', rel)
+        self.assertIn('"show_notice_below": "3.0.0"', rel)
+        self.assertIn('--title "Versto ${TAG}"', rel)
+
+        # homebrew-tap.yml: Casks/versto.rb
+        self.assertIn('cask "versto" do', hb)
+        self.assertIn("Versto_v{ver}_macos_arm64.dmg", hb)
+        self.assertIn('app "Versto.app"', hb)
+        self.assertIn("Casks/versto.rb", hb)
+        self.assertIn('homepage "https://versto.pashka.eu"', hb)
+
+        # winget.yml: PDykun.Versto
+        self.assertIn("identifier: PDykun.Versto", wg)
+        self.assertNotIn("PDykun.FBCGUI", wg)
+
     def test_unit_test_guards_block_live_ssh_and_external_sockets(self):
         import socket
         import subprocess

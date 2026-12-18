@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v2.16)"
+        description: "Release tag (e.g. v3.0.0)"
         required: true
         type: string
 
@@ -115,8 +115,8 @@ jobs:
               if len(parts) >= 2:
                   sha_map[os.path.basename(parts[-1])] = parts[0].lower()
 
-          arm_name = f"FBC_GUI_v{ver}_macos_arm64.dmg"
-          x64_name = f"FBC_GUI_v{ver}_macos_x64.dmg"
+          arm_name = f"Versto_v{ver}_macos_arm64.dmg"
+          x64_name = f"Versto_v{ver}_macos_x64.dmg"
           sha_arm = sha_map.get(arm_name, "")
           sha_x64 = sha_map.get(x64_name, "")
           if not (re.fullmatch(r"[0-9a-f]{64}", sha_arm) and re.fullmatch(r"[0-9a-f]{64}", sha_x64)):
@@ -124,18 +124,18 @@ jobs:
 
           repo = os.environ["REPO"]
           lines = [
-              'cask "fbc-gui" do',
+              'cask "versto" do',
               '  arch arm: "arm64", intel: "x64"',
               "",
               f'  version "{cask_ver}"',
               f'  sha256 arm:   "{sha_arm}",',
               f'         intel: "{sha_x64}"',
               "",
-              f'  url "https://github.com/{repo}/releases/download/{tag}/FBC_GUI_v{ver}_macos_#{{arch}}.dmg",',
+              f'  url "https://github.com/{repo}/releases/download/{tag}/Versto_v{ver}_macos_#{{arch}}.dmg",',
               f'      verified: "github.com/{repo}/"',
-              '  name "FBC GUI"',
-              '  desc "Desktop FB2/EPUB/MOBI converter, visual CSS & E Ink studio, INPX library and e-reader hub"',
-              '  homepage "https://pashka.eu/fbc_gui/"',
+              '  name "Versto"',
+              '  desc "E-book typography, CSS studio, and converter for E-Ink (formerly FBC GUI)"',
+              '  homepage "https://versto.pashka.eu"',
               "",
               "  livecheck do",
               f'    url "https://github.com/{repo}/releases/latest/download/version.json"',
@@ -149,11 +149,11 @@ jobs:
               '  depends_on formula: "libmtp"',
               '  depends_on macos: ">= :ventura"',
               "",
-              '  app "FBC GUI.app"',
+              '  app "Versto.app"',
               "end",
               "",
           ]
-          pathlib.Path("rendered_fbc_gui.rb").write_text("\n".join(lines), encoding="utf-8")
+          pathlib.Path("rendered_versto.rb").write_text("\n".join(lines), encoding="utf-8")
           print(f"Rendered Cask for v{cask_ver} (tag {tag}): arm64={sha_arm[:12]}... x64={sha_x64[:12]}...")
           EOF
 
@@ -186,16 +186,16 @@ jobs:
               )
           EOF
           mkdir -p tap_repo/Casks
-          cp rendered_fbc_gui.rb tap_repo/Casks/fbc-gui.rb
+          cp rendered_versto.rb tap_repo/Casks/versto.rb
           cd tap_repo
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/fbc-gui.rb
+          git add Casks/versto.rb
           if git diff --cached --quiet; then
             echo "Cask is already up to date for v${CASK_VER}."
             exit 0
           fi
-          git commit -m "chore(cask): update fbc-gui to v${CASK_VER}"
+          git commit -m "chore(cask): update versto to v${CASK_VER}"
           AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w 0)"
           GIT_CONFIG_COUNT=1 \
           GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \

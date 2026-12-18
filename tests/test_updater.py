@@ -503,7 +503,7 @@ class TestUpdater(unittest.TestCase):
 
         with open(os.path.join(repo_root, ".github", "workflows", "winget.yml"), encoding="utf-8") as fh:
             winget_src = fh.read()
-        self.assertIn("PDykun.FBCGUI", winget_src)
+        self.assertIn("PDykun.Versto", winget_src)
         self.assertIn("version.json", winget_src)
         self.assertIn("$LASTEXITCODE -ne 0", winget_src)
         self.assertIn("Missing or invalid numeric 'build' field", winget_src)

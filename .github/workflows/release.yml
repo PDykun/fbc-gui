@@ -122,14 +122,14 @@ jobs:
           set -euo pipefail
           APP_VER=$(python -c "from core.version import __version__; print(__version__)")
           APP_BUILD=$(python -c "from core.version import __build__; print(__build__)")
-          echo "Building FBC GUI v${APP_VER} (build ${APP_BUILD}) for macOS (${TARGET_ARCH})..."
+          echo "Building Versto v${APP_VER} (build ${APP_BUILD}) for macOS (${TARGET_ARCH})..."
 
           python -m PyInstaller \
             --noconfirm \
             --clean \
             --windowed \
-            --name "FBC GUI" \
-            --osx-bundle-identifier "eu.pashka.fbc-gui" \
+            --name "Versto" \
+            --osx-bundle-identifier "eu.pashka.versto" \
             --icon "icon.icns" \
             --add-data "config.yaml:." \
             --add-data "ebook_styles.css:." \
@@ -148,13 +148,13 @@ jobs:
             --collect-data certifi \
             fbc_gui.py
 
-          PLIST_PATH="dist/FBC GUI.app/Contents/Info.plist"
+          PLIST_PATH="dist/Versto.app/Contents/Info.plist"
           python - "$PLIST_PATH" "$APP_VER" "$APP_BUILD" << 'EOF'
           import sys, plistlib
           plist_path, ver, build = sys.argv[1], sys.argv[2], sys.argv[3]
           with open(plist_path, "rb") as f:
               data = plistlib.load(f)
-          data["CFBundleIdentifier"] = "eu.pashka.fbc-gui"
+          data["CFBundleIdentifier"] = "eu.pashka.versto"
           data["CFBundleShortVersionString"] = ver
           data["CFBundleVersion"] = f"{ver}.{build}"
           data["CFBundleDocumentTypes"] = [
@@ -177,16 +177,16 @@ jobs:
               plistlib.dump(data, f)
           EOF
 
-          codesign --force --deep --sign - "dist/FBC GUI.app"
+          codesign --force --deep --sign - "dist/Versto.app"
 
           mkdir -p installer build/dmg_staging
-          ditto "dist/FBC GUI.app" "build/dmg_staging/FBC GUI.app"
+          ditto "dist/Versto.app" "build/dmg_staging/Versto.app"
           ln -s /Applications "build/dmg_staging/Applications"
 
-          DMG_PATH="installer/FBC_GUI_v${APP_VER}_macos_${TARGET_ARCH}.dmg"
+          DMG_PATH="installer/Versto_v${APP_VER}_macos_${TARGET_ARCH}.dmg"
           rm -f "$DMG_PATH"
           hdiutil create \
-            -volname "FBC GUI ${APP_VER}" \
+            -volname "Versto ${APP_VER}" \
             -srcfolder "build/dmg_staging" \
             -ov \
             -format UDZO \
@@ -195,15 +195,15 @@ jobs:
 
       - name: Verify bundle excludes fbc and includes license files
         run: |
-          if find "dist/FBC GUI.app" -name "fbc" -type f | grep -q .; then
+          if find "dist/Versto.app" -name "fbc" -type f | grep -q .; then
             echo "ERROR: Third-party fbc binary was unexpectedly bundled!"
             exit 1
           fi
-          if ! find "dist/FBC GUI.app" -name "OFL-1.1.txt" -type f | grep -q .; then
+          if ! find "dist/Versto.app" -name "OFL-1.1.txt" -type f | grep -q .; then
             echo "ERROR: fonts/OFL-1.1.txt is missing from app bundle!"
             exit 1
           fi
-          if ! find "dist/FBC GUI.app" -path "*/vignettes/LICENSE.txt" -type f | grep -q .; then
+          if ! find "dist/Versto.app" -path "*/vignettes/LICENSE.txt" -type f | grep -q .; then
             echo "ERROR: vignettes/LICENSE.txt is missing from app bundle!"
             exit 1
           fi
@@ -280,7 +280,7 @@ jobs:
           FBC_GUI_DISABLE_FILE_LOG: "1"
         run: python -m unittest discover -s tests -v
 
-      - name: Build FBC_GUI.exe with PyInstaller (${{ matrix.arch }})
+      - name: Build Versto.exe with PyInstaller (${{ matrix.arch }})
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -298,8 +298,8 @@ jobs:
                 StringStruct(u"CompanyName", u"{auth}"),
                 StringStruct(u"FileDescription", u"{name}"),
                 StringStruct(u"FileVersion", u"{ver}.{bld}"),
-                StringStruct(u"InternalName", u"FBC_GUI"),
-                StringStruct(u"OriginalFilename", u"FBC_GUI.exe"),
+                StringStruct(u"InternalName", u"Versto"),
+                StringStruct(u"OriginalFilename", u"Versto.exe"),
                 StringStruct(u"ProductName", u"{name}"),
                 StringStruct(u"ProductVersion", u"{ver}")
               ])]),
@@ -315,7 +315,7 @@ jobs:
           "APP_BUILD=$($meta.build)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
           pyinstaller --noconfirm --clean --windowed --onefile `
-            --name FBC_GUI `
+            --name Versto `
             --distpath dist `
             --workpath build_win `
             --hidden-import=keyring.backends.Windows `
@@ -348,19 +348,19 @@ jobs:
           from pathlib import Path
           from PyInstaller.archive.readers import CArchiveReader
 
-          exe_path = Path("dist/FBC_GUI.exe")
+          exe_path = Path("dist/Versto.exe")
           if not exe_path.is_file():
-              raise SystemExit("ERROR: dist/FBC_GUI.exe was not built!")
+              raise SystemExit("ERROR: dist/Versto.exe was not built!")
           reader = CArchiveReader(str(exe_path))
           names = [name.replace("\\", "/") for name in reader.toc.keys()]
           lower_names = [n.lower() for n in names]
           if any(n.endswith("/fbc.exe") or n == "fbc.exe" for n in lower_names):
               raise SystemExit("ERROR: Third-party fbc.exe binary was unexpectedly bundled!")
           if not any(n.endswith("fonts/ofl-1.1.txt") for n in lower_names):
-              raise SystemExit("ERROR: fonts/OFL-1.1.txt is missing from FBC_GUI.exe!")
+              raise SystemExit("ERROR: fonts/OFL-1.1.txt is missing from Versto.exe!")
           if not any(n.endswith("vignettes/license.txt") for n in lower_names):
-              raise SystemExit("ERROR: vignettes/LICENSE.txt is missing from FBC_GUI.exe!")
-          print(f"Verified FBC_GUI.exe bundle integrity ({len(names)} entries).")
+              raise SystemExit("ERROR: vignettes/LICENSE.txt is missing from Versto.exe!")
+          print(f"Verified Versto.exe bundle integrity ({len(names)} entries).")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -372,26 +372,26 @@ jobs:
           $ErrorActionPreference = "Stop"
           if (-not (Test-Path "installer.iss")) {
             @'
-          #define MyAppName "FBC GUI"
-          #define MyAppExeName "FBC_GUI.exe"
+          #define MyAppName "Versto"
+          #define MyAppExeName "Versto.exe"
           #ifndef MyAppVersion
-            #define MyAppVersion GetStringFileInfo("dist\FBC_GUI.exe", "ProductVersion")
+            #define MyAppVersion GetStringFileInfo("dist\Versto.exe", "ProductVersion")
           #endif
           #ifndef MyAppFullVersion
             #ifdef MyAppBuild
               #define MyAppFullVersion MyAppVersion + "." + MyAppBuild
             #else
-              #define MyAppFullVersion GetStringFileInfo("dist\FBC_GUI.exe", "FileVersion")
+              #define MyAppFullVersion GetStringFileInfo("dist\Versto.exe", "FileVersion")
             #endif
           #endif
           #ifndef MyAppArch
             #define MyAppArch "x64"
           #endif
           #define MyAppPublisher "Paul Dykoun"
-          #define MyAppURL "https://www.pashka.eu/fbc_gui"
+          #define MyAppURL "https://versto.pashka.eu"
 
           [Setup]
-          AppId={{8D4F6A12-3C9B-4E7A-9F1E-2B5D8C7A0E3F}
+          AppId={{4D1DCA42-FFF3-4F09-87CD-4F8C645C8313}
           AppName={#MyAppName}
           AppVersion={#MyAppFullVersion}
           AppPublisher={#MyAppPublisher}
@@ -404,7 +404,7 @@ jobs:
           PrivilegesRequired=lowest
           PrivilegesRequiredOverridesAllowed=dialog
           OutputDir=installer
-          OutputBaseFilename=FBC_GUI_Setup_v{#MyAppVersion}_win_{#MyAppArch}
+          OutputBaseFilename=Versto_Setup_v{#MyAppVersion}_win_{#MyAppArch}
           Compression=lzma2/max
           SolidCompression=yes
           WizardStyle=modern
@@ -425,10 +425,10 @@ jobs:
           Name: "english"; MessagesFile: "compiler:Default.isl"
 
           [CustomMessages]
-          russian.ContextMenuTask=Добавить «Открыть в FBC GUI» в контекстное меню .fb2 и .zip
-          english.ContextMenuTask=Add "Open with FBC GUI" to .fb2 and .zip context menu
-          russian.OpenWithFbc=Открыть в FBC GUI
-          english.OpenWithFbc=Open with FBC GUI
+          russian.ContextMenuTask=Добавить «Открыть в Versto» в контекстное меню .fb2 и .zip
+          english.ContextMenuTask=Add "Open with Versto" to .fb2 and .zip context menu
+          russian.OpenWithApp=Открыть в Versto
+          english.OpenWithApp=Open with Versto
 
           [Tasks]
           Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -439,12 +439,12 @@ jobs:
           Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
           [Registry]
-          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.fb2\shell\FBC_GUI"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWithFbc}"; Flags: uninsdeletekey; Tasks: contextmenu
-          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.fb2\shell\FBC_GUI"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"; Flags: uninsdeletekey; Tasks: contextmenu
-          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.fb2\shell\FBC_GUI\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: contextmenu
-          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\FBC_GUI"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWithFbc}"; Flags: uninsdeletekey; Tasks: contextmenu
-          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\FBC_GUI"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"; Flags: uninsdeletekey; Tasks: contextmenu
-          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\FBC_GUI\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: contextmenu
+          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.fb2\shell\Versto"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWithApp}"; Flags: uninsdeletekey; Tasks: contextmenu
+          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.fb2\shell\Versto"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"; Flags: uninsdeletekey; Tasks: contextmenu
+          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.fb2\shell\Versto\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: contextmenu
+          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\Versto"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWithApp}"; Flags: uninsdeletekey; Tasks: contextmenu
+          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\Versto"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#MyAppExeName}"",0"; Flags: uninsdeletekey; Tasks: contextmenu
+          Root: HKCU; Subkey: "Software\Classes\SystemFileAssociations\.zip\shell\Versto\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey; Tasks: contextmenu
 
           [Icons]
           Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\icon.ico"
@@ -519,7 +519,7 @@ jobs:
           import os
           import re
 
-          repo = os.environ.get("GITHUB_REPOSITORY", "PDykun/fbc-gui")
+          repo = os.environ.get("GITHUB_REPOSITORY", "PDykun/versto")
           tag = os.environ.get("GITHUB_REF_NAME", "")
 
           from core.version import __version__ as _app_ver, __build__ as _app_bld
@@ -605,8 +605,32 @@ jobs:
               return {"ru": ru_summary, "en": en_summary}
 
           manifest = {
+              "schema_version": 2,
               "version": version,
               "build": build,
+              "product": {
+                  "name": "Versto",
+                  "former_name": "FBC GUI",
+                  "slug": "versto",
+                  "renamed_in": "3.0.0",
+              },
+              "migration": {
+                  "rebrand": True,
+                  "show_notice_below": "3.0.0",
+                  "disable_inplace_update": True,
+                  "notice_ru": (
+                      "FBC GUI теперь называется Versto (v3.0+). "
+                      "Установите Versto поверх или рядом — настройки, пресеты и кэш библиотеки "
+                      "перенесутся автоматически при первом запуске."
+                  ),
+                  "notice_en": (
+                      "FBC GUI is now Versto (v3.0+). "
+                      "Install Versto alongside or in place — your settings, presets, and library cache "
+                      "will migrate automatically on first launch."
+                  ),
+                  "homebrew_hint": "brew install --cask pdykun/tap/versto",
+                  "winget_hint": "winget install PDykun.Versto",
+              },
               "release_base_url": release_base,
               "assets": assets_map,
               "downloads": downloads_map,
@@ -647,11 +671,11 @@ jobs:
           elif [ -f "$NOTES_FILE" ]; then
             gh release create "$TAG" release_assets/* \
               --draft \
-              --title "FBC GUI ${TAG}" \
+              --title "Versto ${TAG}" \
               --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" release_assets/* \
               --draft \
-              --title "FBC GUI ${TAG}" \
+              --title "Versto ${TAG}" \
               --generate-notes
           fi

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v2.16; empty = latest published release)"
+        description: "Release tag (e.g. v3.0.0; empty = latest published release)"
         required: false
         default: ""
         type: string
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   update-winget:
-    name: Update microsoft/winget-pkgs (PDykun.FBCGUI)
+    name: Update microsoft/winget-pkgs (PDykun.Versto)
     if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: windows-latest
     steps:
@@ -81,7 +81,7 @@ jobs:
         if: steps.check_secret.outputs.enabled == 'true'
         uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # main
         with:
-          identifier: PDykun.FBCGUI
+          identifier: PDykun.Versto
           version: ${{ steps.meta.outputs.winget_version }}
           release-tag: ${{ steps.meta.outputs.tag }}
           installers-regex: '\.exe$'
