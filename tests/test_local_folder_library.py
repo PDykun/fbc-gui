@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.i18n import LOCALE
 from core.lan_server import LanDeliveryServer
 from core.library_services import LibraryBackupService
 from core.online_libraries import (
@@ -1080,69 +1081,74 @@ class TestLocalFolderLibraryUI(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_dialog_local_folder_mode_and_validation(self) -> None:
-        dlg = OnlineLibrarySourceDialog(None, existing_ids=set())
+        prev_lang = LOCALE.lang_code
+        LOCALE.set_language("ru")
         try:
-            providers = [dlg.provider_combo.itemData(i) for i in range(dlg.provider_combo.count())]
-            self.assertEqual(
-                providers,
-                [
-                    PROVIDER_LOCAL_FOLDER,
-                    PROVIDER_INPX,
-                    PROVIDER_INPX_7Z,
-                    PROVIDER_LITRES,
-                    PROVIDER_AUTHOR_TODAY,
-                    PROVIDER_OPDS,
-                ],
-            )
-            self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
+            dlg = OnlineLibrarySourceDialog(None, existing_ids=set())
+            try:
+                providers = [dlg.provider_combo.itemData(i) for i in range(dlg.provider_combo.count())]
+                self.assertEqual(
+                    providers,
+                    [
+                        PROVIDER_LOCAL_FOLDER,
+                        PROVIDER_INPX,
+                        PROVIDER_INPX_7Z,
+                        PROVIDER_LITRES,
+                        PROVIDER_AUTHOR_TODAY,
+                        PROVIDER_OPDS,
+                    ],
+                )
+                self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
 
-            self.assertTrue(dlg.url_edit.isHidden())
-            self.assertTrue(dlg.auth_combo.isHidden())
-            self.assertTrue(dlg.storage_mode_combo.isHidden())
-            self.assertFalse(dlg.filename_mode_combo.isHidden())
-            self.assertFalse(dlg.template_edit.isHidden())
-            self.assertFalse(dlg.template_preview_lbl.isHidden())
-            self.assertFalse(dlg.storage_dir_row.isHidden())
-            self.assertFalse(dlg.include_books_chk.isHidden())
-            self.assertFalse(dlg.include_comics_chk.isHidden())
-            self.assertTrue(dlg.include_books_chk.isChecked())
-            self.assertTrue(dlg.include_comics_chk.isChecked())
+                self.assertTrue(dlg.url_edit.isHidden())
+                self.assertTrue(dlg.auth_combo.isHidden())
+                self.assertTrue(dlg.storage_mode_combo.isHidden())
+                self.assertFalse(dlg.filename_mode_combo.isHidden())
+                self.assertFalse(dlg.template_edit.isHidden())
+                self.assertFalse(dlg.template_preview_lbl.isHidden())
+                self.assertFalse(dlg.storage_dir_row.isHidden())
+                self.assertFalse(dlg.include_books_chk.isHidden())
+                self.assertFalse(dlg.include_comics_chk.isHidden())
+                self.assertTrue(dlg.include_books_chk.isChecked())
+                self.assertTrue(dlg.include_comics_chk.isChecked())
 
-            # Nonexistent folder fails validation
-            dlg.storage_dir_edit.setText(os.path.join(self.root, "no_such_folder"))
-            src, _sec = dlg._collect_and_validate()
-            self.assertIsNone(src)
+                # Nonexistent folder fails validation
+                dlg.storage_dir_edit.setText(os.path.join(self.root, "no_such_folder"))
+                src, _sec = dlg._collect_and_validate()
+                self.assertIsNone(src)
 
-            # Empty media types fails validation
-            dlg.storage_dir_edit.setText(self.lib_dir)
-            dlg.include_books_chk.setChecked(False)
-            dlg.include_comics_chk.setChecked(False)
-            src, _sec = dlg._collect_and_validate()
-            self.assertIsNone(src)
+                # Empty media types fails validation
+                dlg.storage_dir_edit.setText(self.lib_dir)
+                dlg.include_books_chk.setChecked(False)
+                dlg.include_comics_chk.setChecked(False)
+                src, _sec = dlg._collect_and_validate()
+                self.assertIsNone(src)
 
-            # Invalid path template fails validation for local folder
-            dlg.include_comics_chk.setChecked(True)
-            dlg.template_edit.setText("../escape/{title}")
-            src, _sec = dlg._collect_and_validate()
-            self.assertIsNone(src)
+                # Invalid path template fails validation for local folder
+                dlg.include_comics_chk.setChecked(True)
+                dlg.template_edit.setText("../escape/{title}")
+                src, _sec = dlg._collect_and_validate()
+                self.assertIsNone(src)
 
-            # Valid folder with comics only and custom template
-            dlg.template_edit.setText("{series}/{serno}. {title}")
-            dlg.name_edit.setText("Мои комиксы")
-            src, sec = dlg._collect_and_validate()
-            self.assertIsNotNone(src)
-            assert src is not None
-            self.assertEqual(src.provider_type, PROVIDER_LOCAL_FOLDER)
-            self.assertEqual(src.storage_mode, STORAGE_MODE_CUSTOM)
-            self.assertEqual(src.custom_dir, self.lib_dir)
-            self.assertEqual(src.include_media_types, (MEDIA_TYPE_COMIC,))
-            self.assertEqual(src.path_template, "{series}/{serno}. {title}")
-            self.assertEqual(src.filename_mode, FILENAME_MODE_TEMPLATE)
-            self.assertEqual(sec, "")
+                # Valid folder with comics only and custom template
+                dlg.template_edit.setText("{series}/{serno}. {title}")
+                dlg.name_edit.setText("Мои комиксы")
+                src, sec = dlg._collect_and_validate()
+                self.assertIsNotNone(src)
+                assert src is not None
+                self.assertEqual(src.provider_type, PROVIDER_LOCAL_FOLDER)
+                self.assertEqual(src.storage_mode, STORAGE_MODE_CUSTOM)
+                self.assertEqual(src.custom_dir, self.lib_dir)
+                self.assertEqual(src.include_media_types, (MEDIA_TYPE_COMIC,))
+                self.assertEqual(src.path_template, "{series}/{serno}. {title}")
+                self.assertEqual(src.filename_mode, FILENAME_MODE_TEMPLATE)
+                self.assertEqual(sec, "")
+            finally:
+                dlg.close()
+                dlg.deleteLater()
+                self._app.processEvents()
         finally:
-            dlg.close()
-            dlg.deleteLater()
-            self._app.processEvents()
+            LOCALE.set_language(prev_lang)
 
     def test_view_hides_cloud_controls_filters_and_enqueues(self) -> None:
         src = LibrarySourceConfig(

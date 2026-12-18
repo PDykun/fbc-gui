@@ -334,6 +334,7 @@ class TestMigrationMeta(unittest.TestCase):
             css_path = os.path.join(tmpdir, "custom.css")
             fonts_dir = os.path.join(tmpdir, "fonts")
             presets_dir = os.path.join(tmpdir, "presets")
+            fbc_cmd = os.path.join(tmpdir, "bin", "fbc")
 
             out_path = write_migration_meta(
                 base_dir=tmpdir,
@@ -344,7 +345,7 @@ class TestMigrationMeta(unittest.TestCase):
                 fonts_dir=fonts_dir,
                 settings_path=settings_path,
                 presets_dir=presets_dir,
-                fbc_cmd="/usr/local/bin/fbc",
+                fbc_cmd=fbc_cmd,
             )
             self.assertEqual(out_path, os.path.join(tmpdir, MIGRATION_META_FILENAME))
             self.assertTrue(os.path.isfile(out_path))
@@ -366,7 +367,7 @@ class TestMigrationMeta(unittest.TestCase):
             self.assertEqual(data["paths"]["css"], os.path.abspath(css_path))
             self.assertEqual(data["paths"]["fonts_dir"], os.path.abspath(fonts_dir))
             self.assertEqual(data["paths"]["presets_dir"], os.path.abspath(presets_dir))
-            self.assertEqual(data["paths"]["fbc_cmd"], "/usr/local/bin/fbc")
+            self.assertEqual(data["paths"]["fbc_cmd"], os.path.abspath(fbc_cmd))
 
             out_path2 = write_migration_meta(base_dir=tmpdir, app_version="2.21")
             self.assertEqual(out_path2, out_path)
@@ -433,46 +434,50 @@ class TestRebrandUiHandoff(unittest.TestCase):
     def test_rebrand_dialog_ru_and_en_and_fallback(self):
         from ui.dialogs.setup_update import RebrandUpdateDialog
 
-        LOCALE.set_language("ru")
-        dlg_ru = RebrandUpdateDialog(
-            None,
-            new_name="Versto",
-            former_name="FBC GUI",
-            new_ver="3.0.0",
-            cur_ver="2.21",
-            cur_build=461,
-            notice="",
-            pkg_hint="brew upgrade --cask versto",
-        )
+        prev_lang = LOCALE.lang_code
         try:
-            self.assertIn("Versto 3.0.0", dlg_ru.lbl_heading.text())
-            self.assertIn("ранее FBC GUI", dlg_ru.lbl_heading.text())
-            self.assertIn("Versto", dlg_ru.lbl_notice.text())
-            self.assertIsNotNone(dlg_ru.hint_edit)
-            self.assertEqual(dlg_ru.hint_edit.text(), "brew upgrade --cask versto")
-            dlg_ru._copy_pkg_hint()
-            self.assertEqual(dlg_ru.btn_copy_hint.text(), "Скопировано")
-        finally:
-            dlg_ru.deleteLater()
+            LOCALE.set_language("ru")
+            dlg_ru = RebrandUpdateDialog(
+                None,
+                new_name="Versto",
+                former_name="FBC GUI",
+                new_ver="3.0.0",
+                cur_ver="2.21",
+                cur_build=461,
+                notice="",
+                pkg_hint="brew upgrade --cask versto",
+            )
+            try:
+                self.assertIn("Versto 3.0.0", dlg_ru.lbl_heading.text())
+                self.assertIn("ранее FBC GUI", dlg_ru.lbl_heading.text())
+                self.assertIn("Versto", dlg_ru.lbl_notice.text())
+                self.assertIsNotNone(dlg_ru.hint_edit)
+                self.assertEqual(dlg_ru.hint_edit.text(), "brew upgrade --cask versto")
+                dlg_ru._copy_pkg_hint()
+                self.assertEqual(dlg_ru.btn_copy_hint.text(), "Скопировано")
+            finally:
+                dlg_ru.deleteLater()
 
-        LOCALE.set_language("en")
-        dlg_en = RebrandUpdateDialog(
-            None,
-            new_name="Versto",
-            former_name="FBC GUI",
-            new_ver="3.0.0",
-            cur_ver="2.21",
-            cur_build=461,
-            notice="Custom EN notice",
-            pkg_hint="",
-        )
-        try:
-            self.assertIn("Versto 3.0.0", dlg_en.lbl_heading.text())
-            self.assertIn("formerly FBC GUI", dlg_en.lbl_heading.text())
-            self.assertEqual(dlg_en.lbl_notice.text(), "Custom EN notice")
-            self.assertIsNone(dlg_en.hint_edit)
+            LOCALE.set_language("en")
+            dlg_en = RebrandUpdateDialog(
+                None,
+                new_name="Versto",
+                former_name="FBC GUI",
+                new_ver="3.0.0",
+                cur_ver="2.21",
+                cur_build=461,
+                notice="Custom EN notice",
+                pkg_hint="",
+            )
+            try:
+                self.assertIn("Versto 3.0.0", dlg_en.lbl_heading.text())
+                self.assertIn("formerly FBC GUI", dlg_en.lbl_heading.text())
+                self.assertEqual(dlg_en.lbl_notice.text(), "Custom EN notice")
+                self.assertIsNone(dlg_en.hint_edit)
+            finally:
+                dlg_en.deleteLater()
         finally:
-            dlg_en.deleteLater()
+            LOCALE.set_language(prev_lang)
 
     def test_updates_controller_never_starts_inplace_download_on_rebrand(self):
         from ui.controllers.updates_controller import UpdatesController
