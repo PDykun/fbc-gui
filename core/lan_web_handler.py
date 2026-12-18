@@ -137,7 +137,7 @@ class _LanRequestHandler(_LanKosyncHandlerMixin, _LanOpdsHandlerMixin, BaseHTTPR
                 self._send_error_text(
                     HTTPStatus.UNAUTHORIZED,
                     "Authentication required",
-                    extra_headers={"WWW-Authenticate": 'Basic realm="FBC GUI", charset="UTF-8"'},
+                    extra_headers={"WWW-Authenticate": f'Basic realm="{owner.app_name}", charset="UTF-8"'},
                     head_only=head_only,
                 )
                 return None

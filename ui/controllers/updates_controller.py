@@ -447,7 +447,7 @@ class UpdatesController:
                 if app_inst is not None:
                     QTimer.singleShot(150, app_inst.quit)
         elif result.get("action") == "dmg_mounted":
-            name = os.path.basename(result.get("path", "")) or "FBC GUI.dmg"
+            name = os.path.basename(result.get("path", "")) or f"{self.app_name}.dmg"
             show_themed_message(
                 self,
                 tr("common.done"),

@@ -3,6 +3,7 @@ import webbrowser
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from core.app_identity import APP_FORMER_NAME
 from core.i18n import tr
 from ui.theme import add_setting_row, create_section_card
 
@@ -19,6 +20,7 @@ def build_about_page(
     third_party_version,
     third_party_url,
     build_number=None,
+    app_former_name=APP_FORMER_NAME,
 ):
     layout = QVBoxLayout(parent)
     layout.setContentsMargins(0, 0, 0, 0)
@@ -32,7 +34,11 @@ def build_about_page(
 
     # 1. Карточка «Информация о программе» (левый верх: название, версия, обновления)
     card_app, l_app = create_section_card(tr("about.sec_about"))
-    add_setting_row(l_app, tr("about.lbl_name"), tr("about.desc_name"), QLabel(f"<b>{app_name}</b>"))
+    if app_former_name and str(app_former_name).strip() and str(app_former_name).strip() != str(app_name).strip():
+        name_html = tr("about.name_with_former", app=app_name, former=app_former_name)
+    else:
+        name_html = f"<b>{app_name}</b>"
+    add_setting_row(l_app, tr("about.lbl_name"), tr("about.desc_name"), QLabel(name_html))
     version_text = (
         tr("about.version_with_build", ver=app_version, build=build_number)
         if build_number is not None

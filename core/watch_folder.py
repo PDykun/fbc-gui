@@ -20,6 +20,7 @@ except ImportError:
     def pyqtSignal(*_args, **_kwargs):
         return None
 
+from core.app_identity import APP_NAME
 from core.device_sync import DEVICE_SYNC_EXEC_LOCK as DEVICE_SYNC_EXEC_LOCK
 from core.fb2_processor import convert_book_file as convert_book_file
 from core.logger import get_logger
@@ -125,7 +126,7 @@ class WatchFolderManager(QObject):
         css_path,
         fonts_dir,
         presets_dir,
-        app_name="FBC GUI",
+        app_name=APP_NAME,
         app_version="",
         poll_interval_ms=5000,
         stability_interval_ms=1500,

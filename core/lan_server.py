@@ -16,6 +16,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
+from core.app_identity import APP_NAME
 from core.fb2_processor import (
     DEFAULT_LIBRARY_METADATA_POLICY,
     convert_book_file,
@@ -143,7 +144,7 @@ class LanDeliveryServer:
     def __init__(
         self,
         *,
-        app_name: str = "FBC GUI",
+        app_name: str = APP_NAME,
         app_version: str = "",
         auth_mode: str = "none",
         token: str = "",

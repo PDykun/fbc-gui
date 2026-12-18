@@ -8,6 +8,7 @@ from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFileDialog, QInputDialog  # noqa: F401 — точки патчинга тестов
 
+from core.app_identity import APP_NAME
 from core.config import get_default_library_output_dir
 from core.config import load_app_settings as load_settings_file
 from core.config import save_app_settings as save_settings_file
@@ -457,7 +458,7 @@ class SettingsController(DeliverySettingsControllerMixin, AiSettingsControllerMi
         app_info = None
         if enabled:
             app_info = {
-                "App": f"{getattr(self, 'app_name', 'FBC GUI')} v{getattr(self, 'app_version', '')} (build {getattr(self, 'build_number', '')})",
+                "App": f"{getattr(self, 'app_name', APP_NAME)} v{getattr(self, 'app_version', '')} (build {getattr(self, 'build_number', '')})",
                 "fb2cng": getattr(self, "fbc_version", ""),
                 "Format": self.app_settings.get("output_format", ""),
                 "Device profile": self.app_settings.get("device_profile", ""),

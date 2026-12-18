@@ -8,6 +8,7 @@ import threading
 
 from PyQt6.QtGui import QGuiApplication
 
+from core.app_identity import APP_NAME
 from core.config import DEFAULT_OUTPUT_FORMAT, resolve_book_output_dir
 from core.fb2.converter import find_existing_conversion_output
 from core.fb2_processor import copy_meta_dict
@@ -270,7 +271,7 @@ class LanServerController:
                 logger.debug("Не удалось подключить user_state_store к LAN-серверу: %s", e)
 
         srv = LanDeliveryServer(
-            app_name=str(getattr(self, "app_name", "FBC GUI")),
+            app_name=str(getattr(self, "app_name", APP_NAME)),
             app_version=str(getattr(self, "app_version", "")),
             auth_mode=auth_mode,
             username=username,
