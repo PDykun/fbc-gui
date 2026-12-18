@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Carbon Ink background gradient -->
+    <linearGradient id="bgGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#282C34"/>
+      <stop offset="55%" stop-color="#202329"/>
+      <stop offset="100%" stop-color="#17191D"/>
+    </linearGradient>
+
+    <!-- Subtle top-edge sheen on squircle -->
+    <linearGradient id="rimGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+      <stop offset="85%" stop-color="#000000" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.32"/>
+    </linearGradient>
+
+    <!-- Left page (Verso): Warm Book Paper -->
+    <linearGradient id="leftPageGrad" x1="0.15" y1="0.1" x2="0.95" y2="0.85">
+      <stop offset="0%" stop-color="#FAF8F3"/>
+      <stop offset="68%" stop-color="#F4F1EA"/>
+      <stop offset="100%" stop-color="#E6E0D4"/>
+    </linearGradient>
+
+    <!-- Right page (Recto): Slightly shaded Warm Paper for tactile fold depth -->
+    <linearGradient id="rightPageGrad" x1="0.05" y1="0.55" x2="0.95" y2="0.25">
+      <stop offset="0%" stop-color="#D4CCBD"/>
+      <stop offset="32%" stop-color="#E5DFD3"/>
+      <stop offset="100%" stop-color="#EDE8DD"/>
+    </linearGradient>
+
+    <!-- Page bottom thickness / deckle shadow -->
+    <linearGradient id="pageEdgeLeft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#CFC8B8"/>
+      <stop offset="100%" stop-color="#B9B09E"/>
+    </linearGradient>
+    <linearGradient id="pageEdgeRight" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#BEB5A4"/>
+      <stop offset="100%" stop-color="#A69C8A"/>
+    </linearGradient>
+
+    <!-- Editorial Terracotta bookmark ribbon -->
+    <linearGradient id="ribbonGrad" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#DA683E"/>
+      <stop offset="55%" stop-color="#C85A32"/>
+      <stop offset="100%" stop-color="#AE4823"/>
+    </linearGradient>
+
+    <!-- Spine crease shadow -->
+    <linearGradient id="spineShadow" x1="0" y1="0.5" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#1C1E22" stop-opacity="0.0"/>
+      <stop offset="48%" stop-color="#1C1E22" stop-opacity="0.22"/>
+      <stop offset="52%" stop-color="#1C1E22" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#1C1E22" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- macOS HIG superellipse squircle (824x824 centered in 1024x1024) -->
+    <path id="squircle" d="M 512,100
+      C 700,100 794,100 854,160
+      C 914,220 924,314 924,512
+      C 924,710 914,804 854,864
+      C 794,924 700,924 512,924
+      C 324,924 230,924 170,864
+      C 110,804 100,710 100,512
+      C 100,314 110,220 170,160
+      C 230,100 324,100 512,100 Z"/>
+  </defs>
+
+  <!-- Base squircle -->
+  <use href="#squircle" fill="url(#bgGrad)"/>
+
+  <!-- Subtle inner border sheen -->
+  <use href="#squircle" fill="none" stroke="url(#rimGrad)" stroke-width="6"/>
+
+  <!-- Soft ground shadow beneath the V-book spread -->
+  <path d="M 244,322 L 386,322 L 512,592 L 638,322 L 780,322 L 542,786 Q 512,806 482,786 Z"
+        fill="#0B0C0E" fill-opacity="0.46"/>
+
+  <!-- Subtle lower paper stack edge (tactile book block depth) -->
+  <path d="M 242,318 L 246,336 L 484,768 Q 500,786 512,786 L 512,756 Z"
+        fill="url(#pageEdgeLeft)"/>
+  <path d="M 782,318 L 778,336 L 540,768 Q 524,786 512,786 L 512,756 Z"
+        fill="url(#pageEdgeRight)"/>
+
+  <!-- Left Page (Verso) forming the left arm of V -->
+  <path d="M 246,304
+           Q 248,292 262,292
+           L 378,292
+           Q 390,292 396,304
+           L 512,566
+           L 512,764
+           Q 498,764 490,750
+           L 246,316 Z"
+        fill="url(#leftPageGrad)"/>
+
+  <!-- Right Page (Recto) forming the right arm of V -->
+  <path d="M 778,304
+           Q 776,292 762,292
+           L 646,292
+           Q 634,292 628,304
+           L 512,566
+           L 512,764
+           Q 526,764 534,750
+           L 778,316 Z"
+        fill="url(#rightPageGrad)"/>
+
+  <!-- Crisp center spine fold -->
+  <rect x="498" y="560" width="28" height="204" fill="url(#spineShadow)"/>
+  <line x1="512" y1="566" x2="512" y2="764" stroke="#8C8375" stroke-width="2" stroke-opacity="0.45"/>
+
+  <!-- Subtle typographic margin accent lines on left page (quiet Swiss editorial cue) -->
+  <line x1="306" y1="358" x2="366" y2="358" stroke="#C5BEB0" stroke-width="6" stroke-linecap="round" stroke-opacity="0.55"/>
+  <line x1="330" y1="398" x2="384" y2="398" stroke="#C5BEB0" stroke-width="6" stroke-linecap="round" stroke-opacity="0.40"/>
+
+  <!-- Bookmark ribbon cast shadow on right page -->
+  <path d="M 678,292 L 738,292 L 738,448 L 708,424 L 678,448 Z"
+        fill="#1C1E22" fill-opacity="0.22" transform="translate(-4, 8)"/>
+
+  <!-- Editorial Terracotta Bookmark Ribbon tucked at top-right page edge -->
+  <path d="M 678,284
+           Q 678,274 688,274
+           L 728,274
+           Q 738,274 738,284
+           L 738,442
+           L 708,416
+           L 678,442 Z"
+        fill="url(#ribbonGrad)"/>
+
+  <!-- Subtle top fold highlight on bookmark ribbon -->
+  <path d="M 684,280 L 732,280" stroke="#F6A280" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/>
+</svg>
