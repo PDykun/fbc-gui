@@ -3,38 +3,39 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/readme-header-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/readme-header-light.webp">
-  <img alt="FBC GUI — E-Book, Comic, E-Reader & Audiobook Studio" src="https://pashka.eu/fbc_gui/assets/images/readme-header-dark.webp" width="900">
+  <img alt="Versto (formerly FBC GUI) — Craft e-books built for E-Ink" src="https://pashka.eu/fbc_gui/assets/images/readme-header-dark.webp" width="900">
 </picture>
 
 <br>
 
-**Lightweight Calibre alternative without library duplication — cross-platform E-Book, Comic/Manga, E-Reader & Offline Audiobook Studio for macOS, Windows & Linux CLI**
+**Versto (formerly FBC GUI) — Craft e-books built for E-Ink.**  
+*Lightweight Calibre alternative without library duplication — cross-platform E-Book, Comic/Manga, E-Reader & Offline Audiobook Studio for macOS, Windows & Linux CLI*
 
 *Native **Kobo DB**, **Kindle MTP/USB**, **reMarkable (USB/SSH/Cloud)** & **KOReader (KOSync + OPDS 1.2)** hub with **two-way progress/highlights sync & Obsidian export** • **Comic & Manga Studio** (`CBZ`/`CBR`/`PDF` → Fixed-Layout EPUB/KEPUB/PDF, Live Preview, Spreads, Webtoon & Kaleido 3) • **Multi-format converter** (`EPUB`, `PDF`, `AZW3/MOBI`, `DOCX`, `MD`, `TXT`, `FB2/FB3` → 10 formats via [`fb2cng`](https://github.com/rupor-github/fb2cng)) • **Web-to-Ebook article & digest clipper** • **Local TTS → `.m4b` audiobooks (9 engines)** & optional spoiler-free AI X-Ray / Cover Studio*
 
 <p>
-  <a href="https://pashka.eu/fbc_gui/"><img src="https://img.shields.io/badge/Website-pashka.eu%2Ffbc__gui-0ea5e9?style=for-the-badge&logo=safari&logoColor=white" alt="Website"></a>
-  <a href="https://github.com/PDykun/fbc-gui/releases"><img src="https://img.shields.io/github/v/release/PDykun/fbc-gui?style=for-the-badge&color=22c55e" alt="GitHub Release"></a>
-  <a href="https://github.com/PDykun/fbc-gui/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/PDykun/fbc-gui/tests.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=Unit%20Tests" alt="Unit Tests"></a>
+  <a href="https://versto.pashka.eu"><img src="https://img.shields.io/badge/Website-versto.pashka.eu-0ea5e9?style=for-the-badge&logo=safari&logoColor=white" alt="Website"></a>
+  <a href="https://github.com/PDykun/versto/releases"><img src="https://img.shields.io/github/v/release/PDykun/versto?style=for-the-badge&color=22c55e" alt="GitHub Release"></a>
+  <a href="https://github.com/PDykun/versto/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/PDykun/versto/tests.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=Unit%20Tests" alt="Unit Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge" alt="License: GPL v3"></a>
 </p>
 
 <p>
-  <a href="https://github.com/PDykun/fbc-gui/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%26%20Intel-111827?style=flat-square&logo=apple" alt="macOS"></a>
-  <a href="https://github.com/PDykun/fbc-gui/releases"><img src="https://img.shields.io/badge/Windows-x64%20%26%20ARM64-0078D6?style=flat-square&logo=windows" alt="Windows"></a>
+  <a href="https://github.com/PDykun/versto/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%26%20Intel-111827?style=flat-square&logo=apple" alt="macOS"></a>
+  <a href="https://github.com/PDykun/versto/releases"><img src="https://img.shields.io/badge/Windows-x64%20%26%20ARM64-0078D6?style=flat-square&logo=windows" alt="Windows"></a>
   <a href="#running-from-source"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"></a>
   <a href="#detailed-reference"><img src="https://img.shields.io/badge/UI-PyQt6-41CD52?style=flat-square&logo=qt&logoColor=white" alt="PyQt6"></a>
 </p>
 
-[Official Website](https://pashka.eu/fbc_gui/) •
-[Download Installers](https://github.com/PDykun/fbc-gui/releases) •
+[Official Website](https://versto.pashka.eu) •
+[Download Installers](https://github.com/PDykun/versto/releases) •
 [User Guide (EN)](docs/USER_GUIDE_EN.md) •
 [Руководство (RU)](docs/USER_GUIDE_RU.md) •
 [AI Guide (EN)](docs/AI_GUIDE_EN.md) •
 [AI-гид (RU)](docs/AI_GUIDE_RU.md) •
 [Release Notes](docs/README.md) •
 [Screenshots](#screenshots) •
-[Why FBC GUI?](#why-fbc-gui) •
+[Why Versto?](#why-versto) •
 [Key Features](#key-features) •
 [Comics (`CBZ`/`CBR`/`PDF`)](#-comic-books--manga-studio-cbz-cbr--pdf) •
 [How It Works](#how-it-works) •
@@ -44,27 +45,27 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-light-en.webp">
-  <img alt="FBC GUI — Converter & Metadata Studio" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp" width="900">
+  <img alt="Versto — Converter & Metadata Studio" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp" width="900">
 </picture>
 
 </div>
 
 ---
 
-**FBC GUI** started as a visual studio for [`fb2cng`](https://github.com/rupor-github/fb2cng) and has grown into a fast, native desktop suite (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) plus a **Qt-free Linux Headless CLI (`fbc_cli.py`)** for managing e-books, comics, manga, web articles, audiobooks, and e-readers — **without duplicating your library into a proprietary database folder**.
+**Versto** *(formerly **FBC GUI**)* started as a visual studio for [`fb2cng`](https://github.com/rupor-github/fb2cng) and has grown into a fast, native desktop suite (**macOS Apple Silicon & Intel**, **Windows x64 & ARM64**) plus a **Qt-free Linux Headless CLI (`fbc_cli.py`)** for managing e-books, comics, manga, web articles, audiobooks, and e-readers — **without duplicating your library into a proprietary database folder**.
 
-- **Zero Library Duplication & Two UI Modes:** Point FBC GUI at your existing folders of `EPUB`, `CBZ`/`CBR`, `PDF`, `AZW3`/`MOBI`, `DOCX`, `Markdown`, `TXT`, or `FB2`/`FB3` files — or connect `OPDS` / `INPX` catalogs. A **3-step First-Run Setup Wizard** gets you started in seconds, with a clean **Basic** mode for everyday reading and a full **Studio** mode for power workflows.
+- **Zero Library Duplication & Two UI Modes:** Point Versto at your existing folders of `EPUB`, `CBZ`/`CBR`, `PDF`, `AZW3`/`MOBI`, `DOCX`, `Markdown`, `TXT`, or `FB2`/`FB3` files — or connect `OPDS` / `INPX` catalogs. A **3-step First-Run Setup Wizard** gets you started in seconds, with a clean **Basic** mode for everyday reading and a full **Studio** mode for power workflows.
 - **Native Kobo, Kindle MTP, reMarkable & KOReader Hub:** Plug in a reader and the **Reader** tab appears automatically. Native **Kindle MTP** (Windows WPD / macOS `libmtp`, no external `s2k`), **Kobo `KoboReader.sqlite`** series & shelves on the *first* plug-in, **reMarkable** (USB Web / SSH / Cloud), **WebDAV / SFTP**, built-in **Wi-Fi / QR + OPDS 1.2 + KOReader KOSync** server, **Pull Progress & Highlights** two-way sync, and **Obsidian / Markdown** quotes export.
 - **Offline Comic/Manga, Web-to-Ebook & `.m4b` Audiobook Studio:** Built-in **Comic Preview Studio** (Before/After E Ink preview, double-spread splitting/merging, smart vertical webtoon slicing, Kaleido 3 color anti-moiré, Manga RTL, Omnibus merger), **Web-to-Ebook** single-article and multi-URL digest clipper, **Visual CSS & Cover Studio**, and **local TTS → `.m4b` audiobooks** across 9 engines with voice cloning.
 
 > [!TIP]
-> **Official project website, screenshots & full visual guide (EN / RU):** **[https://pashka.eu/fbc_gui/](https://pashka.eu/fbc_gui/)**
+> **Official project website, screenshots & full visual guide (EN / RU):** **[https://versto.pashka.eu](https://versto.pashka.eu)**
 
 ---
 
 ## Screenshots
 
-*Screenshots showcase FBC GUI's Modern Dark / Modern Light themes and automatically adapt to your GitHub color scheme.*
+*Screenshots showcase Versto's Modern Dark / Modern Light themes and automatically adapt to your GitHub color scheme.*
 
 ### Unified Library: Local Folders (Books & Comics), OPDS, INPX, LitRes & Author.Today
 *Collapsible source rail, books + comics filter, reading tracker, custom shelves, `'✓ On reader'` badges & OPDS / Wi-Fi button*
@@ -72,7 +73,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-light-en.webp">
-  <img alt="FBC GUI — Local Folders, OPDS, INPX, LitRes & Author.Today Library" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp" width="850">
+  <img alt="Versto — Local Folders, OPDS, INPX, LitRes & Author.Today Library" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-local-libraries-v219-dark-en.webp" width="850">
 </picture>
 
 ### Comic Books & Manga Studio (`CBZ`, `CBR` & `PDF`)
@@ -81,7 +82,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-light-en.webp">
-  <img alt="FBC GUI — Comic Books & Manga Studio (CBZ / CBR / PDF)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp" width="850">
+  <img alt="Versto — Comic Books & Manga Studio (CBZ / CBR / PDF)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-comics-v219-dark-en.webp" width="850">
 </picture>
 
 ### Online Cover & Metadata Lookup (9 Providers: Books, Comics & Manga)
@@ -90,7 +91,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-light-en.webp">
-  <img alt="FBC GUI — Online Cover & Metadata Lookup (9 Providers)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp" width="850">
+  <img alt="Versto — Online Cover & Metadata Lookup (9 Providers)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-online-lookup-v219-dark-en.webp" width="850">
 </picture>
 
 ### Built-in Wi-Fi / QR Web Shelf, Mini-OPDS 1.2 & KOReader KOSync Server
@@ -99,7 +100,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-light-en.webp">
-  <img alt="FBC GUI — Built-in Wi-Fi / QR & Mini-OPDS 1.2 Server" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp" width="850">
+  <img alt="Versto — Built-in Wi-Fi / QR & Mini-OPDS 1.2 Server" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp" width="850">
 </picture>
 
 ### Dynamic Reader Tab (MTP, USB & reMarkable SSH)
@@ -108,7 +109,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-light-en.webp">
-  <img alt="FBC GUI — Dynamic Reader Tab (Kindle Scribe MTP)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp" width="850">
+  <img alt="Versto — Dynamic Reader Tab (Kindle Scribe MTP)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp" width="850">
 </picture>
 
 ### Book Inspector: Spam Cleaner, Typography Corrector & Interactive TOC Editor
@@ -117,7 +118,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-light-en.webp">
-  <img alt="FBC GUI — Book Inspector, Cleaner, Typography & TOC Editor" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp" width="850">
+  <img alt="Versto — Book Inspector, Cleaner, Typography & TOC Editor" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp" width="850">
 </picture>
 
 ### Local TTS → `.m4b` Audiobooks & Spoiler-Free X-Ray / Word Wise
@@ -126,13 +127,13 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-light-en.webp">
-  <img alt="FBC GUI — Local TTS Audiobook Export (.m4b)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp" width="850">
+  <img alt="Versto — Local TTS Audiobook Export (.m4b)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp" width="850">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-light-en.webp">
-  <img alt="FBC GUI — Spoiler-Free X-Ray Glossary & Word Wise" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-light-en.webp" width="850">
+  <img alt="Versto — Spoiler-Free X-Ray Glossary & Word Wise" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-light-en.webp" width="850">
 </picture>
 
 ### Cover Studio (6 Templates, AI Backgrounds & E Ink Contrast Guard)
@@ -141,7 +142,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-en.webp">
-  <img alt="FBC GUI — Cover Studio with AI Backgrounds & E Ink Simulation" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="850">
+  <img alt="Versto — Cover Studio with AI Backgrounds & E Ink Simulation" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="850">
 </picture>
 
 ### Styles Studio (Split View) & Fullscreen Two-Page Book Preview
@@ -150,13 +151,13 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-light-en.webp">
-  <img alt="FBC GUI — Visual CSS & E Ink Styles Studio" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp" width="850">
+  <img alt="Versto — Visual CSS & E Ink Styles Studio" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp" width="850">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-light-en.webp">
-  <img alt="FBC GUI — Live Two-Page Book Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
+  <img alt="Versto — Live Two-Page Book Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
 </picture>
 
 ### Redesigned Settings (8 Categories, Live Search & Modular `AI & Plugins`)
@@ -165,22 +166,22 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-light-en.webp">
-  <img alt="FBC GUI — Redesigned 8-Category Settings" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
+  <img alt="Versto — Redesigned 8-Category Settings" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
 </picture>
 
-*More interactive dark/light comparisons (including the **Golden** theme and all feature cards) are available on [pashka.eu/fbc_gui](https://pashka.eu/fbc_gui/).*
+*More interactive dark/light comparisons (including the **Golden** theme and all feature cards) are available on [versto.pashka.eu](https://versto.pashka.eu).*
 
 ---
 
-## Why FBC GUI?
+## Why Versto?
 
-Most e-reader owners end up stitching together 4–5 separate tools: **Calibre** (which copies every book into its own folder structure), **KCC** for manga, **Kepubify** for Kobo, **Readwise / manual scripts** for highlights, **Audiblez** for audiobooks, and separate utilities for Kindle MTP or reMarkable SSH. FBC GUI replaces that entire toolchain with one fast native app that leaves your folder structure intact:
+Most e-reader owners end up stitching together 4–5 separate tools: **Calibre** (which copies every book into its own folder structure), **KCC** for manga, **Kepubify** for Kobo, **Readwise / manual scripts** for highlights, **Audiblez** for audiobooks, and separate utilities for Kindle MTP or reMarkable SSH. Versto replaces that entire toolchain with one fast native app that leaves your folder structure intact:
 
 - **vs. [Calibre](https://calibre-ebook.com/):** Calibre is a great universal database, but it duplicates every book into its own managed folder, requires plugins + Amazon Kindle Previewer 3 for KFX, and lacks a live Before/After Comic Preview Studio (spreads, webtoon slicing, Kaleido 3 anti-moiré), built-in KOSync server, Obsidian highlights export, display-aware E Ink palettes, spoiler-free LLM X-Ray, or local TTS → `.m4b` audiobook export.
 - **vs. Single-Purpose Tools ([KCC](https://github.com/ciromattia/kcc), [Kepubify](https://pgaskin.net/kepubify/), [Sigil](https://sigil-ebook.com/), [Audiblez](https://github.com/santinic/audiblez)):** Each solves one slice of the workflow (comics, EPUB→KEPUB, EPUB code editing, or Kokoro-only TTS) without a unified reader hub, library tracker, web article clipper, or multi-format pipeline.
 - **vs. INPX Catalogers ([freeLib](https://github.com/petrovvlad/freeLib) / [freeLib-Web](https://github.com/Kwull/freeLib-Web), [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib)):** Great for browsing INPX archives, but they don't provide a modern comic/manga studio, PDF input, native Kindle MTP / Kobo DB / reMarkable SSH / KOSync / Obsidian sync, visual CSS/E Ink studio, Cover Studio, AI X-Ray, or `.m4b` audiobooks.
 
-| Capability | **FBC GUI** | [Calibre](https://calibre-ebook.com/) | [KCC](https://github.com/ciromattia/kcc) / [Kepubify](https://pgaskin.net/kepubify/) / [Audiblez](https://github.com/santinic/audiblez) | [freeLib](https://github.com/petrovvlad/freeLib) / [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib) |
+| Capability | **Versto** | [Calibre](https://calibre-ebook.com/) | [KCC](https://github.com/ciromattia/kcc) / [Kepubify](https://pgaskin.net/kepubify/) / [Audiblez](https://github.com/santinic/audiblez) | [freeLib](https://github.com/petrovvlad/freeLib) / [MyHomeLib](https://github.com/OleksiyPenkov/MyHomeLib) |
 | :--- | :---: | :---: | :---: | :---: |
 | **Works directly on your folders** (no forced library duplication) | ✅ Native local folders | ❌ Copies into own DB | ✅ Files/CLI | ✅ INPX only |
 | **Multi-format input** (`EPUB`, `CBZ/CBR`, `PDF` comics & text, `AZW3/MOBI`, `DOCX`, `MD`, `TXT`, `FB2/FB3`) | ✅ All 11+ formats | ✅ Broad support | ⚠️ Single format each | ⚠️ FB2 / EPUB catalog |
@@ -335,12 +336,14 @@ flowchart LR
 <summary><strong>🏗️ Modular Architecture</strong></summary>
 
 ```text
-fbc-gui/
+versto/
 ├── fbc_gui.py              # Thin MainWindow coordinator, menu actions, QFileOpenEvent & app entry point
 ├── fbc_cli.py              # Qt-free Headless CLI for Linux / Docker / NAS (convert, watch, serve, ai-check, xray, tts)
 ├── requirements-headless.txt # Minimal runtime dependencies without PyQt6
 ├── pyproject.toml          # Unified ruff lint configuration (E9, F, I, B, UP)
 ├── core/
+│   ├── app_identity.py     # Brand identity constants & legacy FBC GUI data-directory/keychain metadata
+│   ├── legacy_rebrand_migration.py # Non-destructive first-run migration from FBC GUI v2.x to Versto
 │   ├── version.py          # Single source of truth for app version, build number & metadata
 │   ├── ai/                 # Optional intelligent layer (SSRF-safe HTTP, ai_cache.sqlite, LLM/Image adapters, X-Ray/Word Wise, TTS -> M4B)
 │   ├── fb2/                # Domain FB2 package (common, xml_io, templates, metadata, diagnostics, cleaner, cleaner_rules, structure_editor, typography, converter, organizer, omnibus)
@@ -397,28 +400,31 @@ Native prebuilt installers for all **4 supported platforms** are built automatic
 
 | Platform | Architecture | Installer |
 | :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`ARM64`) | `FBC_GUI_v*_macos_arm64.dmg` |
-| **macOS** | Intel (`x64`) | `FBC_GUI_v*_macos_x64.dmg` |
-| **Windows** | Intel / AMD (`x64`) | `FBC_GUI_Setup_v*_win_x64.exe` |
-| **Windows** | ARM (`ARM64`) | `FBC_GUI_Setup_v*_win_arm64.exe` |
+| **macOS** | Apple Silicon (`ARM64`) | `Versto_v*_macos_arm64.dmg` |
+| **macOS** | Intel (`x64`) | `Versto_v*_macos_x64.dmg` |
+| **Windows** | Intel / AMD (`x64`) | `Versto_Setup_v*_win_x64.exe` |
+| **Windows** | ARM (`ARM64`) | `Versto_Setup_v*_win_arm64.exe` |
 
-- 🌐 **Official Website & Guides:** **[https://pashka.eu/fbc_gui/](https://pashka.eu/fbc_gui/)**
-- 📦 **Direct Installer Downloads:** **[GitHub Releases](https://github.com/PDykun/fbc-gui/releases)**
-- 🔄 **In-App Updates:** once installed, FBC GUI checks GitHub Releases automatically (or via **Help → Check for Updates...**), verifies the **SHA-256** checksum, and installs the matching build for your OS and architecture.
+- 🌐 **Official Website & Guides:** **[https://versto.pashka.eu](https://versto.pashka.eu)**
+- 📦 **Direct Installer Downloads:** **[GitHub Releases](https://github.com/PDykun/versto/releases)**
+- 🔄 **In-App Updates:** once installed, Versto checks GitHub Releases automatically (or via **Help → Check for Updates...**), verifies the **SHA-256** checksum, and installs the matching build for your OS and architecture.
 
 ### Package Managers (Homebrew & WinGet)
 - **macOS (Homebrew Cask — automatically installs `libmtp` for MTP readers):**
   ```bash
   brew tap pdykun/tap
-  brew install --cask pdykun/tap/fbc-gui
+  brew install --cask pdykun/tap/versto
   ```
 - **Windows (WinGet — x64 & ARM64):**
   ```powershell
-  winget install PDykun.FBCGUI
+  winget install PDykun.Versto
   ```
 
+> [!TIP]
+> **Upgrading from FBC GUI v2.x:** Versto installs alongside legacy FBC GUI and automatically copies your settings, device presets, CSS styles, fonts, local databases, cleaner rules, keychain secrets, and autostart entry on first launch — leaving your original FBC GUI data untouched.
+
 > [!NOTE]
-> **No third-party binaries bundled:** `fb2cng` (`fbc` / `fbc.exe`) is intentionally excluded from this repository and from all installers. On first launch, FBC GUI automatically locates it in your system `PATH` or downloads and verifies the matching release from [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng) — and you can skip it if you only use reader management, comics (`CBZ`/`CBR`/`PDF`), or TTS audiobooks. MTP/USB reader delivery is built directly into FBC GUI (on macOS, MTP mode uses the `libmtp` system library via `brew install libmtp`).
+> **No third-party binaries bundled:** `fb2cng` (`fbc` / `fbc.exe`) is intentionally excluded from this repository and from all installers. On first launch, Versto automatically locates it in your system `PATH` or downloads and verifies the matching release from [rupor-github/fb2cng](https://github.com/rupor-github/fb2cng) — and you can skip it if you only use reader management, comics (`CBZ`/`CBR`/`PDF`), or TTS audiobooks. MTP/USB reader delivery is built directly into Versto (on macOS, MTP mode uses the `libmtp` system library via `brew install libmtp`).
 
 ---
 
@@ -426,12 +432,12 @@ Native prebuilt installers for all **4 supported platforms** are built automatic
 
 ### Prerequisites
 - **Python 3.11+** (tested on Python 3.12 on macOS and Windows)
-- **Optional:** `lxml` (`pip install lxml`) speeds up web article extraction and malformed XML/HTML recovery; without it, FBC GUI falls back cleanly to Python's built-in `xml.etree.ElementTree`.
+- **Optional:** `lxml` (`pip install lxml`) speeds up web article extraction and malformed XML/HTML recovery; without it, Versto falls back cleanly to Python's built-in `xml.etree.ElementTree`.
 
 ### Setup & Launch
 ```bash
-git clone https://github.com/PDykun/fbc-gui.git
-cd fbc-gui
+git clone https://github.com/PDykun/versto.git
+cd versto
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -456,9 +462,9 @@ pytest -m local_release
 
 ## License & Third-Party Notices
 
-- **FBC GUI** source code is licensed under the **[GNU General Public License v3.0](LICENSE)**.
+- **Versto** (formerly FBC GUI) source code is licensed under the **[GNU General Public License v3.0](LICENSE)**.
 - **Bundled Fonts** (distributed as separate unmodified assets under their own open font license, not relicensed under GPLv3 — full license text in **[fonts/OFL-1.1.txt](fonts/OFL-1.1.txt)**):
   - **PT Astra Serif** (`fonts/PT-Astra-Serif_*.ttf`) — Copyright © 2016 JSC «RPA RusBITech» (designed by A. Korolkova & I. Chaeva, ParaType Ltd), licensed under the **SIL Open Font License 1.1 (OFL-1.1)** with Reserved Font Name `PT Astra Serif`.
   - **Pomorsky Unicode** (`fonts/PomorskyUnicode.otf`) — Copyright 1999–2000 Nikita Simmons; Copyright 2015 Aleksandr Andreev and Nikita Simmons (Church Slavonic Initiative / Ponomar Project), licensed under the **SIL Open Font License 1.1 (OFL-1.1)**.
 - **Bundled Book Vignettes** (`vignettes/*.svg`) — original monochrome vector book ornaments dedicated to the public domain under **CC0 1.0 Universal** (see **[vignettes/LICENSE.txt](vignettes/LICENSE.txt)**).
-- **fb2cng (`fbc`)** — external third-party converter ([rupor-github/fb2cng](https://github.com/rupor-github/fb2cng), GPL-3.0). Not bundled with FBC GUI; located on the user's system or downloaded on demand from GitHub.
+- **fb2cng (`fbc`)** — external third-party converter ([rupor-github/fb2cng](https://github.com/rupor-github/fb2cng), GPL-3.0). Not bundled with Versto; located on the user's system or downloaded on demand from GitHub.

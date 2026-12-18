@@ -1,12 +1,14 @@
-# 📚 FBC GUI — Документация / Documentation
+# 📚 Versto (ранее FBC GUI) — Документация / Documentation
 
 - **🇷🇺 [Руководство пользователя (Русский)](USER_GUIDE_RU.md)**
 - **🇬🇧 [User Guide (English)](USER_GUIDE_EN.md)**
-- **✨ [AI в FBC GUI: пошаговое руководство (Русский)](AI_GUIDE_RU.md)**
-- **✨ [AI in FBC GUI: Step-by-Step Guide (English)](AI_GUIDE_EN.md)**
+- **✨ [AI в Versto: пошаговое руководство (Русский)](AI_GUIDE_RU.md)**
+- **✨ [AI in Versto: Step-by-Step Guide (English)](AI_GUIDE_EN.md)**
 
 ## История релизов / Release Notes
 
+- [v3.0.0](RELEASE_NOTES_v3.0.0.md) — Ребрендинг на **Versto** (ранее FBC GUI), автоматическая миграция настроек из v2.x, новые установщики, Homebrew Cask (`versto`), WinGet (`PDykun.Versto`) и манифест Schema v2 / Rebrand to **Versto** (formerly FBC GUI), automatic non-destructive v2.x migration, updated installers, Homebrew Cask (`versto`), WinGet (`PDykun.Versto`) & Schema v2 update manifest
+- [v2.21](RELEASE_NOTES_v2.21.md) — Подготовка к переходу на Versto v3.0, входной PDF (комиксы и текстовые книги), Comic Preview Studio, Web-to-Ebook, мастер первого запуска, обратная синхронизация прогресса/цитат и экспорт в Obsidian / Versto v3.0 transition prep, PDF input (comics & text books), Comic Preview Studio, Web-to-Ebook clipper, First-Run Wizard, two-way progress/highlights pull & Obsidian export
 - [v2.20](RELEASE_NOTES_v2.20.md) — Поддержка сжатых коллекций FLibrary 7z, множественные библиотеки INPX, экспорт/импорт настроек библиотек, нативная поддержка reMarkable во вкладке «Ридер», дерево папок и настройка полей/CSS / FLibrary 7z Collections, Multi-INPX Libraries, Library Config Export/Import, Native reMarkable Reader Tab, Folder Tree & Page/Paragraph Margins + Custom CSS
 - [v2.19](RELEASE_NOTES_v2.19.md) — Оптимизация и архитектурное обновление очереди книг / Converter Queue Optimization & Architecture Refresh
 - [v2.18](RELEASE_NOTES_v2.18.md) — Фундамент интеллектуального слоя (`core/ai/`), настройки «AI и плагины» и Linux / Headless CLI (`fbc_cli.py`) / Intelligent Layer Foundation (`core/ai/`), “AI & Plugins” Settings & Linux / Headless CLI (`fbc_cli.py`)

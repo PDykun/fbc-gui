@@ -1,8 +1,8 @@
-# 📚 FBC GUI User Guide
+# 📚 Versto (formerly FBC GUI) User Guide
 
 **Русская версия:** [Руководство пользователя (RU)](USER_GUIDE_RU.md) • **✨ AI Guide:** [AI_GUIDE_EN.md](AI_GUIDE_EN.md) • **Release History:** [docs/README.md](README.md)
 
-**FBC GUI** is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **FB3**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, **Markdown** e-books, and **CBZ / CBR** comics using the `fb2cng` engine.
+**Versto** *(formerly **FBC GUI**)* is a cross-platform desktop studio for macOS (Apple Silicon & Intel) and Windows (x64 & ARM64) designed for batch converting, editing metadata, visually styling, and delivering **FB2**, **FB2.ZIP**, **FB3**, **EPUB / EPUB 3**, **MOBI / PRC / AZW / AZW3**, **DOCX**, **TXT**, **Markdown** e-books, and **CBZ / CBR** comics using the `fb2cng` engine.
 
 ## Table of Contents
 
@@ -21,41 +21,41 @@
 
 ### Downloading an Installer
 Download the native installer for your platform from the GitHub Releases page (linked in [README](../README.md)):
-- **macOS (Apple Silicon M1–M4):** `FBC_GUI_v*_macos_arm64.dmg` — open the image and drag **FBC GUI** into **Applications**.
-- **macOS (Intel):** `FBC_GUI_v*_macos_x64.dmg`.
-- **Windows (x64 / ARM64):** `FBC_GUI_Setup_v*_win_x64.exe` or `FBC_GUI_Setup_v*_win_arm64.exe` — optionally enable the **"Open with FBC GUI"** Explorer context menu for `.fb2` and `.zip` files during setup.
+- **macOS (Apple Silicon M1–M4):** `Versto_v*_macos_arm64.dmg` — open the image and drag **Versto** into **Applications**.
+- **macOS (Intel):** `Versto_v*_macos_x64.dmg`.
+- **Windows (x64 / ARM64):** `Versto_Setup_v*_win_x64.exe` or `Versto_Setup_v*_win_arm64.exe` — optionally enable the **"Open with Versto"** Explorer context menu for `.fb2` and `.zip` files during setup.
 
 ### Installing via Package Managers
 - **macOS (Homebrew Cask — automatically installs `libmtp` for MTP readers):**
   ```bash
   brew tap pdykun/tap
-  brew install --cask pdykun/tap/fbc-gui
+  brew install --cask pdykun/tap/versto
   ```
 - **Windows (WinGet — x64 & ARM64):**
   ```powershell
-  winget install PDykun.FBCGUI
+  winget install PDykun.Versto
   ```
 
 ### Automatic `fb2cng` Setup
-The third-party `fb2cng` (`fbc` / `fbc.exe`) converter is not bundled with installers. On first launch, FBC GUI:
+The third-party `fb2cng` (`fbc` / `fbc.exe`) converter is not bundled with installers. On first launch, Versto:
 1. Scans your system `PATH` and standard install directories for a compatible `fb2cng` (`>= 2.1.1`).
 2. If not found, offers to download the official GitHub release automatically with **SHA-256 / MD5** checksum verification.
 
 ### User Data Directory
-Application settings and user assets are stored in the `FBC_GUI` folder inside your OS application data directory (`settings.json`, `config.yaml`, `ebook_styles.css`, the reading tracker database `user_state.db` which can be relocated to a cloud folder in Settings, the INPX cache `library_cache.sqlite`, `fonts/`, `presets/`, `themes/`, `locales/`, and `fbc_gui.log`).
+Application settings and user assets are stored in the `Versto` folder inside your OS application data directory (when upgrading from **FBC GUI v2.x**, settings, presets, CSS styles, fonts, local databases, keychain secrets, and autostart are automatically and non-destructively copied from the legacy `FBC_GUI` folder on first launch) (`settings.json`, `config.yaml`, `ebook_styles.css`, the reading tracker database `user_state.db` which can be relocated to a cloud folder in Settings, the INPX cache `library_cache.sqlite`, `fonts/`, `presets/`, `themes/`, `locales/`, and `fbc_gui.log`).
 
 ## 2. Converter Tab: Queue, Metadata & Covers
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-light-en.webp">
-  <img alt="FBC GUI v2.18 — Converter Tab" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp" width="850">
+  <img alt="Versto — Converter Tab" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-converter-dark-en.webp" width="850">
 </picture>
 
 ### Adding Books
 - Drag and drop `.fb2` files, DRM-free `.fb3` files, `.zip` archives (including multi-book archives), DRM-free `.epub` (EPUB 2 / EPUB 3), `.mobi`, `.prc`, `.azw`, `.azw3` books, `.docx`, `.txt`, `.md` documents, `.cbz` and `.cbr` comics, font files, or entire folders onto the window — a full-window **Drag-and-drop overlay** highlights the drop target and distinguishes books from fonts.
 - Click **Add Files** (`Cmd+O` / `Ctrl+O`).
-- Use OS **"Open With FBC GUI"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (other input formats are opened inside FBC GUI without registering OS-level file associations).
+- Use OS **"Open With Versto"** (macOS Finder / Dock or Windows Explorer context menu) for `.fb2` / `.zip` — books are routed directly into the running window (other input formats are opened inside Versto without registering OS-level file associations).
 
 Importing runs in a background thread with lazy on-demand XML loading so large libraries keep RAM usage low. The **Converter (N)** tab displays a live queue count badge, and the **Reader ●** tab shows a live connection indicator whenever an e-reader is connected.
 
@@ -88,7 +88,7 @@ Every metadata edit, online lookup, batch update, cover replacement, row reorder
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Cover Studio" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="820">
+  <img alt="Versto — Cover Studio" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="820">
 </picture>
 Select a book to inspect its cover and dimensions in the right panel:
 - **Replace Cover...** — automatically fits the selected image to `600×900 px` (LANCZOS).
@@ -106,7 +106,7 @@ Select a book to inspect its cover and dimensions in the right panel:
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Book Inspector & Cleaner" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp" width="820">
+  <img alt="Versto — Book Inspector & Cleaner" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-inspector-cleaner-v218-dark-en.webp" width="820">
 </picture>
 
 During import, each book runs a lightweight pre-flight check: XML defects, missing covers, or empty title/author are flagged with **`⚠ N`** in the Status column.
@@ -125,12 +125,12 @@ Right-click any book and select **FB2 Inspector...** for a full audit:
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-light-en.webp">
-  <img alt="FBC GUI v2.18 — Styles Tab (Split View with Live Preview)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp" width="850">
+  <img alt="Versto — Styles Tab (Split View with Live Preview)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-styles-dark-en.webp" width="850">
 </picture>
 
 Every setting auto-saves to `ebook_styles.css` and updates the live preview immediately:
 - **1. Fonts & Page:** choose fonts for body text, drop caps, book title, and author name, plus the optional PDF page frame and customizable **Page margins** (top, bottom, left, right). Selecting **None** omits `@font-face` rules so your e-reader's built-in fonts are used. Each dropdown entry (both here and in **Cover Studio**) is rendered in its **own typeface** (including exact weight and italic style), with an “Аа” / “Aa” glyph preview on the right and a family/style tooltip on hover.
-  - On the right, the **Font Drop Zone** accepts `.ttf`, `.otf`, `.woff`, and `.woff2` files via Drag & Drop (or click the zone / **Add Fonts...**). FBC GUI validates each font header, copies it to `fonts/`, and refreshes all pickers and preview instantly.
+  - On the right, the **Font Drop Zone** accepts `.ttf`, `.otf`, `.woff`, and `.woff2` files via Drag & Drop (or click the zone / **Add Fonts...**). Versto validates each font header, copies it to `fonts/`, and refreshes all pickers and preview instantly.
 - **2. Title Page & Headings:** size, color, alignment, and font style for book title, author, and `H2–H5`.
 - **3. Body Text & Drop Cap:** paragraph alignment, first-line indent, **Paragraph margins** (top, bottom, left, right — including negative values such as `-10pt` or `-15pt`), scene subtitles, drop cap color and size.
 - **4. Annotation, Epigraphs, Poems & Footnotes:** typography, background fill, and border styling.
@@ -143,7 +143,7 @@ Every setting auto-saves to `ebook_styles.css` and updates the live preview imme
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-light-en.webp">
-  <img alt="FBC GUI v2.18 — Fullscreen Two-Page Book-Spread Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
+  <img alt="Versto — Fullscreen Two-Page Book-Spread Preview" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-preview-dark-en.webp" width="850">
 </picture>
 
 Preview renders either your **currently selected book** (full-bleed cover with spine shadow on the left page, title/annotation/epigraph/opening chapter on the right) or a **comprehensive style sample**.
@@ -157,7 +157,7 @@ Preview renders either your **currently selected book** (full-bleed cover with s
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-light-en.webp">
-  <img alt="FBC GUI v2.18 — Settings Tab (8 Categories & AI & Plugins)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
+  <img alt="Versto — Settings Tab (8 Categories & AI & Plugins)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-settings-dark-en.webp" width="850">
 </picture>
 
 The Settings tab is organized into an **8-category sidebar** with an **instant cross-category search bar** matching titles, descriptions, and section headers (during search, sidebar categories display counter chips with the number of matching settings):
@@ -190,7 +190,7 @@ Example setup for **Flibusta**:
 1. Open **Settings → Auto-Convert & Lookup → Online Metadata & Cover Lookup**.
 2. Enable **OPDS** under **Search providers** (the OPDS configuration fields will appear).
 3. In **Custom OPDS catalog URL**, enter the root OPDS catalog address:
-   - `https://flibusta.is/opds` (FBC GUI automatically discovers the OpenSearch template),
+   - `https://flibusta.is/opds` (Versto automatically discovers the OpenSearch template),
    - or enter a direct search URL template: `https://flibusta.site/opds/search?searchTerm={searchTerms}&searchType=books`.
 4. Leave **Username** and **Password** blank for public search (fill them in only for Basic Auth protected catalogs such as private Calibre-Web / Kavita servers).
 5. Click **Fetch Online** on the cover panel — **OPDS** will appear alongside the other active catalogs.
@@ -212,17 +212,17 @@ Passwords are stored in your OS secret vault (**macOS Keychain** or **Windows Cr
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-light-en.webp">
-  <img alt="FBC GUI v2.18 — Dynamic Reader Tab (Kindle Scribe MTP)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp" width="850">
+  <img alt="Versto — Dynamic Reader Tab (Kindle Scribe MTP)" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-reader-dark-en.webp" width="850">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Built-in Wi-Fi / QR & Mini-OPDS 1.2 Server" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp" width="780">
+  <img alt="Versto — Built-in Wi-Fi / QR & Mini-OPDS 1.2 Server" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-wifi-opds-v218-dark-en.webp" width="780">
 </picture>
 In **Settings → Delivery → Device Delivery** (as well as via **Send to Reader** in Converter/Library and **Watch Folder** rules):
-- **MTP (Kindle)** uses FBC GUI's built-in MTP engine (**Windows Portable Devices (WPD)** on Windows and system **`libmtp`** on macOS — no external delivery binaries required) for modern Kindles (Scribe, Paperwhite 12, Colorsoft), and **USB (Kindle)** for legacy USB mass-storage Kindles.
-- **Reader Folder + Native Kobo DB Driver (`KoboReader.sqlite`):** copies converted e-books and comics (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`, `.cbz`) and `.apnx` sidecars to a mounted Kobo / PocketBook / ONYX BOOX folder. When `.kobo/KoboReader.sqlite` is detected, FBC GUI automatically creates a backup (`KoboReader.sqlite.fbc.bak`), writes series metadata on the **very first plug-in** (no double-plug cable reconnection required), and creates/updates Kobo collections/shelves by **Series**, **Genre**, or **Series & Genre**.
+- **MTP (Kindle)** uses Versto's built-in MTP engine (**Windows Portable Devices (WPD)** on Windows and system **`libmtp`** on macOS — no external delivery binaries required) for modern Kindles (Scribe, Paperwhite 12, Colorsoft), and **USB (Kindle)** for legacy USB mass-storage Kindles.
+- **Reader Folder + Native Kobo DB Driver (`KoboReader.sqlite`):** copies converted e-books and comics (`.epub`, `.azw3`, `.kfx`, `.azw8`, `.pdf`, `.mobi`, `.cbz`) and `.apnx` sidecars to a mounted Kobo / PocketBook / ONYX BOOX folder. When `.kobo/KoboReader.sqlite` is detected, Versto automatically creates a backup (`KoboReader.sqlite.fbc.bak`), writes series metadata on the **very first plug-in** (no double-plug cable reconnection required), and creates/updates Kobo collections/shelves by **Series**, **Genre**, or **Series & Genre**.
 - **reMarkable (USB Web / SSH / Cloud API):** sends optimized `PDF` and `EPUB` files directly via the built-in USB Web Interface (`10.11.99.1`), over SSH/SFTP (native `xochitl` document bundle with custom SSH port, target folder display/reset, and optional automatic UI reload after upload), or via HTTPS Cloud API (compatible with `rmfakecloud`; device token stored in system Keychain / `keyring`).
 - **Dynamic Reader Tab with Folder Tree:** whenever a physical e-reader is connected via USB, MTP, or reMarkable (USB Web / SSH), the **Reader ●** tab appears automatically with free/total storage info (including reMarkable over SSH), active preset/profile switcher (plus mismatch banners), a resizable **Folders on Reader** tree panel on the left (showing all folders including empty ones, `+`/`−` subfolder indicators, book counts, an **Include subfolders** toggle, creating/renaming/moving/deleting folders, direct upload into the selected folder, and right-click target upload folder assignment), live search scoped to the selected folder, **On reader** highlighting across Converter and Library, saving copies to disk, direct book upload (**Upload…**), moving books between folders (including drag-and-drop onto folders in the tree), renaming books (for USB drives and reMarkable over SSH), and book deletion (for USB/MTP and reMarkable over SSH, including **Trash**, restore, **Empty Trash**, and **Reload UI**).
 - **WebDAV (Nextcloud / Synology NAS / PocketBook / Boox):** uploads books with automatic directory creation (`MKCOL`) and size-based skip (`HEAD`); passwords are stored in the OS secret vault.
@@ -236,7 +236,7 @@ In **Settings → Delivery → Device Delivery** (as well as via **Send to Reade
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Watch Folder Rule (Book Preparation)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-dark-en.webp" width="760">
+  <img alt="Versto — Watch Folder Rule (Book Preparation)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-watch-folder-v218-dark-en.webp" width="760">
 </picture>
 In **Settings → Auto-Convert & Lookup → Auto-Conversion (Watch Folders) & Tray**:
 - Add **multiple watched folders simultaneously** (e.g., `ToKindle` and `ToKobo`), linking each on the **General** tab to its own conversion preset, delivery method (**Folder**, **Email**, or **Reader**), and source post-action (**Move to Processed folder**, **Keep in place**, or **Move to Trash**).
@@ -332,7 +332,7 @@ Cover Studio preferences are stored under `cover_studio_spec` in `settings.json`
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-light-en.webp">
-  <img alt="FBC GUI v2.18 — Local INPX Library, Reading Tracker & Custom Shelves" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp" width="850">
+  <img alt="Versto — Local INPX Library, Reading Tracker & Custom Shelves" src="https://pashka.eu/fbc_gui/assets/images/themes/modern-library-dark-en.webp" width="850">
 </picture>
 
 ### Connecting Local INPX & Compressed FLibrary 7z Libraries
@@ -365,7 +365,7 @@ In **Settings → Library → Local Library**:
 ### Local Folders & Online Libraries (Local Folder, INPX, LitRes, Author.Today & OPDS)
 The left edge of the **Library** tab features a **collapsible icon-rail sources panel** displaying only the libraries you have connected (Local Folders, one or more INPX / FLibrary 7z libraries, LitRes, Author.Today, OPDS) alongside **+ Add** and **Export / Import** controls:
 - **Local Folder (Books & Comics):** connect any local directory on disk (scanned recursively) containing books (**FB2**, **FB2.ZIP**, **FB3**, **FB3.ZIP**, **EPUB**, **MOBI/PRC/AZW/AZW3**, **DOCX**, **TXT**, **MD**) and comics (**CBZ**, **CBR**). Supports selecting media types (books and/or comics), configuring a path and filename template with live preview, folder verification, automatic extraction of embedded metadata (`ComicInfo.xml` for CBZ, FB2/FB3/EPUB metadata, and filename parsing fallback), fast incremental rescanning that skips unchanged files, full-text search, media/reader/tracker filtering (**All / Books / Comics / ✓ On reader**, plus **Status** and **Shelf** filters), a bottom preview card (cover art, synopsis, format, size, plus page count and manga RTL badge for comics) with an integrated **Reading Tracker** bar (reading status, 1–5 star rating, custom shelves, and personal notes included in backup and CSV export), direct metadata and cover editing via the context menu (**Edit Metadata & Cover...** with online lookup and Cover Studio, atomic write-back for `.cbz`/`.fb2`/`.fb2.zip`/`.fb3`/`.epub`/`.docx`/`.md`, and instant catalog updates), organizing one or multiple selected files according to the configured path template (**Organize by Template** in the context menu with fresh metadata re-reading, empty subfolder cleanup, instant re-indexing, and tracker/shelf preservation), one-click `.cbr` to `.cbz` repackaging with immediate index registration, serving connected local folders, search, covers, and shared shelves over **Wi-Fi / OPDS 1.2** via the built-in server (**OPDS / Wi-Fi** button), and queuing to Converter or direct **Send to Reader** without duplicating files on disk.
-- **LitRes (`litres.ru`):** access your purchased DRM-free text books via the built-in browser sign-in (**Sign in via Browser (LitRes)...**) or a browser session (`SID` / cookie stored securely in OS Keychain / `keyring`). Supports downloading in all formats supported by FBC GUI (**FB2**, **FB2.ZIP**, **FB3**, **EPUB**, **AZW3**, **MOBI**, **PRC**, **AZW**, **DOCX**, **TXT**, **MD**) with automatic safe unpacking of ZIP-wrapped books; source settings let you choose a preferred download format (with automatic fallback to other available formats), books per page (1–200, default 50), and maximum catalog pages per sync (1–10000, default 100). Each book shows its download-availability status (**Allowed**, **Read online only**, **DRM only**, **Subscribers only**, **Purchase required**, **In cloud**) with hover tooltips; restricted titles are skipped, while audiobooks and comics are filtered out in v1.
+- **LitRes (`litres.ru`):** access your purchased DRM-free text books via the built-in browser sign-in (**Sign in via Browser (LitRes)...**) or a browser session (`SID` / cookie stored securely in OS Keychain / `keyring`). Supports downloading in all formats supported by Versto (**FB2**, **FB2.ZIP**, **FB3**, **EPUB**, **AZW3**, **MOBI**, **PRC**, **AZW**, **DOCX**, **TXT**, **MD**) with automatic safe unpacking of ZIP-wrapped books; source settings let you choose a preferred download format (with automatic fallback to other available formats), books per page (1–200, default 50), and maximum catalog pages per sync (1–10000, default 100). Each book shows its download-availability status (**Allowed**, **Read online only**, **DRM only**, **Subscribers only**, **Purchase required**, **In cloud**) with hover tooltips; restricted titles are skipped, while audiobooks and comics are filtered out in v1.
 - **Author.Today (`author.today`):** connect your personal library via the official REST API with email/password sign-in (supports email 2FA verification; Bearer token stored securely in OS Keychain / `keyring`). Downloads only books where the author explicitly enables official file downloads (online-only titles are flagged with the exact restriction reason) and optionally auto-cleans downloaded `.fb2` / `.fb2.zip` files with the built-in **Cleaner**.
 - **OPDS 1.2 / 2.0:** connect public or self-hosted LAN/NAS catalogs (e.g. Calibre-Web, Kavita with opt-in local IP access) using `None / Basic / Bearer` authentication.
 - **Storage Layout, Downloads & HTML Export:** adding a new local folder or ready-to-sync online library (or changing a local folder path) automatically scans its contents into the library list. By default, books in local folder libraries and online libraries are organized using the `{author_last} {author_first} {author_middle}/{series}/{serno} - {title}` template (under `online_libraries/<source_id>/` or a per-source custom folder; you can customize the template or use your Settings filename builder). During sync and downloads, non-empty book files that already exist in the target folder are automatically linked to the catalog and skipped without re-downloading or creating duplicates. Supports cancellable background catalog sync to `online_libraries_cache.sqlite`, search and status filtering (**All / In Cloud / Downloaded / DRM / ✓ On reader**), live `✓ ` highlighting for books already present on the connected e-reader, an **Open on Website** context menu action, **Select Undownloaded** and **Export HTML...** actions to export undownloaded titles with clickable website links for manual downloading, downloading selected or all available books, queuing downloaded books to the Converter, and direct **Send to Reader** delivery.
@@ -409,5 +409,5 @@ The path template controls folder layout and file naming when downloading from o
 ## 10. Troubleshooting & Diagnostics
 
 - **Conversion failure or layout issue:** open **FB2 Inspector...** to check XML/images, then run **Convert with Debug Report** to generate `*_fbc-report.zip`.
-- **Application log & build number:** the **About** tab displays both version and build number (`2.18 (build 296)`), and **Open Log** opens `fbc_gui.log` (with a **Debug** toggle next to it for verbose diagnostics).
-- **Report a bug:** open an issue in the `PDykun/fbc-gui` repository on GitHub with your FBC GUI version/build and relevant lines from `fbc_gui.log`.
+- **Application log & build number:** the **About** tab displays both version and build number (`3.0.0 (build 466)`), and **Open Log** opens `fbc_gui.log` (with a **Debug** toggle next to it for verbose diagnostics).
+- **Report a bug:** open an issue in the `PDykun/versto` repository on GitHub with your Versto version/build and relevant lines from `fbc_gui.log`.

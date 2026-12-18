@@ -1,16 +1,16 @@
-# ✨ AI in FBC GUI: Step-by-Step User Guide
+# ✨ AI in Versto: Step-by-Step User Guide
 
-**Русская версия:** [AI в FBC GUI (RU)](AI_GUIDE_RU.md) • **Main User Guide:** [USER_GUIDE_EN.md](USER_GUIDE_EN.md) • **Release History:** [docs/README.md](README.md)
+**Русская версия:** [AI в Versto (RU)](AI_GUIDE_RU.md) • **Main User Guide:** [USER_GUIDE_EN.md](USER_GUIDE_EN.md) • **Release History:** [docs/README.md](README.md)
 
-All AI features in **FBC GUI** are strictly **optional** (disabled by default) and designed **Local-First**: you can run everything for free on your own computer without sending books to the cloud, or connect cloud APIs (**OpenAI**, **OpenRouter**, **Google Gemini**) whenever you prefer.
+All AI features in **Versto** are strictly **optional** (disabled by default) and designed **Local-First**: you can run everything for free on your own computer without sending books to the cloud, or connect cloud APIs (**OpenAI**, **OpenRouter**, **Google Gemini**) whenever you prefer.
 
-This guide walks you through everything step by step — from what to install first and how to add models, to connecting them in FBC GUI, verifying that everything works, and running ready-to-use commands.
+This guide walks you through everything step by step — from what to install first and how to add models, to connecting them in Versto, verifying that everything works, and running ready-to-use commands.
 
 ---
 
 ## Table of Contents
 
-1. [What AI Can Do in FBC GUI (In Plain Language)](#1-what-ai-can-do-in-fbc-gui-in-plain-language)
+1. [What AI Can Do in Versto (In Plain Language)](#1-what-ai-can-do-in-versto-in-plain-language)
 2. [5-Minute Quick Start (Easiest Path)](#2-5-minute-quick-start-easiest-path)
 3. [Where AI Settings Live & How API Keys Are Stored](#3-where-ai-settings-live--how-api-keys-are-stored)
 4. [Connecting a Language Model (LLM) — for X-Ray, Word Wise & Cover Prompts](#4-connecting-a-language-model-llm--for-x-ray-word-wise--cover-prompts)
@@ -22,7 +22,7 @@ This guide walks you through everything step by step — from what to install fi
 
 ---
 
-## 1. What AI Can Do in FBC GUI (In Plain Language)
+## 1. What AI Can Do in Versto (In Plain Language)
 
 | Feature | What It Does | What You Need | Works Offline? |
 | :--- | :--- | :--- | :---: |
@@ -38,7 +38,7 @@ This guide walks you through everything step by step — from what to install fi
 
 ## 2. 5-Minute Quick Start (Easiest Path)
 
-If you are new to local AI and want to try it in FBC GUI **for free with zero accounts**:
+If you are new to local AI and want to try it in Versto **for free with zero accounts**:
 
 1. **Install Ollama** (for X-Ray, Word Wise, and cover prompts):
    - **macOS:** download from `ollama.com` or install via Homebrew (`brew install ollama`).
@@ -47,7 +47,7 @@ If you are new to local AI and want to try it in FBC GUI **for free with zero ac
    ```bash
    ollama pull qwen2.5:7b
    ```
-3. **Enable AI in FBC GUI:**
+3. **Enable AI in Versto:**
    - Open **Settings → AI & Plugins**.
    - Turn on **Enable AI modules**.
    - Under **LANGUAGE MODEL (LLM)**, choose **Ollama (Local)**, keep `http://localhost:11434`, and enter `qwen2.5:7b` in **LLM model**.
@@ -64,13 +64,13 @@ Want to try **audiobooks** right away too? Install `ffmpeg` (`brew install ffmpe
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Settings → AI & Plugins (Modular Toggles)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-dark-en.webp" width="850">
+  <img alt="Versto — Settings → AI & Plugins (Modular Toggles)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-settings-categories-v218-dark-en.webp" width="850">
 </picture>
 
 All AI configuration lives in **Settings → AI & Plugins** (the 8th category in the Settings sidebar).
 
 The top card (**INTELLIGENT LAYER (OPTIONAL MODULES)**) controls:
-- **Enable AI modules** — master toggle. When off, FBC GUI never sends any AI requests.
+- **Enable AI modules** — master toggle. When off, Versto never sends any AI requests.
 - **Local AI endpoints** (enabled by default) — allows HTTP connections to servers on your computer (`localhost`) or home LAN (e.g., a desktop PC with a GPU or NAS). Built-in protection always blocks link-local and reserved network addresses.
 - **AI results cache (`ai_cache.sqlite`)** — stores LLM outputs and generated cover backgrounds separately from your library and `user_state.db`. When you change fonts, templates, or E Ink preview in Cover Studio, rendering is instant with zero extra AI calls. Click **Clear Cache** anytime to free space safely.
 
@@ -119,7 +119,7 @@ ollama list
 ```
 If the background service isn't running, start it in a terminal with `ollama serve`.
 
-#### Step 3. Connect & Manage Models Directly in FBC GUI
+#### Step 3. Connect & Manage Models Directly in Versto
 1. Open **Settings → AI & Plugins**.
 2. Enable **Enable AI modules** and **Local AI endpoints**.
 3. Under **LANGUAGE MODEL (LLM)**:
@@ -140,7 +140,7 @@ If you prefer a graphical desktop app over the terminal, **LM Studio** makes sea
 3. Open the **Developer (Local Server)** tab on the left:
    - Load the downloaded model from the top bar.
    - Click **Start Server** — it listens on `http://localhost:1234`.
-4. In **FBC GUI → Settings → AI & Plugins → LANGUAGE MODEL (LLM)**:
+4. In **Versto → Settings → AI & Plugins → LANGUAGE MODEL (LLM)**:
    - **LLM provider:** `LM Studio / OpenAI-Compatible`
    - **LLM server URL:** `http://localhost:1234/v1`
    - **LLM model:** copy the exact loaded model ID shown in LM Studio.
@@ -151,7 +151,7 @@ If you prefer a graphical desktop app over the terminal, **LM Studio** makes sea
 
 Cloud models require zero local RAM/GPU and respond quickly on any computer — you only need an API key.
 
-| Provider in FBC GUI | Where to Get an API Key | LLM Server URL (Auto-Filled) | Example Models |
+| Provider in Versto | Where to Get an API Key | LLM Server URL (Auto-Filled) | Example Models |
 | :--- | :--- | :--- | :--- |
 | **OpenAI API** | OpenAI Platform (`platform.openai.com` → API Keys) | `https://api.openai.com/v1` | `gpt-4o-mini` *(fast & low cost)*, `gpt-4.1-mini` |
 | **OpenRouter API** | OpenRouter (`openrouter.ai` → Keys — one key for dozens of models, including free tiers) | `https://openrouter.ai/api/v1` | `google/gemini-2.5-flash`, `openai/gpt-4o-mini`, `qwen/qwen-2.5-72b-instruct` |
@@ -159,7 +159,7 @@ Cloud models require zero local RAM/GPU and respond quickly on any computer — 
 
 #### Setup Steps:
 1. Create and copy an API key from your chosen provider's dashboard.
-2. In **FBC GUI → Settings → AI & Plugins**, turn on **Enable AI modules**.
+2. In **Versto → Settings → AI & Plugins**, turn on **Enable AI modules**.
 3. Under **LANGUAGE MODEL (LLM)**, choose the provider — **LLM server URL** fills in automatically.
 4. Enter a model name (e.g., `gemini-2.5-flash` or `gpt-4o-mini`) and paste your key into **LLM API key**.
 5. Click **Test** to verify connectivity and credentials.
@@ -170,7 +170,7 @@ Cloud models require zero local RAM/GPU and respond quickly on any computer — 
 
 **Cover Studio** creates clean typographic covers completely offline without AI. Connecting an image generator unlocks custom illustrated cover backgrounds tailored to each book.
 
-FBC GUI supports **4 local** and **1 cloud** image provider under **IMAGE GENERATION (COVER STUDIO AI)**:
+Versto supports **4 local** and **1 cloud** image provider under **IMAGE GENERATION (COVER STUDIO AI)**:
 
 ### Local: ComfyUI (SDXL & Flux)
 
@@ -181,10 +181,10 @@ FBC GUI supports **4 local** and **1 cloud** image provider under **IMAGE GENERA
    - For **SDXL / SD 1.5**: place a `.safetensors` checkpoint (e.g., `sd_xl_base_1.0.safetensors` or `juggernautXL.safetensors`) in `ComfyUI/models/checkpoints/`.
    - For **Flux** (e.g., `flux1-schnell` — fast and crisp): place the checkpoint in `ComfyUI/models/checkpoints/` (or `models/unet/` depending on your ComfyUI setup).
 3. **Start ComfyUI:** by default it listens on `http://localhost:8188`.
-4. **Configure in FBC GUI → Settings → AI & Plugins → IMAGE GENERATION:**
+4. **Configure in Versto → Settings → AI & Plugins → IMAGE GENERATION:**
    - **Image provider:** **`ComfyUI (Local)`** (for SDXL / SD 1.5) or **`Flux (ComfyUI, Local)`** (for Flux).
    - **Image server URL:** `http://localhost:8188`
-   - **Model / checkpoint:** click **Models...** to fetch and pick an installed checkpoint from the server, or leave blank to let FBC GUI automatically pick the first available ComfyUI checkpoint.
+   - **Model / checkpoint:** click **Models...** to fetch and pick an installed checkpoint from the server, or leave blank to let Versto automatically pick the first available ComfyUI checkpoint.
    - **Render timeout (sec):** defaults to 600 s (total render cap). Set `0` to disable the total limit and use an idle timeout that automatically extends whenever ComfyUI reports new progress steps (live progress is shown on the Cover Studio progress bar).
    - Click **Test**.
 
@@ -196,7 +196,7 @@ If you already use **Automatic1111** or **SD WebUI Forge** (supports SDXL & Flux
    - **Windows:** edit `webui-user.bat` and set `set COMMANDLINE_ARGS=--api`.
    - **macOS / Linux:** edit `webui-user.sh` and set `export COMMANDLINE_ARGS="--api"`, or launch directly with `./webui.sh --api`.
 2. Ensure at least one `.safetensors` checkpoint is in `models/Stable-diffusion/` and start WebUI (`http://localhost:7860`).
-3. **Configure in FBC GUI → Settings → AI & Plugins → IMAGE GENERATION:**
+3. **Configure in Versto → Settings → AI & Plugins → IMAGE GENERATION:**
    - **Image provider:** **`Automatic1111 (Local)`** or **`SD WebUI Forge (Local)`**.
    - **Image server URL:** `http://localhost:7860`
    - **Model / checkpoint:** optional (click **Models...** to pick an installed checkpoint, or leave blank to use the currently loaded WebUI checkpoint).
@@ -207,7 +207,7 @@ If you already use **Automatic1111** or **SD WebUI Forge** (supports SDXL & Flux
 Requires no local GPU or extra software:
 
 1. Create an API key in **OpenAI Platform** (`platform.openai.com`).
-2. In **FBC GUI → Settings → AI & Plugins → IMAGE GENERATION**:
+2. In **Versto → Settings → AI & Plugins → IMAGE GENERATION**:
    - **Image provider:** **`OpenAI Images API`**
    - **Image server URL:** `https://api.openai.com/v1` *(auto-filled)*
    - **Model / checkpoint:** `gpt-image-1` *(or `dall-e-3`)*
@@ -219,14 +219,14 @@ Requires no local GPU or extra software:
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Cover Studio with AI Backgrounds & E Ink Contrast Guard" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="820">
+  <img alt="Versto — Cover Studio with AI Backgrounds & E Ink Contrast Guard" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-cover-studio-v218-dark-en.webp" width="820">
 </picture>
 
 1. Select a book in the **Converter** queue and click **Create Cover...** on the right panel (or right-click → **Create Cover in Cover Studio...**).
 2. Pick a template — **Art Poster** is tailored for illustrated covers, though AI backgrounds work with other templates too.
 3. In the **AI Background (Optional)** section:
    - Choose a **Style** (*Auto by genre*, *Painterly*, *E Ink Engraving*, *Sci-Fi Art*, *Watercolor*, *Minimalist*).
-   - Click **From Annotation** — FBC GUI builds a no-text, no-watermark scene prompt (using your LLM if configured, or deterministic genre rules otherwise). You can edit the prompt freely.
+   - Click **From Annotation** — Versto builds a no-text, no-watermark scene prompt (using your LLM if configured, or deterministic genre rules otherwise). You can edit the prompt freely.
    - Click **Generate**.
 4. Once the artwork renders, **E Ink Contrast Guard** automatically applies an adaptive scrim (*Light / Medium / Strong*) so the title and author remain legible (`≥ 7:1` WCAG contrast) even on monochrome Kindle/Kobo screens.
 5. Toggle **Tint with series color** to keep all volumes in a series visually cohesive (the generation `seed` is also derived deterministically from the series name).
@@ -239,16 +239,16 @@ Requires no local GPU or extra software:
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Spoiler-Free X-Ray Glossary & Word Wise" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp" width="820">
+  <img alt="Versto — Spoiler-Free X-Ray Glossary & Word Wise" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-xray-wordwise-v218-dark-en.webp" width="820">
 </picture>
 
 Ideal for epic fantasy/sci-fi series, classics with large casts, and reading books in a foreign language.
 
-### Running in FBC GUI
+### Running in Versto
 1. Add a book to the **Converter** queue.
 2. Right-click it → **X-Ray Glossary & Word Wise...**.
 3. Keep **Use LLM (when configured in Settings → AI & Plugins)** checked.
-   - *Tip:* if you uncheck it (or haven't configured an LLM), FBC GUI still builds a useful baseline glossary using built-in offline heuristics (100% offline, no AI required).
+   - *Tip:* if you uncheck it (or haven't configured an LLM), Versto still builds a useful baseline glossary using built-in offline heuristics (100% offline, no AI required).
 4. On the **X-Ray Glossary** tab, click **Generate**:
    - Chapters are analyzed in strict reading order. Once a character, location, or term is recorded on its first appearance, later chapters never overwrite that summary — keeping the glossary completely spoiler-free.
    - Use **Remove Selected** to prune any entry you don't want.
@@ -265,10 +265,10 @@ Ideal for epic fantasy/sci-fi series, classics with large casts, and reading boo
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-light-en.webp">
-  <img alt="FBC GUI v2.18 — Local TTS Audiobook Export (.m4b)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp" width="820">
+  <img alt="Versto — Local TTS Audiobook Export (.m4b)" src="https://pashka.eu/fbc_gui/assets/images/crops/crop-audiobook-tts-v218-dark-en.webp" width="820">
 </picture>
 
-FBC GUI turns any book into a proper **`.m4b` audiobook** with chapter markers (`FFMETADATA1`, supported by Apple Books, BookPlayer, Smart AudioBook Player, Voice, VLC), embedded cover art (or an automatic Cover Studio cover), zero-shot voice cloning, broadcast loudness normalization, and resumable chapter caching.
+Versto turns any book into a proper **`.m4b` audiobook** with chapter markers (`FFMETADATA1`, supported by Apple Books, BookPlayer, Smart AudioBook Player, Voice, VLC), embedded cover art (or an automatic Cover Studio cover), zero-shot voice cloning, broadcast loudness normalization, and resumable chapter caching.
 
 ### Step 1. Install `ffmpeg` (Required for `.m4b`)
 
@@ -282,7 +282,7 @@ FBC GUI turns any book into a proper **`.m4b` audiobook** with chapter markers (
   ```powershell
   winget install Gyan.FFmpeg
   ```
-  *(Restart FBC GUI after installing so `PATH` is refreshed.)*
+  *(Restart Versto after installing so `PATH` is refreshed.)*
 - **Linux (Debian / Ubuntu):**
   ```bash
   sudo apt update && sudo apt install -y ffmpeg
@@ -308,7 +308,7 @@ Ideal if you don't have a dedicated GPU and want fast 100% offline narration on 
    ```
 2. Pick a voice from the built-in catalog (Russian **Dmitri**, **Irina**, **Denis**, **Ruslan** or English **Lessac**, **Alba**, ~63 MB each) and click **Download Voice**.
    - Downloads stream directly from Hugging Face with a live progress bar, **Cancel** button, and integrity checks.
-3. Once marked **`[Installed]`**, click **Use in Settings** — FBC GUI switches to `Piper CLI` and fills in the `.onnx` path automatically.
+3. Once marked **`[Installed]`**, click **Use in Settings** — Versto switches to `Piper CLI` and fills in the `.onnx` path automatically.
 
 #### Tab 2: “Local TTS Server Wizard” (Studio Neural TTS & Voice Cloning)
 Ideal for high-realism neural models with expressive delivery and voice cloning (**Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox Multilingual**, **XTTS v2**, **Kokoro-FastAPI**).
@@ -322,13 +322,13 @@ Ideal for high-realism neural models with expressive delivery and voice cloning 
    - **XTTS v2 / OpenedAI-Speech (Docker)** — classic OpenAI-compatible voice-cloning server.
    - **Kokoro-FastAPI (Docker CPU/GPU)** — ultra-fast English narration even on CPU.
 3. Pick a target folder (defaults to `~/fbc-tts-servers/<preset>`) and preview the generated `docker-compose.yml` and `README_START.md`.
-4. Click **Generate & Apply to Settings** — FBC GUI writes the files and automatically applies the matching TTS engine, server URL, model, and default voice in Settings.
+4. Click **Generate & Apply to Settings** — Versto writes the files and automatically applies the matching TTS engine, server URL, model, and default voice in Settings.
 5. Click **Copy Start Command**, open a terminal in the generated folder, and run it (e.g., `docker compose up -d` or `uvx --from 'mlx-audio[server,tts]' mlx_audio.server --port 8880`).
 6. Click **Test** next to **Test TTS & ffmpeg** in Settings.
 
 ### Step 3. Comparing All 10 Built-In TTS Engines
 
-| Engine in FBC GUI | Russian Quality | Voice Cloning | Requirements | Default Endpoint |
+| Engine in Versto | Russian Quality | Voice Cloning | Requirements | Default Endpoint |
 | :--- | :---: | :---: | :--- | :---: |
 | **Qwen3-TTS (OpenAI / MLX)** | ★★★★★ | ✅ + `instruct` style | Mac Apple Silicon (MLX) or NVIDIA GPU (Docker) | `http://localhost:8880` |
 | **F5-TTS Russian** | ★★★★★ | ✅ + exact `ref_text` | NVIDIA GPU 6+ GB or Apple Silicon MPS | `http://localhost:7860` |
@@ -353,14 +353,14 @@ If you already run **Ollama v0.40.11+** (`v0.40.13+` for `lfm3-audio` on Linux/W
 
 > **Note on Russian:** current official Ollama speech models (`phonon`, `lfm3-audio`) **do not support Russian speech yet**. For Russian audiobooks, use **Qwen3-TTS**, **F5-TTS Russian**, **Chatterbox Multilingual**, **Piper**, or **Silero**.
 
-**Configuring Ollama TTS in FBC GUI (no terminal required):**
+**Configuring Ollama TTS in Versto (no terminal required):**
 1. Under **Settings → AI & Plugins → AUDIOBOOK NARRATION (TTS → M4B)**, choose **`Ollama TTS (Phonon / LFM3, Local)`** — the URL `http://localhost:11434` fills in automatically.
 2. Next to **TTS model**, use the built-in buttons:
    - **Pull...** — downloads `phonon`, `phonon:40m`, or `lfm3-audio` straight into Ollama with live progress and cancellation (`POST /api/pull`).
    - **Models...** — lists speech-capable models already installed in your Ollama server.
-3. Click **Voices...** next to **Voice / speaker** — FBC GUI queries `/api/show` for the selected model's voice list.
+3. Click **Voices...** next to **Voice / speaker** — Versto queries `/api/show` for the selected model's voice list.
 4. Click **Test** to verify Ollama connectivity, model availability, and `ffmpeg`.
-5. *Speech speed (`0.8×`–`1.5×`):* because Ollama's `/v1/audio/speech` strictly rejects unsupported fields like `speed`, FBC GUI sends a minimal request and applies your chosen playback speed cleanly via `ffmpeg`'s `atempo` filter during chapter assembly.
+5. *Speech speed (`0.8×`–`1.5×`):* because Ollama's `/v1/audio/speech` strictly rejects unsupported fields like `speed`, Versto sends a minimal request and applies your chosen playback speed cleanly via `ffmpeg`'s `atempo` filter during chapter assembly.
 
 #### Quick Manual Commands (Optional)
 - **OS System TTS:** zero setup — on macOS, list voices with `say -v '?'`.
@@ -374,9 +374,9 @@ If you already run **Ollama v0.40.11+** (`v0.40.13+` for `lfm3-audio` on Linux/W
 
 #### Which Model Names to Enter in “TTS model / model file” (Reference Across All Engines)
 
-The **TTS model / model file** field under **Settings → AI & Plugins → AUDIOBOOK NARRATION** tells FBC GUI which checkpoint or model file to use. Pick the value matching your engine and use case:
+The **TTS model / model file** field under **Settings → AI & Plugins → AUDIOBOOK NARRATION** tells Versto which checkpoint or model file to use. Pick the value matching your engine and use case:
 
-| Engine in FBC GUI | Value for “TTS model / model file” | When to Use / Notes |
+| Engine in Versto | Value for “TTS model / model file” | When to Use / Notes |
 | :--- | :--- | :--- |
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` | **Default for Mac (built-in speakers + `instruct` style)** — 9 bundled voices, ~2.1 GB; does not use voice cloning. |
 | **Qwen3-TTS (MLX, macOS)** | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` *(or `...-Base-bf16`)* | **Zero-shot voice cloning via Clones...** on Apple Silicon (requires reference WAV + `ref_text`). |
@@ -401,12 +401,12 @@ The **TTS model / model file** field under **Settings → AI & Plugins → AUDIO
 
 | Checkpoint Family | What It Does | “Voice / speaker” Field | “Clones...” Profile | “Reading style (`instruct`)” |
 | :--- | :--- | :--- | :--- | :--- |
-| **`CustomVoice`** | 9 built-in studio speakers + natural-language emotion & style control | Pick a speaker (`Ryan`, `Vivian`, `Serena`, `Aiden`, etc.) | **Not used** *(FBC GUI automatically ignores any active clone profile to prevent errors)* | ✅ Supported (including dynamic per-line prompts in Professional LLM mode) |
+| **`CustomVoice`** | 9 built-in studio speakers + natural-language emotion & style control | Pick a speaker (`Ryan`, `Vivian`, `Serena`, `Aiden`, etc.) | **Not used** *(Versto automatically ignores any active clone profile to prevent errors)* | ✅ Supported (including dynamic per-line prompts in Professional LLM mode) |
 | **`Base`** | **Zero-shot voice cloning** from a 6–12s audio sample | Leave blank or `Ryan` | ✅ **Required** — select a profile with WAV + exact `ref_text` | Limited *(prosody primarily follows the reference clip)* |
 | **`VoiceDesign`** | Invents a brand-new voice from a text description (age, timbre, delivery) | Leave blank | Not used | ✅ **Required** — describe the voice (e.g., *“Warm, deep male narrator in his 40s, calm steady audiobook delivery”*) |
 
 ##### 1. Running Qwen3-TTS on Apple Silicon (MLX)
-`mlx_audio.server` downloads and switches models lazily based on the model ID sent by FBC GUI — **you do not need to restart the server when switching between `CustomVoice` and `Base`**:
+`mlx_audio.server` downloads and switches models lazily based on the model ID sent by Versto — **you do not need to restart the server when switching between `CustomVoice` and `Base`**:
 ```bash
 brew install uv
 # Start the local MLX server on port 8880:
@@ -428,18 +428,18 @@ uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8b
 3. Click **Voices...** and pick one of the 9 built-in speakers (all support all 10 languages including English and Russian):
    - Male: **`Ryan`** *(clear dynamic narrator, recommended default)*, **`Aiden`** *(warm bright tone)*, **`Uncle_Fu`** *(mature deep timbre)*, **`Dylan`**, **`Eric`**.
    - Female: **`Vivian`** *(bright youthful voice)*, **`Serena`** *(warm gentle voice)*, **`Ono_Anna`**, **`Sohee`**.
-4. Enter a style prompt in **Reading style (`instruct`)** (e.g., `Calm, steady audiobook narrator voice`). In **Professional mode (LLM)**, FBC GUI dynamically adapts `instruct` per segment (whisper, tense, ironic, etc.).
+4. Enter a style prompt in **Reading style (`instruct`)** (e.g., `Calm, steady audiobook narrator voice`). In **Professional mode (LLM)**, Versto dynamically adapts `instruct` per segment (whisper, tense, ironic, etc.).
 
 ##### 3. Step-by-Step Voice Cloning with Qwen3-TTS (`Base`)
 1. **Prepare a clean 6–12s voice sample** without music or reverb (see [Step 4](#step-4-voice-cloning--reference-voices-manager-clones) below for recording tips).
-2. Open **Clones...** → **+ Add WAV/MP3...** — FBC GUI automatically normalizes the clip to **24 kHz mono WAV**.
+2. Open **Clones...** → **+ Add WAV/MP3...** — Versto automatically normalizes the clip to **24 kHz mono WAV**.
 3. Enter the **exact verbatim transcript** with punctuation in **Exact transcript (`ref_text`)** and click **Save Text**. *Providing accurate `ref_text` dramatically improves voice similarity and pronunciation in Qwen3-TTS Base.*
 4. Click **Use Profile**, close the dialog, and **switch “TTS model” to a Base checkpoint**:
    - **macOS (MLX):** **`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`** *(or `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16` for maximum fidelity, or `mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit` for lower RAM usage)*.
    - **Docker + NVIDIA CUDA:** update `TTS_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-Base` in `docker-compose.yml`, run `docker compose up -d`, and set **TTS model** to `Qwen/Qwen3-TTS-12Hz-1.7B-Base`.
-5. Open **Clones...** again and click **Test TTS (1 sentence)** — FBC GUI passes the local WAV path and `ref_text` to `mlx_audio.server` and plays back the cloned test sentence.
+5. Open **Clones...** again and click **Test TTS (1 sentence)** — Versto passes the local WAV path and `ref_text` to `mlx_audio.server` and plays back the cloned test sentence.
    - *Note:* the first request with a `Base` checkpoint on MLX takes ~1–2 minutes while `mlx_audio.server` downloads the weights (~2.1 GB); subsequent requests are fast.
-   - *Switching back to built-in speakers:* simply change **TTS model** back to `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` — even if a clone profile remains selected, FBC GUI automatically ignores it for `CustomVoice` so built-in voices work cleanly without errors.
+   - *Switching back to built-in speakers:* simply change **TTS model** back to `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit` — even if a clone profile remains selected, Versto automatically ignores it for `CustomVoice` so built-in voices work cleanly without errors.
 
 ##### 4. Multi-Voice Dialogues with Qwen3-TTS (Professional Mode)
 In **Export as Audiobook (.m4b)...** with **Professional mode (LLM)** checked, click **Script...**:
@@ -447,28 +447,28 @@ In **Export as Audiobook (.m4b)...** with **Professional mode (LLM)** checked, c
 - With **`Base`**: create 2–3 voice profiles in **Clones...** (e.g., narrator + male/female voices) and assign them in the role profile dropdowns inside **Script...** — each dialogue line is synthesized with its own cloned voice.
 
 ##### 5. Russian Stress Marks (`RUAccent`) & Stress-Tuned Qwen3-TTS Models (`ru-stress-cf`)
-Unlike `f5_tts_russian/server.py`, external Qwen3-TTS servers (`mlx_audio.server`, Docker `qwen3-tts-openai-fastapi`) do **not** run `RUAccent` server-side — for Qwen3-TTS it runs **client-side inside FBC GUI**:
-1. **Install `ruaccent` in FBC GUI's Python environment** *(when running from source / CLI; if not installed, FBC GUI safely skips it without errors)*:
+Unlike `f5_tts_russian/server.py`, external Qwen3-TTS servers (`mlx_audio.server`, Docker `qwen3-tts-openai-fastapi`) do **not** run `RUAccent` server-side — for Qwen3-TTS it runs **client-side inside Versto**:
+1. **Install `ruaccent` in Versto's Python environment** *(when running from source / CLI; if not installed, Versto safely skips it without errors)*:
    ```bash
-   # Inside the FBC GUI repo folder:
+   # Inside the Versto repo folder:
    .venv/bin/pip install ruaccent
    # (or: uv pip install --python .venv/bin/python ruaccent)
    ```
 2. Enable **Russian text normalization** and **RUAccent stress marks (if installed)** in **Settings → AI & Plugins → AUDIOBOOK NARRATION**.
-3. FBC GUI runs `RUAccent` and automatically converts its `+` marks (`зам+ок`) into Unicode combining acute **`U+0301`** (`замо́к`) for Qwen3-TTS (preserving LLM homograph accents from Professional mode).
+3. Versto runs `RUAccent` and automatically converts its `+` marks (`зам+ок`) into Unicode combining acute **`U+0301`** (`замо́к`) for Qwen3-TTS (preserving LLM homograph accents from Professional mode).
 
 **Stress-tuned Qwen3-TTS models (`ru-stress-cf`):**
 Official `Qwen/Qwen3-TTS-*` and `mlx-community/Qwen3-TTS-*` checkpoints were trained without stress marks — they follow `U+0301` only ~17–31% of the time on non-dictionary/disputed words (and full-text stress marks can make stock models sound robotic). Community **stress-tuned `Base` checkpoints (`ru-stress-cf`)** (LoRA fine-tunes of `Qwen3-TTS-12Hz-1.7B-Base` trained on Russian LibriSpeech + `RUAccent` `U+0301` labels with counterfactual stress loss, Apache-2.0) follow `U+0301` reliably:
 
-| Qwen3-TTS Model | Dictionary Stress (`U+0301`) | Non-Dictionary / Shifted Stress | Homographs (`за́мок`/`замо́к`) | Platform & Model ID in FBC GUI |
+| Qwen3-TTS Model | Dictionary Stress (`U+0301`) | Non-Dictionary / Shifted Stress | Homographs (`за́мок`/`замо́к`) | Platform & Model ID in Versto |
 | :--- | :---: | :---: | :---: | :--- |
 | Stock `Qwen3-TTS-12Hz-1.7B-Base` | ~65% | ~17% | inconsistent | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` / `Qwen/Qwen3-TTS-12Hz-1.7B-Base` |
 | **`ru-stress-cf` (MLX 4-bit)** | **100%** | **96%** | **98–100%** | **`3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4`** *(macOS Apple Silicon, `mlx_audio.server`)* |
 | **`ru-stress-cf` (PyTorch merged)** | **100%** | **96%** | **98–100%** | **`siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf`** *(or mirror `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`, Docker CUDA)* |
 
-**Using a stress-tuned model in FBC GUI:**
+**Using a stress-tuned model in Versto:**
 - Because `ru-stress-cf` is fine-tuned from **`Base`**, it operates in **voice cloning mode** — select a profile in **Clones...** (6–12s WAV + exact `ref_text`).
-- **macOS (MLX):** enter `3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4` in **TTS model** *(optional pre-download: `uvx --from huggingface_hub hf download 3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4`)*, install `ruaccent` in FBC GUI's `.venv`, and enable **RUAccent stress marks** — FBC GUI automatically passes the local WAV path and `U+0301`-accented text.
+- **macOS (MLX):** enter `3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4` in **TTS model** *(optional pre-download: `uvx --from huggingface_hub hf download 3Xj90Ibl4U/qwen3-tts-12hz-1.7b-ru-stress-cf-mlx4`)*, install `ruaccent` in Versto's `.venv`, and enable **RUAccent stress marks** — Versto automatically passes the local WAV path and `U+0301`-accented text.
 - **Docker + NVIDIA CUDA:** set `TTS_MODEL=siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf` (or `shib79/qwen3-tts-12hz-1.7b-ru-stress-cf`) in `docker-compose.yml` and in **TTS model**, restart with `docker compose up -d`, and enable **RUAccent stress marks**.
 - *If staying on stock `CustomVoice` / `Base` without `ru-stress-cf`:* keep `RUAccent` off and use **Professional mode (LLM)** for targeted homograph stress, or use **F5-TTS Russian** + `RUAccent`.
 
@@ -504,7 +504,7 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
      ```
 
 3. **Create `server.py` and start the server on port `7860`:**
-   FBC GUI communicates using the standard OpenAI TTS API (`GET /v1/models` for health checks and `POST /v1/audio/speech` with `input`, base64 `ref_audio`, and `ref_text`). Save this self-contained `server.py` inside `~/fbc-tts-servers/f5_tts_russian` (next to `models/`):
+   Versto communicates using the standard OpenAI TTS API (`GET /v1/models` for health checks and `POST /v1/audio/speech` with `input`, base64 `ref_audio`, and `ref_text`). Save this self-contained `server.py` inside `~/fbc-tts-servers/f5_tts_russian` (next to `models/`):
 
    ```python
    import base64, io, os, re, tempfile
@@ -580,7 +580,7 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
    @app.post("/v1/audio/speech")
    def speech(req: SpeechReq):
        if not req.ref_audio:
-           raise HTTPException(400, "Select a voice profile in FBC GUI (Clones...)")
+           raise HTTPException(400, "Select a voice profile in Versto (Clones...)")
        tmp_path = ""
        try:
            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
@@ -615,10 +615,10 @@ The Russian **F5-TTS** checkpoint is hosted on Hugging Face at **`https://huggin
    ```
    You should see `{"data":[{"id":"F5TTS_v1_Base_v2","ruaccent":true}]}` (`"ruaccent":false` when `ruaccent` is not installed). *(Alternatively, you can use community wrappers such as `https://github.com/matthewhand/openai-f5-tts` or `https://github.com/asaddi/f5-tts-serve`.)*
 
-4. **Connect in FBC GUI:**
+4. **Connect in Versto:**
    - In **Settings → AI & Plugins → AUDIOBOOK NARRATION**, choose **`F5-TTS Russian (Local)`** with URL `http://localhost:7860`.
    - Click **Clones...**, import a clean **10–11.5s** voice clip (strictly **≤ 12s**), and enter the exact spoken transcript in **`ref_text`** (see Step 4 below).
-   - Enable **RUAccent stress marks (if installed)** (FBC GUI sends `ruaccent: true` to `f5_tts_russian`, which runs `RUAccent` on both the book text and `ref_text` while preserving LLM homograph stress marks from Professional mode), then click **Test**.
+   - Enable **RUAccent stress marks (if installed)** (Versto sends `ruaccent: true` to `f5_tts_russian`, which runs `RUAccent` on both the book text and `ref_text` while preserving LLM homograph stress marks from Professional mode), then click **Test**.
 
 ### Step 4. Voice Cloning — “Reference Voices Manager” (`Clones...`)
 
@@ -633,7 +633,7 @@ Read this sentence in a calm, unhurried audiobook voice in a quiet room (15–20
 
 1. **Prepare a reference clip:** record the script above (or trim a clean **8–12 second** narrator clip in `.wav`, `.mp3`, `.m4a`, `.flac`, `.ogg`, or `.aiff`).
 2. Open **Settings → AI & Plugins → AUDIOBOOK NARRATION** (or **Export as Audiobook (.m4b)...**) and click **Clones...**.
-3. Click **+ Add WAV/MP3...** and select your audio file — FBC GUI automatically converts it via `ffmpeg` to a clean **24 kHz mono WAV** stored in `tts_voices/clones/`.
+3. Click **+ Add WAV/MP3...** and select your audio file — Versto automatically converts it via `ffmpeg` to a clean **24 kHz mono WAV** stored in `tts_voices/clones/`.
 4. Enter the exact spoken words with punctuation in **Exact transcript (`ref_text`)** (required for **F5-TTS** and **Qwen3-TTS Base**).
 5. Click **Save Text**, then test before narrating a whole book:
    - **Play Sample** — plays your normalized reference recording.
@@ -658,11 +658,11 @@ Under **AUDIOBOOK NARRATION (TTS → M4B)** you can tune:
   - **Emotion (`exaggeration`):** `0.35–0.50` for balanced book narration, `0.60–0.80` for more expressive delivery.
   - **CFG (`cfg_weight`):** `0.40–0.50` for natural pacing (lower to `0.30` if delivery feels too fast).
 - **Russian text normalization** *(enabled by default)*: expands Russian abbreviations, converts Roman chapter numerals (`Глава XIV` → `Глава 14`), and strips decorative dividers (`* * *`).
-- **RUAccent stress marks (optional):** for **F5-TTS Russian**, install `ruaccent` inside the TTS server `.venv` (`uv pip install --python .venv/bin/python ruaccent` — `server.py` applies it to both book text and `ref_text` and degrades gracefully if absent). For **Qwen3-TTS**, **Silero**, and **XTTS v2**, install `ruaccent` in FBC GUI's Python environment (`.venv/bin/pip install ruaccent`) and enable **RUAccent stress marks (if installed)** in Settings — FBC GUI automatically converts `+` marks to `U+0301` (`замо́к`) for `Qwen3-TTS`/`XTTS v2` and keeps `+` notation for `Silero`.
+- **RUAccent stress marks (optional):** for **F5-TTS Russian**, install `ruaccent` inside the TTS server `.venv` (`uv pip install --python .venv/bin/python ruaccent` — `server.py` applies it to both book text and `ref_text` and degrades gracefully if absent). For **Qwen3-TTS**, **Silero**, and **XTTS v2**, install `ruaccent` in Versto's Python environment (`.venv/bin/pip install ruaccent`) and enable **RUAccent stress marks (if installed)** in Settings — Versto automatically converts `+` marks to `U+0301` (`замо́к`) for `Qwen3-TTS`/`XTTS v2` and keeps `+` notation for `Silero`.
 - **Loudness normalization (`loudnorm`)** *(enabled by default)*: normalizes the final `.m4b` to **EBU R128 (`-16 LUFS`)** with natural pauses between chunks.
 - **Resumable narration (chapter cache)** *(enabled by default)*: caches each completed chapter WAV in `.fbc_tts_cache/`. If you stop a long novel midway or restart your TTS server, the next run skips already-completed chapters and resumes cleanly, then cleans up the cache upon completion.
 
-### Step 6. Export an Audiobook in FBC GUI
+### Step 6. Export an Audiobook in Versto
 
 1. Add a book to the **Converter** queue.
 2. Right-click it → **Export as Audiobook (.m4b)...**.
@@ -675,7 +675,7 @@ Under **AUDIOBOOK NARRATION (TTS → M4B)** you can tune:
 
 ## 8. Testing & Verification (GUI & Headless CLI `fbc_cli.py`)
 
-### In the Desktop App (FBC GUI)
+### In the Desktop App (Versto)
 Open **Settings → AI & Plugins** and click **Test** in each card you use:
 - **Test LLM connection** — verifies the LLM server and lists available models.
 - **Test image generator** — verifies ComfyUI / Automatic1111 / Forge / OpenAI Images connectivity.
@@ -768,11 +768,11 @@ python3 fbc_cli.py tts book.fb2 \
 | **Ollama connects, but reports `model not found`** | Model name typo or model hasn't been pulled yet. | Run `ollama list` in Terminal and paste the exact name (e.g., `qwen2.5:7b`) into **LLM model**. |
 | **Automatic1111 / Forge fails test (404 / Connection refused)** | WebUI was launched without the API flag. | Restart Automatic1111 / Forge with `--api` (see Section 5). |
 | **Cloud API returns `401 Unauthorized` or `403`** | Invalid API key or billing/quota limit reached. | Re-check the key in **API key** (no trailing spaces) and confirm active quota/billing on OpenAI / OpenRouter / Google AI Studio. |
-| **`ffmpeg was not found on your system` when exporting `.m4b`** | `ffmpeg` is not installed or not in `PATH`. | Install via `brew install ffmpeg` (macOS), `winget install Gyan.FFmpeg` (Windows), or `sudo apt install ffmpeg` (Linux), then restart FBC GUI. |
+| **`ffmpeg was not found on your system` when exporting `.m4b`** | `ffmpeg` is not installed or not in `PATH`. | Install via `brew install ffmpeg` (macOS), `winget install Gyan.FFmpeg` (Windows), or `sudo apt install ffmpeg` (Linux), then restart Versto. |
 | **Piper voice downloaded, but synthesis fails** | `piper` binary is not installed or `.onnx.json` is missing. | Run `pip install piper-tts` and download/apply the voice through **Voices & Servers Manager...** (downloads both files and sets the path automatically). |
 | **Cloned voice in F5-TTS / Qwen3-TTS has artifacts** | Mismatched `ref_text` or noisy/long reference clip. | Use a clean **6–12s** recording with no music/reverb, verify the exact `ref_text` in **Clones...**, and check with **Test TTS (1 sentence)**. |
 | **Qwen3-TTS ignores my voice clone and speaks with `Ryan`** | *TTS model* is set to a `CustomVoice` checkpoint instead of `Base`. | Switch *TTS model* to **`mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit`** (MLX) or **`Qwen/Qwen3-TTS-12Hz-1.7B-Base`** (CUDA Docker) for voice cloning. |
-| **`Reference audio file not found` error in `mlx_audio.server`** | Older FBC GUI build sent base64 `ref_audio` instead of a local file path. | Update to **FBC GUI v2.18 build 304+** — FBC GUI now passes the local WAV path for MLX `Base` models and automatically skips clone profiles on `CustomVoice`. |
+| **`Reference audio file not found` error in `mlx_audio.server`** | Older FBC GUI build sent base64 `ref_audio` instead of a local file path. | Update to **Versto 3.0+** (fixed since FBC GUI **v2.18 build 304+**) — Versto now passes the local WAV path for MLX `Base` models and automatically skips clone profiles on `CustomVoice`. |
 | **Incorrect Russian word stress** | Neural model mispronounces rare words or homographs. | Install `pip install ruaccent` and enable **RUAccent stress marks (if installed)** in TTS settings. |
 | **Long audiobook narration stopped midway** | User cancellation or TTS server restart. | Re-run narration with **Resume from last completed chapter (chapter cache)** enabled — finished chapters are reused automatically. |
 | **Cover Studio keeps showing a previous background** | Cached result in `ai_cache.sqlite` matched the same prompt & style. | Adjust the prompt/style or click **Clear Cache** in **Settings → AI & Plugins**. |
