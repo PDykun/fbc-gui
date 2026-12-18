@@ -69,7 +69,7 @@ class SingleInstanceManager(QObject):
                 user_slug = "".join(ch for ch in getpass.getuser() if ch.isalnum() or ch in ("_", "-")) or "user"
             except Exception:
                 user_slug = "user"
-            server_name = f"fbc_gui_single_instance_{user_slug}"
+            server_name = f"versto_single_instance_{user_slug}"
         self.server_name = server_name
         self._server = None
 

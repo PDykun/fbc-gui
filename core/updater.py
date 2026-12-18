@@ -923,7 +923,7 @@ def download_and_verify_update(
         safe_name = "update.bin"
 
     created_temp_dir = dest_dir is None
-    target_dir = dest_dir or tempfile.mkdtemp(prefix="fbc_gui_update_")
+    target_dir = dest_dir or tempfile.mkdtemp(prefix="versto_update_")
     os.makedirs(target_dir, exist_ok=True)
     target_path = os.path.join(target_dir, safe_name)
 
@@ -991,7 +991,7 @@ def create_windows_portable_update_script(current_exe, new_exe, pid, script_dir=
 
     out_dir = script_dir or os.path.dirname(new_raw)
     os.makedirs(out_dir, exist_ok=True)
-    fd, bat_path = tempfile.mkstemp(prefix="fbc_gui_portable_update_", suffix=".bat", dir=out_dir)
+    fd, bat_path = tempfile.mkstemp(prefix="versto_portable_update_", suffix=".bat", dir=out_dir)
 
     cur_abs = cur_raw.replace("%", "%%")
     new_abs = new_raw.replace("%", "%%")

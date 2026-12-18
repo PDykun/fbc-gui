@@ -132,7 +132,10 @@ class _HomePathMaskFormatter(logging.Formatter):
 
 
 def _is_file_log_disabled():
-    return os.environ.get("FBC_GUI_DISABLE_FILE_LOG", "").strip().lower() in ("1", "true", "yes")
+    for var in ("VERSTO_DISABLE_FILE_LOG", "FBC_GUI_DISABLE_FILE_LOG"):
+        if os.environ.get(var, "").strip().lower() in ("1", "true", "yes"):
+            return True
+    return False
 
 
 def _flush_all_handlers():

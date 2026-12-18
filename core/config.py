@@ -16,6 +16,7 @@ except ImportError:
     HAS_KEYRING = False
 
 from core.app_identity import KEYRING_SERVICE as KEYRING_SERVICE
+from core.app_identity import LEGACY_KEYRING_SERVICE as LEGACY_KEYRING_SERVICE
 from core.config_defaults import (
     DEFAULT_ONLINE_PATH_TEMPLATE as DEFAULT_ONLINE_PATH_TEMPLATE,
 )
@@ -131,23 +132,37 @@ KEYRING_KOREADER_ACCOUNT = "koreader_password"
 KEYRING_LAN_SERVER_ACCOUNT = "lan_server_password"
 KEYRING_AI_LLM_ACCOUNT = "ai_llm_api_key"
 KEYRING_AI_IMAGE_ACCOUNT = "ai_image_api_key"
+ALL_STATIC_KEYRING_ACCOUNTS = (
+    KEYRING_SMTP_ACCOUNT,
+    KEYRING_GOOGLE_BOOKS_ACCOUNT,
+    KEYRING_OPDS_ACCOUNT,
+    KEYRING_COMICVINE_ACCOUNT,
+    KEYRING_METRON_ACCOUNT,
+    KEYRING_REMARKABLE_CLOUD_ACCOUNT,
+    KEYRING_WEBDAV_ACCOUNT,
+    KEYRING_KOREADER_ACCOUNT,
+    KEYRING_LAN_SERVER_ACCOUNT,
+    KEYRING_AI_LLM_ACCOUNT,
+    KEYRING_AI_IMAGE_ACCOUNT,
+)
 _KEYCHAIN_ACCOUNT_RE = re.compile(r"^[a-z0-9_]+$")
 
 logger = get_logger("config")
 
 
-def _save_secret_secure(account, secret):
+def _save_secret_secure(account, secret, *, service=None):
     """Сохраняет секрет в keyring или системной связке ключей macOS (без передачи значения в argv)."""
     if not isinstance(account, str) or not _KEYCHAIN_ACCOUNT_RE.fullmatch(account):
         logger.warning("Отклонён некорректный идентификатор аккаунта секрета: %r", account)
         return False
+    target_service = str(service or KEYRING_SERVICE)
     if HAS_KEYRING:
         try:
             if secret:
-                keyring.set_password(KEYRING_SERVICE, account, secret)
+                keyring.set_password(target_service, account, secret)
             else:
                 try:
-                    keyring.delete_password(KEYRING_SERVICE, account)
+                    keyring.delete_password(target_service, account)
                 except Exception as e:
                     logger.debug("Не удалось удалить пароль из keyring для %s: %s", account, e)
             return True
@@ -161,7 +176,7 @@ def _save_secret_secure(account, secret):
                 sec_hex = str(secret).encode("utf-8").hex()
                 cmd_line = (
                     f'add-generic-password -U -a "{account}" '
-                    f'-s "{KEYRING_SERVICE}" -X {sec_hex}\n'
+                    f'-s "{target_service}" -X {sec_hex}\n'
                 )
                 res = subprocess.run(
                     ["security", "-i"],
@@ -177,7 +192,7 @@ def _save_secret_secure(account, secret):
                     return False
             else:
                 subprocess.run(
-                    ["security", "delete-generic-password", "-a", account, "-s", KEYRING_SERVICE],
+                    ["security", "delete-generic-password", "-a", account, "-s", target_service],
                     capture_output=True,
                     timeout=5,
                 )
@@ -191,13 +206,11 @@ def _save_secret_secure(account, secret):
     return False
 
 
-def _load_secret_secure(account):
-    """Загружает секрет из keyring или системной связке ключей macOS."""
-    if not isinstance(account, str) or not _KEYCHAIN_ACCOUNT_RE.fullmatch(account):
-        return None
+def _load_secret_from_service(account, service_name):
+    """Читает секрет из конкретного сервиса keyring / macOS Keychain."""
     if HAS_KEYRING:
         try:
-            val = keyring.get_password(KEYRING_SERVICE, account)
+            val = keyring.get_password(service_name, account)
             if val:
                 return val
             if sys.platform != "darwin":
@@ -208,7 +221,7 @@ def _load_secret_secure(account):
     if sys.platform == "darwin":
         try:
             res = subprocess.run(
-                ["security", "find-generic-password", "-a", account, "-s", KEYRING_SERVICE, "-w"],
+                ["security", "find-generic-password", "-a", account, "-s", service_name, "-w"],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -221,6 +234,22 @@ def _load_secret_secure(account):
         except Exception as e:
             logger.debug("Ошибка чтения секрета из macOS Keychain для %s: %s", account, e)
     return None
+
+
+def _load_secret_secure(account, *, service=None, allow_legacy_fallback=True):
+    """Загружает секрет из keyring или Keychain macOS (с безопасным fallback-чтением из FBC_GUI)."""
+    if not isinstance(account, str) or not _KEYCHAIN_ACCOUNT_RE.fullmatch(account):
+        return None
+    if service is not None:
+        return _load_secret_from_service(account, str(service))
+    val = _load_secret_from_service(account, KEYRING_SERVICE)
+    if val:
+        return val
+    if allow_legacy_fallback and LEGACY_KEYRING_SERVICE and LEGACY_KEYRING_SERVICE != KEYRING_SERVICE:
+        legacy_val = _load_secret_from_service(account, LEGACY_KEYRING_SERVICE)
+        if legacy_val:
+            return legacy_val
+    return val
 
 
 def _save_smtp_password_secure(password):

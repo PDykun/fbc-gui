@@ -14,6 +14,7 @@ from core.app_identity import USER_DATA_DIR_NAME
 from core.config import migrate_fbc_config_211
 from core.fb2_processor import sync_bundled_cleaner_rules
 from core.fbc_manager import resolve_local_fbc
+from core.legacy_rebrand_migration import migrate_from_legacy_fbc_gui
 from core.migrations import run_startup_migrations
 from core.updater import DEFAULT_RELEASES_URL
 from core.version import __build__
@@ -39,6 +40,9 @@ def setup_app_environment(root_dir: str | None = None, *, build_number: int = __
     else:
         bundle_dir = root_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         user_data_dir = bundle_dir
+
+    if getattr(sys, "frozen", False) and bundle_dir != user_data_dir:
+        migrate_from_legacy_fbc_gui(user_data_dir)
 
     os.makedirs(user_data_dir, exist_ok=True)
     presets_dir = os.path.join(user_data_dir, "presets")

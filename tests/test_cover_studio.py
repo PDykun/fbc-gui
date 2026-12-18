@@ -191,12 +191,14 @@ class TestTextWrappingAndRendering(unittest.TestCase):
             self.assertEqual(resolved, meipass_fonts)
 
             # 2. Если user_data_dir/fonts уже создан (с пользовательскими шрифтами), он имеет приоритет
+            from core.app_identity import USER_DATA_DIR_NAME
+
             if sys.platform == "darwin":
-                user_fonts = fake_home / "Library" / "Application Support" / "FBC_GUI" / "fonts"
+                user_fonts = fake_home / "Library" / "Application Support" / USER_DATA_DIR_NAME / "fonts"
             elif os.name == "nt":
-                user_fonts = fake_home / "AppData" / "FBC_GUI" / "fonts"
+                user_fonts = fake_home / "AppData" / USER_DATA_DIR_NAME / "fonts"
             else:
-                user_fonts = fake_home / ".config" / "FBC_GUI" / "fonts"
+                user_fonts = fake_home / ".config" / USER_DATA_DIR_NAME / "fonts"
             user_fonts.mkdir(parents=True)
 
             with patch.object(sys, "frozen", True, create=True), patch.object(

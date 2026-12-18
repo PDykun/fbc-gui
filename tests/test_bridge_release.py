@@ -214,9 +214,9 @@ class TestRebrandSchemaV2(unittest.TestCase):
             "version": "3.0.0",
             "product": {"name": "Versto", "renamed_in": "3.0.0"},
         }
-        self.assertTrue(updater.is_rebrand_release(m_by_product, "2.21"))
-        self.assertFalse(updater.is_rebrand_release(m_by_product, "3.0.0"))
-        self.assertFalse(updater.is_rebrand_release(m_by_product, "3.1.0"))
+        self.assertTrue(updater.is_rebrand_release(m_by_product, "2.21", current_app_name="FBC GUI"))
+        self.assertFalse(updater.is_rebrand_release(m_by_product, "3.0.0", current_app_name="FBC GUI"))
+        self.assertFalse(updater.is_rebrand_release(m_by_product, "3.1.0", current_app_name="FBC GUI"))
 
         m_v3 = _sample_v3_manifest()
         self.assertFalse(updater.is_rebrand_release(m_v3, "3.0.0"))
@@ -251,7 +251,7 @@ class TestMalformedVersionJsonFallback(unittest.TestCase):
             "product": {"name": "Versto"},
             "migration": {"rebrand": True},
         }
-        info = updater.parse_rebrand_info(partial, "2.21", lang="ru")
+        info = updater.parse_rebrand_info(partial, "2.21", current_app_name="FBC GUI", lang="ru")
         self.assertTrue(info["is_rebrand"])
         self.assertEqual(info["product_name"], "Versto")
         self.assertEqual(info["former_name"], "FBC GUI")
@@ -320,7 +320,7 @@ class TestHttpRedirectResilience(unittest.TestCase):
         self.assertIsNone(res["error"])
         self.assertTrue(res["has_update"])
         self.assertTrue(res["is_rebrand"])
-        self.assertEqual(seen_headers.get("user-agent"), "FBC-GUI/2.21")
+        self.assertEqual(seen_headers.get("user-agent"), f"{app_identity.USER_AGENT_PRODUCT}/2.21")
         self.assertEqual(seen_headers.get("accept"), "application/json")
 
 
@@ -354,13 +354,13 @@ class TestMigrationMeta(unittest.TestCase):
                 data = json.load(fh)
 
             self.assertEqual(data["schema_version"], MIGRATION_META_SCHEMA_VERSION)
-            self.assertEqual(data["app_name"], "FBC GUI")
+            self.assertEqual(data["app_name"], app_identity.APP_NAME)
             self.assertEqual(data["app_version"], "2.21")
             self.assertEqual(data["platform"], sys.platform)
             self.assertTrue(data["updated_at"].endswith("Z"))
-            self.assertEqual(data["keyring"]["service"], "FBC_GUI")
+            self.assertEqual(data["keyring"]["service"], app_identity.KEYRING_SERVICE)
             self.assertEqual(data["qsettings"]["organization"], app_identity.ORG_NAME)
-            self.assertEqual(data["qsettings"]["application"], "FBC GUI")
+            self.assertEqual(data["qsettings"]["application"], app_identity.APP_NAME)
             self.assertEqual(data["paths"]["base_dir"], os.path.abspath(tmpdir))
             self.assertEqual(data["paths"]["settings"], os.path.abspath(settings_path))
             self.assertEqual(data["paths"]["config"], os.path.abspath(fbc_config_path))
@@ -390,33 +390,36 @@ class TestMigrationMeta(unittest.TestCase):
             self.assertEqual(meta["paths"]["user_state_db"], os.path.abspath(custom_db))
 
 
-class TestV221IdentityInvariance(unittest.TestCase):
-    """6. Неизменность бренда, путей настроек и идентификаторов v2.21."""
+class TestV3IdentityConstants(unittest.TestCase):
+    """6. Константы бренда, путей настроек и системных идентификаторов Versto v3.0."""
 
-    def test_identity_constants_match_v2_20(self):
-        self.assertEqual(app_identity.APP_NAME, "FBC GUI")
-        self.assertEqual(app_identity.APP_SLUG, "fbc-gui")
-        self.assertEqual(app_identity.USER_DATA_DIR_NAME, "FBC_GUI")
-        self.assertEqual(app_identity.GITHUB_REPO, _OLD_REPO)
-        self.assertEqual(updater.DEFAULT_GITHUB_REPO, _OLD_REPO)
+    def test_identity_constants_switched_to_versto(self):
+        self.assertEqual(app_identity.APP_NAME, "Versto")
+        self.assertEqual(app_identity.APP_FORMER_NAME, "FBC GUI")
+        self.assertEqual(app_identity.APP_SLUG, "versto")
+        self.assertEqual(app_identity.USER_DATA_DIR_NAME, "Versto")
+        self.assertEqual(app_identity.APP_URL, "versto.pashka.eu")
+        self.assertEqual(app_identity.GITHUB_REPO, _NEW_REPO)
+        self.assertEqual(updater.DEFAULT_GITHUB_REPO, _NEW_REPO)
         self.assertEqual(
             updater.DEFAULT_MANIFEST_URL,
-            _gh_release_url(_OLD_REPO, "latest/download/version.json"),
+            _gh_release_url(_NEW_REPO, "latest/download/version.json"),
         )
-        self.assertEqual(version.__app_name__, "FBC GUI")
-        self.assertEqual(config.KEYRING_SERVICE, "FBC_GUI")
-        self.assertEqual(autostart.MACOS_AGENT_LABEL, "eu.pashka.fbc-gui")
-        self.assertEqual(autostart.WINDOWS_RUN_VALUE_NAME, "FBC_GUI")
-        self.assertEqual(notifier.WINDOWS_APP_USER_MODEL_ID, "eu.pashka.fbc-gui")
+        self.assertEqual(version.__app_name__, "Versto")
+        self.assertEqual(config.KEYRING_SERVICE, "Versto")
+        self.assertEqual(config.LEGACY_KEYRING_SERVICE, "FBC_GUI")
+        self.assertEqual(autostart.MACOS_AGENT_LABEL, "eu.pashka.versto")
+        self.assertEqual(autostart.WINDOWS_RUN_VALUE_NAME, "Versto")
+        self.assertEqual(notifier.WINDOWS_APP_USER_MODEL_ID, "eu.pashka.versto")
 
-    def test_cli_data_dir_unchanged(self):
+    def test_cli_data_dir_uses_versto(self):
         import fbc_cli
 
         with mock.patch.dict(os.environ, {}, clear=False), \
                 mock.patch("fbc_cli.os.path.isfile", return_value=False):
             os.environ.pop("FBC_GUI_DATA_DIR", None)
             data_dir = fbc_cli.resolve_cli_data_dir()
-        self.assertTrue(data_dir.endswith(os.path.join("FBC_GUI")))
+        self.assertTrue(data_dir.endswith(os.path.join("Versto")))
 
 
 class TestRebrandUiHandoff(unittest.TestCase):
