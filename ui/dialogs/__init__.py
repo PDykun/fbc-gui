@@ -37,7 +37,9 @@ from ui.dialogs.progress import (
 from ui.dialogs.reverse_sync_dialog import ReverseSyncDialog
 from ui.dialogs.setup_update import (
     FbcSetupDialog,
+    RebrandUpdateDialog,
     UpdateDownloadDialog,
+    show_rebrand_update_dialog,
 )
 from ui.dialogs.tts_script_dialog import TtsScriptDialog
 from ui.dialogs.tts_setup_dialog import TtsSetupDialog
@@ -58,7 +60,9 @@ __all__ = [
     "ImportProgressDialog",
     "FirstRunWizardDialog",
     "FbcSetupDialog",
+    "RebrandUpdateDialog",
     "UpdateDownloadDialog",
+    "show_rebrand_update_dialog",
     "BatchCleanerDialog",
     "BookInspectorDialog",
     "CleanerRulesDialog",

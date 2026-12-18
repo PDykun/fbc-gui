@@ -5,14 +5,18 @@ import plistlib
 import re
 import sys
 
+from core.app_identity import (
+    MACOS_AGENT_LABEL as MACOS_AGENT_LABEL,
+)
+from core.app_identity import (
+    WINDOWS_RUN_VALUE_NAME as WINDOWS_RUN_VALUE_NAME,
+)
 from core.fs_utils import atomic_write_bytes
 from core.logger import get_logger
 
 logger = get_logger("autostart")
 
-MACOS_AGENT_LABEL = "eu.pashka.fbc-gui"
 WINDOWS_RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-WINDOWS_RUN_VALUE_NAME = "FBC_GUI"
 
 
 def is_autostart_supported(platform=None):

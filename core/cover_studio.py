@@ -62,14 +62,16 @@ __all__ = [
 
 def _default_fonts_dir() -> Path:
     if getattr(sys, "frozen", False):
+        from core.app_identity import USER_DATA_DIR_NAME
+
         candidates: list[Path] = []
         if sys.platform == "darwin":
-            user_data_dir = Path.home() / "Library" / "Application Support" / "FBC_GUI"
+            user_data_dir = Path.home() / "Library" / "Application Support" / USER_DATA_DIR_NAME
         elif os.name == "nt":
             appdata = os.environ.get("APPDATA") or str(Path.home())
-            user_data_dir = Path(appdata) / "FBC_GUI"
+            user_data_dir = Path(appdata) / USER_DATA_DIR_NAME
         else:
-            user_data_dir = Path.home() / ".config" / "FBC_GUI"
+            user_data_dir = Path.home() / ".config" / USER_DATA_DIR_NAME
         candidates.append(user_data_dir / "fonts")
 
         meipass = getattr(sys, "_MEIPASS", None)

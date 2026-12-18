@@ -27,6 +27,13 @@ except ImportError:
     pyqtSignal = None
     HAS_PYQT = False
 
+from core.app_identity import (
+    APP_NAME,
+    GITHUB_REPO,
+    RELEASES_URL,
+    UPDATE_URL,
+    USER_AGENT_PRODUCT,
+)
 from core.logger import get_logger
 
 logger = get_logger("updater")
@@ -35,9 +42,9 @@ UPDATE_CHECK_INTERVAL_SEC = 86400
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_UPDATE_FILE_BYTES = 512 * 1024 * 1024
 
-DEFAULT_GITHUB_REPO = "PDykun/fbc-gui"
-DEFAULT_MANIFEST_URL = f"https://github.com/{DEFAULT_GITHUB_REPO}/releases/latest/download/version.json"
-DEFAULT_RELEASES_URL = f"https://github.com/{DEFAULT_GITHUB_REPO}/releases/latest"
+DEFAULT_GITHUB_REPO = GITHUB_REPO
+DEFAULT_MANIFEST_URL = UPDATE_URL
+DEFAULT_RELEASES_URL = RELEASES_URL
 DEFAULT_ALLOWED_UPDATE_HOSTS = (
     "github.com",
     "api.github.com",
@@ -205,6 +212,90 @@ def is_newer_version(remote_ver, remote_build, local_ver, local_build):
     return parse_build_number(remote_build) > parse_build_number(local_build)
 
 
+def is_version_below(local_ver, threshold_ver):
+    """Возвращает True, если local_ver строго ниже threshold_ver (через packaging.version или кортеж)."""
+    thresh_raw = str(threshold_ver or "").strip()
+    if not thresh_raw:
+        return False
+    l_sem = _parse_semver(local_ver)
+    t_sem = _parse_semver(thresh_raw)
+    if l_sem is not None and t_sem is not None:
+        return l_sem < t_sem
+    l_ver = parse_version_tuple(local_ver)
+    t_ver = parse_version_tuple(thresh_raw)
+    max_len = max(len(l_ver), len(t_ver))
+    return (l_ver + (0,) * (max_len - len(l_ver))) < (t_ver + (0,) * (max_len - len(t_ver)))
+
+
+def parse_rebrand_info(manifest, local_ver, current_app_name=APP_NAME, lang="ru"):
+    """Извлекает метаданные схемы v2 и блока ребрендинга из version.json с безопасным fallback."""
+    if not isinstance(manifest, dict):
+        manifest = {}
+
+    raw_sv = manifest.get("schema_version")
+    if isinstance(raw_sv, int) and not isinstance(raw_sv, bool) and raw_sv >= 1:
+        schema_version = raw_sv
+    else:
+        schema_version = 1
+
+    product = manifest.get("product")
+    if not isinstance(product, dict):
+        product = {}
+    migration = manifest.get("migration")
+    if not isinstance(migration, dict):
+        migration = {}
+
+    product_name = str(product.get("name") or "").strip()
+    former_name = str(product.get("former_name") or "").strip()
+    product_slug = str(product.get("slug") or "").strip()
+    renamed_in = str(product.get("renamed_in") or "").strip()
+
+    rebrand_flag = migration.get("rebrand") is True
+    show_notice_below = str(migration.get("show_notice_below") or "").strip()
+    disable_inplace = migration.get("disable_inplace_update") is True
+    notice_ru = str(migration.get("notice_ru") or "").strip()
+    notice_en = str(migration.get("notice_en") or "").strip()
+    homebrew_hint = str(migration.get("homebrew_hint") or "").strip()
+    winget_hint = str(migration.get("winget_hint") or "").strip()
+
+    cur_name = str(current_app_name or APP_NAME).strip()
+    name_differs = bool(product_name and product_name.casefold() != cur_name.casefold())
+    threshold = show_notice_below or renamed_in
+
+    is_rebrand = False
+    if rebrand_flag:
+        is_rebrand = is_version_below(local_ver, show_notice_below) if show_notice_below else True
+    elif name_differs and threshold:
+        is_rebrand = is_version_below(local_ver, threshold)
+
+    lang_low = str(lang or "ru").strip().lower()
+    if lang_low.startswith("ru"):
+        localized_notice = notice_ru or notice_en
+    else:
+        localized_notice = notice_en or notice_ru
+
+    return {
+        "schema_version": schema_version,
+        "is_rebrand": is_rebrand,
+        "disable_inplace_update": disable_inplace,
+        "product_name": product_name,
+        "former_name": former_name or (cur_name if is_rebrand else ""),
+        "product_slug": product_slug,
+        "renamed_in": renamed_in,
+        "show_notice_below": show_notice_below,
+        "rebrand_notice": localized_notice,
+        "rebrand_notice_ru": notice_ru,
+        "rebrand_notice_en": notice_en,
+        "homebrew_hint": homebrew_hint,
+        "winget_hint": winget_hint,
+    }
+
+
+def is_rebrand_release(manifest, local_ver, current_app_name=APP_NAME):
+    """Определяет, является ли релиз в version.json ребрендинговым переходом для текущей версии."""
+    return bool(parse_rebrand_info(manifest, local_ver, current_app_name=current_app_name)["is_rebrand"])
+
+
 def compute_file_sha256(filepath):
     """Вычисляет SHA-256 хеш файла в нижнем регистре."""
     digest = hashlib.sha256()
@@ -243,25 +334,116 @@ def _infer_asset_kind(filename, explicit_kind=""):
 def _candidate_asset_keys(sys_platform=None, machine=None):
     os_name, arch = normalize_update_platform_arch(sys_platform=sys_platform, machine=machine)
     if os_name == "macos":
-        keys = [f"macos-{arch}", f"darwin-{arch}"]
+        keys = [f"macos-{arch}", f"macos_{arch}", f"darwin-{arch}", f"darwin_{arch}"]
         if arch == "arm64":
-            keys.extend(["macos-universal", "darwin-universal", "macos-x64", "darwin-x64"])
+            keys.extend([
+                "macos-universal",
+                "macos_universal",
+                "darwin-universal",
+                "darwin_universal",
+                "macos-x64",
+                "macos_x64",
+                "darwin-x64",
+                "darwin_x64",
+            ])
         elif arch == "x64":
-            keys.extend(["macos-universal", "darwin-universal"])
+            keys.extend(["macos-universal", "macos_universal", "darwin-universal", "darwin_universal"])
         keys.extend(["darwin", "macos", "mac"])
         return keys
     if os_name == "windows":
-        keys = [f"windows-{arch}", f"win-{arch}"]
+        keys = [f"windows-{arch}", f"windows_{arch}", f"win-{arch}", f"win_{arch}"]
         if arch == "arm64":
-            keys.extend(["windows-x64", "win-x64"])
+            keys.extend(["windows-x64", "windows_x64", "win-x64", "win_x64"])
         keys.extend(["win32", "windows", "win"])
         return keys
-    return [f"linux-{arch}", "linux", str(sys_platform or sys.platform).lower()]
+    return [f"linux-{arch}", f"linux_{arch}", "linux", str(sys_platform or sys.platform).lower()]
 
 
 def _extract_filename_from_url(url):
     parsed = urllib.parse.urlparse(str(url or ""))
     return os.path.basename(urllib.parse.unquote(parsed.path))
+
+
+def _parse_asset_entry(entry, platform_key, release_base=""):
+    """Нормализует запись актива (dict или URL-строку) без привязки к префиксу имени продукта."""
+    if isinstance(entry, dict):
+        raw_url = str(entry.get("url") or entry.get("browser_download_url") or "").strip()
+        filename = str(entry.get("filename") or entry.get("name") or "").strip()
+        if not raw_url and filename and release_base:
+            raw_url = f"{release_base}/{filename}"
+        if raw_url and is_safe_http_url(raw_url, allow_relative=True, require_https=True):
+            if not filename:
+                filename = _extract_filename_from_url(raw_url)
+            sha256 = str(entry.get("sha256") or "").strip().lower()
+            return {
+                "url": raw_url,
+                "filename": filename,
+                "sha256": sha256 if _SHA256_RE.fullmatch(sha256) else "",
+                "kind": _infer_asset_kind(filename, entry.get("kind", "")),
+                "platform_key": str(platform_key or ""),
+            }
+    elif isinstance(entry, str) and is_safe_http_url(entry, allow_relative=True, require_https=True):
+        raw_url = entry.strip()
+        filename = _extract_filename_from_url(raw_url)
+        return {
+            "url": raw_url,
+            "filename": filename,
+            "sha256": "",
+            "kind": _infer_asset_kind(filename),
+            "platform_key": str(platform_key or ""),
+        }
+    return None
+
+
+def _score_asset_for_platform(filename, os_name, arch):
+    """Оценивает соответствие имени файла ассета платформе и архитектуре без проверки префикса бренда."""
+    low = str(filename or "").strip().lower()
+    if not low:
+        return -1
+    if os_name == "macos":
+        if not (low.endswith(".dmg") or (low.endswith(".zip") and ("mac" in low or "darwin" in low or "osx" in low))):
+            return -1
+        score = 10 if low.endswith(".dmg") else 5
+        if arch == "arm64":
+            if "arm64" in low or "aarch64" in low:
+                score += 20
+            elif "universal" in low:
+                score += 15
+            elif "x64" in low or "x86_64" in low or "intel" in low:
+                score += 5
+        elif arch == "x64":
+            if "x64" in low or "x86_64" in low or "intel" in low:
+                score += 20
+            elif "universal" in low:
+                score += 15
+            elif "arm64" in low or "aarch64" in low:
+                return -1
+        return score
+    if os_name == "windows":
+        if not (low.endswith(".exe") or low.endswith(".msi") or (low.endswith(".zip") and ("win" in low or "x64" in low))):
+            return -1
+        score = 15 if low.endswith(".exe") else (12 if low.endswith(".msi") else 5)
+        if "setup" in low or "installer" in low:
+            score += 5
+        if arch == "arm64":
+            if "arm64" in low or "aarch64" in low:
+                score += 20
+            elif "x64" in low or "amd64" in low or "win64" in low:
+                score += 10
+        elif arch == "x64":
+            if "arm64" in low or "aarch64" in low:
+                return -1
+            if "x64" in low or "amd64" in low or "win64" in low or "setup" in low:
+                score += 15
+        return score
+    if os_name == "linux":
+        if not (low.endswith(".appimage") or low.endswith(".tar.gz") or low.endswith(".deb")):
+            return -1
+        score = 10
+        if arch in low:
+            score += 10
+        return score
+    return -1
 
 
 def select_update_asset(manifest, sys_platform=None, machine=None, fallback_url=""):
@@ -276,40 +458,42 @@ def select_update_asset(manifest, sys_platform=None, machine=None, fallback_url=
         }
 
     keys = _candidate_asset_keys(sys_platform=sys_platform, machine=machine)
+    os_name, arch = normalize_update_platform_arch(sys_platform=sys_platform, machine=machine)
     release_base = str(manifest.get("release_base_url") or "").strip().rstrip("/")
 
     for container_key in ("assets", "downloads"):
         container = manifest.get(container_key)
-        if not isinstance(container, dict):
-            continue
-        for key in keys:
-            entry = container.get(key)
-            if isinstance(entry, dict):
-                raw_url = str(entry.get("url") or "").strip()
-                filename = str(entry.get("filename") or entry.get("name") or "").strip()
-                if not raw_url and filename and release_base:
-                    raw_url = f"{release_base}/{filename}"
-                if raw_url and is_safe_http_url(raw_url, allow_relative=True, require_https=True):
-                    if not filename:
-                        filename = _extract_filename_from_url(raw_url)
-                    sha256 = str(entry.get("sha256") or "").strip().lower()
-                    return {
-                        "url": raw_url,
-                        "filename": filename,
-                        "sha256": sha256 if _SHA256_RE.fullmatch(sha256) else "",
-                        "kind": _infer_asset_kind(filename, entry.get("kind", "")),
-                        "platform_key": key,
-                    }
-            elif isinstance(entry, str) and is_safe_http_url(entry, allow_relative=True, require_https=True):
-                raw_url = entry.strip()
-                filename = _extract_filename_from_url(raw_url)
-                return {
-                    "url": raw_url,
-                    "filename": filename,
-                    "sha256": "",
-                    "kind": _infer_asset_kind(filename),
-                    "platform_key": key,
-                }
+        if isinstance(container, dict):
+            for key in keys:
+                parsed = _parse_asset_entry(container.get(key), key, release_base=release_base)
+                if parsed is not None:
+                    return parsed
+            # Fallback: подбор по суффиксу и расширению (без привязки к префиксу бренда)
+            best_asset = None
+            best_score = -1
+            for raw_key, entry in container.items():
+                parsed = _parse_asset_entry(entry, raw_key, release_base=release_base)
+                if parsed is None:
+                    continue
+                score = _score_asset_for_platform(parsed["filename"], os_name, arch)
+                if score > best_score:
+                    best_score = score
+                    best_asset = parsed
+            if best_asset is not None:
+                return best_asset
+        elif isinstance(container, list):
+            best_asset = None
+            best_score = -1
+            for entry in container:
+                parsed = _parse_asset_entry(entry, f"{os_name}_{arch}", release_base=release_base)
+                if parsed is None:
+                    continue
+                score = _score_asset_for_platform(parsed["filename"], os_name, arch)
+                if score > best_score:
+                    best_score = score
+                    best_asset = parsed
+            if best_asset is not None:
+                return best_asset
 
     top_url = manifest.get("download_url")
     if isinstance(top_url, str) and is_safe_http_url(top_url, allow_relative=True, require_https=True):
@@ -378,6 +562,9 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         self._max_redirects = max(0, int(max_redirects))
         self._allowed_hosts = tuple(allowed_hosts) if allowed_hosts is not None else None
         self._allow_private_ips = bool(allow_private_ips)
+
+    # Явно поддерживаем HTTP 308 Permanent Redirect наряду с 301/302/303/307
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         count = int(getattr(req, "_fbc_redirect_count", 0))
@@ -591,11 +778,23 @@ def fetch_update_info(
         "version": str(local_ver),
         "build": local_build_num,
         "download_url": fallback_url,
+        "release_page_url": fallback_url,
         "filename": "",
         "sha256": "",
         "kind": "",
         "platform_key": "",
         "changelog": "",
+        "schema_version": 1,
+        "is_rebrand": False,
+        "disable_inplace_update": False,
+        "product_name": "",
+        "former_name": "",
+        "product_slug": "",
+        "rebrand_notice": "",
+        "rebrand_notice_ru": "",
+        "rebrand_notice_en": "",
+        "homebrew_hint": "",
+        "winget_hint": "",
         "error": None,
     }
     try:
@@ -610,7 +809,8 @@ def fetch_update_info(
         req = urllib.request.Request(
             manifest_url,
             headers={
-                "User-Agent": f"FBC-GUI/{local_ver}",
+                "User-Agent": f"{USER_AGENT_PRODUCT}/{local_ver}",
+                "Accept": "application/json",
                 "Cache-Control": "no-cache",
                 "Pragma": "no-cache",
             },
@@ -646,6 +846,10 @@ def fetch_update_info(
         result["version"] = remote_ver
         result["build"] = remote_build
 
+        top_dl = manifest.get("download_url")
+        if isinstance(top_dl, str) and is_safe_http_url(top_dl, allow_relative=False, require_https=True):
+            result["release_page_url"] = top_dl.strip()
+
         asset = select_update_asset(
             manifest,
             sys_platform=sys_platform,
@@ -659,12 +863,25 @@ def fetch_update_info(
             else:
                 selected_url = fallback_url
 
+        rebrand = parse_rebrand_info(manifest, local_ver, current_app_name=APP_NAME, lang=lang)
+
         result["download_url"] = selected_url
         result["filename"] = asset.get("filename") or _extract_filename_from_url(selected_url)
         result["sha256"] = asset.get("sha256") or ""
         result["kind"] = asset.get("kind") or ""
         result["platform_key"] = asset.get("platform_key") or ""
         result["changelog"] = changelog
+        result["schema_version"] = rebrand["schema_version"]
+        result["is_rebrand"] = rebrand["is_rebrand"]
+        result["disable_inplace_update"] = rebrand["disable_inplace_update"]
+        result["product_name"] = rebrand["product_name"]
+        result["former_name"] = rebrand["former_name"]
+        result["product_slug"] = rebrand["product_slug"]
+        result["rebrand_notice"] = rebrand["rebrand_notice"]
+        result["rebrand_notice_ru"] = rebrand["rebrand_notice_ru"]
+        result["rebrand_notice_en"] = rebrand["rebrand_notice_en"]
+        result["homebrew_hint"] = rebrand["homebrew_hint"]
+        result["winget_hint"] = rebrand["winget_hint"]
         result["has_update"] = is_newer_version(remote_ver, remote_build, local_ver, local_build)
     except Exception as e:
         result["error"] = str(e)
@@ -680,7 +897,7 @@ def download_and_verify_update(
     status_callback=None,
     cancel_event=None,
     timeout=30,
-    user_agent="FBC-GUI",
+    user_agent=USER_AGENT_PRODUCT,
     allowed_hosts=None,
     allow_untrusted_hosts=False,
 ):
@@ -970,7 +1187,7 @@ if HAS_PYQT:
                     progress_callback=lambda dl, tot, name: self.progress_changed.emit(int(dl), int(tot), str(name)),
                     status_callback=lambda st: self.status_changed.emit(str(st)),
                     cancel_event=self._cancel_event,
-                    user_agent=f"FBC-GUI/{self.app_version or 'update'}",
+                    user_agent=f"{USER_AGENT_PRODUCT}/{self.app_version or 'update'}",
                     allowed_hosts=DEFAULT_ALLOWED_UPDATE_HOSTS,
                 )
                 self.status_changed.emit("installing")

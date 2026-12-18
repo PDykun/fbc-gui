@@ -16,6 +16,7 @@ from core.config import update_fbc_config_file as write_fbc_config
 from core.device_sync import check_directory_access  # noqa: F401 — точка патчинга tests/test_mtp_browser.py
 from core.i18n import tr
 from core.logger import get_log_file_path, get_logger, set_debug_logging
+from core.migration_meta import write_migration_meta
 from core.settings_services import (
     apply_device_profile_to_settings,
     resolve_color_profile_grayscale_sync,
@@ -223,6 +224,18 @@ class SettingsController(DeliverySettingsControllerMixin, AiSettingsControllerMi
         from core.config import get_last_plaintext_secret_fields
 
         save_settings_file(self.settings_path, self.app_settings)
+        if getattr(self, "base_dir", ""):
+            write_migration_meta(
+                base_dir=self.base_dir,
+                app_version=getattr(self, "app_version", ""),
+                app_settings=self.app_settings,
+                fbc_config_path=getattr(self, "fbc_config_path", ""),
+                css_path=getattr(self, "css_path", ""),
+                fonts_dir=getattr(self, "fonts_dir", ""),
+                settings_path=getattr(self, "settings_path", ""),
+                presets_dir=getattr(self, "presets_dir", ""),
+                fbc_cmd=getattr(self, "fbc_cmd", ""),
+            )
         plaintext_fields = get_last_plaintext_secret_fields()
         if (
             plaintext_fields

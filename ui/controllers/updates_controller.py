@@ -21,6 +21,7 @@ from ui.dialogs import (
     FbcSetupDialog,
     FirstRunWizardDialog,
     UpdateDownloadDialog,
+    show_rebrand_update_dialog,
     show_themed_message,
     show_update_dialog,
 )
@@ -290,6 +291,38 @@ class UpdatesController:
 
         if result.get("has_update"):
             changelog = result.get("changelog") or ""
+            is_rebrand_handoff = bool(result.get("is_rebrand") or result.get("disable_inplace_update"))
+            if is_rebrand_handoff:
+                new_name = str(result.get("product_name") or "").strip()
+                former_name = str(result.get("former_name") or self.app_name).strip()
+                if sys.platform == "darwin":
+                    pkg_hint = str(result.get("homebrew_hint") or "").strip()
+                elif sys.platform.startswith("win"):
+                    pkg_hint = str(result.get("winget_hint") or "").strip()
+                else:
+                    pkg_hint = ""
+                if show_rebrand_update_dialog(
+                    self,
+                    new_name=new_name,
+                    former_name=former_name,
+                    new_ver=str(result.get("version") or ""),
+                    cur_ver=str(self.app_version),
+                    cur_build=int(self.build_number),
+                    notice=str(result.get("rebrand_notice") or ""),
+                    changelog=changelog,
+                    pkg_hint=pkg_hint,
+                ):
+                    dl_url = (
+                        result.get("download_url")
+                        or result.get("release_page_url")
+                        or DEFAULT_RELEASES_URL
+                    )
+                    if not is_safe_http_url(dl_url, allow_relative=False, require_https=True):
+                        logger.warning("Отклонён небезопасный URL обновления: %s", dl_url)
+                        dl_url = DEFAULT_RELEASES_URL
+                    webbrowser.open(dl_url)
+                return
+
             notes = f"\n\n{changelog}" if changelog else ""
             msg = tr(
                 "about.update_avail_msg",

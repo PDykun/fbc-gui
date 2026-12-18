@@ -11,11 +11,15 @@ try:
 except ImportError:
     QSystemTrayIcon = None  # type: ignore[assignment]
 
+from core.app_identity import (
+    APP_NAME,
+)
+from core.app_identity import (
+    WINDOWS_APP_USER_MODEL_ID as WINDOWS_APP_USER_MODEL_ID,
+)
 from core.logger import get_logger
 
 logger = get_logger("notifier")
-
-WINDOWS_APP_USER_MODEL_ID = "eu.pashka.fbc-gui"
 
 
 def set_windows_app_user_model_id(app_id=WINDOWS_APP_USER_MODEL_ID):
@@ -77,7 +81,7 @@ def _send_macos_osascript_notification(title, message):
 
 def send_system_notification(title, message, *, tray_icon=None, level="info", timeout_ms=5000):
     """Отправляет системное уведомление на macOS или Windows."""
-    title_txt = str(title or "FBC GUI").strip()
+    title_txt = str(title or APP_NAME).strip()
     msg_txt = str(message or "").strip()
     if not msg_txt:
         return False

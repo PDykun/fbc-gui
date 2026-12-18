@@ -11,6 +11,7 @@ from core.config import cleanup_stale_temp_dirs, get_default_app_settings
 from core.fb2_processor import collect_startup_paths
 from core.i18n import LOCALE, init_locale
 from core.logger import get_logger, init_logging, set_debug_logging
+from core.migration_meta import write_migration_meta
 from core.notifier import set_windows_app_user_model_id
 from core.version import (
     __app_name__,
@@ -208,6 +209,17 @@ class MainWindow(
         self.load_app_settings()
         LOCALE.set_language(self.app_settings.get("language", ""))
         self.sync_settings_from_fbc_config()
+        write_migration_meta(
+            base_dir=self.base_dir,
+            app_version=self.app_version,
+            app_settings=self.app_settings,
+            fbc_config_path=self.fbc_config_path,
+            css_path=self.css_path,
+            fonts_dir=self.fonts_dir,
+            settings_path=self.settings_path,
+            presets_dir=self.presets_dir,
+            fbc_cmd=self.fbc_cmd,
+        )
 
         self.setup_menubar()
         self.register_all_fonts()

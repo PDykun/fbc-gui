@@ -10,6 +10,7 @@ import sys
 from PyQt6.QtCore import QEvent, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 
+from core.app_identity import USER_DATA_DIR_NAME
 from core.config import migrate_fbc_config_211
 from core.fb2_processor import sync_bundled_cleaner_rules
 from core.fbc_manager import resolve_local_fbc
@@ -30,11 +31,11 @@ def setup_app_environment(root_dir: str | None = None, *, build_number: int = __
     if getattr(sys, "frozen", False):
         bundle_dir = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
         if sys.platform == "darwin":
-            user_data_dir = os.path.expanduser("~/Library/Application Support/FBC_GUI")
+            user_data_dir = os.path.expanduser(f"~/Library/Application Support/{USER_DATA_DIR_NAME}")
         elif os.name == "nt":
-            user_data_dir = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FBC_GUI")
+            user_data_dir = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), USER_DATA_DIR_NAME)
         else:
-            user_data_dir = os.path.expanduser("~/.config/FBC_GUI")
+            user_data_dir = os.path.expanduser(f"~/.config/{USER_DATA_DIR_NAME}")
     else:
         bundle_dir = root_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         user_data_dir = bundle_dir

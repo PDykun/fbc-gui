@@ -64,6 +64,8 @@ logger = get_logger("cli")
 
 def resolve_cli_data_dir(explicit_dir: str = "") -> str:
     """Определяет рабочий каталог конфигурации (settings.json, config.yaml, presets)."""
+    from core.app_identity import USER_DATA_DIR_NAME
+
     if explicit_dir:
         return os.path.abspath(os.path.expanduser(explicit_dir))
     env_dir = os.environ.get("FBC_GUI_DATA_DIR", "").strip()
@@ -75,13 +77,13 @@ def resolve_cli_data_dir(explicit_dir: str = "") -> str:
     ):
         return script_dir
     if sys.platform == "darwin":
-        return os.path.expanduser("~/Library/Application Support/FBC_GUI")
+        return os.path.expanduser(f"~/Library/Application Support/{USER_DATA_DIR_NAME}")
     if os.name == "nt":
-        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FBC_GUI")
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), USER_DATA_DIR_NAME)
     xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
     if xdg_cfg:
-        return os.path.join(os.path.expanduser(xdg_cfg), "FBC_GUI")
-    return os.path.expanduser("~/.config/FBC_GUI")
+        return os.path.join(os.path.expanduser(xdg_cfg), USER_DATA_DIR_NAME)
+    return os.path.expanduser(f"~/.config/{USER_DATA_DIR_NAME}")
 
 
 def load_cli_runtime(data_dir: str = "", fbc_override: str = "") -> dict:

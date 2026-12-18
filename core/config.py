@@ -15,6 +15,7 @@ except ImportError:
     keyring = None
     HAS_KEYRING = False
 
+from core.app_identity import KEYRING_SERVICE as KEYRING_SERVICE
 from core.config_defaults import (
     DEFAULT_ONLINE_PATH_TEMPLATE as DEFAULT_ONLINE_PATH_TEMPLATE,
 )
@@ -119,7 +120,6 @@ from core.i18n import LOCALE, get_theme_choices
 from core.logger import get_logger
 from core.metadata_lookup import get_default_enabled_providers
 
-KEYRING_SERVICE = "FBC_GUI"
 KEYRING_SMTP_ACCOUNT = "smtp_password"
 KEYRING_GOOGLE_BOOKS_ACCOUNT = "google_books_api_key"
 KEYRING_OPDS_ACCOUNT = "opds_password"
