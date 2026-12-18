@@ -1069,6 +1069,36 @@ class TestOnlineLibrariesUI(unittest.TestCase):
         finally:
             dlg.deleteLater()
 
+    def test_source_dialog_provider_order_en_puts_opds_second(self) -> None:
+        prev_lang = LOCALE.lang_code
+        LOCALE.set_language("en")
+        try:
+            dlg = OnlineLibrarySourceDialog(
+                None,
+                source=None,
+                existing_ids=set(),
+                default_path_template=DEFAULT_PATH_TEMPLATE,
+                credentials=self.creds,
+            )
+            try:
+                providers = [dlg.provider_combo.itemData(i) for i in range(dlg.provider_combo.count())]
+                self.assertEqual(
+                    providers,
+                    [
+                        PROVIDER_LOCAL_FOLDER,
+                        PROVIDER_OPDS,
+                        PROVIDER_INPX,
+                        PROVIDER_INPX_7Z,
+                        PROVIDER_LITRES,
+                        PROVIDER_AUTHOR_TODAY,
+                    ],
+                )
+                self.assertEqual(dlg.provider_combo.currentData(), PROVIDER_LOCAL_FOLDER)
+            finally:
+                dlg.deleteLater()
+        finally:
+            LOCALE.set_language(prev_lang)
+
     def test_rail_orders_local_folders_inpx_litres_author_today_opds(self) -> None:
         win = _DummyLibraryWindow(self.base_dir, self.creds)
         try:

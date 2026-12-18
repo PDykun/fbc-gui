@@ -22,9 +22,9 @@ from PyQt6.QtWidgets import (
 from core.i18n import tr
 from core.metadata_lookup import (
     DEFAULT_COMIC_ENABLED_PROVIDERS,
-    DEFAULT_ENABLED_PROVIDERS,
     DEFAULT_PROVIDER_ORDER,
     PROVIDER_LABELS,
+    get_default_enabled_providers,
 )
 from ui.dialogs.common import apply_themed_dialog_style
 
@@ -162,7 +162,10 @@ class MetadataLookupDialog(QDialog):
                 if has_metron_creds:
                     saved_provs.add("metron")
         else:
-            saved_provs = set(self._app_settings.get("metadata_providers") or DEFAULT_ENABLED_PROVIDERS)
+            saved_provs = set(
+                self._app_settings.get("metadata_providers")
+                or get_default_enabled_providers(self._app_settings.get("language"))
+            )
         self._prov_checks = {}
         prov_grid = QGridLayout()
         prov_grid.setContentsMargins(0, 0, 0, 0)

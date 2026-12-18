@@ -32,8 +32,21 @@ DEFAULT_PROVIDER_ORDER = (
     "metron",
 )
 DEFAULT_ENABLED_PROVIDERS = ("fantlab", "litres", "openlibrary")
+DEFAULT_ENABLED_PROVIDERS_EN = ("openlibrary",)
 COMIC_PROVIDER_IDS = ("mangadex", "anilist", "comicvine", "metron")
 DEFAULT_COMIC_ENABLED_PROVIDERS = ("mangadex", "anilist", "openlibrary")
+
+
+def get_default_enabled_providers(lang_code=None):
+    """Возвращает провайдеров метаданных книг по умолчанию с учётом языка интерфейса."""
+    code = str(lang_code or "").strip().lower()
+    if not code:
+        from core.i18n import LOCALE
+
+        code = str(getattr(LOCALE, "lang_code", "ru") or "ru").strip().lower()
+    if code.startswith("ru"):
+        return DEFAULT_ENABLED_PROVIDERS
+    return DEFAULT_ENABLED_PROVIDERS_EN
 PROVIDER_LABELS = {
     "fantlab": "FantLab",
     "litres": "LitRes",

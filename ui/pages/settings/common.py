@@ -2,7 +2,7 @@
 
 from core.config import DEFAULT_OUTPUT_FORMAT, is_basic_ui_mode
 from core.i18n import tr
-from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
+from core.metadata_lookup import get_default_enabled_providers
 from ui.theme import add_setting_row
 
 SETTINGS_CATEGORIES = (
@@ -30,7 +30,7 @@ def _cur_format(win):
 def _active_metadata_providers(win):
     raw = win.app_settings.get("metadata_providers")
     if raw is None:
-        return set(DEFAULT_ENABLED_PROVIDERS)
+        return set(get_default_enabled_providers(win.app_settings.get("language")))
     return set(raw)
 
 

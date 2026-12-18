@@ -21,7 +21,7 @@ from core.email_sender import is_email_auto_send_ready as check_email_auto_ready
 from core.email_sender import is_smtp_configured
 from core.i18n import tr
 from core.logger import get_logger
-from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS, DEFAULT_PROVIDER_ORDER
+from core.metadata_lookup import DEFAULT_PROVIDER_ORDER, get_default_enabled_providers
 from core.settings_services import (
     NETWORK_SYNC_MODES,
     build_sync_book_metadata_map,
@@ -407,7 +407,11 @@ class DeliverySettingsControllerMixin:
 
     def on_metadata_provider_toggled(self, provider_id: str, checked: bool) -> None:
         raw = self.app_settings.get("metadata_providers")
-        cur = set(DEFAULT_ENABLED_PROVIDERS) if raw is None else set(raw)
+        cur = (
+            set(get_default_enabled_providers(self.app_settings.get("language")))
+            if raw is None
+            else set(raw)
+        )
         if checked:
             cur.add(provider_id)
         else:

@@ -728,6 +728,53 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded["metron_username"], "comic_reader")
             self.assertEqual(loaded["metron_password"], "metron-secret-pw-99")
 
+    def test_locale_aware_default_metadata_providers_on_fresh_install_and_preservation(self):
+        from core.metadata_lookup import (
+            DEFAULT_ENABLED_PROVIDERS,
+            DEFAULT_ENABLED_PROVIDERS_EN,
+            get_default_enabled_providers,
+        )
+
+        self.assertEqual(get_default_enabled_providers("en"), DEFAULT_ENABLED_PROVIDERS_EN)
+        self.assertEqual(get_default_enabled_providers("en"), ("openlibrary",))
+        self.assertEqual(get_default_enabled_providers("ru"), DEFAULT_ENABLED_PROVIDERS)
+        self.assertEqual(get_default_enabled_providers("ru"), ("fantlab", "litres", "openlibrary"))
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Fresh EN install -> openlibrary only
+            sp_en = os.path.join(td, "fresh_en.json")
+            st_en = get_default_app_settings()
+            with (
+                patch("core.config.LOCALE.detect_system_language", return_value="en"),
+                patch("core.config._save_secret_secure", return_value=True),
+            ):
+                load_app_settings(sp_en, st_en)
+            self.assertEqual(st_en["language"], "en")
+            self.assertEqual(st_en["metadata_providers"], ["openlibrary"])
+
+            # 2. Fresh RU install -> fantlab, litres, openlibrary
+            sp_ru = os.path.join(td, "fresh_ru.json")
+            st_ru = get_default_app_settings()
+            with (
+                patch("core.config.LOCALE.detect_system_language", return_value="ru"),
+                patch("core.config._save_secret_secure", return_value=True),
+            ):
+                load_app_settings(sp_ru, st_ru)
+            self.assertEqual(st_ru["language"], "ru")
+            self.assertEqual(st_ru["metadata_providers"], ["fantlab", "litres", "openlibrary"])
+
+            # 3. Existing settings.json with custom metadata_providers is never overwritten
+            sp_existing = os.path.join(td, "existing_en.json")
+            with open(sp_existing, "w", encoding="utf-8") as fh:
+                json.dump({"language": "en", "metadata_providers": ["fantlab", "openlibrary"]}, fh)
+            st_existing = get_default_app_settings()
+            with (
+                patch("core.config._load_secret_secure", return_value=""),
+                patch("core.config._save_secret_secure", return_value=True),
+            ):
+                load_app_settings(sp_existing, st_existing)
+            self.assertEqual(st_existing["metadata_providers"], ["fantlab", "openlibrary"])
+
 
 if __name__ == "__main__":
     unittest.main()

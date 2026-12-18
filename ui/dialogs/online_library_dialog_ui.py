@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from core.i18n import tr
+from core.i18n import LOCALE, tr
 from core.online_libraries import (
     DEFAULT_LITRES_PAGE_SIZE,
     DEFAULT_MAX_LITRES_PAGES,
@@ -67,12 +67,26 @@ class OnlineLibraryDialogUiMixin:
         conn_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.provider_combo = QComboBox()
-        self.provider_combo.addItem(tr("online_lib.provider_local_folder"), PROVIDER_LOCAL_FOLDER)
-        self.provider_combo.addItem(tr("online_lib.provider_inpx"), PROVIDER_INPX)
-        self.provider_combo.addItem(tr("online_lib.provider_inpx_7z"), PROVIDER_INPX_7Z)
-        self.provider_combo.addItem(tr("online_lib.provider_litres"), PROVIDER_LITRES)
-        self.provider_combo.addItem(tr("online_lib.provider_author_today"), PROVIDER_AUTHOR_TODAY)
-        self.provider_combo.addItem(tr("online_lib.provider_opds"), PROVIDER_OPDS)
+        if str(getattr(LOCALE, "lang_code", "ru") or "ru").lower().startswith("en"):
+            provider_items = (
+                ("online_lib.provider_local_folder", PROVIDER_LOCAL_FOLDER),
+                ("online_lib.provider_opds", PROVIDER_OPDS),
+                ("online_lib.provider_inpx", PROVIDER_INPX),
+                ("online_lib.provider_inpx_7z", PROVIDER_INPX_7Z),
+                ("online_lib.provider_litres", PROVIDER_LITRES),
+                ("online_lib.provider_author_today", PROVIDER_AUTHOR_TODAY),
+            )
+        else:
+            provider_items = (
+                ("online_lib.provider_local_folder", PROVIDER_LOCAL_FOLDER),
+                ("online_lib.provider_inpx", PROVIDER_INPX),
+                ("online_lib.provider_inpx_7z", PROVIDER_INPX_7Z),
+                ("online_lib.provider_litres", PROVIDER_LITRES),
+                ("online_lib.provider_author_today", PROVIDER_AUTHOR_TODAY),
+                ("online_lib.provider_opds", PROVIDER_OPDS),
+            )
+        for label_key, provider_id in provider_items:
+            self.provider_combo.addItem(tr(label_key), provider_id)
         self.provider_combo.setEnabled(not self._editing)
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         conn_form.addRow(tr("online_lib.lbl_provider"), self.provider_combo)

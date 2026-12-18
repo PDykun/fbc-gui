@@ -117,7 +117,7 @@ from core.fbc_yaml_config import (
 from core.fs_utils import atomic_replace as atomic_replace
 from core.i18n import LOCALE, get_theme_choices
 from core.logger import get_logger
-from core.metadata_lookup import DEFAULT_ENABLED_PROVIDERS
+from core.metadata_lookup import get_default_enabled_providers
 
 KEYRING_SERVICE = "FBC_GUI"
 KEYRING_SMTP_ACCOUNT = "smtp_password"
@@ -425,7 +425,8 @@ def load_app_settings(settings_path, app_settings):
                     app_settings[field_name] = sec_val
         raw_provs = app_settings.get("metadata_providers")
         if not isinstance(raw_provs, list):
-            app_settings["metadata_providers"] = list(DEFAULT_ENABLED_PROVIDERS)
+            eff_lang = app_settings.get("language") or LOCALE.detect_system_language()
+            app_settings["metadata_providers"] = list(get_default_enabled_providers(eff_lang))
             changed = True
         raw_watch = app_settings.get("watch_folders")
         if not isinstance(raw_watch, list):
@@ -559,5 +560,7 @@ def load_app_settings(settings_path, app_settings):
         if changed:
             save_app_settings(settings_path, app_settings)
     else:
-        app_settings["language"] = LOCALE.detect_system_language()
+        detected_lang = LOCALE.detect_system_language()
+        app_settings["language"] = detected_lang
+        app_settings["metadata_providers"] = list(get_default_enabled_providers(detected_lang))
         save_app_settings(settings_path, app_settings)
